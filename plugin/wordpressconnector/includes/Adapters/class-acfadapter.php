@@ -517,17 +517,17 @@ final class AcfAdapter {
 	 * Native ACF applies acf/load_fields before returning the list. A missing
 	 * field record must not authorize creation, removal or incomplete readback.
 	 *
-	 * @param array $parent Native ACF field group or field definition.
+	 * @param array $field_parent Native ACF field group or field definition.
 	 * @return array Validated field records in provider order.
 	 * @throws \RuntimeException If a filter returns malformed schema data.
 	 */
-	private function provider_fields( array $parent ): array {
-		$fields = acf_get_fields( $parent );
+	private function provider_fields( array $field_parent ): array {
+		$fields = acf_get_fields( $field_parent );
 		if ( ! is_array( $fields ) ) {
 			throw new RuntimeException( 'ACF provider returned an invalid schema field list.' );
 		}
 		foreach ( $fields as $field ) {
-			if ( ! is_array( $field ) || ! isset( $field['key'] ) || ! is_string( $field['key'] ) || '' === $field['key'] ) {
+			if ( ! is_array( $field ) || ! isset( $field['key'] ) || ! is_string( $field['key'] ) || empty( $field['key'] ) ) {
 				throw new RuntimeException( 'ACF provider returned an invalid schema field record.' );
 			}
 		}
