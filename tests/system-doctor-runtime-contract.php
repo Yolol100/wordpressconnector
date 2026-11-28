@@ -20,7 +20,12 @@ class wpdb
 
 function wp_is_writable(string $path): bool { return true; }
 function wp_get_upload_dir(): array { return array('basedir' => __DIR__); }
-function wp_is_file_mod_allowed(string $context): bool { return $GLOBALS['wpconn_file_mod_allowed'] ?? true; }
+function wp_is_file_mod_allowed(string $context): bool {
+    if ('plugin_update' !== $context) {
+        throw new RuntimeException('Doctor must query the native plugin update policy context.');
+    }
+    return $GLOBALS['wpconn_file_mod_allowed'] ?? true;
+}
 function current_user_can(string $capability): bool { return true; }
 function is_multisite(): bool { return false; }
 

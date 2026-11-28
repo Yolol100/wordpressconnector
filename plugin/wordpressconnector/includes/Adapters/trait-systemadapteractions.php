@@ -418,9 +418,7 @@ trait SystemAdapterActions {
 			? $transient->response : array();
 		$checked_at = is_object( $transient ) && isset( $transient->last_checked )
 			? (int) $transient->last_checked : 0;
-		$can_modify = function_exists( 'wp_is_file_mod_allowed' )
-			? wp_is_file_mod_allowed( 'plugin_update' )
-			: ( ! defined( 'DISALLOW_FILE_MODS' ) || ! DISALLOW_FILE_MODS );
+		$can_modify = wp_is_file_mod_allowed( 'plugin_update' );
 		$items      = array();
 		foreach ( get_plugins() as $file => $data ) {
 			// Match WordPress Core's REST plugin visibility for multisite site administrators.
@@ -733,9 +731,7 @@ trait SystemAdapterActions {
 			? $transient->response : array();
 		$checked_at    = is_object( $transient ) && isset( $transient->last_checked )
 			? (int) $transient->last_checked : 0;
-		$can_modify    = function_exists( 'wp_is_file_mod_allowed' )
-			? wp_is_file_mod_allowed( 'theme_update' )
-			: ( ! defined( 'DISALLOW_FILE_MODS' ) || ! DISALLOW_FILE_MODS );
+		$can_modify    = wp_is_file_mod_allowed( 'theme_update' );
 		$items         = array();
 		foreach ( wp_get_themes() as $stylesheet => $theme ) {
 			$offer       = $offers[ $stylesheet ] ?? null;

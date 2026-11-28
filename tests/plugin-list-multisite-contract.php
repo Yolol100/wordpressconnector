@@ -43,7 +43,12 @@ function current_user_can(string $capability): bool
     return 'manage_network_plugins' === $capability ? $GLOBALS['wpconnector_test_network_admin'] : true;
 }
 function get_site_transient(string $name) { return false; }
-function wp_is_file_mod_allowed(string $context): bool { return true; }
+function wp_is_file_mod_allowed(string $context): bool {
+    if ('plugin_update' !== $context) {
+        throw new RuntimeException('Plugin inventory must query the native plugin update policy context.');
+    }
+    return $GLOBALS['wpconnector_test_file_mod_allowed'] ?? true;
+}
 function sanitize_text_field(string $value): string { return $value; }
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php';
@@ -69,5 +74,17 @@ $GLOBALS['wpconnector_test_network_admin'] = false;
 $singleFiles = array_column($adapter->pluginList()['plugins'], 'file');
 if ($singleFiles !== $networkFiles) {
     throw new RuntimeException('Single-site plugin visibility must remain unchanged.');
+}
+$GLOBALS['wpconnector_test_file_mod_allowed'] = false;
+foreach ($adapter->pluginList()['plugins'] as $item) {
+    if (false !== $item['can_update'] || false !== $item['can_delete']) {
+        throw new RuntimeException('Plugin inventory must honor denied file modification policy even when capabilities permit updates.');
+    }
+}
+$GLOBALS['wpconnector_test_file_mod_allowed'] = true;
+foreach ($adapter->pluginList()['plugins'] as $item) {
+    if (true !== $item['can_update']) {
+        throw new RuntimeException('Plugin inventory must report permitted updates when capability and native policy agree.');
+    }
 }
 echo "plugin.list multisite visibility and network permission contract OK\n";
