@@ -133,11 +133,7 @@ final class MediaAdapter {
 				'_current_fingerprint' => Fingerprint::make( $this->snapshot( $id ) ),
 			);
 		}
-		$metadata = wp_get_attachment_metadata( $id );
-		if ( ! is_array( $metadata ) || ! isset( $metadata['file'] ) || ! is_string( $metadata['file'] ) ||
-			basename( $metadata['file'] ) !== $old_name ) {
-			throw new RuntimeException( 'Image metadata does not match the attachment file.' );
-		}
+		$metadata = $this->validate_rename_metadata( wp_get_attachment_metadata( $id ), $old_name );
 		$old_stem = pathinfo( $old_name, PATHINFO_FILENAME );
 		$new_stem = pathinfo( $requested, PATHINFO_FILENAME );
 		$copies   = array( $old_name => $requested );
@@ -294,6 +290,32 @@ final class MediaAdapter {
 			// Retain exclusive handles until the final identity/cleanup checks.
 			$created = array();
 		}
+	}
+
+	/**
+	 * Validate attachment metadata at the WordPress filter boundary.
+	 *
+	 * Filters can return malformed values despite the core return documentation.
+	 * Reject invalid containers before any destination file or post is changed.
+	 *
+	 * @param mixed  $metadata Filtered attachment metadata.
+	 * @param string $old_name Current local image filename.
+	 * @return array Validated metadata, preserving all existing values.
+	 * @throws \RuntimeException If metadata does not safely describe the image.
+	 */
+	private function validate_rename_metadata( $metadata, string $old_name ): array {
+		if ( ! is_array( $metadata ) || ! isset( $metadata['file'] ) || ! is_string( $metadata['file'] ) ||
+			basename( $metadata['file'] ) !== $old_name ) {
+			throw new RuntimeException( 'Image metadata does not match the attachment file.' );
+		}
+		if ( isset( $metadata['sizes'] ) && ! is_array( $metadata['sizes'] ) ) {
+			throw new RuntimeException( 'Invalid image size metadata.' );
+		}
+		$original = $metadata['original_image'] ?? null;
+		if ( null !== $original && ! is_string( $original ) ) {
+			throw new RuntimeException( 'Invalid original image metadata.' );
+		}
+		return $metadata;
 	}
 
 	/**
