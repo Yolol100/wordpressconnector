@@ -80,7 +80,15 @@ namespace {
         return $themes;
     }
     function current_user_can(string $cap): bool { return $GLOBALS['theme_fixture']['can_update']; }
-    function wp_is_file_mod_allowed(string $context): bool { return $GLOBALS['theme_fixture']['can_update']; }
+    function wp_is_file_mod_allowed(string $context): bool {
+        if (isset($GLOBALS['theme_fixture']['inventory_file_mod_allowed'])) {
+            if ('theme_update' !== $context) {
+                throw new \RuntimeException('Theme inventory must query the native theme update policy context.');
+            }
+            return $GLOBALS['theme_fixture']['inventory_file_mod_allowed'];
+        }
+        return $GLOBALS['theme_fixture']['can_update'];
+    }
     function is_wp_error($value): bool { return $value instanceof ThemeLifecycleError; }
     function wp_clean_themes_cache(): void { ++$GLOBALS['theme_fixture']['cache_clears']; }
     function delete_theme(string $name)
@@ -219,6 +227,19 @@ namespace {
         throw new \RuntimeException('Theme inventory ignored denied update permissions.');
     }
     $GLOBALS['theme_fixture']['can_update'] = true;
+    $GLOBALS['theme_fixture']['inventory_file_mod_allowed'] = false;
+    foreach ($adapter->themeList()['themes'] as $theme) {
+        if (false !== $theme['can_update']) {
+            throw new \RuntimeException('Theme inventory must honor denied native policy independently of capabilities.');
+        }
+    }
+    $GLOBALS['theme_fixture']['inventory_file_mod_allowed'] = true;
+    foreach ($adapter->themeList()['themes'] as $theme) {
+        if (true !== $theme['can_update']) {
+            throw new \RuntimeException('Theme inventory must report permitted updates when capability and native policy agree.');
+        }
+    }
+    unset($GLOBALS['theme_fixture']['inventory_file_mod_allowed']);
     $GLOBALS['theme_fixture']['updates_checked'] = false;
     $inventory = $adapter->themeList();
     if (($inventory['update_state'] ?? null) !== 'not_checked'

@@ -381,9 +381,7 @@ final class SystemAdapter {
 	 */
 	public function doctor(): array {
 		global $wpdb, $wp_version;
-		$file_modifications_allowed = function_exists( 'wp_is_file_mod_allowed' )
-			? (bool) wp_is_file_mod_allowed( 'plugin_update' )
-			: ( ! defined( 'DISALLOW_FILE_MODS' ) || ! DISALLOW_FILE_MODS );
+		$file_modifications_allowed = (bool) wp_is_file_mod_allowed( 'plugin_update' );
 		$checks                     = array(
 			'wordpress_bootstrap'         => defined( 'ABSPATH' ),
 			'database'                    => $wpdb instanceof \wpdb && (bool) $wpdb->ready,
