@@ -2,7 +2,7 @@
 """Fail-closed local release ZIP + SPDX file-parity verification.
 
 This is artifact/inventory validation, not a live vulnerability database scan.
-If runtime dependency manifests appear, require a separate locked SCA review.
+If runtime dependency manifests appear, require a separate locked SCA scan.
 """
 from __future__ import annotations
 
