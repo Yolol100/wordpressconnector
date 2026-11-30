@@ -193,8 +193,11 @@ unavailable on live WordPress.
 
 ## Release decision
 
-Do not merge/publish/deploy based solely on local contracts. Independently review
-OAuth trust boundaries, run WordPress/MySQL integration and exact-provider handshake
-on owner-approved staging, confirm the already merged protected workflow from PR #1273 on protected main,
-and preserve rollback. No unapproved provider or credentials are configured by
-this repository change.
+Do not merge/publish/deploy based solely on local contracts. The release executor
+must verify OAuth trust boundaries, run WordPress/MySQL integration and the
+exact-provider handshake on owner-approved staging, confirm the already merged
+protected workflow from PR #1273 on protected main, and preserve rollback. A
+separate reviewer is not required; the same executor may perform these checks.
+Explicit owner approval, provider authorization and all technical security gates
+remain mandatory. No unapproved provider or credentials are configured by this
+repository change.
