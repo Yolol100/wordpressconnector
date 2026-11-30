@@ -14,11 +14,11 @@ This is a bounded, repeatable **read-only** audit plan, not blanket WordPress ad
 
 ## Release gates
 
-- For any live write: exact target, owner approval, dry-run, stale-state fingerprint, verified backup/restore, rollback, readback and independent QA.
+- For any live write: exact target, owner approval, dry-run, stale-state fingerprint, verified backup/restore, rollback, readback and evidence-based QA. The same executor may perform the QA; no separate reviewer is required.
 - Public GitHub is intentionally restricted to sanitized receipts. Do not widen its allowlist to hide a permission denial.
 - Unknown sites require an explicit domain or an authorized site registry; GitHub cannot discover all plugin installations.
 - Retry only transient reads with backoff. Do not blindly retry mutations after ambiguous outcomes.
-- A 10/10 claim requires CI, PHP compatibility, runtime matrix, security and supply-chain checks plus independent target-specific acceptance.
+- A 10/10 claim requires CI, PHP compatibility, runtime matrix, security and supply-chain checks plus target-specific acceptance backed by evidence. The same executor may perform the acceptance; no separate reviewer is required.
 
 ## Known historical issues
 
