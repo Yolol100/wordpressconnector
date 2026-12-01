@@ -79,7 +79,7 @@ final class AssetStore {
 		}
 
 		if ( file_exists( $destination ) || is_link( $destination ) ) {
-			throw new RuntimeException( 'Duplicate request asset path: ' . esc_html( $relativePath ) );
+			throw new RuntimeException( 'Duplicate request asset path: ' . $relativePath );
 		}
 		if ( ! move_uploaded_file( $tmp_name, $destination ) ) {
 			throw new RuntimeException( 'Could not store uploaded request asset.' );
