@@ -33,8 +33,9 @@ final class ReleaseApproval {
 	private const NONCE_ACTION = 'wpconnector_oauth_approve_release';
 
 	/**
-	 * A host administrator must pin the exact ZIP digest after independently
-	 * verifying the trusted build attestation against protected main.
+	 * A host administrator must pin the exact ZIP digest after verifying the
+	 * trusted build attestation against protected main. The same administrator
+	 * may perform this verification; no separate reviewer is required.
 	 * A GitHub release checksum alone is not provenance proof. No pin: deny.
 	 *
 	 * @param string $digest Candidate release SHA-256 digest.
