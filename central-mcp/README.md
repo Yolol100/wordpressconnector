@@ -22,6 +22,13 @@ This is the first, fail-closed security layer for a single ChatGPT app controlli
 
 Run: node --test central-mcp/test/*.test.mjs
 
+## Identity enrollment and migration
+
+- Successful GitHub OAuth login is not a site grant. Every registry read now requires a matching active, explicitly approved, non-revoked `central_identity_links` record for the verified numeric GitHub subject and exact tenant, as well as the existing site grant.
+- Apply the additive `schema.sql` migration to the intended registry only after a backup and schema check. Do not insert memberships or site grants automatically; the registry administrator must verify and approve each identity. A missing membership table fails closed.
+- The current OAuth issuer still uses its configured single-account allowlist. This change denies site access immediately after registry membership revocation, but does not itself revoke the OAuth token or prevent token issuance. Verify token revocation and require fresh consent before re-enrollment; do not reactivate an identity while stale grants/tokens can regain access.
+- The migration and enrollment have not been run against Cloudflare or any live WordPress website.
+
 ## Mandatory gates before a usable central service
 
 - Cloudflare Worker using the modern stateless createMcpHandler (NOT the deprecated McpAgent), plus a properly configured OAuth provider.
