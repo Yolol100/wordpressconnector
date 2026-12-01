@@ -1,0 +1,10 @@
+node_modules/
+.cloudflare/
+auth/node_modules/
+auth/.cloudflare/
+.dev.vars
+.dev.vars.*
+auth/.dev.vars
+auth/.dev.vars.*
+audit*.json
+*.log
