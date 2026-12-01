@@ -73,10 +73,38 @@ export async function githubAuthorizeUrl(config, state, verifier, cryptoProvider
 }
 
 async function smallJson(response) {
-  if (!response || response.ok !== true) deny();
-  const content = await response.text();
-  if (content.length < 2 || content.length > 16384) deny();
-  try { return JSON.parse(content); } catch { deny(); }
+  const limit = 16384;
+  const mediaType = (response?.headers?.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+  const declared = response?.headers?.get('content-length') ?? null;
+  if (response?.status !== 200 || response.redirected === true ||
+      (mediaType !== 'application/json' && !/^application\/[a-z0-9!#$&^_.+-]+\+json$/.test(mediaType)) ||
+      (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) ||
+      typeof response.body?.getReader !== 'function') {
+    try { await response?.body?.cancel(); } catch { /* Best-effort stream cleanup. */ }
+    deny();
+  }
+  const reader = response.body.getReader();
+  try {
+    const decoder = new TextDecoder('utf-8', {fatal:true});
+    let bytes = 0;
+    let content = '';
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) deny();
+      content += decoder.decode(value, {stream:true});
+    }
+    content += decoder.decode();
+    const parsed = JSON.parse(content);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) deny();
+    return parsed;
+  } catch {
+    try { await reader.cancel(); } catch { /* Best-effort stream cleanup. */ }
+    deny();
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = fetch) {
@@ -102,7 +130,7 @@ export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = 
   const exchange = await smallJson(tokenResponse);
   const token = exchange.access_token;
   if (typeof token !== 'string' || token.length < 20 || token.length > 1024 ||
-      exchange.token_type?.toLowerCase() !== 'bearer') deny();
+      typeof exchange.token_type !== 'string' || exchange.token_type.toLowerCase() !== 'bearer') deny();
 
   const userResponse = await fetchFn('https://api.github.com/user', {
     method: 'GET',

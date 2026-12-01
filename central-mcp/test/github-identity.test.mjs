@@ -17,15 +17,19 @@ const env = {
 const config = loginConfig(env);
 const verifier = '0'.repeat(64);
 
+function jsonResponse(data, init = {}) {
+  return new Response(JSON.stringify(data), {headers:{'content-type':'application/json'}, ...init});
+}
+
 function mockFetch(id=22932777, token='gho_test_user_token_1234567890') {
   const calls=[];
   async function fetchFn(url, options) {
     calls.push({url, options});
     if (url.endsWith('/access_token')) {
-      return {ok:true, async text(){return JSON.stringify({access_token:token,token_type:'bearer'});}};
+      return jsonResponse({access_token:token,token_type:'bearer'});
     }
     if (url === 'https://api.github.com/user') {
-      return {ok:true, async text(){return JSON.stringify({id});}};
+      return jsonResponse({id});
     }
     throw Error('Unexpected destination');
   }
@@ -86,9 +90,9 @@ test('Wrong GitHub identity and missing codes are rejected', async () => {
 
 test('Malformed API responses and missing bearer token fail closed', async () => {
   await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,mockFetch(22932777,'short').fetchFn),/unavailable/);
-  const fetchFn=async()=>({ok:false,async text(){return 'Unauthorized';}});
+  const fetchFn=async()=>new Response('Unauthorized', {status:401});
   await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn),/unavailable/);
-  const huge=async()=>({ok:true,async text(){return 'x'.repeat(20000);}});
+  const huge=async()=>new Response('x'.repeat(20000), {headers:{'content-type':'application/json'}});
   await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,huge),/unavailable/);
 });
 
@@ -102,4 +106,76 @@ test('Cloudflare Secrets Store binding loads only inside Worker and fails closed
   await assert.rejects(loadLoginConfig({...env, GITHUB_CLIENT_SECRET: null}), /unavailable/);
   await assert.rejects(loadLoginConfig({...env, GITHUB_CLIENT_SECRET: {async get() { throw new Error('internal secret details'); }}}), /unavailable/);
   await assert.rejects(loadLoginConfig({...env, GITHUB_CLIENT_SECRET: {async get() { return 'short'; }}}), /unavailable/);
+});
+
+
+test('provider responses are limited by bytes, not decoded character count', async () => {
+  let calls = 0;
+  const fetchFn = async () => {
+    calls++;
+    return calls === 1
+      ? jsonResponse({access_token:'gho_test_user_token_1234567890', token_type:'bearer', padding:'\u20ac'.repeat(8000)})
+      : jsonResponse({id:22932777});
+  };
+  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn), /unavailable/);
+  assert.equal(calls, 1);
+});
+
+test('stops and cancels a response that exceeds the streaming byte limit', async () => {
+  let chunks = 0;
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (chunks === 8) { controller.close(); return; }
+      chunks++;
+      controller.enqueue(new Uint8Array(8192).fill(32));
+    },
+    cancel() { cancelled = true; },
+  });
+  const fetchFn = async () => new Response(stream, {headers:{'content-type':'application/json'}});
+  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn), /unavailable/);
+  assert.equal(cancelled, true);
+  assert.ok(chunks < 8);
+});
+
+test('rejects invalid status, redirects, declared size, MIME and response shape', async () => {
+  const valid = {access_token:'gho_test_user_token_1234567890',token_type:'bearer'};
+  const redirected = jsonResponse(valid);
+  Object.defineProperty(redirected, 'redirected', {value:true});
+  const candidates = [
+    jsonResponse(valid, {status:201}),
+    redirected,
+    jsonResponse(valid, {headers:{'content-type':'application/json','content-length':'20000'}}),
+    jsonResponse(valid, {headers:{'content-type':'application/json','content-length':'unknown'}}),
+    jsonResponse(valid, {headers:{'content-type':'text/html'}}),
+    jsonResponse(null),
+    jsonResponse([]),
+    jsonResponse({...valid,token_type:42}),
+    new Response(new Uint8Array([0xff, 0xfe]), {headers:{'content-type':'application/json'}}),
+  ];
+  for (const response of candidates) {
+    let calls = 0;
+    await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,async () => {
+      calls++;
+      return response;
+    }), /unavailable/);
+    assert.equal(calls, 1);
+  }
+});
+
+test('accepts valid JSON at the exact byte limit with a JSON media type', async () => {
+  const token = 'gho_test_user_token_1234567890';
+  const json = JSON.stringify({access_token:token, token_type:'bearer'});
+  let calls = 0;
+  const principal = await verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,async () => {
+    calls++;
+    if (calls === 1) {
+      return new Response(json.padEnd(16384, ' '), {
+        headers:{'content-type':'application/json; charset=utf-8','content-length':'16384'},
+      });
+    }
+    return jsonResponse({id:22932777}, {headers:{'content-type':'application/vnd.github+json'}});
+  });
+  assert.equal(principal.userId, '22932777');
+  assert.equal(calls, 2);
 });
