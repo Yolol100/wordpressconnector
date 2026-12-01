@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {loadAuthorizedSites} from '../src/registry.mjs';
 import {AccessDenied} from '../src/site-policy.mjs';
 
@@ -48,4 +50,57 @@ test('omits unapproved, revoked, other-tenant, and other-user site rows', async 
   ]};}};}};}};
   const visible = await loadAuthorizedSites(db, actor);
   assert.deepEqual(visible.map(x=>x.site_id),['site-acdrive']);
+});
+
+
+test('filters ineligible site grants before the registry limit', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+    const insertSite = sqlite.prepare(
+      'INSERT INTO central_sites (id, tenant_id, canonical_origin, status, origin_verified) VALUES (?, ?, ?, ?, ?)');
+    const insertGrant = sqlite.prepare(
+      'INSERT INTO central_site_grants (site_id, tenant_id, subject, read_granted) VALUES (?, ?, ?, ?)');
+    // 102 earlier records are deliberately ineligible for different reasons.
+    // They must not consume the LIMIT and hide a later approved website.
+    for (let i = 0; i < 102; i++) {
+      const id = 'a-site-' + String(i).padStart(3, '0');
+      const category = i % 3;
+      insertSite.run(
+        id,
+        actor.tenantId,
+        'https://' + id + '.example.com',
+        category === 0 ? 'pending' : 'active',
+        category === 1 ? 0 : 1
+      );
+      insertGrant.run(id, actor.tenantId, actor.subject, category === 2 ? 0 : 1);
+    }
+    insertSite.run('z-approved', actor.tenantId, 'https://approved.example.com', 'active', 1);
+    insertGrant.run('z-approved', actor.tenantId, actor.subject, 1);
+
+    const db = {
+      prepare(sql) {
+        return {
+          bind(...params) {
+            return {
+              async all() {
+                return {results: sqlite.prepare(sql).all(...params)};
+              },
+            };
+          },
+        };
+      },
+    };
+
+    assert.deepEqual(
+      (await loadAuthorizedSites(db, actor)).map(site => site.site_id),
+      ['z-approved']
+    );
+
+    sqlite.prepare('UPDATE central_site_grants SET revoked_at = ? WHERE site_id = ?')
+      .run('2026-12-01T00:00:00Z', 'z-approved');
+    assert.deepEqual(await loadAuthorizedSites(db, actor), []);
+  } finally {
+    sqlite.close();
+  }
 });
