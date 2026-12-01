@@ -51,12 +51,23 @@ async function browser(url,init={}){const headers=new Headers(init.headers);if(c
 const digest=x=>createHash('sha256').update(x).digest('base64url');
 const nonce=()=>randomBytes(32).toString('base64url');
 let clientId,verifier,authCode,accessToken,refreshToken;
-async function authorize(decision='approve'){
+async function authorize(decision='approve',checkInvalid=false){
   cookies.clear();verifier=nonce();const state=nonce();
   const params=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope:'sites:read offline_access',state,code_challenge:digest(verifier),code_challenge_method:'S256',resource:MCP});
   const page=await browser(AUTH+'/authorize?'+params);
   assert.equal(page.status,200,'consent page');
   const html=await page.text();const handle=html.match(/name="handle" value="([^"]+)"/)?.[1];assert.ok(handle,'consent handle');
+  if(checkInvalid){
+    const headers={'content-type':'application/x-www-form-urlencoded',origin:AUTH,referer:AUTH+'/authorize'};
+    const before=outboundCalls;
+    const duplicate=new URLSearchParams([['handle',handle],['decision','approve'],['decision','deny']]).toString();
+    const ambiguous=await browser(AUTH+'/authorize',{method:'POST',headers,body:duplicate});
+    assert.equal(ambiguous.status,400,'ambiguous consent must be rejected');
+    const oversized=await browser(AUTH+'/authorize',{method:'POST',headers,body:'handle='+encodeURIComponent(handle)+'&decision=deny&padding='+'x'.repeat(4096)});
+    assert.equal(oversized.status,413,'oversized consent must be rejected');
+    assert.equal(outboundCalls,before,'invalid consent cannot start upstream authentication');
+    pass('ambiguous and oversized consent denied without consuming valid handle');
+  }
   const submit=await browser(AUTH+'/authorize',{...form({handle,decision}),headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,referer:AUTH+'/authorize'}});
   assert.equal(submit.status,302,'consent redirect');
   const redirect=new URL(submit.headers.get('location'));
@@ -83,7 +94,7 @@ try{
   r=await fetchLocal(new URL(MCP).origin+'/.well-known/oauth-protected-resource/mcp');assert.equal(r.status,200);assert.equal((await r.json()).resource,MCP);pass('protected resource metadata');
   r=await fetchLocal(AUTH+'/.well-known/oauth-authorization-server');assert.equal(r.status,200);const meta=await r.json();assert.equal(meta.issuer,AUTH);assert.ok(meta.code_challenge_methods_supported.includes('S256'));pass('authorization metadata with synthetic secret');
   r=await fetchLocal(meta.registration_endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({client_name:'Local fixture',redirect_uris:[cb],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']})});assert.equal(r.status,201);clientId=(await r.json()).client_id;assert.ok(clientId);pass('DCR public test client');
-  await authorize('deny');assert.equal(outboundCalls,0);pass('consent denial never calls upstream');
+  await authorize('deny',true);assert.equal(outboundCalls,0);pass('consent denial never calls upstream');
   githubId=123456788;let auth=await authorize();assert.equal(auth.error,'access_denied');assert.equal(auth.code,null);assert.equal(outboundCalls,2);pass('wrong GitHub subject denied after upstream verification');
   githubId=Number(SUBJECT);auth=await authorize();assert.equal(auth.error,null);assert.equal(outboundCalls,4);assert.ok(auth.code,'valid authorization code');authCode=auth.code;pass('consent, mock GitHub callback and PKCE');
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:authCode,client_id:clientId,redirect_uri:cb,code_verifier:nonce(),resource:MCP}));assert.equal(r.status,400);pass('wrong PKCE verifier rejected');
