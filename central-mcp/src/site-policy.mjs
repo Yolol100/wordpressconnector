@@ -42,7 +42,10 @@ function assertPrincipal(actor) {
 }
 
 export function canonicalSiteOrigin(input) {
-  if (typeof input !== 'string' || input !== input.trim() || input.length > 253) {
+  // Validate the raw HTTPS root before WHATWG URL normalization can erase
+  // explicit ports, dot segments, empty query/fragment markers or backslashes.
+  if (typeof input !== 'string' || input !== input.trim() || input.length > 253 ||
+      !/^https:\/\/[a-z0-9.-]+\/?$/i.test(input)) {
     throw new AccessDenied('Invalid site origin');
   }
   let url;
