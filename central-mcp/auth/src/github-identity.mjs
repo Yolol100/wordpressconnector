@@ -1,3 +1,5 @@
+import {STAGING} from '../../staging-config.mjs';
+
 // GitHub is used only to authenticate a central human principal.
 // Never forward or persist its token, and never treat it as WordPress permission.
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{2,79}$/;
@@ -19,9 +21,14 @@ export function loginConfig(env) {
   if (!env || typeof env !== 'object') deny();
   const issuer = checkedUrl(env.ISSUER);
   const resource = checkedUrl(env.MCP_SERVER_URL);
-  if (issuer.pathname !== '/' || resource.pathname !== '/mcp' ||
-      issuer.hostname !== 'webactueel-central-auth.andrew-baeten.workers.dev' ||
-      resource.hostname !== 'webactueel-central-mcp.andrew-baeten.workers.dev' ||
+  const staging = env.DEPLOYMENT_MODE === 'staging';
+  const expectedIssuer = staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev';
+  const expectedResource = staging ? STAGING.resource : 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp';
+  if ((env.DEPLOYMENT_MODE !== undefined && env.DEPLOYMENT_MODE !== 'production' && !staging) ||
+      env.ISSUER !== expectedIssuer || env.MCP_SERVER_URL !== expectedResource ||
+      issuer.pathname !== '/' || resource.pathname !== '/mcp' ||
+      (staging && env.TENANT_ID !== STAGING.tenant) ||
+      (!staging && env.TENANT_ID === STAGING.tenant) ||
       !CLIENT.test(env.GITHUB_CLIENT_ID ?? '') ||
       typeof env.GITHUB_CLIENT_SECRET !== 'string' ||
       env.GITHUB_CLIENT_SECRET.length < 20 ||

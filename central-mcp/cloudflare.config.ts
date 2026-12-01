@@ -1,8 +1,12 @@
 import { bindings, defineConfig } from "cf/config";
+import { STAGING, isStagingMode, stagingRegistry } from "./staging-config.mjs";
 
-export default defineConfig({
+export default defineConfig(({ mode, isPreview }) => {
+  const staging = isStagingMode(mode, isPreview);
+  const productionRegistry = "23eaa16d-61f1-4c69-bf15-fb189fee6e7d";
+  return {
   worker: {
-    name: "webactueel-central-mcp",
+    name: staging ? STAGING.resourceName : "webactueel-central-mcp",
     entrypoint: "./src/worker.mjs",
     compatibilityDate: "2026-11-22",
     compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
@@ -25,13 +29,14 @@ export default defineConfig({
       },
     },
     env: {
-      AUTH_SERVER_URL: bindings.text("https://webactueel-central-auth.andrew-baeten.workers.dev"),
-      MCP_SERVER_URL: bindings.text("https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp"),
-      AUTH_SERVER: bindings.worker({ worker: "webactueel-central-auth" }),
+      AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : "https://webactueel-central-auth.andrew-baeten.workers.dev"),
+      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : "https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp"),
+      AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),
       REGISTRY: bindings.d1({
-        name: "webactueel-central-mcp-registry",
-        id: "23eaa16d-61f1-4c69-bf15-fb189fee6e7d",
+        name: staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",
+        id: staging ? stagingRegistry(process.env, productionRegistry) : productionRegistry,
       }),
     },
   },
+  };
 });

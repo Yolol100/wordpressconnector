@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { createHash, randomBytes } from 'node:crypto';
-const AUTH='https://webactueel-central-auth.andrew-baeten.workers.dev';
-const MCP='https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp';
+import { STAGING } from './staging-config.mjs';
+const staging = process.argv.includes('--staging');
+const AUTH=staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev';
+const MCP=staging ? STAGING.resource : 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp';
 const SUBJECT='123456789';
-const TENANT='fixture-tenant';
+const TENANT=staging ? STAGING.tenant : 'fixture-tenant';
 const FAKE='fixture-secret-not-real-0123456789';
 const UPSTREAM_TOKEN='fixture-upstream-token-not-real-0123456789';
 const cb='https://client.example/callback';
@@ -17,9 +19,9 @@ let outboundCalls=0;
 let githubId=Number(SUBJECT);
 let upstreamChallenge=null;
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
-{...common,name:'driver',script:`export default { async fetch(req,env){const url='https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp'; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
+{...common,name:'driver',script:`export default { async fetch(req,env){const url=${JSON.stringify(MCP)}; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
 {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH},serviceBindings:{AUTH_SERVER:'auth'},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
-{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01'},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
+{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01'},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
   outboundCalls++;
   if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
     const body=new URLSearchParams(await req.text());
