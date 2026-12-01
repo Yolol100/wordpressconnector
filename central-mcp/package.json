@@ -9,6 +9,7 @@
     "build:auth": "cd auth && cf build",
     "dry-run": "cf deploy --dry-run --no-provision",
     "dry-run:auth": "cd auth && cf deploy --dry-run --no-provision",
+    "test:runtime": "node runtime-integration.mjs",
     "verify": "npm audit && npm test && npm run build && npm audit --prefix auth && npm run build:auth && npm run dry-run && npm run dry-run:auth"
   },
   "dependencies": {
