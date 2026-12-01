@@ -519,6 +519,8 @@ $providerCases = array(
     array(array(array('key' => array('invalid'))), 'ACF provider returned an invalid schema field record.'),
     array(array(array('key' => '')), 'ACF provider returned an invalid schema field record.'),
     array(array(array('key' => '0')), 'ACF provider returned an invalid schema field record.'),
+    // Distinct provider records may not describe the same persistent key.
+    array(array(array('key' => 'field_duplicate123', 'name' => 'first'), array('key' => 'field_duplicate123', 'name' => 'second')), 'ACF provider returned duplicate schema field keys.'),
 );
 $providerText = array('post_id' => 4470, 'group_key' => 'group_existing123',
     'fields' => array(array('key' => 'field_provider_test123', 'name' => 'provider_test', 'label' => 'Provider test')));
