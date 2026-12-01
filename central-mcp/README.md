@@ -22,6 +22,17 @@ This is the first, fail-closed security layer for a single ChatGPT app controlli
 
 Run: node --test central-mcp/test/*.test.mjs
 
+## Local verification
+
+From `central-mcp/`, install both lockfiles once:
+
+```sh
+npm ci
+npm ci --prefix auth
+```
+
+Then run `npm run verify`. This runs both dependency audits, all central security/registry tests, both Worker builds and both `cf deploy --dry-run --no-provision` package checks. The dry-run commands build and validate deployment packages but do not upload Workers or mutate Cloudflare resources. Do not remove the dry-run flags without explicit deployment approval.
+
 ## Identity enrollment and migration
 
 - Successful GitHub OAuth login is not a site grant. Every registry read now requires a matching active, explicitly approved, non-revoked `central_identity_links` record for the verified numeric GitHub subject and exact tenant, as well as the existing site grant.
