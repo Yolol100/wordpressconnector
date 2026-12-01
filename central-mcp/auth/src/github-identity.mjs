@@ -112,7 +112,7 @@ export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = 
       typeof fetchFn !== 'function') deny();
   const tokenResponse = await fetchFn('https://github.com/login/oauth/access_token', {
     method: 'POST',
-    redirect: 'error',
+    redirect: 'manual',
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -134,7 +134,7 @@ export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = 
 
   const userResponse = await fetchFn('https://api.github.com/user', {
     method: 'GET',
-    redirect: 'error',
+    redirect: 'manual',
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: 'Bearer ' + token,

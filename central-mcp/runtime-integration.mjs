@@ -1,0 +1,114 @@
+// Local-only runtime regression. Run from central-mcp after both cf builds.
+// Miniflare is pinned by the cf dependency lockfile. No deployed resources or real credentials are used.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
+import { createHash, randomBytes } from 'node:crypto';
+const AUTH='https://webactueel-central-auth.andrew-baeten.workers.dev';
+const MCP='https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp';
+const SUBJECT='123456789';
+const TENANT='fixture-tenant';
+const FAKE='fixture-secret-not-real-0123456789';
+const UPSTREAM_TOKEN='fixture-upstream-token-not-real-0123456789';
+const cb='https://client.example/callback';
+const common={modules:true,compatibilityDate:'2026-11-22',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public']};
+const denied=[];
+let outboundCalls=0;
+let githubId=Number(SUBJECT);
+let upstreamChallenge=null;
+const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
+{...common,name:'driver',script:`export default { async fetch(req,env){const url='https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp'; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
+{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH},serviceBindings:{AUTH_SERVER:'auth'},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
+{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01'},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
+  outboundCalls++;
+  if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
+    const body=new URLSearchParams(await req.text());
+    assert.equal(body.get('client_secret'),FAKE);
+    assert.equal(body.get('redirect_uri'),AUTH+'/callback');
+    assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'),upstreamChallenge);
+    return Response.json({access_token:UPSTREAM_TOKEN,token_type:'bearer'});
+  }
+  if(req.url==='https://api.github.com/user'&&req.method==='GET'){
+    assert.equal(req.headers.get('authorization'),'Bearer '+UPSTREAM_TOKEN);
+    return Response.json({id:githubId});
+  }
+  denied.push(new URL(req.url).hostname);
+  return new Response('Outbound blocked',{status:403});
+}}
+]}));
+const pass=x=>console.log('PASS '+x);
+const localOrigins = new Set([AUTH, new URL(MCP).origin, 'https://fixture-driver.example']);
+const fetchLocal=(url,init={})=>{
+  assert.ok(localOrigins.has(new URL(url).origin),'Unexpected test destination');
+  return mf.dispatchFetch(url,{...init,redirect:'manual'});
+};
+const form=(data)=>({method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data).toString()});
+const cookies=new Map();
+function storeCookies(response){for(const cookie of response.headers.getSetCookie()){const [pair]=cookie.split(';');const sep=pair.indexOf('=');const key=pair.slice(0,sep),value=pair.slice(sep+1);if(value)cookies.set(key,value);else cookies.delete(key);}}
+async function browser(url,init={}){const headers=new Headers(init.headers);if(cookies.size)headers.set('cookie',[...cookies].map(([k,v])=>k+'='+v).join('; '));const r=await fetchLocal(url,{...init,headers});storeCookies(r);return r;}
+const digest=x=>createHash('sha256').update(x).digest('base64url');
+const nonce=()=>randomBytes(32).toString('base64url');
+let clientId,verifier,authCode,accessToken,refreshToken;
+async function authorize(decision='approve'){
+  cookies.clear();verifier=nonce();const state=nonce();
+  const params=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope:'sites:read offline_access',state,code_challenge:digest(verifier),code_challenge_method:'S256',resource:MCP});
+  const page=await browser(AUTH+'/authorize?'+params);
+  assert.equal(page.status,200,'consent page');
+  const html=await page.text();const handle=html.match(/name="handle" value="([^"]+)"/)?.[1];assert.ok(handle,'consent handle');
+  const submit=await browser(AUTH+'/authorize',{...form({handle,decision}),headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,referer:AUTH+'/authorize'}});
+  assert.equal(submit.status,302,'consent redirect');
+  const redirect=new URL(submit.headers.get('location'));
+  if(decision==='deny'){assert.equal(redirect.origin,new URL(cb).origin);assert.equal(redirect.searchParams.get('error'),'access_denied');return;}
+  assert.equal(redirect.origin,'https://github.com');assert.equal(redirect.searchParams.get('code_challenge_method'),'S256');upstreamChallenge=redirect.searchParams.get('code_challenge');const githubState=redirect.searchParams.get('state');assert.ok(githubState);
+  const finish=await browser(AUTH+'/callback?'+new URLSearchParams({code:'fixture-code-12345',state:githubState}));
+  assert.equal(finish.status,302,'callback');
+  const target=new URL(finish.headers.get('location'));assert.equal(target.origin,new URL(cb).origin);assert.equal(target.searchParams.get('state'),state);
+  return {code:target.searchParams.get('code'),error:target.searchParams.get('error'),githubState};
+}
+async function rpc(token,method,params={},id=1){
+  const response=await fetchLocal('https://fixture-driver.example/mcp',{method:'POST',headers:{host:new URL(MCP).host,authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':'2026-07-28','mcp-method':method,...(params.name?{'mcp-name':params.name}:{})},body:JSON.stringify({jsonrpc:'2.0',id,method,params:{...params,_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'fixture',version:'1.0'},'io.modelcontextprotocol/clientCapabilities':{}}}})});
+  const raw=await response.text();
+  let payload;try{payload=JSON.parse(raw)}catch{const s=raw.split('\n').find(x=>x.startsWith('data:'));if(s)payload=JSON.parse(s.slice(5));}
+  return {status:response.status,payload};
+}
+function result(r){assert.equal(r.status,200,'MCP HTTP');assert.ok(r.payload?.result,JSON.stringify(r.payload?.error??'Missing MCP result'));return r.payload.result;}
+function toolData(r){const x=result(r);assert.notEqual(x.isError,true,'MCP tool denied unexpectedly');return JSON.parse(x.content[0].text);}
+try{
+  let r=await fetchLocal(AUTH+'/.well-known/oauth-authorization-server');assert.equal(r.status,503);pass('missing local secret fails closed');
+  const adminFactory=await mf.getSecretsStoreSecretAPI('GITHUB_CLIENT_SECRET','auth');
+  await adminFactory().create(FAKE);
+  r=await fetchLocal(MCP);assert.equal(r.status,401);assert.match(r.headers.get('www-authenticate'),/sites:read/);pass('unauthenticated MCP challenge');
+  r=await fetchLocal(new URL(MCP).origin+'/.well-known/oauth-protected-resource/mcp');assert.equal(r.status,200);assert.equal((await r.json()).resource,MCP);pass('protected resource metadata');
+  r=await fetchLocal(AUTH+'/.well-known/oauth-authorization-server');assert.equal(r.status,200);const meta=await r.json();assert.equal(meta.issuer,AUTH);assert.ok(meta.code_challenge_methods_supported.includes('S256'));pass('authorization metadata with synthetic secret');
+  r=await fetchLocal(meta.registration_endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({client_name:'Local fixture',redirect_uris:[cb],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']})});assert.equal(r.status,201);clientId=(await r.json()).client_id;assert.ok(clientId);pass('DCR public test client');
+  await authorize('deny');assert.equal(outboundCalls,0);pass('consent denial never calls upstream');
+  githubId=123456788;let auth=await authorize();assert.equal(auth.error,'access_denied');assert.equal(auth.code,null);assert.equal(outboundCalls,2);pass('wrong GitHub subject denied after upstream verification');
+  githubId=Number(SUBJECT);auth=await authorize();assert.equal(auth.error,null);assert.equal(outboundCalls,4);assert.ok(auth.code,'valid authorization code');authCode=auth.code;pass('consent, mock GitHub callback and PKCE');
+  r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:authCode,client_id:clientId,redirect_uri:cb,code_verifier:nonce(),resource:MCP}));assert.equal(r.status,400);pass('wrong PKCE verifier rejected');
+  r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:authCode,client_id:clientId,redirect_uri:cb,code_verifier:verifier,resource:MCP}));if(r.status!==200)throw new Error('Code exchange failed '+r.status+' '+(await r.json()).error);const tokens=await r.json();accessToken=tokens.access_token;refreshToken=tokens.refresh_token;assert.ok(accessToken&&refreshToken);assert.notEqual(accessToken,UPSTREAM_TOKEN);pass('code exchange; distinct downstream tokens');
+  const db=await mf.getD1Database('REGISTRY','resource');
+  const sql=await readFile('schema.sql','utf8');await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+  const discovery=result(await rpc(accessToken,'server/discover',{}));assert.ok(discovery.supportedVersions.includes('2026-07-28'));pass('actual auth-to-resource RPC and modern MCP discovery');
+  const listed=result(await rpc(accessToken,'tools/list'));assert.deepEqual(listed.tools.map(t=>t.name).sort(),['wordpress_site_read_plan','wordpress_sites_list']);pass('exact two read-only MCP tools');
+  const list=()=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:{}});
+  assert.deepEqual(toolData(await list()),{sites:[]});pass('no membership yields empty site list');
+  await db.batch([
+    db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,1)").bind('fixture-site',TENANT,'https://example.com','Fixture','active'),
+    db.prepare("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,1)").bind('fixture-site',TENANT,SUBJECT),
+    db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,1)").bind('other-site','other-tenant','https://example.org','Other','active'),
+    db.prepare("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,1)").bind('other-site','other-tenant',SUBJECT),
+  ]);
+  assert.deepEqual(toolData(await list()),{sites:[]});pass('site grant without enrolled identity is denied');
+  await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
+  assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('real local D1 membership and tenant isolation');
+  const plan=await rpc(accessToken,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'fixture-site',action:'site.identity.inspect'}});
+  assert.equal(toolData(plan).executed,false);assert.equal(toolData(plan).plan.dry_run,true);pass('read plan does not dispatch');
+  const other=await rpc(accessToken,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'other-site',action:'site.identity.inspect'}});
+  assert.equal(result(other).isError,true);pass('other tenant denied');
+  await db.prepare("UPDATE central_identity_links SET revoked_at=CURRENT_TIMESTAMP WHERE tenant_id=?").bind(TENANT).run();
+  assert.deepEqual(toolData(await list()),{sites:[]});pass('membership revocation effective immediately');
+  r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:refreshToken,client_id:clientId,resource:MCP}));assert.equal(r.status,200);const refreshed=await r.json();assert.ok(refreshed.access_token);accessToken=refreshed.access_token;pass('refresh token');
+  assert.deepEqual(toolData(await list()),{sites:[]});pass('refreshed token cannot restore revoked membership');
+  r=await fetchLocal(meta.revocation_endpoint,form({token:accessToken,token_type_hint:'access_token',client_id:clientId}));assert.equal(r.status,200);r=await fetchLocal(MCP,{headers:{authorization:'Bearer '+accessToken}});assert.equal(r.status,401);pass('revoked access token denied');
+  assert.deepEqual(denied,[]);pass('no unexpected outbound requests');console.log('INTEGRATION PASS');
+}catch(e){console.error('INTEGRATION FAIL',e.message);process.exitCode=1;}finally{await mf.dispose();}
