@@ -17,7 +17,7 @@ RUNTIME_PREFIXES = ("requests/", "results/", "receipts/", "assets/inbox/")
 DOCKER_PREFIX = "plugin/wordpressconnector/"
 # Treat CI, release and the gate's own trusted implementation as protected
 # governance surfaces: allowing a PR to rewrite these would let it fabricate
-# the required green checks. Validate these paths against the trusted base; never execute PR-head code in a privileged event. The same executor may perform this verification; no separate reviewer is required.
+# the required green checks. Review and bootstrap these independently.
 PROTECTED_GOVERNANCE_PATHS = frozenset({
     ".github/workflows/ci.yml",
     ".github/workflows/docker-runtime-smoke.yml",
