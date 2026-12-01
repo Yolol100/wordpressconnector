@@ -55,7 +55,7 @@ test('allows only explicitly allowlisted read actions on owned site', () => {
   assert.deepEqual(authorizeSiteRead(actor, sites, good.id, 'site.identity.inspect'), {
     site_id: good.id, action: 'site.identity.inspect', payload: {}, dry_run: true, confirm: false,
   });
-  assert.equal(authorizeSiteRead(actor, sites, good.id, 'connector.setup.inspect').action, 'connector.setup.inspect');
+  assert.throws(() => authorizeSiteRead(actor, sites, good.id, 'connector.setup.inspect'), AccessDenied);
   assert.throws(() => authorizeSiteRead(actor, sites, good.id, 'filesystem.write_text'), AccessDenied);
   assert.throws(() => authorizeSiteRead(actor, sites, good.id, 'site.identity.inspect', {url: 'https://evil.example'}), AccessDenied);
 });
@@ -80,4 +80,23 @@ test('write route always fails closed even with forged authorization', () => {
   assert.throws(() => authorizeSiteMutation(writeActor, [siteWithWrite], siteWithWrite.id, 'post.update', intent),
     {name: 'AccessDenied', message: 'Central write transport is not enabled'});
   assert.throws(() => authorizeSiteMutation(writeActor, [siteWithWrite], siteWithWrite.id, 'post.update', {...intent, confirm: false}), AccessDenied);
+});
+
+test('rejects non-root and ambiguous inputs before URL normalization', () => {
+  for (const invalid of [
+    'https:example.com',
+    'https:///example.com',
+    'https://example.com:443',
+    'https://example.com/a/..',
+    'https://example.com/%2e',
+    'https://example.com//',
+    'https://example.com?',
+    'https://example.com#',
+    'https://%65xample.com',
+    'https://exa\tmple.com',
+    'https://example.com\\',
+  ]) {
+    assert.throws(() => canonicalSiteOrigin(invalid), AccessDenied, JSON.stringify(invalid));
+  }
+  assert.equal(canonicalSiteOrigin('https://xn--bcher-kva.example/'), 'https://xn--bcher-kva.example');
 });

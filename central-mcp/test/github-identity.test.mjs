@@ -75,6 +75,8 @@ test('GitHub user comes from token-protected API and never leaves user token in 
   const principal=await verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn);
   assert.deepEqual(principal,{userId:'22932777',tenantId:'team-webactueel'});
   assert.equal(calls.length,2);
+  assert.equal(calls[0].options.redirect,'manual');
+  assert.equal(calls[1].options.redirect,'manual');
   assert.equal(calls[0].url,'https://github.com/login/oauth/access_token');
   assert.equal(calls[0].options.body.get('code_verifier'),verifier);
   assert.equal(calls[1].url,'https://api.github.com/user');
@@ -145,6 +147,7 @@ test('rejects invalid status, redirects, declared size, MIME and response shape'
   const candidates = [
     jsonResponse(valid, {status:201}),
     redirected,
+    new Response(null, {status:302, headers:{location:'https://example.com/redirect'}}),
     jsonResponse(valid, {headers:{'content-type':'application/json','content-length':'20000'}}),
     jsonResponse(valid, {headers:{'content-type':'application/json','content-length':'unknown'}}),
     jsonResponse(valid, {headers:{'content-type':'text/html'}}),
@@ -178,4 +181,22 @@ test('accepts valid JSON at the exact byte limit with a JSON media type', async 
   });
   assert.equal(principal.userId, '22932777');
   assert.equal(calls, 2);
+});
+
+test('staging OAuth requires exact staging mode, origin pair and tenant', () => {
+  const stage = {...env, DEPLOYMENT_MODE:'staging',
+    ISSUER:'https://webactueel-central-auth-staging.andrew-baeten.workers.dev',
+    MCP_SERVER_URL:'https://webactueel-central-mcp-staging.andrew-baeten.workers.dev/mcp',
+    TENANT_ID:'team-webactueel-staging'};
+  assert.equal(loginConfig(stage).callback, stage.ISSUER + '/callback');
+  for (const candidate of [
+    {...stage, DEPLOYMENT_MODE:'production'},
+    {...stage, DEPLOYMENT_MODE:undefined},
+    {...stage, ISSUER:env.ISSUER},
+    {...stage, MCP_SERVER_URL:env.MCP_SERVER_URL},
+    {...stage, TENANT_ID:env.TENANT_ID},
+    {...stage, ISSUER:stage.ISSUER+'/'},
+    {...env, DEPLOYMENT_MODE:'stagng'},
+    {...env, TENANT_ID:stage.TENANT_ID},
+  ]) assert.throws(() => loginConfig(candidate), /unavailable/);
 });
