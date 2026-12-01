@@ -8,6 +8,7 @@ import {
   loadLoginConfig, newPkceVerifier, githubAuthorizeUrl, verifiedGithubPrincipal,
   READ_SCOPE,
 } from './github-identity.mjs';
+import {readConsentForm} from './consent-form.mjs';
 
 const provider = new OAuthAuthorizationServer({
   issuer: workerBindings.ISSUER,
@@ -57,19 +58,13 @@ async function consent(request, env) {
       status: 200, headers,
     });
   }
-  if (request.method !== 'POST' ||
-      !(request.headers.get('content-type') || '').startsWith('application/x-www-form-urlencoded') ||
-      Number(request.headers.get('content-length') || '0') > 4096) {
-    return new Response('Method not allowed', {status: 405});
-  }
-  const form = await request.formData();
-  const handle = String(form.get('handle') || '');
-  const decision = String(form.get('decision') || '');
+  const form = await readConsentForm(request);
+  if (form.status !== 200) return new Response('Invalid consent request', {status: form.status});
+  const {handle, decision} = form;
   if (decision === 'deny') {
     const denied = await oauth.denyConsent(request, handle);
     return new Response(null, {status: 302, headers: denied.headers});
   }
-  if (decision !== 'approve') return new Response('Invalid decision', {status: 400});
   const approved = await oauth.approveConsent(request, handle);
   const verifier = newPkceVerifier();
   const pending = await oauth.beginUpstream(approved.request, {
