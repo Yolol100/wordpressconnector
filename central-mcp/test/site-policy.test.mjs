@@ -81,3 +81,22 @@ test('write route always fails closed even with forged authorization', () => {
     {name: 'AccessDenied', message: 'Central write transport is not enabled'});
   assert.throws(() => authorizeSiteMutation(writeActor, [siteWithWrite], siteWithWrite.id, 'post.update', {...intent, confirm: false}), AccessDenied);
 });
+
+test('rejects non-root and ambiguous inputs before URL normalization', () => {
+  for (const invalid of [
+    'https:example.com',
+    'https:///example.com',
+    'https://example.com:443',
+    'https://example.com/a/..',
+    'https://example.com/%2e',
+    'https://example.com//',
+    'https://example.com?',
+    'https://example.com#',
+    'https://%65xample.com',
+    'https://exa\tmple.com',
+    'https://example.com\\',
+  ]) {
+    assert.throws(() => canonicalSiteOrigin(invalid), AccessDenied, JSON.stringify(invalid));
+  }
+  assert.equal(canonicalSiteOrigin('https://xn--bcher-kva.example/'), 'https://xn--bcher-kva.example');
+});
