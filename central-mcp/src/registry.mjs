@@ -9,6 +9,7 @@ JOIN central_site_grants AS g
   ON s.id = g.site_id AND s.tenant_id = g.tenant_id
 WHERE s.tenant_id = ? AND g.subject = ?
   AND s.revoked_at IS NULL AND g.revoked_at IS NULL
+  AND s.status = 'active' AND s.origin_verified = 1 AND g.read_granted = 1
 ORDER BY s.id
 LIMIT 100`;
 
