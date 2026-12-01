@@ -1,7 +1,9 @@
 node_modules/
 .cloudflare/
+.wrangler/
 auth/node_modules/
 auth/.cloudflare/
+auth/.wrangler/
 .dev.vars
 .dev.vars.*
 auth/.dev.vars

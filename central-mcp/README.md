@@ -18,16 +18,16 @@ This is the first, fail-closed security layer for a single ChatGPT app controlli
 - src/registry.mjs: parameter-bound D1 lookups by OAuth tenant and subject, filtered again before returning results.
 - schema.sql: normalized registry/grants with cross-tenant foreign-key enforcement; pairing challenges store a SHA-256 digest, **not** a bearer secret or WordPress credential.
 - src/pairing-challenge.mjs: isolated storage-only 256-bit random, five-minute, one-use pairing challenge reservation and atomic consumption. This code has **no public endpoint**, does not authenticate WordPress administrators, and never activates a site. Only wire it after independent per-site administrator authentication, consent, exact-origin verification, and a trusted caller boundary are implemented.
-- test/: 34 Node security tests, including pairing misuse, expiry, revocation and replay; SQLite foreign-key isolation is also covered by CI.
+- test/: 50 Node security tests, including OAuth provider response bounds, pairing misuse, expiry, revocation, replay, tenant isolation and SQLite foreign-key checks. These have been run locally; automatic central-MCP CI is proposed in draft PR #1479 and remains blocked by the repository's protected-workflow governance gate.
 
 Run: node --test central-mcp/test/*.test.mjs
 
 ## Identity enrollment and migration
 
 - Successful GitHub OAuth login is not a site grant. Every registry read now requires a matching active, explicitly approved, non-revoked `central_identity_links` record for the verified numeric GitHub subject and exact tenant, as well as the existing site grant.
-- Apply the additive `schema.sql` migration to the intended registry only after a backup and schema check. Do not insert memberships or site grants automatically; the registry administrator must verify and approve each identity. A missing membership table fails closed.
+- The existing EU D1 registry already contains the four application tables from `schema.sql`. A read-only check on 2026-12-01 found zero sites, grants, identity links and pairing challenges; `PRAGMA foreign_key_check` returned no violations. For a different environment, apply the additive schema only after a backup and schema check. Do not insert memberships or site grants automatically; the registry administrator must verify and approve each identity. A missing membership table fails closed.
 - The current OAuth issuer still uses its configured single-account allowlist. This change denies site access immediately after registry membership revocation, but does not itself revoke the OAuth token or prevent token issuance. Verify token revocation and require fresh consent before re-enrollment; do not reactivate an identity while stale grants/tokens can regain access.
-- The migration and enrollment have not been run against Cloudflare or any live WordPress website.
+- No identity enrollment, site grant or pairing has been created, and no live WordPress website has been connected.
 
 ## Mandatory gates before a usable central service
 
@@ -40,14 +40,28 @@ Run: node --test central-mcp/test/*.test.mjs
 - Non-root WordPress installations need separately validated canonical path support.
 - WordPress/WooCommerce integration, ChatGPT browser OAuth, multi-tenant isolation and independent staging QA.
 
-Cloudflare account currently has no Workers, and no OAuth identity provider or central hostname has been configured. This branch must not auto-deploy.
+## Verified Cloudflare state (read-only, 2026-12-01)
 
-## Official references checked 2026-11-22
+- The account's `andrew-baeten.workers.dev` subdomain exists, but there are no deployed Worker scripts and no custom Worker domains.
+- The EU D1 database `webactueel-central-mcp-registry` exists in region EEUR. Its four application tables are present; the site, grant, identity-link and pairing-challenge tables each contain zero rows. The foreign-key check is clean.
+- The EU KV namespace `webactueel-central-mcp-oauth` exists.
+- The default Secrets Store has an active metadata entry named `central-auth-github-oauth-secret` with Workers scope. Its secret value was not retrieved.
+- A GitHub OAuth client ID is configured in source. The GitHub OAuth app callback registration and a real browser OAuth flow have not been verified.
+- Neither Worker is deployed, the configured MCP URL is not yet a live endpoint, and no WordPress site is paired. Do not auto-deploy this branch.
+
+The central-MCP Worker configs enable sampled logs and traces with query-string redaction. Persistence is disabled pending an explicit retention and cost decision.
+
+## Official references checked 2026-12-01
 
 - https://developers.openai.com/api/docs/guides/custom-mcp-server
 - https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/authorization.mdx
 - https://developers.cloudflare.com/agents/model-context-protocol/protocol/transport/
 - https://developers.cloudflare.com/agents/model-context-protocol/protocol/authorization/
+- https://developers.cloudflare.com/workers/best-practices/workers-best-practices/
+- https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public
+- https://developers.cloudflare.com/workers/observability/traces/workers-tracing/
+- https://developers.cloudflare.com/cf/projects/
+- https://developers.cloudflare.com/d1/configuration/data-location/
 - https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/
 
 ## Central authorization server integration (draft, no deploy)
@@ -55,5 +69,5 @@ Cloudflare account currently has no Workers, and no OAuth identity provider or c
 - `auth/src/worker.mjs` is a separate `OAuthAuthorizationServer` service. It requests browser consent before redirecting to GitHub using an S256 PKCE challenge and state bound by Workers OAuth Provider.
 - GitHub identity is checked against a single server-side allowlisted numeric GitHub user ID. The GitHub access token is not persisted in OAuth grant props or sent to WordPress; the verified ID is bound to tenant `team-webactueel`.
 - The authorization server supports Client ID Metadata Documents, Dynamic Client Registration and `offline_access` refresh tokens. Resource Worker validates tokens over the private `AUTH_SERVER` service binding.
-- The authorization server is deliberately **fail-closed** without an independently created GitHub OAuth application, its client ID + secret in Cloudflare encrypted Worker secrets, and an exact callback `https://webactueel-central-auth.andrew-baeten.workers.dev/callback`.
-- The standalone `main`-based PR contains no change to the existing WordPress Connector and does not expose or activate any site. Administrator consent, origin proof, read-only WordPress delegation and ChatGPT plugin installation still require runtime acceptance.
+- The authorization server is deliberately **fail-closed** until the GitHub OAuth application, secret binding and exact callback `https://webactueel-central-auth.andrew-baeten.workers.dev/callback` are verified end-to-end. The configured client ID and active Secrets Store secret metadata are present, but the secret value was not read and the callback registration was not verified.
+- The standalone `main`-based PR contains no change to the existing WordPress Connector and does not expose or activate any site. Administrator consent, origin proof and read-only WordPress delegation still require runtime acceptance. A private Webactueel Management ChatGPT plugin has been created with workflow skills only; it will be updated with the verified MCP connection after a live endpoint passes runtime acceptance.

@@ -6,6 +6,24 @@ export default defineConfig({
     entrypoint: './src/worker.mjs',
     compatibilityDate: '2026-11-22',
     compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'],
+    observability: {
+      enabled: true,
+      headSamplingRate: 0.1,
+      redactQueryString: true,
+      logs: {
+        enabled: true,
+        headSamplingRate: 0.1,
+        invocationLogs: true,
+        // Avoid persisted log ingestion until retention and cost are approved.
+        persist: false,
+      },
+      traces: {
+        enabled: true,
+        headSamplingRate: 0.05,
+        // Avoid persisted trace ingestion until retention and cost are approved.
+        persist: false,
+      },
+    },
     env: {
       OAUTH_KV: bindings.kv({id: '9112d5d0c4b34e0ba8e28ae6737506e4'}),
       ISSUER: bindings.text('https://webactueel-central-auth.andrew-baeten.workers.dev'),
