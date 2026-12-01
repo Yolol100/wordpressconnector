@@ -1,0 +1,69 @@
+name: Central MCP foundation
+
+on:
+  push:
+    paths:
+      - 'central-mcp/**'
+      - '.github/workflows/central-mcp-foundation.yml'
+  pull_request:
+    paths:
+      - 'central-mcp/**'
+      - '.github/workflows/central-mcp-foundation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-mcp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  central-mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source without persisted credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Install central MCP dependencies
+        working-directory: central-mcp
+        run: npm ci --no-fund
+
+      - name: Audit central MCP dependencies
+        working-directory: central-mcp
+        run: npm audit
+
+      - name: Run central MCP security and registry tests
+        working-directory: central-mcp
+        run: npm test
+
+      - name: Install isolated OAuth Worker dependencies
+        working-directory: central-mcp/auth
+        run: npm ci --no-fund
+
+      - name: Audit isolated OAuth Worker dependencies
+        working-directory: central-mcp/auth
+        run: npm audit
+
+      - name: Build central MCP Worker
+        working-directory: central-mcp
+        run: npm run build
+
+      - name: Build OAuth authorization Worker
+        working-directory: central-mcp
+        run: npm run build:auth
+
+      - name: Validate central MCP deployment package without uploading
+        working-directory: central-mcp
+        run: ./node_modules/.bin/cf deploy --dry-run --no-provision
+
+      - name: Validate OAuth deployment package without uploading
+        working-directory: central-mcp/auth
+        run: ../node_modules/.bin/cf deploy --dry-run --no-provision
