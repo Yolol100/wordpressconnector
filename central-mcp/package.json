@@ -6,7 +6,10 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "build": "cf build",
-    "build:auth": "cd auth && cf build"
+    "build:auth": "cd auth && cf build",
+    "dry-run": "cf deploy --dry-run --no-provision",
+    "dry-run:auth": "cd auth && cf deploy --dry-run --no-provision",
+    "verify": "npm audit && npm test && npm run build && npm audit --prefix auth && npm run build:auth && npm run dry-run && npm run dry-run:auth"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.4",
