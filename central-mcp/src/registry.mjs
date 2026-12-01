@@ -10,6 +10,12 @@ JOIN central_site_grants AS g
 WHERE s.tenant_id = ? AND g.subject = ?
   AND s.revoked_at IS NULL AND g.revoked_at IS NULL
   AND s.status = 'active' AND s.origin_verified = 1 AND g.read_granted = 1
+  AND EXISTS (
+    SELECT 1 FROM central_identity_links AS l
+    WHERE l.provider = 'github' AND l.provider_subject = g.subject
+      AND l.tenant_id = s.tenant_id AND l.subject = g.subject
+      AND l.status = 'active' AND l.approved_at IS NOT NULL AND l.revoked_at IS NULL
+  )
 ORDER BY s.id
 LIMIT 100`;
 

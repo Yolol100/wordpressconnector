@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {loadAuthorizedSites} from '../src/registry.mjs';
 import {AccessDenied} from '../src/site-policy.mjs';
 
-const actor = {verified: true, tenantId: 'team-webactueel', subject: 'user-admin', scopes: ['sites:read']};
+const actor = {verified: true, tenantId: 'team-webactueel', subject: '12345678', scopes: ['sites:read']};
 const row = {
   id: 'site-acdrive', tenant_id: actor.tenantId,
   canonical_origin: 'https://acdrive.concept-webactueel-7.com', label: 'ACDrive',
@@ -57,6 +57,10 @@ test('filters ineligible site grants before the registry limit', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {
     sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+    sqlite.prepare(
+      `INSERT INTO central_identity_links (provider, provider_subject, tenant_id, subject, status, approved_at)
+       VALUES ('github', ?, ?, ?, 'active', CURRENT_TIMESTAMP)`
+    ).run(actor.subject, actor.tenantId, actor.subject);
     const insertSite = sqlite.prepare(
       'INSERT INTO central_sites (id, tenant_id, canonical_origin, status, origin_verified) VALUES (?, ?, ?, ?, ?)');
     const insertGrant = sqlite.prepare(
@@ -100,6 +104,55 @@ test('filters ineligible site grants before the registry limit', async () => {
     sqlite.prepare('UPDATE central_site_grants SET revoked_at = ? WHERE site_id = ?')
       .run('2026-12-01T00:00:00Z', 'z-approved');
     assert.deepEqual(await loadAuthorizedSites(db, actor), []);
+  } finally {
+    sqlite.close();
+  }
+});
+
+
+test('requires live administrator-enrolled GitHub membership for each registry read', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
+    sqlite.exec(schema);
+    sqlite.exec(schema); // The schema must be safely repeatable.
+    sqlite.prepare(
+      `INSERT INTO central_sites (id, tenant_id, canonical_origin, status, origin_verified)
+       VALUES ('site-approved', ?, 'https://approved.example.com', 'active', 1)`
+    ).run(actor.tenantId);
+    sqlite.prepare(
+      `INSERT INTO central_site_grants (site_id, tenant_id, subject, read_granted)
+       VALUES ('site-approved', ?, ?, 1)`
+    ).run(actor.tenantId, actor.subject);
+    const db = {prepare(sql) {
+      return {bind(...params) {
+        return {async all() { return {results: sqlite.prepare(sql).all(...params)}; }};
+      }};
+    }};
+    const addIdentity = sqlite.prepare(
+      `INSERT INTO central_identity_links (provider, provider_subject, tenant_id, subject, status, approved_at)
+       VALUES ('github', ?, ?, ?, ?, ?)`
+    );
+    const visibleIds = async () => (await loadAuthorizedSites(db, actor)).map(site => site.site_id);
+
+    // A still-valid OAuth identity and existing site grant are insufficient.
+    assert.deepEqual(await visibleIds(), []);
+    addIdentity.run(actor.subject, 'other-tenant', actor.subject, 'active', '2026-12-01');
+    assert.deepEqual(await visibleIds(), []);
+    addIdentity.run('87654321', actor.tenantId, actor.subject, 'active', '2026-12-01');
+    assert.deepEqual(await visibleIds(), []);
+    sqlite.prepare('DELETE FROM central_identity_links WHERE tenant_id = ?').run(actor.tenantId);
+    addIdentity.run(actor.subject, actor.tenantId, actor.subject, 'pending', null);
+    assert.deepEqual(await visibleIds(), []);
+    sqlite.prepare("UPDATE central_identity_links SET status = 'active' WHERE tenant_id = ?").run(actor.tenantId);
+    assert.deepEqual(await visibleIds(), []);
+    sqlite.prepare('UPDATE central_identity_links SET approved_at = ? WHERE tenant_id = ?')
+      .run('2026-12-01', actor.tenantId);
+    assert.deepEqual(await visibleIds(), ['site-approved']);
+    sqlite.prepare('UPDATE central_identity_links SET revoked_at = ? WHERE tenant_id = ?')
+      .run('2026-12-01', actor.tenantId);
+    assert.deepEqual(await visibleIds(), []);
+    assert.deepEqual(await sqlite.prepare('PRAGMA foreign_key_check').all(), []);
   } finally {
     sqlite.close();
   }
