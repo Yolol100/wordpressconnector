@@ -55,7 +55,7 @@ test('allows only explicitly allowlisted read actions on owned site', () => {
   assert.deepEqual(authorizeSiteRead(actor, sites, good.id, 'site.identity.inspect'), {
     site_id: good.id, action: 'site.identity.inspect', payload: {}, dry_run: true, confirm: false,
   });
-  assert.equal(authorizeSiteRead(actor, sites, good.id, 'connector.setup.inspect').action, 'connector.setup.inspect');
+  assert.throws(() => authorizeSiteRead(actor, sites, good.id, 'connector.setup.inspect'), AccessDenied);
   assert.throws(() => authorizeSiteRead(actor, sites, good.id, 'filesystem.write_text'), AccessDenied);
   assert.throws(() => authorizeSiteRead(actor, sites, good.id, 'site.identity.inspect', {url: 'https://evil.example'}), AccessDenied);
 });
