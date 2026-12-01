@@ -49,7 +49,10 @@ trait AcfAdapterActions {
 		$groups = acf_get_field_groups( $args );
 		$result = array();
 		foreach ( (array) $groups as $group ) {
-			$fields   = acf_get_fields( $group );
+			if ( ! is_array( $group ) ) {
+				throw new RuntimeException( 'ACF provider returned an invalid field group record.' );
+			}
+			$fields   = $this->provider_fields( $group );
 			$result[] = array(
 				'key'    => $group['key'] ?? null,
 				'title'  => $group['title'] ?? null,
@@ -63,7 +66,7 @@ trait AcfAdapterActions {
 							'required' => ! empty( $field['required'] ),
 						);
 					},
-					is_array( $fields ) ? $fields : array()
+					$fields
 				),
 			);
 		}

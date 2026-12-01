@@ -98,9 +98,12 @@ function acf_get_field($key)
     }
     return null;
 }
-function acf_get_fields($parent): array
+function acf_get_fields($parent)
 {
     $parentId = is_array($parent) ? (int) ($parent['ID'] ?? 0) : (int) $parent;
+    if (array_key_exists($parentId, $GLOBALS['acf_test_provider_fields'] ?? array())) {
+        return $GLOBALS['acf_test_provider_fields'][$parentId];
+    }
     $fields = array();
     foreach ($GLOBALS['acf_test_fields'] as $field) {
         if ((int) ($field['parent'] ?? 0) === $parentId) {
@@ -504,4 +507,88 @@ unset($GLOBALS['acf_test_update_failure']);
 if (!$rejected) {
     throw new LogicException('Unsafe field selector was reflected or a failed update was accepted.');
 }
+// ACF's acf/load_fields filter may corrupt the documented array return.
+// Malformed lists and records must not be interpreted as an empty schema.
+$providerCases = array(
+    array(false, 'ACF provider returned an invalid schema field list.'),
+    array(null, 'ACF provider returned an invalid schema field list.'),
+    array('fixture_bad_list', 'ACF provider returned an invalid schema field list.'),
+    array((object) array(), 'ACF provider returned an invalid schema field list.'),
+    array(array(false), 'ACF provider returned an invalid schema field record.'),
+    array(array(array()), 'ACF provider returned an invalid schema field record.'),
+    array(array(array('key' => array('invalid'))), 'ACF provider returned an invalid schema field record.'),
+    array(array(array('key' => '')), 'ACF provider returned an invalid schema field record.'),
+    array(array(array('key' => '0')), 'ACF provider returned an invalid schema field record.'),
+);
+$providerText = array('post_id' => 4470, 'group_key' => 'group_existing123',
+    'fields' => array(array('key' => 'field_provider_test123', 'name' => 'provider_test', 'label' => 'Provider test')));
+$providerComplex = $providerText;
+$providerComplex['fields'][0]['type'] = 'text';
+$assertProviderRejected = static function (callable $run, string $expected): void {
+    $before = array($GLOBALS['acf_test_groups'], $GLOBALS['acf_test_fields'], $GLOBALS['acf_test_next_id']);
+    try {
+        $run();
+        throw new LogicException('Malformed provider schema accepted.');
+    } catch (RuntimeException $error) {
+        if ($expected !== $error->getMessage()) {
+            throw $error;
+        }
+    }
+    if ($before !== array($GLOBALS['acf_test_groups'], $GLOBALS['acf_test_fields'], $GLOBALS['acf_test_next_id'])) {
+        throw new LogicException('Invalid provider schema changed persistent fixture state.');
+    }
+};
+set_error_handler(static function (int $severity, string $message): bool {
+    throw new ErrorException($message, 0, $severity);
+});
+try {
+    foreach ($providerCases as $case) {
+        $GLOBALS['acf_test_provider_fields'] = array(500 => $case[0]);
+        $assertProviderRejected(static function () use ($adapter): void {
+            $adapter->fieldGroups(array('post_id' => 4470));
+        }, $case[1]);
+        foreach (array(true, false) as $dryRun) {
+            $assertProviderRejected(static function () use ($adapter, $providerText, $dryRun): void {
+                $adapter->ensureTextFields($providerText, array('dry_run' => $dryRun));
+            }, $case[1]);
+            $assertProviderRejected(static function () use ($adapter, $providerComplex, $dryRun): void {
+                $adapter->ensureFields($providerComplex, array('dry_run' => $dryRun));
+            }, $case[1]);
+        }
+    }
+    unset($GLOBALS['acf_test_provider_fields']);
+    $adapter->ensureFields($ensurePayload, array('dry_run' => false));
+    $parentId = (int) acf_get_field('field_details123')['ID'];
+    foreach ($providerCases as $case) {
+        $GLOBALS['acf_test_provider_fields'] = array($parentId => $case[0]);
+        foreach (array(true, false) as $dryRun) {
+            $assertProviderRejected(static function () use ($adapter, $ensurePayload, $dryRun): void {
+                $adapter->ensureFields($ensurePayload, array('dry_run' => $dryRun));
+            }, $case[1]);
+            $assertProviderRejected(static function () use ($adapter, $ensurePayload, $dryRun): void {
+                $adapter->removeFields($ensurePayload, array('dry_run' => $dryRun));
+            }, $case[1]);
+        }
+    }
+    unset($GLOBALS['acf_test_provider_fields']);
+    $adapter->removeFields($ensurePayload, array('dry_run' => false));
+    $groupResult = $adapter->createFieldGroup($groupPayload, array('dry_run' => false));
+    $groupId = (int) acf_get_field_group('group_landing123')['ID'];
+    $groupRollback = $groupResult['_rollback']['payload'];
+    foreach ($providerCases as $case) {
+        $GLOBALS['acf_test_provider_fields'] = array($groupId => $case[0]);
+        foreach (array(true, false) as $dryRun) {
+            $assertProviderRejected(static function () use ($adapter, $groupRollback, $dryRun): void {
+                $adapter->deleteFieldGroup($groupRollback, array('dry_run' => $dryRun));
+            }, $case[1]);
+        }
+    }
+    unset($GLOBALS['acf_test_provider_fields']);
+    $adapter->deleteFieldGroup($groupRollback, array('dry_run' => false));
+} finally {
+    unset($GLOBALS['acf_test_provider_fields']);
+    restore_error_handler();
+}
+echo "ACF malformed provider field list and record rejection contracts OK\n";
+
 echo "complex ACF schema runtime contract OK\n";

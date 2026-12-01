@@ -508,8 +508,30 @@ final class AcfAdapter {
 		if ( ! is_array( $group ) ) {
 			throw new RuntimeException( 'ACF field group was not found: ' . esc_html( $group_key ) );
 		}
-		$fields = acf_get_fields( $group );
-		return is_array( $fields ) ? $fields : array();
+		return $this->provider_fields( $group );
+	}
+
+	/**
+	 * Read a schema field list without treating malformed provider data as empty.
+	 *
+	 * Native ACF applies acf/load_fields before returning the list. A missing
+	 * field record must not authorize creation, removal or incomplete readback.
+	 *
+	 * @param array $field_parent Native ACF field group or field definition.
+	 * @return array Validated field records in provider order.
+	 * @throws \RuntimeException If a filter returns malformed schema data.
+	 */
+	private function provider_fields( array $field_parent ): array {
+		$fields = acf_get_fields( $field_parent );
+		if ( ! is_array( $fields ) ) {
+			throw new RuntimeException( 'ACF provider returned an invalid schema field list.' );
+		}
+		foreach ( $fields as $field ) {
+			if ( ! is_array( $field ) || ! isset( $field['key'] ) || ! is_string( $field['key'] ) || empty( $field['key'] ) ) {
+				throw new RuntimeException( 'ACF provider returned an invalid schema field record.' );
+			}
+		}
+		return $fields;
 	}
 
 	/**
@@ -1276,13 +1298,9 @@ final class AcfAdapter {
 		if ( ! is_array( $field ) ) {
 			return;
 		}
-		$children = acf_get_fields( $field );
-		if ( is_array( $children ) ) {
-			foreach ( array_reverse( $children ) as $child ) {
-				if ( is_array( $child ) && ! empty( $child['key'] ) ) {
-					$this->delete_field_tree_by_key( (string) $child['key'] );
-				}
-			}
+		$children = $this->provider_fields( $field );
+		foreach ( array_reverse( $children ) as $child ) {
+			$this->delete_field_tree_by_key( $child['key'] );
 		}
 		$id = isset( $field['ID'] ) ? (int) $field['ID'] : 0;
 		if ( $id <= 0 || false === acf_delete_field( $id ) ) {
@@ -1299,8 +1317,8 @@ final class AcfAdapter {
 	 */
 	private function hydrate_field_tree( array $field ): array {
 		$tree     = $field;
-		$children = acf_get_fields( $field );
-		if ( is_array( $children ) && $children ) {
+		$children = $this->provider_fields( $field );
+		if ( $children ) {
 			$tree['sub_fields'] = array_values(
 				array_map(
 					function ( array $child ): array {
@@ -1327,12 +1345,10 @@ final class AcfAdapter {
 		if ( ! is_array( $group ) ) {
 			return null;
 		}
-		$fields = acf_get_fields( $group );
+		$fields = $this->provider_fields( $group );
 		$trees  = array();
-		foreach ( is_array( $fields ) ? $fields : array() as $field ) {
-			if ( is_array( $field ) ) {
-				$trees[] = $this->hydrate_field_tree( $field );
-			}
+		foreach ( $fields as $field ) {
+			$trees[] = $this->hydrate_field_tree( $field );
 		}
 		return array(
 			'group'  => $group,
