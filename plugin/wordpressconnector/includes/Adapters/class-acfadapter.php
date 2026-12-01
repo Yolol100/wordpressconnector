@@ -526,10 +526,15 @@ final class AcfAdapter {
 		if ( ! is_array( $fields ) ) {
 			throw new RuntimeException( 'ACF provider returned an invalid schema field list.' );
 		}
+		$seen_keys = array();
 		foreach ( $fields as $field ) {
 			if ( ! is_array( $field ) || ! isset( $field['key'] ) || ! is_string( $field['key'] ) || empty( $field['key'] ) ) {
 				throw new RuntimeException( 'ACF provider returned an invalid schema field record.' );
 			}
+			if ( isset( $seen_keys[ $field['key'] ] ) ) {
+				throw new RuntimeException( 'ACF provider returned duplicate schema field keys.' );
+			}
+			$seen_keys[ $field['key'] ] = true;
 		}
 		return $fields;
 	}
