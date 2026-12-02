@@ -5,6 +5,7 @@ import { env as bindings } from 'cloudflare:workers';
 import { z } from 'zod';
 import { AccessDenied, authorizeSiteRead, READ_ACTIONS } from './site-policy.mjs';
 import { loadAuthorizedSites } from './registry.mjs';
+import { executeDelegatedRead } from './read-delegation.mjs';
 
 const READ_SCOPE = 'sites:read';
 
@@ -77,6 +78,26 @@ function createServer() {
       return toolFailure();
     }
   });
+
+  // No deployment config binds this service yet. A verified broker and site
+  // pairing must be accepted separately before this tool becomes available.
+  if (typeof bindings.SITE_READ_BROKER?.fetch === 'function') {
+    server.registerTool('wordpress_site_read_execute', {
+      description: 'Execute one approved, empty-payload WordPress read through the private site delegation service. Never modifies WordPress.',
+      inputSchema: {
+        site_id: z.string().min(3).max(80),
+        action: z.enum(READ_ACTIONS),
+      },
+    }, async ({site_id, action}, context) => {
+      try {
+        const result = await executeDelegatedRead(bindings.REGISTRY,
+          bindings.SITE_READ_BROKER, requestActor(context), site_id, action);
+        return toolResponse(result);
+      } catch {
+        return toolFailure();
+      }
+    });
+  }
 
   return server;
 }
