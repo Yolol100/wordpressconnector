@@ -27,7 +27,7 @@ def fixture():
     }]}
 
 def previous(report):
-    return {"as_of":report["as_of"],"sites":[{k:row[k] for k in ("site_ref","owner_ref","checks")} for row in report["sites"]]}
+    return {"as_of":report["as_of"],"sites":[{k:row[k] for k in ("site_ref","owner_ref","observed_at","checks")} for row in report["sites"]]}
 
 class FleetHealthTests(unittest.TestCase):
     def setUp(self):
@@ -110,6 +110,8 @@ class FleetHealthTests(unittest.TestCase):
         self.data["previous"]=previous(escalated)
         self.data["as_of"]+=1
         self.site["health"]="healthy"
+        self.assertEqual(self.report()["transitions"][0]["event"],"recovery_unverified")
+        self.site["observed_at"]+=1
         self.assertEqual(self.report()["transitions"][0]["event"],"recovered")
 
     def test_scope_change_not_recovery(self):
@@ -126,7 +128,19 @@ class FleetHealthTests(unittest.TestCase):
         self.data["previous"]=previous(old)
         self.data["as_of"]+=1
         self.site["site_ref"]="site-002"
-        self.assertEqual(self.report()["transitions"][0]["event"],"missing_reconcile")
+        report=self.report()
+        self.assertEqual(report["transitions"][0]["event"],"missing_reconcile")
+        self.assertEqual(report["summary"]["critical"],1)
+        self.assertFalse(report["sites"][0]["observation_present"])
+        self.data["previous"]=previous(report)
+        self.data["as_of"]+=1
+        repeat=self.report()
+        self.assertEqual(repeat["summary"]["critical"],1)
+        self.assertEqual(repeat["transitions"][0]["event"],"missing_reconcile")
+        self.data["sites"][0]["site_ref"]="site-001"
+        self.data["sites"][0]["observed_at"]=NOW-61
+        with self.assertRaises(health.EvidenceError):
+            self.report()
 
     def test_bad_evidence_fails_closed(self):
         cases=[("authorized",1),("observed_at",NOW+1),("site_ref","https://example.test"),("health",True),("installed_version","nightly"),("oauth_required",False),("requests",{"total":1,"failed":2,"window_seconds":300}),("backup",{"completed_at":NOW,"offsite":True,"files_and_database":True,"restore_verified_at":None}),("unexpected","private")]

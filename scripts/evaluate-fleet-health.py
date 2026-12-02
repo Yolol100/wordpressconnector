@@ -138,7 +138,7 @@ def evaluate(data):
         if not isinstance(previous["sites"], list) or len(previous["sites"]) > 500:
             raise EvidenceError("Invalid previous report.")
         for row in previous["sites"]:
-            object_keys(row, ("site_ref", "owner_ref", "checks"))
+            object_keys(row, ("site_ref", "owner_ref", "observed_at", "checks"))
             ref = reference(row["site_ref"])
             owner = reference(row["owner_ref"])
             if ref in prior:
@@ -146,7 +146,7 @@ def evaluate(data):
             checks = object_keys(row["checks"], CHECKS)
             if any(not isinstance(state, str) or state not in STATES for state in checks.values()):
                 raise EvidenceError("Invalid previous check state.")
-            prior[ref] = (owner, checks)
+            prior[ref] = (owner, timestamp(row["observed_at"], previous["as_of"]), checks)
     rows, transitions, seen = [], [], set()
     for site in sites:
         states = observations(site, as_of)
@@ -157,8 +157,20 @@ def evaluate(data):
         old = prior.get(ref)
         if old is not None and old[0] != owner:
             raise EvidenceError("Incident owner identity changed; reconcile first.")
-        old_checks = old[1] if old else {}
+        observed = site["observed_at"]
+        if old is not None and observed is not None and old[1] is not None and observed < old[1]:
+            raise EvidenceError("Observation precedes prior verified report.")
+        old_checks = old[2] if old else {}
+        new_observation = observed is not None and (old is None or old[1] is None or observed > old[1])
         for check in CHECKS:
+            # An old snapshot cannot prove recovery, even when re-evaluated
+            # within the freshness window or after a prior missing report.
+            before = old_checks.get(check)
+            if before in ("unknown", "warning", "critical") and states[check] == "ok" and not new_observation:
+                states[check] = before
+                transitions.append({"site_ref":ref,"owner_ref":owner,"check":check,
+                                    "event":"recovery_unverified","state":before})
+                continue
             state, before = states[check], old_checks.get(check)
             event = None
             if state in ("unknown", "warning", "critical"):
@@ -180,11 +192,19 @@ def evaluate(data):
         overall = max(states.values(), key=lambda s:RANK[s])
         if RANK[overall] == 0:
             overall = "ok"
-        rows.append({"site_ref":ref, "owner_ref":owner, "checks":states, "overall":overall})
+        rows.append({"site_ref":ref, "owner_ref":owner, "observed_at":observed if observed is not None else (old[1] if old else None), "observation_present":True, "checks":states, "overall":overall})
     # An omitted site must not silently disappear from the incident queue.
-    for ref, (owner, _) in prior.items():
+    for ref, (owner, observed, old_checks) in prior.items():
         if ref not in seen:
-            transitions.append({"site_ref":ref,"owner_ref":owner,"check":"observation","event":"missing_reconcile","state":"unknown"})
+            # Keep omitted sites in every subsequent report, not only in a
+            # one-time transition. Never erase unresolved incidents by omission.
+            missing = {check: old_checks[check] if old_checks[check] in ("warning", "critical") else "unknown" for check in CHECKS}
+            missing["freshness"] = "critical"
+            rows.append({"site_ref":ref,"owner_ref":owner,"observed_at":observed,"observation_present":False,
+                         "checks":missing,"overall":"critical"})
+            transitions.append({"site_ref":ref,"owner_ref":owner,"check":"observation","event":"missing_reconcile","state":"critical"})
+    if len(rows) > 500:
+        raise EvidenceError("Combined incident inventory exceeds bound.")
     rows.sort(key=lambda row:row["site_ref"])
     transitions.sort(key=lambda row:(row["site_ref"],row["check"]))
     summary = {state:sum(row["overall"] == state for row in rows) for state in ("ok","unknown","warning","critical")}
@@ -205,7 +225,8 @@ def unique_keys(pairs):
 def read_private(path):
     if path.is_symlink() or not path.is_file():
         raise EvidenceError("Require regular private input file.")
-    with path.open("rb") as handle:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise EvidenceError("Require regular private input file.")
