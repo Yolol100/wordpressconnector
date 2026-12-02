@@ -22,11 +22,12 @@ const chrome=spawn("google-chrome",[
   "--user-data-dir="+profile,"about:blank"
 ],{stdio:"ignore"});
 let socket, pending=new Map(), seq=0, fatal=null, requests=0;
+const endedRequests=new Set(), interceptions=new Set();
 function send(method,params={}) {
   const requestId=++seq;
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{pending.delete(requestId);reject(new Error("CDP timed out: "+method));},20000);
-    pending.set(requestId,{resolve,reject,timer});
+    pending.set(requestId,{resolve,reject,timer,method});
     socket.send(JSON.stringify({id:requestId,method,params}));
   });
 }
@@ -66,8 +67,17 @@ try {
     if(m.id!==undefined){
       const p=pending.get(m.id);if(!p)return;
       pending.delete(m.id);clearTimeout(p.timer);
-      if(m.error)p.reject(new Error("CDP request failed."));else p.resolve(m.result);
+      if(m.error){
+        const error=new Error("CDP request failed: "+p.method+" ("+m.error.code+")");
+        error.cdpCode=m.error.code;
+        error.expiredInterception=typeof m.error.message==="string" &&
+          /^(Invalid InterceptionId\.?|Invalid requestId\.?|Invalid interception id\.?|Request with id .+ not found\.?|Request is not paused\.?)$/i.test(m.error.message);
+        p.reject(error);
+      }else p.resolve(m.result);
       return;
+    }
+    if(m.method==="Network.loadingFailed" || m.method==="Network.loadingFinished"){
+      if(typeof m.params.requestId==="string")endedRequests.add(m.params.requestId);
     }
     if(m.method==="Fetch.requestPaused"){
       const p=m.params;
@@ -77,13 +87,28 @@ try {
         allowed=u.origin===origin||["data:","blob:","about:"].includes(u.protocol);
       }catch{}
       if(allowed)requests++;
-      send(allowed?"Fetch.continueRequest":"Fetch.failRequest",
+      const work=send(allowed?"Fetch.continueRequest":"Fetch.failRequest",
         allowed?{requestId:p.requestId}:{requestId:p.requestId,errorReason:"BlockedByClient"})
-        .catch(e=>{fatal=e;});
+        .catch(async error=>{
+          // A navigation may cancel an intercepted request before Chrome
+          // receives our reply. Ignore only an explicitly expired interception
+          // whose matching network request has already ended. Never allow
+          // an external request or suppress an uncorrelated CDP failure.
+          if(error.expiredInterception && typeof p.networkId==="string"){
+            for(let i=0;i<10;i++){
+              if(endedRequests.has(p.networkId))return;
+              await delay(50);
+            }
+          }
+          fatal=error;
+        });
+      interceptions.add(work);
+      work.finally(()=>interceptions.delete(work));
     }
   });
   await send("Page.enable");
   await send("Runtime.enable");
+  await send("Network.enable");
   await send("Fetch.enable",{patterns:[{urlPattern:"*",requestStage:"Request"}]});
   await send("Page.navigate",{url:origin+"/wp-login.php"});
   await waitFor("!!document.querySelector('#user_login') && !!document.querySelector('#user_pass')","login form");
@@ -98,9 +123,13 @@ try {
   await waitFor("wp.data.select('core/block-editor').getBlocks().length===2","editor inserted second block");
   await evaluate("(async()=>{await wp.data.dispatch('core/editor').savePost();return true;})()");
   await waitFor("!wp.data.select('core/editor').isSavingPost() && !wp.data.select('core/editor').isEditedPostDirty() && wp.data.select('core/editor').didPostSaveRequestSucceed()","native browser REST save");
-  await send("Page.navigate",{url:editor});
-  await waitFor(loaded,"fresh browser editor readback");
+  const oldTimeOrigin=await evaluate("performance.timeOrigin");
+  const navigation=await send("Page.navigate",{url:editor});
+  assert(!navigation.errorText,"Editor reload navigation failed.");
+  await waitFor("performance.timeOrigin!=="+JSON.stringify(oldTimeOrigin)+" && ("+loaded+")","fresh browser editor readback");
   assert(await evaluate("(()=>{const b=wp.data.select('core/block-editor').getBlocks();return b.length===2 && b.every(x=>x.name==='core/paragraph'&&x.isValid!==false) && JSON.stringify(b[0].attributes).includes('Browser initial fixture') && JSON.stringify(b[1].attributes).includes('Browser saved fixture');})()"),"Browser refresh must retain exact two paragraphs.");
+  await Promise.all([...interceptions]);
+  if(fatal)throw fatal;
   assert(requests>5,"Expected actual browser network traffic.");
   console.log("REAL GUTENBERG BROWSER EDITOR SAVE AND RELOAD PASS");
 }finally{
