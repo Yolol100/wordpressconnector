@@ -26,17 +26,71 @@ SUPPRESSION_DIRECTIVE = re.compile(
 )
 
 
-def source_suppression_directives(root: Path) -> Counter:
+def php_source_files(root: Path) -> dict[str, Path]:
     plugin = root / ROOT
-    if not plugin.is_dir():
-        raise ValueError(f"Missing plugin source for suppression baseline: {plugin}")
-    directives: Counter = Counter()
-    scanned = 0
-    for path in sorted(plugin.rglob("*.php")):
-        if path.is_symlink() or not path.is_file():
+    if plugin.is_symlink() or not plugin.is_dir():
+        raise ValueError(f"Missing or unsafe plugin source: {plugin}")
+    result = {}
+    for path in sorted(plugin.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Symlink in plugin source: {path}")
+        if path.suffix != ".php" or path.is_dir():
+            continue
+        if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"Non-regular PHP file in source tree: {path}")
-        scanned += 1
-        relative = path.relative_to(root).as_posix()
+        result[path.relative_to(root).as_posix()] = path
+    if not result:
+        raise ValueError(f"Empty plugin PHP source in {plugin}")
+    return result
+
+
+def legacy_forwarder(canonical_name: str) -> bytes:
+    # Exact, auditable require-once shim; no arbitrary compatibility code.
+    return (
+        "<?php\n/**\n"
+        " * Backward-compatible include for the moved class implementation.\n"
+        " *\n * @package WordPressConnector\n */\n"
+        "declare( strict_types = 1 );\n\n"
+        f"require_once __DIR__ . '/{canonical_name}';\n"
+    ).encode("utf-8")
+
+
+def verified_class_relocations(base_root: Path, current_root: Path) -> dict[str, str]:
+    """Recognize only byte-identical same-directory canonical class moves.
+
+    This does not exempt a file or sniff from the scan. Existing diagnostics
+    and exact suppression contexts travel with unchanged source; the legacy
+    shim is still scanned and every new filename diagnostic remains new.
+    """
+    base_files = php_source_files(base_root)
+    current_files = php_source_files(current_root)
+    moves = {}
+    for relative, old in base_files.items():
+        name = old.name
+        if not relative.startswith(ROOT + "includes/") or not re.fullmatch(r"[A-Z][A-Za-z0-9]+\.php", name):
+            continue
+        canonical_name = "class-" + old.stem.lower() + ".php"
+        canonical = str(Path(relative).with_name(canonical_name).as_posix())
+        if canonical in base_files or canonical not in current_files or relative not in current_files:
+            continue
+        old_bytes = old.read_bytes()
+        # A file-sensitive implementation cannot be assumed equivalent
+        # merely because bytes are identical. Same directory preserves __DIR__.
+        if (b"__FILE__" in old_bytes or
+                not re.search(rb"\bclass\s+" + re.escape(old.stem.encode("ascii")) + rb"\b", old_bytes)):
+            continue
+        if current_files[canonical].read_bytes() != old_bytes:
+            continue
+        if current_files[relative].read_bytes() != legacy_forwarder(canonical_name):
+            continue
+        moves[canonical] = relative
+    return moves
+
+
+def source_suppression_directives(root: Path, relocations: dict[str, str] | None = None) -> Counter:
+    directives: Counter = Counter()
+    for relative, path in php_source_files(root).items():
+        relative = (relocations or {}).get(relative, relative)
         lines = path.read_text(encoding="utf-8").splitlines()
         for number, line in enumerate(lines):
             if SUPPRESSION_DIRECTIVE.search(line):
@@ -51,12 +105,13 @@ def source_suppression_directives(root: Path) -> Counter:
                     re.sub(r"\s+", " ", after),
                 )
                 directives[(relative, normalized, context)] += 1
-    if not scanned:
-        raise ValueError(f"Empty plugin PHP source in {plugin}")
     return directives
 
 
-def load_counts(path: Path, source_root: Path | None = None) -> tuple[Counter, dict]:
+def load_counts(
+    path: Path, source_root: Path | None = None,
+    relocations: dict[str, str] | None = None,
+) -> tuple[Counter, dict]:
     report = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(report, dict) or not isinstance(report.get("files"), dict) or not report["files"]:
         raise ValueError(f"Missing or empty PHPCS file list: {path}")
@@ -66,10 +121,14 @@ def load_counts(path: Path, source_root: Path | None = None) -> tuple[Counter, d
     counts: Counter = Counter()
     observed = Counter()
     checked_lines = {}
+    seen = set()
     for fullpath, entry in report["files"].items():
         if not isinstance(fullpath, str) or ROOT not in fullpath or not isinstance(entry, dict):
             raise ValueError(f"Unrecognized PHPCS file path: {fullpath}")
         relative = ROOT + fullpath.split(ROOT, 1)[1].replace("\\", "/")
+        if relative in seen:
+            raise ValueError(f"Duplicate PHPCS file path: {relative}")
+        seen.add(relative)
         messages = entry.get("messages")
         if not isinstance(messages, list):
             raise ValueError(f"Missing PHPCS messages in: {relative}")
@@ -94,8 +153,16 @@ def load_counts(path: Path, source_root: Path | None = None) -> tuple[Counter, d
                 if not isinstance(line_number, int) or line_number <= 0 or line_number > len(lines):
                     raise ValueError(f"Invalid PHPCS source line in {relative}: {line_number}")
                 line_fingerprint = re.sub(r"\s+", " ", lines[line_number - 1].strip())
-            counts[(relative, severity, sniff, line_fingerprint)] += 1
+            # Filename findings describe the actual file path, not its
+            # old contents. Never allow a new canonical filename violation
+            # to spend an old legacy filename's diagnostic.
+            comparison_path = relative
+            if not sniff.startswith("WordPress.Files.FileName."):
+                comparison_path = (relocations or {}).get(relative, relative)
+            counts[(comparison_path, severity, sniff, line_fingerprint)] += 1
             observed[severity] += 1
+    if source_root is not None and seen != set(php_source_files(source_root)):
+        raise ValueError(f"PHPCS report does not cover the complete PHP tree: {path}")
     if observed["ERROR"] != totals["errors"] or observed["WARNING"] != totals["warnings"]:
         raise ValueError(f"PHPCS totals disagree with messages: {path}")
     return counts, totals
@@ -107,8 +174,9 @@ def compare(
 ) -> tuple[list[str], str]:
     if (base_root is None) != (current_root is None):
         raise ValueError("Both trusted base and candidate source roots are required together")
+    relocations = verified_class_relocations(base_root, current_root) if base_root is not None else {}
     base, b = load_counts(base_file, base_root)
-    current, c = load_counts(current_file, current_root)
+    current, c = load_counts(current_file, current_root, relocations)
     additions = [
         (file, level, sniff, source, count - base[(file, level, sniff, source)])
         for (file, level, sniff, source), count in current.items()
@@ -120,6 +188,9 @@ def compare(
         f"{b['errors']} errors / {b['warnings']} warnings; "
         f"current {c['errors']} errors / {c['warnings']} warnings.\n"
     )
+    if relocations:
+        message += "Verified byte-identical class relocations (raw findings retained):\n"
+        message += "\n".join(f"  {old} -> {new}" for new, old in sorted(relocations.items())) + "\n"
     if additions:
         message += "NEW PHPCS findings (source + severity + file, not merely total):\n"
         message += "\n".join(
@@ -132,7 +203,7 @@ def compare(
     suppression_errors = []
     if base_root is not None:
         base_directives = source_suppression_directives(base_root)
-        new_directives = source_suppression_directives(current_root)
+        new_directives = source_suppression_directives(current_root, relocations)
         for (file, directive, context), count in sorted(new_directives.items()):
             delta = count - base_directives[(file, directive, context)]
             if delta > 0:

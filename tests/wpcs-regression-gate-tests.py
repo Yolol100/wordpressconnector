@@ -111,4 +111,62 @@ with tempfile.TemporaryDirectory(prefix="wpcs-lines-") as directory:
     if relocated.returncode != 1 or "NEW PHP_CodeSniffer suppression" not in relocated.stdout:
         raise AssertionError("Moving a baseline suppression within one file must fail")
 
-print("WPCS per-file/sniff/source-line baseline regression and fail-closed parser tests OK")
+# Preserve all diagnostics and suppression contexts across only exact same-directory
+# class relocations; missing reports or modified code must never get an allowance.
+with tempfile.TemporaryDirectory(prefix="wpcs-moves-") as directory:
+    root = Path(directory)
+    base_root, candidate_root = root / "base", root / "candidate"
+    legacy = Path("plugin/wordpressconnector/includes/Legacy.php")
+    canonical = legacy.with_name("class-legacy.php")
+    old_source = ("<?php\nclass Legacy {\n// phpcs:ignore WordPress.Security.EscapeOutput\n"
+                  "public function oldMethod() {}\n}\n")
+    shim = ("<?php\n/**\n * Backward-compatible include for the moved class implementation.\n"
+            " *\n * @package WordPressConnector\n */\ndeclare( strict_types = 1 );\n\n"
+            "require_once __DIR__ . '/class-legacy.php';\n")
+    for path in (base_root / legacy, candidate_root / legacy):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    (base_root / legacy).write_text(old_source, encoding="utf-8")
+    (candidate_root / legacy).write_text(shim, encoding="utf-8")
+    (candidate_root / canonical).write_text(old_source, encoding="utf-8")
+    filename = "WordPress.Files.FileName.NotHyphenatedLowercase"
+    method = "WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid"
+    before = fixture({"includes/Legacy.php": [("ERROR", filename), ("ERROR", method)]})
+    before["files"][PREFIX + "includes/Legacy.php"]["messages"][1]["line"] = 4
+    after = fixture({"includes/Legacy.php": [("ERROR", filename)],
+                     "includes/class-legacy.php": [("ERROR", method)]})
+    after["files"][PREFIX + "includes/class-legacy.php"]["messages"][0]["line"] = 4
+    basefile, nowfile = root / "before.json", root / "after.json"
+    basefile.write_text(json.dumps(before), encoding="utf-8")
+    nowfile.write_text(json.dumps(after), encoding="utf-8")
+    cmd = [sys.executable, "-I", "-B", str(SCRIPT), str(basefile), str(nowfile),
+           "--base-root", str(base_root), "--current-root", str(candidate_root)]
+
+    def check(code, label, needle=""):
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if result.returncode != code or needle not in result.stdout + result.stderr:
+            raise AssertionError(f"{label}: expected {code}, got {result.returncode}\n{result.stdout}\n{result.stderr}")
+
+    check(0, "exact relocation with unchanged suppression", "Verified byte-identical class relocations")
+    (candidate_root / canonical).write_text(old_source + "// changed\n", encoding="utf-8")
+    check(1, "changed canonical source must not inherit findings")
+    (candidate_root / canonical).write_text(old_source, encoding="utf-8")
+    (candidate_root / legacy).write_text(shim + "// phpcs:ignoreFile\n", encoding="utf-8")
+    check(1, "modified shim cannot inherit findings or hide suppressions")
+    (candidate_root / legacy).write_text(shim, encoding="utf-8")
+    wrong_filename = fixture({"includes/Legacy.php": [], "includes/class-legacy.php": [("ERROR", filename)]})
+    nowfile.write_text(json.dumps(wrong_filename), encoding="utf-8")
+    check(1, "new canonical filename finding cannot spend old filename allowance")
+    nowfile.write_text(json.dumps(fixture({"includes/Legacy.php": [("ERROR", filename)]})), encoding="utf-8")
+    check(2, "omitted canonical file is incomplete evidence", "complete PHP tree")
+    nowfile.write_text(json.dumps(after), encoding="utf-8")
+    (base_root / canonical).write_text(old_source, encoding="utf-8")
+    check(2, "omitted base file is incomplete evidence")
+    (base_root / canonical).unlink()
+    (candidate_root / canonical).unlink()
+    (candidate_root / canonical).symlink_to(base_root / legacy)
+    check(2, "symlink cannot qualify as a pure move", "Symlink")
+    (candidate_root / canonical).unlink()
+    (candidate_root / canonical).write_text(old_source, encoding="utf-8")
+    check(0, "exact candidate remains valid after negative fixtures")
+
+print("WPCS exact source-line, suppression, complete-report and byte-identical relocation tests OK")
