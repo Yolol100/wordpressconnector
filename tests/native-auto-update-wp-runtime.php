@@ -3,7 +3,7 @@
  * Integration fixture for disposable GitHub Actions WordPress installations.
  * Never execute against a client or production site.
  */
-declare(strict_types=1);
+// wp eval-file wraps this fixture in eval(); strict_types is not legal here.
 
 if (! defined('WP_CLI') || ! WP_CLI || getenv('GITHUB_ACTIONS') !== 'true' ||
     getenv('WPCONNECTOR_QA_DISPOSABLE') !== '1' ||
