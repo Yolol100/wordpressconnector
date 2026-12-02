@@ -61,8 +61,12 @@ class FleetHealthTests(unittest.TestCase):
             self.assertEqual(result["sites"][0]["checks"]["health"],"unknown")
             self.assertFalse(any(x["event"]=="recovered" for x in result["transitions"]))
             self.site[key]=True
-        self.site["observed_at"]=NOW-901
+        # Age the same observation, rather than fabricating an older sample.
+        self.data["as_of"]=NOW+901
         self.assertEqual(self.state("freshness"),"critical")
+        self.site["observed_at"]=NOW-901
+        with self.assertRaises(health.EvidenceError):
+            self.report()
 
     def test_rate_threshold_and_insufficient_sample(self):
         for total,failed,window,expected in ((100,5,300,"warning"),(100,10,300,"critical"),(100,4,300,"ok"),(19,19,300,"unknown"),(100,20,59,"unknown")):
