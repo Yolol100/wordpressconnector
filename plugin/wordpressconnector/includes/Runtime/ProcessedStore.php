@@ -9,6 +9,9 @@ declare( strict_types = 1 );
 
 namespace Webactueel\WordPressConnector\Runtime;
 
+use Webactueel\WordPressConnector\Security\ReleaseApproval;
+
+require_once __DIR__ . '/../Security/ReleaseApproval.php';
 require_once __DIR__ . '/trait-processedstoremethods.php';
 
 /**
@@ -25,8 +28,9 @@ final class ProcessedStore {
 
 	/**
 	 * Reserve the request ID durably BEFORE calling a mutating provider.
-	 * add_option() relies on the WordPress options table's unique option_name,
-	 * so two simultaneous requests cannot both claim the same ID.
+	 * The insert-only claim relies on the options table's unique option_name.
+	 * WordPress add_option() is an upsert and cannot enforce this invariant
+	 * when simultaneous requests both observe a missing cached option.
 	 *
 	 * @param string $requestId Request identifier for durable execution state.
 	 * @param string $fingerprint Expected request fingerprint.
@@ -45,7 +49,7 @@ final class ProcessedStore {
 			'ok'             => null,
 			'terminal_error' => null,
 		);
-		if ( ! add_option( $key, $record, '', false ) || get_option( $key, null ) !== $record ) {
+		if ( ! ReleaseApproval::insert_unique_claim( $key, $record ) || get_option( $key, null ) !== $record ) {
 			throw new \RuntimeException( 'Mutation request could not be reserved. No mutation was started.' );
 		}
 	}
@@ -149,7 +153,7 @@ final class ProcessedStore {
 			return '';
 		}
 
-		if ( add_option( self::LOCK_KEY, $value, '', false ) ) {
+		if ( ReleaseApproval::insert_unique_claim( self::LOCK_KEY, $value ) ) {
 			return $token;
 		}
 
