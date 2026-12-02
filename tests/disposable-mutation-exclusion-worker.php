@@ -8,8 +8,8 @@ if (!defined('WP_CLI') || !WP_CLI || getenv('GITHUB_ACTIONS') !== 'true'
 $worker=getenv('WPCONNECTOR_QA_WORKER');
 $phase=getenv('WPCONNECTOR_QA_PHASE');
 $dir=realpath(getenv('WPCONNECTOR_QA_RACE_DIR'));
-if(!in_array($worker,array('one','two'),true)||!in_array($phase,array('lock','reservation'),true)||$dir!==realpath(getenv('RUNNER_TEMP').'/combined-package/race-'.$phase))throw new RuntimeException('Invalid fixture worker.');
-$option_name=$phase==='lock'?'wpconnector_mutation_lock':'wpconnector_processed_'.hash('sha256','fixture-race-reservation');
+if(!in_array($worker,array('one','two'),true)||!in_array($phase,array('lock','reservation','oidc'),true)||$dir!==realpath(getenv('RUNNER_TEMP').'/combined-package/race-'.$phase))throw new RuntimeException('Invalid fixture worker.');
+$option_name=$phase==='lock'?'wpconnector_mutation_lock':($phase==='reservation'?'wpconnector_processed_'.hash('sha256','fixture-race-reservation'):'wpconnector_oidc_replay_'.hash('sha256','fixture-race-oidc'));
 global $wpdb;
 $joined=false;
 add_filter('query',static function($sql)use($worker,$dir,&$joined,$wpdb,$option_name){
@@ -31,12 +31,23 @@ if ($phase==='lock') {
     $token=$store->acquireMutationLock('fixture-race-'.$worker);
     $result=$token===''?'denied':'acquired';
     if($result==='acquired'&&file_put_contents($dir.'/'.$worker.'.token',$token)!==strlen($token))throw new RuntimeException('Token fixture write failed.');
-} else {
+} elseif ($phase==='reservation') {
     try {
         $store->begin('fixture-race-reservation',hash('sha256','fixture-'.$worker),'audit.fixture');
         $result='acquired';
     } catch (RuntimeException $error) {
         if(strpos($error->getMessage(),'could not be reserved')===false)throw $error;
+        $result='denied';
+    }
+} else {
+    // Exercise only the actual replay-storage step with synthetic claims.
+    // JWT signature/audience/issuer verification has separate contract tests.
+    $method=new ReflectionMethod(\Webactueel\WordPressConnector\Security\GitHubOidc::class,'assert_not_replayed');
+    try {
+        $method->invoke(new \Webactueel\WordPressConnector\Security\GitHubOidc(),array('jti'=>'fixture-race-oidc','exp'=>(int)getenv('WPCONNECTOR_QA_OIDC_EXP')+($worker==='two'?1:0)));
+        $result='acquired';
+    } catch (RuntimeException $error) {
+        if(strpos($error->getMessage(),'already used')===false&&strpos($error->getMessage(),'storage unavailable')===false)throw $error;
         $result='denied';
     }
 }

@@ -9,6 +9,9 @@ declare( strict_types = 1 );
 
 namespace Webactueel\WordPressConnector\Runtime;
 
+use Webactueel\WordPressConnector\Security\ReleaseApproval;
+
+require_once __DIR__ . '/../Security/ReleaseApproval.php';
 require_once __DIR__ . '/trait-processedstoremethods.php';
 
 /**
@@ -46,7 +49,7 @@ final class ProcessedStore {
 			'ok'             => null,
 			'terminal_error' => null,
 		);
-		if ( ! $this->insert_option_once( $key, $record ) || get_option( $key, null ) !== $record ) {
+		if ( ! ReleaseApproval::insert_unique_claim( $key, $record ) || get_option( $key, null ) !== $record ) {
 			throw new \RuntimeException( 'Mutation request could not be reserved. No mutation was started.' );
 		}
 	}
@@ -150,7 +153,7 @@ final class ProcessedStore {
 			return '';
 		}
 
-		if ( $this->insert_option_once( self::LOCK_KEY, $value ) ) {
+		if ( ReleaseApproval::insert_unique_claim( self::LOCK_KEY, $value ) ) {
 			return $token;
 		}
 
@@ -227,44 +230,6 @@ final class ProcessedStore {
 			}
 		}
 		return $deleted;
-	}
-
-	/**
-	 * Claim an internal option exactly once, independent of object-cache state.
-	 *
-	 * @param string $key   Internal lock or request reservation option name.
-	 * @param mixed  $value Native option value (string or scalar-only record).
-	 * @return bool Whether a new database row was inserted.
-	 */
-	private function insert_option_once( string $key, $value ): bool {
-		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! method_exists( $wpdb, 'insert' ) || ! method_exists( $wpdb, 'suppress_errors' ) ) {
-			return false;
-		}
-
-		// A duplicate claim is an ordinary contention outcome, not a public
-		// database error. Restore the caller's error policy on every path.
-		$previous = $wpdb->suppress_errors( true );
-		try {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- INSERT (not upsert) on the UNIQUE option_name index is the atomic cross-worker security boundary.
-			$inserted = $wpdb->insert(
-				$wpdb->options,
-				array(
-					'option_name'  => $key,
-					'option_value' => maybe_serialize( $value ),
-					'autoload'     => 'no',
-				),
-				array( '%s', '%s', '%s' )
-			);
-		} finally {
-			$wpdb->suppress_errors( $previous );
-		}
-
-		// Bypass both a stale individual option and a cached negative lookup.
-		// No coordination row is autoloaded. A failed readback remains closed.
-		wp_cache_delete( $key, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-		return 1 === $inserted;
 	}
 
 	/**

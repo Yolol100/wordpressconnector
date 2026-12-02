@@ -4,7 +4,7 @@ trap 'echo "Combined fixture failed at line $LINENO" >&2' ERR
 umask 077
 [[ "$GITHUB_ACTIONS" == true && "$WPCONNECTOR_QA_DISPOSABLE" == 1 && -d "$RUNNER_TEMP" && "$RUNNER_TEMP" != / ]]
 cd "$GITHUB_WORKSPACE"
-source_sha=102523baabc27f0d2394888b4a24478904ffdff2
+source_sha=14bb19c8d47055fb2a4c40d49cdcae45e8fd727c
 git diff --exit-code "$source_sha" HEAD -- plugin/wordpressconnector
 root="$RUNNER_TEMP/connector-combined-wordpress"
 package="$RUNNER_TEMP/combined-package"
@@ -55,7 +55,8 @@ echo "Combined provider result: $provider_status"
 # Two independent real processes reach the same INSERT concurrently. All
 # data and tokens are synthetic, local to the runner, never uploaded.
 wp_local eval 'if (get_option("wpconnector_mutation_lock",null)!==null) throw new RuntimeException("Unexpected existing lock");'
-for phase in lock reservation; do
+export WPCONNECTOR_QA_OIDC_EXP="$(($(date +%s)+300))"
+for phase in lock reservation oidc; do
   export WPCONNECTOR_QA_PHASE="$phase"
   export WPCONNECTOR_QA_RACE_DIR="$package/race-$phase"
   mkdir -m 700 "$WPCONNECTOR_QA_RACE_DIR"
@@ -87,8 +88,10 @@ if count != 1:
 PY
   if [[ "$phase" == lock ]]; then
     wp_local eval '$dir=getenv("WPCONNECTOR_QA_RACE_DIR"); $winner=trim(file_get_contents($dir."/winner")); $token=trim(file_get_contents($dir."/".$winner.".token")); $store=new \Webactueel\WordPressConnector\Runtime\ProcessedStore(); $raw=get_option("wpconnector_mutation_lock",null); $record=json_decode($raw,true); if($record["request_id"]!=="fixture-race-".$winner||!hash_equals($record["token"],$token)) throw new RuntimeException("Wrong lock owner"); $store->releaseMutationLock("wrong-test-token"); if(get_option("wpconnector_mutation_lock",null)!==$raw) throw new RuntimeException("Wrong token released lock"); $store->releaseMutationLock($token); if(get_option("wpconnector_mutation_lock",null)!==null) throw new RuntimeException("Owner could not release lock"); echo "PASS exclusive lock and owner-only release\n";'
-  else
+  elif [[ "$phase" == reservation ]]; then
     wp_local eval '$dir=getenv("WPCONNECTOR_QA_RACE_DIR"); $winner=trim(file_get_contents($dir."/winner")); $store=new \Webactueel\WordPressConnector\Runtime\ProcessedStore(); $record=$store->get("fixture-race-reservation"); if(($record["state"]??null)!=="pending"||($record["fingerprint"]??null)!==hash("sha256","fixture-".$winner))throw new RuntimeException("Duplicate claim overwrote winning reservation"); echo "PASS exclusive durable reservation and winning row readback\n";'
+  else
+    wp_local eval '$dir=getenv("WPCONNECTOR_QA_RACE_DIR"); $winner=trim(file_get_contents($dir."/winner")); $claim=get_option("wpconnector_oidc_replay_".hash("sha256","fixture-race-oidc"),null); $expected=(int)getenv("WPCONNECTOR_QA_OIDC_EXP")+($winner==="two"?1:0)+60; if(!is_array($claim)||($claim["expires_at"]??null)!==$expected)throw new RuntimeException("OIDC replay claim was overwritten"); echo "PASS exclusive OIDC replay storage; winning claim retained\n";'
   fi
 done
 exit "$provider_status"
