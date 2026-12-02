@@ -40,21 +40,30 @@ wp_local option update woocommerce_custom_orders_table_enabled yes
 wp_local eval 'if (!wp_using_ext_object_cache() || !extension_loaded("redis") || !wp_cache_set("cross_process","retained","connector_fixture",120)) throw new RuntimeException("Object cache precondition");'
 wp_local eval 'if (!wp_using_ext_object_cache() || wp_cache_get("cross_process","connector_fixture") !== "retained") throw new RuntimeException("Persistent cache not retained");'
 echo 'PASS real persistent Redis cache across two PHP processes'
-php -d memory_limit=256M "$(command -v wp)" --path="$root" eval-file "$GITHUB_WORKSPACE/tests/disposable-provider-cache-runtime.php" --user=admin | tee "$package/provider.log"
-grep -q '^COMBINED PROVIDERS AND CACHE PASS$' "$package/provider.log"
-# Verify native readback from a fresh PHP process, not provider return values.
-wp_local eval '$p=get_page_by_path("combined-provider-fixture"); if(!$p || get_post_meta($p->ID,"fixture_text",true)!=="After fixture" || get_post_meta($p->ID,"_fixture_text",true)!=="field_connector_fixture" || get_post_meta($p->ID,"_yoast_wpseo_title",true)!=="Fixture SEO") throw new RuntimeException("Fresh provider readback failed");'
-echo 'PASS ACF and Yoast readback after independent process and cache'
+provider_status=0
+php -d memory_limit=256M "$GITHUB_WORKSPACE/tests/disposable-provider-cache-runtime.php" | tee "$package/provider.log" || provider_status=$?
+if [[ "$provider_status" == 0 ]]; then
+  grep -q '^COMBINED PROVIDERS AND CACHE PASS$' "$package/provider.log" || provider_status=1
+  wp_local eval '$p=get_page_by_path("combined-provider-fixture"); if(!$p || get_post_meta($p->ID,"fixture_text",true)!=="After fixture" || get_post_meta($p->ID,"_fixture_text",true)!=="field_connector_fixture" || get_post_meta($p->ID,"_yoast_wpseo_title",true)!=="Fixture SEO") throw new RuntimeException("Fresh provider readback failed");' || provider_status=$?
+  [[ "$provider_status" != 0 ]] || echo 'PASS ACF and Yoast readback after independent process and cache'
+fi
+echo "Combined provider result: $provider_status"
 # Isolated concurrent lock acceptance. Never call a mutation provider or real site.
-wp_local option delete wpconnector_mutation_lock || true
+wp_local eval 'if (get_option("wpconnector_mutation_lock",null)!==null) throw new RuntimeException("Unexpected existing lock");'
 export WPCONNECTOR_QA_RACE_DIR="$package/race"
 mkdir -m 700 "$WPCONNECTOR_QA_RACE_DIR"
 WPCONNECTOR_QA_WORKER=one wp_local eval-file "$GITHUB_WORKSPACE/tests/disposable-mutation-exclusion-worker.php" --user=admin > "$package/worker-one.log" 2>&1 &
 first=$!
 WPCONNECTOR_QA_WORKER=two wp_local eval-file "$GITHUB_WORKSPACE/tests/disposable-mutation-exclusion-worker.php" --user=admin > "$package/worker-two.log" 2>&1 &
 second=$!
-wait "$first"
-wait "$second"
+first_status=0
+second_status=0
+wait "$first" || first_status=$?
+wait "$second" || second_status=$?
+if [[ "$first_status" != 0 || "$second_status" != 0 ]]; then
+  cat "$package/worker-one.log" "$package/worker-two.log"
+  exit 1
+fi
 test -f "$WPCONNECTOR_QA_RACE_DIR/one.ready"
 test -f "$WPCONNECTOR_QA_RACE_DIR/two.ready"
 python3 - "$WPCONNECTOR_QA_RACE_DIR" <<'PY'
@@ -69,3 +78,4 @@ if count != 1:
     raise SystemExit("FAIL: exclusive mutation lock contract violated in controlled fixture")
 print("PASS exclusive concurrent lock contract")
 PY
+exit "$provider_status"

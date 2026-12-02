@@ -1,10 +1,20 @@
 <?php
-/** Disposable real provider compatibility only. */
-if (!defined('WP_CLI') || !WP_CLI || getenv('GITHUB_ACTIONS') !== 'true'
-    || getenv('WPCONNECTOR_QA_DISPOSABLE') !== '1' || wp_get_environment_type() !== 'local'
-    || home_url('/') !== 'http://127.0.0.1:8765/' || realpath(ABSPATH) !== realpath(getenv('RUNNER_TEMP') . '/connector-combined-wordpress')) {
-    throw new RuntimeException('Unexpected fixture environment.');
+/** Disposable real provider compatibility only. Use native PHP bootstrap, not WP-CLI's memory settings. */
+$root=realpath(getenv('RUNNER_TEMP').'/connector-combined-wordpress');
+if (PHP_SAPI!=='cli'||getenv('GITHUB_ACTIONS')!=='true'||getenv('WPCONNECTOR_QA_DISPOSABLE')!=='1'
+    ||!$root||!is_file($root.'/wp-load.php')||ini_parse_quantity(ini_get('memory_limit'))!==256*1024*1024) {
+    throw new RuntimeException('Unexpected fixture environment or PHP startup memory ceiling.');
 }
+$_SERVER['HTTP_HOST']='127.0.0.1:8765';
+$_SERVER['SERVER_NAME']='127.0.0.1';
+$_SERVER['SERVER_PORT']='8765';
+$_SERVER['REQUEST_METHOD']='GET';
+$_SERVER['REQUEST_URI']='/';
+require $root.'/wp-load.php';
+if (wp_get_environment_type()!=='local'||home_url('/')!=='http://127.0.0.1:8765/'||realpath(ABSPATH)!==$root) {
+    throw new RuntimeException('Unexpected bootstrapped fixture environment.');
+}
+wp_set_current_user((int)get_user_by('login','admin')->ID);
 $check=static function(bool $ok,string $label):void { if(!$ok)throw new RuntimeException($label);echo "PASS $label\n"; };
 require_once ABSPATH.'wp-admin/includes/plugin.php';
 foreach(array('wordpressconnector'=>'1.20.19','elementor'=>'4.3.5','woocommerce'=>'11.3.1','advanced-custom-fields'=>'6.8.12','wordpress-seo'=>'28.7','redis-cache'=>'3.0.2') as $slug=>$version){
@@ -12,7 +22,9 @@ foreach(array('wordpressconnector'=>'1.20.19','elementor'=>'4.3.5','woocommerce'
     $active=array_filter($matches,static function($meta,$file)use($version){return $meta['Version']===$version&&is_plugin_active($file);},ARRAY_FILTER_USE_BOTH);
     $check(count($active)===1,'pinned active provider '.$slug.' '.$version);
 }
-$check(ini_get('memory_limit')==='256M' && wp_using_ext_object_cache() && extension_loaded('redis') && extension_loaded('mysqli') && extension_loaded('zip'), '256 MiB PHP limit and required extensions');
+echo 'Effective memory limit: '.ini_get('memory_limit').'; Redis: '.(int)extension_loaded('redis').'; mysqli: '.(int)extension_loaded('mysqli').'; ZIP: '.(int)extension_loaded('zip').'; persistent cache: '.(int)wp_using_ext_object_cache()."\n";
+$check(ini_parse_quantity(ini_get('memory_limit'))===256*1024*1024, '256 MiB effective PHP ceiling after native bootstrap');
+$check(wp_using_ext_object_cache() && extension_loaded('redis') && extension_loaded('mysqli') && extension_loaded('zip'), 'required extensions and cache');
 $check(current_user_can('manage_options'),'fixture administrator');
 $id=wp_insert_post(wp_slash(array('post_title'=>'Combined provider fixture','post_type'=>'page','post_status'=>'publish','post_content'=>'<!-- wp:paragraph --><p>Fixture content</p><!-- /wp:paragraph -->')),true);
 $check(is_int($id)&&$id>0,'created independent native page');
@@ -50,6 +62,6 @@ $fresh=wc_get_order($order->get_id());
 $check($fresh instanceof WC_Order&&count($fresh->get_items())===1&&wc_format_decimal($fresh->get_total(),2)==='10.00','WooCommerce order readback; no payment');
 $check(\Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled(),'real WooCommerce HPOS mode');
 $check(get_field('fixture_text',$id,false)==='After fixture'&&get_post_meta($id,'_yoast_wpseo_title',true)==='Fixture SEO','cross-provider state isolation');
-$check(memory_get_peak_usage(true)<=256*1024*1024,'memory ceiling respected');
+$check(ini_parse_quantity(ini_get('memory_limit'))===256*1024*1024 && memory_get_peak_usage(true)<=256*1024*1024,'memory ceiling respected throughout provider checks');
 echo 'Peak memory bytes: '.memory_get_peak_usage(true)."\n";
 echo "COMBINED PROVIDERS AND CACHE PASS\n";
