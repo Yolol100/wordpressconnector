@@ -67,6 +67,7 @@ namespace {
         }
     }
 
+    require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Security/Policy.php';
     require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/REST/AssetStore.php';
     require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/REST/Controller.php';
     $controller = new \Webactueel\WordPressConnector\REST\Controller(
@@ -103,6 +104,22 @@ namespace {
             throw new RuntimeException('Malformed PHP upload metadata was not safely rejected.');
         }
     }
+
+    // A valid but occupied path remains a stable public-safe 400, not a 503.
+    $store = new \Webactueel\WordPressConnector\REST\AssetStore();
+    $root = $store->rootForRequest('request-12345678', true);
+    file_put_contents($root . '/sample.json', '{"original":true}');
+    $duplicate = $controller->uploadAsset(new WP_REST_Request('sample.json', $temp));
+    if (! $duplicate instanceof WP_Error || 400 !== ($duplicate->data['status'] ?? null)
+        || 'wpconnector_asset_rejected' !== $duplicate->code
+        || 'Duplicate request asset path.' !== $duplicate->message
+        || file_get_contents($root . '/sample.json') !== '{"original":true}'
+        || !is_file($temp)) {
+        throw new RuntimeException('Duplicate asset response or preservation changed.');
+    }
+    unlink($root . '/sample.json');
+    rmdir($root);
+    rmdir($base);
 
     // A hosting/storage exception may contain full server paths and must never appear in REST JSON.
     $GLOBALS['wpconn_storage_broken'] = true;

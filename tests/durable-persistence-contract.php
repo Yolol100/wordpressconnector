@@ -59,7 +59,8 @@ function add_option($name, $value, $deprecated = '', $autoload = false): bool
     if ('' !== $GLOBALS['durable_fail_add'] && 0 === strpos((string) $name, $GLOBALS['durable_fail_add'])) {
         return false;
     }
-    if (array_key_exists((string) $name, $GLOBALS['durable_options'])) return false;
+    // Match Core's pre-read + upsert behavior under a simulated stale negative cache.
+    if (get_option($name, null) !== null) return false;
     $GLOBALS['durable_options'][(string) $name] = $value;
     return true;
 }
@@ -73,9 +74,31 @@ function wp_json_encode($value) { return json_encode($value); }
 function wp_cache_delete($key, $group = ''): bool { return true; }
 function maybe_unserialize($value) { return is_string($value) ? @unserialize($value) : $value; }
 
+
+function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
+
 final class DurableTestDb
 {
     public string $options = 'wp_options';
+    public bool $errors_suppressed = false;
+    public function suppress_errors($value = true): bool {
+        $old = $this->errors_suppressed;
+        $this->errors_suppressed = (bool)$value;
+        return $old;
+    }
+    public function insert($table, $data, $format = null) {
+        if ($table !== $this->options || ($data['autoload'] ?? null) !== 'no'
+            || $format !== array('%s', '%s', '%s') || !$this->errors_suppressed) {
+            throw new RuntimeException('Invalid atomic option insert.');
+        }
+        $name = $data['option_name'];
+        if ('' !== $GLOBALS['durable_fail_add'] && strpos($name, $GLOBALS['durable_fail_add']) === 0) return false;
+        if (array_key_exists($name, $GLOBALS['durable_options'])) return false;
+        $raw = $data['option_value'];
+        if (!is_string($raw)) throw new RuntimeException('Option value must be serialized.');
+        $GLOBALS['durable_options'][$name] = strpos($raw, 'a:') === 0 ? unserialize($raw, array('allowed_classes'=>false)) : $raw;
+        return 1;
+    }
     public function update($table, $data, $where, $formats = null, $whereFormats = null): int
     {
         $name = $where['option_name'];
@@ -135,6 +158,15 @@ durableAssert(($proc->get($recordId)['state'] ?? null) === 'pending', 'First cla
 durableThrows(static function () use ($proc, $recordId): void {
     $proc->begin($recordId, 'f1', 'audit.mutate');
 }, 'could not be reserved');
+// A stale negative cache must not overwrite an existing durable reservation.
+$originalClaim = $proc->get($recordId);
+$GLOBALS['durable_fail_read'] = 'wpconnector_processed_';
+durableThrows(static function () use ($proc, $recordId): void {
+    $proc->begin($recordId, 'different-fingerprint', 'audit.mutate');
+}, 'could not be reserved');
+$GLOBALS['durable_fail_read'] = '';
+durableAssert($proc->get($recordId) === $originalClaim, 'Duplicate claim overwrote the existing row.');
+durableAssert($GLOBALS['wpdb']->errors_suppressed === false, 'Database error policy was not restored.');
 $proc->put($recordId, 'f1', 'audit.mutate', 'result-one');
 durableAssert(($proc->get($recordId)['state'] ?? null) === 'completed', 'Claim was not finalized.');
 durableAssert(($proc->get($recordId)['result_hash'] ?? null) === 'result-one', 'Result checksum was not stored.');
@@ -243,6 +275,13 @@ durableAssert(($proc->get('cleanup-pending-001')['state'] ?? null) === 'pending'
 // A lock that exceeds the TTL is NOT safe to steal while its original
 // request still has a durable pending/unknown outcome.
 $oldLock = $proc->acquireMutationLock('lock-longrunning-01');
+// Simulate another worker's missing-cache observation of the same lock.
+$originalLock = $GLOBALS['durable_options']['wpconnector_mutation_lock'];
+$GLOBALS['durable_fail_read'] = 'wpconnector_mutation_lock';
+durableAssert('' === $proc->acquireMutationLock('lock-stale-cache-01'), 'Second worker acquired a lock via stale cache.');
+$GLOBALS['durable_fail_read'] = '';
+durableAssert($GLOBALS['durable_options']['wpconnector_mutation_lock'] === $originalLock, 'Second worker overwrote the lock.');
+durableAssert($GLOBALS['wpdb']->errors_suppressed === false, 'Duplicate lock left database error suppression enabled.');
 durableAssert('' !== $oldLock, 'Could not acquire original mutation lock.');
 $proc->begin('lock-longrunning-01', 'lock-fingerprint', 'audit.mutate');
 $lockName = 'wpconnector_mutation_lock';
