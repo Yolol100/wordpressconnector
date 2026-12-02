@@ -112,5 +112,7 @@ try {
     await Promise.race([once(chrome,"exit"),delay(5000)]).catch(()=>{});
     if(chrome.exitCode===null)chrome.kill("SIGKILL");
   }
-  await rm(profile,{recursive:true,force:true});
+  // Chrome helper processes can finish writing profile files just after
+  // the parent exits. Bounded retry still fails the job if cleanup fails.
+  await rm(profile,{recursive:true,force:true,maxRetries:8,retryDelay:250});
 }
