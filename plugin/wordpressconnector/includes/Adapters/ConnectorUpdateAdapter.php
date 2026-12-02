@@ -141,7 +141,7 @@ final class ConnectorUpdateAdapter {
 	 * @return array<string, mixed>|false Canonical update offer or false.
 	 */
 	private function native_offer_from_release( array $release, string $installed ) {
-		if ( '' === $installed || ! version_compare( $release['version'], $installed, '>' ) ) {
+		if ( '' === $installed || version_compare( $release['version'], $installed, '<' ) ) {
 			return false;
 		}
 		return array(
@@ -149,7 +149,9 @@ final class ConnectorUpdateAdapter {
 			'slug'         => 'wordpressconnector',
 			'version'      => $release['version'],
 			'url'          => self::UPDATE_URI . '/releases/tag/' . $release['tag'],
-			'package'      => $release['package_url'],
+			// Core stores equal-version metadata in no_update, keeping its
+			// per-plugin auto-update control visible without offering an install.
+			'package'      => version_compare( $release['version'], $installed, '>' ) ? $release['package_url'] : '',
 			'requires_php' => '7.4',
 			'autoupdate'   => false,
 		);
