@@ -100,3 +100,12 @@ test('rejects non-root and ambiguous inputs before URL normalization', () => {
   }
   assert.equal(canonicalSiteOrigin('https://xn--bcher-kva.example/'), 'https://xn--bcher-kva.example');
 });
+
+test('read policy never coerces non-string identities or site identifiers', () => {
+  for (const subject of [[actor.subject], {toString: () => actor.subject}]) {
+    assert.throws(() => listVisibleSites({...actor, subject}, [good]), AccessDenied);
+  }
+  assert.throws(() => listVisibleSites({...actor, tenantId:[actor.tenantId]}, [good]), AccessDenied);
+  assert.deepEqual(listVisibleSites(actor, [{...good, id:[good.id]}]), []);
+  assert.throws(() => authorizeSiteRead(actor, [good], [good.id], 'site.identity.inspect'), AccessDenied);
+});
