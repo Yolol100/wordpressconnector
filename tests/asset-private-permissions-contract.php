@@ -159,6 +159,25 @@ namespace {
         throw new RuntimeException('Successful HTTP upload lost secure file permissions.');
     }
 
+    // An ordinary duplicate must not overwrite the retained upload or disclose its path in errors.
+    $duplicate = tempnam(sys_get_temp_dir(), 'wpconn-duplicate');
+    file_put_contents($duplicate, '{"different":true}');
+    try {
+        $message = '';
+        try {
+            $store->put($id, 'sample.json', array('error' => UPLOAD_ERR_OK, 'tmp_name' => $duplicate));
+        } catch (RuntimeException $error) {
+            $message = $error->getMessage();
+        }
+        if ('Duplicate request asset path.' !== $message
+            || file_get_contents($root . '/sample.json') !== '{"ok":true}'
+            || !is_file($duplicate)) {
+            throw new LogicException('Duplicate upload was not rejected without overwrite.');
+        }
+    } finally {
+        if (is_file($duplicate)) \unlink($duplicate);
+    }
+
     // A successful chmod return must not substitute for actual private mode.
     \chmod($base, 0755);
     $GLOBALS['wpconn_chmod_false_success'] = 0700;
@@ -250,7 +269,7 @@ namespace {
     try {
         $store->put($id, 'dangling.json', array('error' => UPLOAD_ERR_OK, 'tmp_name' => $danglingTemp));
     } catch (RuntimeException $error) {
-        $danglingRejected = 'Duplicate request asset path: dangling.json' === $error->getMessage();
+        $danglingRejected = 'Duplicate request asset path.' === $error->getMessage();
     }
     $originalAliasStillPresent = is_link($dangling);
     $outsideWasWritten = file_exists($missingTarget);
