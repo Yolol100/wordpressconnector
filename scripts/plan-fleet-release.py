@@ -193,6 +193,11 @@ def reject_constant(_value):
     raise PlanError("Non-finite JSON value.")
 
 
+def inventory_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def read_private_inventory(path):
     # Match the fleet-health input boundary. On Windows, private ACLs
     # still need independent operator verification.
@@ -204,13 +209,16 @@ def read_private_inventory(path):
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or (info.st_dev, info.st_ino) != (before.st_dev, before.st_ino)):
+                or inventory_stamp(info) != inventory_stamp(before)):
             raise PlanError("Inventory file identity changed or is invalid.")
         if os.name == "posix" and info.st_mode & 0o077:
             raise PlanError("Private inventory must not be group/world accessible.")
         if info.st_size > MAX_BYTES:
             raise PlanError("Inventory exceeds byte limit.")
         content = handle.read(MAX_BYTES + 1)
+        if (inventory_stamp(os.fstat(handle.fileno())) != inventory_stamp(info)
+                or inventory_stamp(path.lstat()) != inventory_stamp(info)):
+            raise PlanError("Inventory changed during read.")
     if len(content) > MAX_BYTES:
         raise PlanError("Inventory exceeds byte limit.")
     return json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys,

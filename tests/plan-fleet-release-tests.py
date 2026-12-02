@@ -285,6 +285,41 @@ class FleetPlanTests(unittest.TestCase):
             alias.unlink()
             self.assertEqual(planner.read_private_inventory(source), self.request)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX concurrent private file checks")
+    def test_private_inventory_rejects_changes_during_read(self):
+        # Deterministically mutate the real temporary file after the first
+        # descriptor stat, before bytes are read. No external data or site.
+        for change in ("content", "mode", "replace", "hardlink"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "private.json"
+                raw = json.dumps(self.request)
+                source.write_text(raw, encoding="utf-8")
+                source.chmod(0o600)
+                replacement = Path(folder) / "replacement.json"
+                replacement.write_text(raw + " ", encoding="utf-8")
+                replacement.chmod(0o600)
+                real_fstat = os.fstat
+                calls = 0
+
+                def mutate_once(fd):
+                    nonlocal calls
+                    info = real_fstat(fd)
+                    calls += 1
+                    if calls == 1:
+                        if change == "content":
+                            source.write_text(raw + " ", encoding="utf-8")
+                        elif change == "mode":
+                            source.chmod(0o644)
+                        elif change == "replace":
+                            replacement.replace(source)
+                        else:
+                            os.link(source, Path(folder) / "alias.json")
+                    return info
+
+                with patch.object(planner.os, "fstat", side_effect=mutate_once):
+                    with self.assertRaisesRegex(planner.PlanError, "changed during read"):
+                        planner.read_private_inventory(source)
+
     def test_empty_site_list_is_no_change(self):
         self.request["sites"] = []
         self.assertEqual(self.plan()["summary"], {"candidates": 0, "skipped": 0, "blocked": 0})
