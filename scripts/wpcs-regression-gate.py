@@ -49,7 +49,7 @@ def legacy_forwarder(canonical_name: str) -> bytes:
     return (
         "<?php\n/**\n"
         " * Backward-compatible include for the moved class implementation.\n"
-        " *\n * @package WordPressConnector\n */\n"
+        " *\n * @package WordPressConnector\n */\n\n"
         "declare( strict_types = 1 );\n\n"
         f"require_once __DIR__ . '/{canonical_name}';\n"
     ).encode("utf-8")

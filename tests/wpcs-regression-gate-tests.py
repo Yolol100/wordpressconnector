@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="wpcs-moves-") as directory:
     old_source = ("<?php\nclass Legacy {\n// phpcs:ignore WordPress.Security.EscapeOutput\n"
                   "public function oldMethod() {}\n}\n")
     shim = ("<?php\n/**\n * Backward-compatible include for the moved class implementation.\n"
-            " *\n * @package WordPressConnector\n */\ndeclare( strict_types = 1 );\n\n"
+            " *\n * @package WordPressConnector\n */\n\ndeclare( strict_types = 1 );\n\n"
             "require_once __DIR__ . '/class-legacy.php';\n")
     for path in (base_root / legacy, candidate_root / legacy):
         path.parent.mkdir(parents=True, exist_ok=True)
