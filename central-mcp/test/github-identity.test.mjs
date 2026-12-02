@@ -200,3 +200,80 @@ test('staging OAuth requires exact staging mode, origin pair and tenant', () => 
     {...env, TENANT_ID:stage.TENANT_ID},
   ]) assert.throws(() => loginConfig(candidate), /unavailable/);
 });
+
+test('provider deadline rejects a stalled fetch and cancels a late token response', {timeout: 2000}, async t => {
+  const abort = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    assert.equal(ms, 8000);
+    return abort.signal;
+  });
+  let calls = 0;
+  let deliver;
+  let cancelled = false;
+  const fetchFn = async (_url, options) => {
+    calls++;
+    assert.equal(options.signal, abort.signal);
+    return new Promise(resolve => {
+      deliver = resolve;
+      setImmediate(() => abort.abort());
+    });
+  };
+  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn), /unavailable/);
+  const late = new ReadableStream({cancel() { cancelled = true; }});
+  deliver(new Response(late, {headers:{'content-type':'application/json'}}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(cancelled, true);
+  assert.equal(calls, 1, 'no late user lookup');
+});
+
+test('provider deadline bounds a stalled token body even when cancellation never settles', {timeout: 2000}, async t => {
+  const abort = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => abort.signal);
+  let calls = 0;
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull() {
+      setImmediate(() => abort.abort());
+      return new Promise(() => {});
+    },
+    cancel() {
+      cancelled = true;
+      return new Promise(() => {});
+    },
+  });
+  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,async () => {
+    calls++;
+    return new Response(stream, {headers:{'content-type':'application/json'}});
+  }), /unavailable/);
+  assert.equal(cancelled, true);
+  assert.equal(calls, 1, 'no user lookup after aborted token exchange');
+  assert.equal(stream.locked, false);
+});
+
+test('provider deadline rejects a stalled user body without producing a principal', {timeout: 2000}, async t => {
+  const tokenAbort = new AbortController();
+  const userAbort = new AbortController();
+  const signals = [tokenAbort.signal, userAbort.signal];
+  t.mock.method(AbortSignal, 'timeout', () => signals.shift());
+  let calls = 0;
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull() {
+      setImmediate(() => userAbort.abort());
+      return new Promise(() => {});
+    },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,async (_url, options) => {
+    calls++;
+    if (calls === 1) {
+      assert.equal(options.signal, tokenAbort.signal);
+      return jsonResponse({access_token:'gho_test_user_token_1234567890', token_type:'bearer'});
+    }
+    assert.equal(options.signal, userAbort.signal);
+    return new Response(stream, {headers:{'content-type':'application/json'}});
+  }), /unavailable/);
+  assert.equal(calls, 2);
+  assert.equal(cancelled, true);
+  assert.equal(stream.locked, false);
+});
