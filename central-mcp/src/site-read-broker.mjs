@@ -18,15 +18,20 @@ export function validateApproval(approval, now=Date.now()) {
   return Object.freeze({...approval});
 }
 
-export async function boundedJson(message, limit) {
+export async function boundedJson(message, limit, signal) {
   if (!message.body || !/^application\/json(?:\s*;|$)/i.test(message.headers.get('content-type')??'')) fail();
   const reader=message.body.getReader(); const chunks=[]; let size=0;
+  const cancel=()=>{void reader.cancel().catch(()=>{});};
+  signal?.addEventListener('abort',cancel,{once:true});
   try {
+    signal?.throwIfAborted();
     while(true) {
-      const {done,value}=await reader.read(); if(done) break;
+      const {done,value}=await reader.read();
+      signal?.throwIfAborted();
+      if(done) break;
       size+=value.byteLength; if(size>limit) fail(); chunks.push(value);
     }
-  } finally { void reader.cancel().catch(()=>{}); reader.releaseLock(); }
+  } finally { signal?.removeEventListener('abort',cancel); cancel(); reader.releaseLock(); }
   const bytes=new Uint8Array(size); let offset=0;
   for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
@@ -63,7 +68,9 @@ async function checkGrant(db, actor, approval) {
 export function createSiteReadBroker({db, approval, transport, now=Date.now, uuid=()=>crypto.randomUUID()}) {
   return {async fetch(request) {
     let timer; const ctl=new AbortController();
-    const onAbort=()=>ctl.abort();
+    let rejectCancelled;
+    const cancelled=new Promise((_,reject)=>{rejectCancelled=reject;});
+    const onAbort=()=>{ctl.abort();rejectCancelled(new AccessDenied('Site read cancelled'));};
     try {
       if(!(request instanceof Request) || request.url!==INGRESS || request.method!=='POST' || request.headers.has('authorization') || request.headers.has('cookie') || !transport || typeof transport.fetch!=='function') fail();
       request.signal.addEventListener('abort',onAbort,{once:true});
@@ -71,7 +78,8 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
       const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new AccessDenied());},4000);});
       const run=async()=>{
         const approved=validateApproval(approval,now());
-        const input=validateEnvelope(await boundedJson(request,2048),approved);
+        const input=validateEnvelope(await boundedJson(request,2048,ctl.signal),approved);
+        ctl.signal.throwIfAborted();
         const actor={verified:true,tenantId:approved.tenant_id,subject:approved.subject,scopes:['sites:read']};
         await checkGrant(db,actor,approved); ctl.signal.throwIfAborted();
         const call=async action=>{
@@ -79,9 +87,11 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
           if(typeof id!=='string' || !/^[0-9a-f-]{36}$/.test(id)) fail();
           const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
           const upstream=await transport.fetch(new Request(approved.origin+PATH,{method:'POST',redirect:'manual',signal:ctl.signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})}));
-          ctl.signal.throwIfAborted();
-          if(!(upstream instanceof Response) || upstream.status!==200 || upstream.redirected) fail();
-          const rpc=await boundedJson(upstream,65536);
+          if(ctl.signal.aborted || !(upstream instanceof Response) || upstream.status!==200 || upstream.redirected){
+            if(upstream instanceof Response && upstream.body)void upstream.body.cancel().catch(()=>{});
+            fail();
+          }
+          const rpc=await boundedJson(upstream,65536,ctl.signal);
           const value=rpc?.result?.structuredContent?.result;
           if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !isObject(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
           return narrowResult(action,value.data,approved.origin);
@@ -93,7 +103,7 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
         validateApproval(approved,now()); await checkGrant(db,actor,approved); ctl.signal.throwIfAborted();
         return json({ok:true,tenant_id:approved.tenant_id,subject:approved.subject,site_id:approved.site_id,origin:approved.origin,action:input.action,result});
       };
-      return await Promise.race([run(),deadline]);
+      return await Promise.race([run(),deadline,cancelled]);
     } catch { return json({ok:false,error:'Site read unavailable'},403); }
     finally { clearTimeout(timer); if(request instanceof Request) request.signal.removeEventListener('abort',onAbort); }
   }};

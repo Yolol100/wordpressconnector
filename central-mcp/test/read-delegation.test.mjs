@@ -24,7 +24,7 @@ for (const action of ['site.identity.inspect','connector.discover']) {
 test('denies unknown, unapproved, cross-tenant, revoked, unsafe and ambiguous sites before dispatch',async()=>{
   const broker={fetch(){assert.fail('unexpected dispatch');}};
   for(const rows of [[],[{...row,tenant_id:'other-tenant'}],[{...row,subject:'other-user'}],[{...row,revoked_at:'now'}],[{...row,grant_revoked_at:'now'}],[{...row,canonical_origin:'https://127.0.0.1'}],[row,row]]){
-    await assert.rejects(executeDelegatedRead(registry(rows),broker,actor,row.id,'site.identity.inspect'),/denied|not found/i);
+    await assert.rejects(executeDelegatedRead(registry(rows),broker,actor,row.id,'site.identity.inspect'),AccessDenied);
   }
 });
 test('rejects absent broker, forged actor, caller-selected origin and mutations',async()=>{
@@ -48,4 +48,14 @@ test('hard deadline fails closed even if the broker ignores its abort signal',as
   const broker={fetch(request){signal=request.signal;return new Promise(()=>{});}};
   await assert.rejects(executeDelegatedRead(registry(),broker,actor,row.id,'site.identity.inspect'),AccessDenied);
   assert.equal(signal.aborted,true);
+});
+
+test('deadline covers stalled initial registry lookup and prevents late dispatch',{timeout:8000},async()=>{
+  let release,called=0;
+  const db={prepare(){return {bind(){return {all(){return new Promise(r=>{release=r;});}};}};}};
+  const broker={fetch(){called++;return json(envelope());}};
+  await assert.rejects(executeDelegatedRead(db,broker,actor,row.id,'site.identity.inspect'),AccessDenied);
+  assert.equal(typeof release,'function');
+  release({results:[row]});await new Promise(r=>setImmediate(r));
+  assert.equal(called,0);
 });

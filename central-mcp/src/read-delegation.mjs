@@ -16,17 +16,6 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
       typeof siteId !== 'string' || !ID.test(siteId)) {
     throw new AccessDenied('Site read delegation unavailable');
   }
-  const sites = await loadAuthorizedSites(db, actor);
-  const selected = sites.filter(site => site.site_id === siteId).map(site => ({
-    id: site.site_id, tenantId: actor.tenantId, origin: site.site_url,
-    status: 'active', originVerified: true,
-    grants: {[actor.subject]: {read: true}},
-  }));
-  const plan = authorizeSiteRead(actor, selected, siteId, action);
-  const envelope = {
-    tenant_id: actor.tenantId, subject: actor.subject,
-    origin: selected[0].origin, ...plan,
-  };
   const controller = new AbortController();
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -36,12 +25,27 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
     }, 5000);
   });
   const run = async () => {
+    const sites = await loadAuthorizedSites(db, actor);
+    const selected = sites.filter(site => site.site_id === siteId).map(site => ({
+      id: site.site_id, tenantId: actor.tenantId, origin: site.site_url,
+      status: 'active', originVerified: true,
+      grants: {[actor.subject]: {read: true}},
+    }));
+    const plan = authorizeSiteRead(actor, selected, siteId, action);
+    const envelope = {
+      tenant_id: actor.tenantId, subject: actor.subject,
+      origin: selected[0].origin, ...plan,
+    };
+    controller.signal.throwIfAborted();
     const response = await broker.fetch(new Request(ENDPOINT, {
       method: 'POST', redirect: 'manual', signal: controller.signal,
       headers: {'content-type': 'application/json', accept: 'application/json'},
       body: JSON.stringify(envelope),
     }));
-    controller.signal.throwIfAborted();
+    if (controller.signal.aborted) {
+      if (response instanceof Response && response.body) void response.body.cancel().catch(() => {});
+      controller.signal.throwIfAborted();
+    }
     if (!(response instanceof Response) || response.status !== 200 ||
         response.redirected || !response.body ||
         !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
