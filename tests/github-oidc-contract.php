@@ -29,10 +29,35 @@ function get_option($key, $default = false) {
 }
 function add_option($key, $value, $deprecated = '', $autoload = false): bool {
     if ($GLOBALS['wpconnector_oidc_claim_fail'] && 0 === strpos((string) $key, 'wpconnector_oidc_replay_')) return false;
-    if (array_key_exists((string) $key, $GLOBALS['wpconnector_site_options'][$GLOBALS['wpconnector_blog_id']] ?? array())) return false;
+    // Core's cached pre-read followed by upsert, not an atomic claim.
+    if (get_option($key, null) !== null) return false;
     $GLOBALS['wpconnector_site_options'][$GLOBALS['wpconnector_blog_id']][(string) $key] = $value;
     return true;
 }
+function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
+function wp_cache_delete($key, $group = ''): bool { return true; }
+final class OidcAtomicClaimDb {
+    public string $options = 'wp_options';
+    public bool $errors_suppressed = false;
+    public function suppress_errors($value = true): bool {
+        $old = $this->errors_suppressed;
+        $this->errors_suppressed = (bool)$value;
+        return $old;
+    }
+    public function insert($table, $data, $format = null) {
+        if ($GLOBALS['wpconnector_oidc_claim_fail']) return false;
+        if ($table !== $this->options || ($data['autoload'] ?? null) !== 'no'
+            || $format !== array('%s', '%s', '%s') || !$this->errors_suppressed) {
+            throw new RuntimeException('Invalid replay insert.');
+        }
+        $key = $data['option_name'];
+        $site = $GLOBALS['wpconnector_blog_id'];
+        if (array_key_exists($key, $GLOBALS['wpconnector_site_options'][$site] ?? array())) return false;
+        $GLOBALS['wpconnector_site_options'][$site][$key] = unserialize($data['option_value'], array('allowed_classes'=>false));
+        return 1;
+    }
+}
+$GLOBALS['wpdb'] = new OidcAtomicClaimDb();
 function update_option($key, $value, $autoload = null) {
     if ($GLOBALS['block_pairing_option_write'] && $key === 'wpconnector_github_oidc_site_pairing_v1') return false;
     $old = get_option($key, null);
@@ -168,6 +193,16 @@ try {
     if (false === strpos($error->getMessage(), 'already used')) throw $error;
 }
 
+$originalClaim = get_option($claimed, null);
+$GLOBALS['wpconnector_oidc_claim_read_fail'] = true;
+try {
+    $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc' => $jwt)));
+    throw new RuntimeException('A consumed JWT was reused under a stale negative option cache.');
+} catch (RuntimeException $error) {
+    if (strpos($error->getMessage(), 'storage unavailable') === false && strpos($error->getMessage(), 'already used') === false) throw $error;
+}
+$GLOBALS['wpconnector_oidc_claim_read_fail'] = false;
+if (get_option($claimed, null) !== $originalClaim || $GLOBALS['wpdb']->errors_suppressed) throw new RuntimeException('Duplicate JWT changed claim or DB error policy.');
 $GLOBALS['wpconnector_oidc_claim_fail'] = true;
 try {
     $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc' => $token())));

@@ -31,13 +31,21 @@ namespace {
     function get_option(string $key, $default = false) {
         return $GLOBALS['owner_options'][$key] ?? $default;
     }
+    function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
+    function wp_cache_delete($key, $group = ''): bool { return true; }
     // Simulate the actual database UNIQUE option_name index across PHP workers.
     final class OwnerApprovalDatabase {
         public string $options = 'wp_options';
         public bool $failInsert = false;
+        public bool $errors_suppressed = false;
+        public function suppress_errors($value = true): bool {
+            $old = $this->errors_suppressed;
+            $this->errors_suppressed = (bool)$value;
+            return $old;
+        }
         public bool $replaceApprovalOnClaim = false;
         public function insert(string $table, array $values, array $formats) {
-            if ($this->failInsert || $table !== $this->options || $formats !== array('%s', '%s', '%s')
+            if (!$this->errors_suppressed || $this->failInsert || $table !== $this->options || $formats !== array('%s', '%s', '%s')
                 || ($values['autoload'] ?? null) !== 'no' || ! isset($values['option_name'])) return false;
             $key = $values['option_name'];
             if (array_key_exists($key, $GLOBALS['owner_options'])) return false;
@@ -82,6 +90,8 @@ namespace {
         if (null === $savedMethod) { unset($_SERVER['REQUEST_METHOD']); }
         else { $_SERVER['REQUEST_METHOD'] = $savedMethod; }
     }
+    ensure(!ReleaseApproval::insert_unique_claim('active_plugins', 'not-an-allowed-claim'), 'Shared claim primitive must not write arbitrary options.');
+    ensure($GLOBALS['owner_options'] === array(), 'Rejected arbitrary option claim must not persist.');
     $fingerprint = hash('sha256', 'synthetic canonical release sha and site version');
     $key = 'wpconnector_oauth_release_approval_v1';
     $make = static function(string $id, int $owner, int $issued, int $expires) use ($fingerprint): array {
@@ -146,6 +156,7 @@ namespace {
     $GLOBALS['wpdb']->failInsert = true;
     ensure(! $consume($fingerprint), 'Database claim failure must fail closed.');
     ensure(isset($GLOBALS['owner_options'][$key]), 'Failed database claim must preserve owner consent.');
+    ensure($GLOBALS['wpdb']->errors_suppressed === false, 'Failed claim must restore database error policy.');
     $GLOBALS['wpdb']->failInsert = false;
     $GLOBALS['owner_options'][$key] = $make(str_repeat('b', 32), 7, $now-601, $now-1);
     ensure(! $consume($fingerprint), 'Expired approval must be denied.');

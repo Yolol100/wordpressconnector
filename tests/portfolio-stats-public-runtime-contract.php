@@ -107,9 +107,30 @@ function wp_cache_delete($key, $group = ''): bool
     return true;
 }
 
+
+function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
+
 final class PortfolioRuntimeWpdb
 {
     public string $options = 'wp_options';
+    public bool $errors_suppressed = false;
+    public function suppress_errors($value = true): bool {
+        $old = $this->errors_suppressed;
+        $this->errors_suppressed = (bool)$value;
+        return $old;
+    }
+    public function insert($table, $data, $format = null) {
+        if ($table !== $this->options || ($data['autoload'] ?? null) !== 'no'
+            || $format !== array('%s', '%s', '%s') || !$this->errors_suppressed) {
+            throw new RuntimeException('Invalid atomic option insert.');
+        }
+        $name = $data['option_name'];
+        if (array_key_exists($name, $GLOBALS['portfolio_runtime_options'])) return false;
+        $raw = $data['option_value'];
+        if (!is_string($raw)) throw new RuntimeException('Option value must be serialized.');
+        $GLOBALS['portfolio_runtime_options'][$name] = strpos($raw, 'a:') === 0 ? unserialize($raw, array('allowed_classes'=>false)) : $raw;
+        return 1;
+    }
 
     public function update($table, $data, $where, $format = null, $whereFormat = null): int
     {
