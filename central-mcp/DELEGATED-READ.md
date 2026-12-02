@@ -54,3 +54,16 @@ permission is implied by this adapter.
 - `src/pinned-site-transport.mjs` is a **Node-only** adapter (not a Cloudflare Worker polyfill). It makes real HTTPS requests to the exact canonical MCP path when provided a trusted, owner-approved, independently issued, short-lived site OAuth token with exact audience and `wpconnector:read`. It resolves IPv4 on each call, refuses private/reserved addresses and mixed private answers, pins the selected public IP to the TCP lookup, preserves TLS certificate hostname checks, rejects redirects and bounds requests, responses and time. IPv6-only targets are deliberately unsupported. It reconstructs a fixed read-only MCP payload rather than forwarding arbitrary input. No central token, WordPress admin Application Password, GitHub secret or general HTTP proxy is used. No public listener or automatic token refresh is implemented. The token provider must be provisioned privately and WordPress must independently validate actual token scope/audience/subject.
 - The private `SITE_READ_BROKER` binding must remain absent until a verified deployment environment provides a private ingress and pinned egress, an independently authorized staging-site credential, and a current D1 grant. Do not use the Node adapter in Workers without proving its actual DNS/TLS semantics. Prefer an independently tested equivalent native Cloudflare egress if it satisfies the same controls without paid infrastructure. A `global_fetch_strictly_public` flag alone is not evidence of DNS pinning. No production binding or staging deployment changes are included.
 - `test/site-read-broker.test.mjs` exercises the existing gateway through the broker and pinned transport against synthetic native MCP, DNS and HTTPS fixtures. Real WordPress, real TLS/DNS, full Miniflare builds, site enrollment, token lifecycle and ChatGPT installation remain separate acceptance gates.
+
+## Local Worker/broker integration fixture
+
+`runtime-integration.mjs --broker` injects an isolated Miniflare service binding into the existing built resource Worker and calls the actual broker handler with the local D1 registry. All native WordPress replies are synthetic; no network transport, real site credential or deployed service is involved. The default suite still requires exactly two tools when the binding is absent. The additional fixture expects discovery and identity success, rejects cross-tenant actions, mutations, simulated native credential denial and revoked identity without dispatch. Run both modes after the pinned dependency install and builds:
+
+```sh
+npm run test:runtime
+npm run test:runtime -- --staging
+npm run test:runtime -- --broker
+npm run test:runtime -- --staging --broker
+```
+
+Do not treat the existence of this test as evidence it has passed. The runtime suite requires built Workers and the pinned Miniflare dependency; a deployment remains prohibited until it and the real staging acceptance gates pass.
