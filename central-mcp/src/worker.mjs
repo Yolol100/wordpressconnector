@@ -39,6 +39,7 @@ function createServer() {
 
   server.registerTool('wordpress_sites_list', {
     description: 'List the WordPress websites explicitly approved for the signed-in user. No access is granted by installation alone.',
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
     inputSchema: {},
   }, async (_args, context) => {
     try {
@@ -51,6 +52,7 @@ function createServer() {
 
   server.registerTool('wordpress_site_read_plan', {
     description: 'Prepare a read-only inspection plan for a site already in your approved list. This does not contact or modify WordPress.',
+    annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
     inputSchema: {
       site_id: z.string().min(3).max(80),
       action: z.enum(READ_ACTIONS),
@@ -84,6 +86,7 @@ function createServer() {
   if (typeof bindings.SITE_READ_BROKER?.fetch === 'function') {
     server.registerTool('wordpress_site_read_execute', {
       description: 'Execute one approved, empty-payload WordPress read through the private site delegation service. Never modifies WordPress.',
+      annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
       inputSchema: {
         site_id: z.string().min(3).max(80),
         action: z.enum(READ_ACTIONS),

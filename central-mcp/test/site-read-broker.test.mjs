@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {createSiteReadBroker} from '../src/site-read-broker.mjs';
+import {createSiteReadBroker,boundedJson} from '../src/site-read-broker.mjs';
 import {createPinnedSiteTransport,isPublicIPv4} from '../src/pinned-site-transport.mjs';
 import {executeDelegatedRead} from '../src/read-delegation.mjs';
 const origin='https://fixture.example.com';
@@ -67,4 +67,33 @@ test('stalled DNS hits the hard transport deadline without fetching a credential
 });
 test('rejects oversized or malformed broker requests and mismatched site IDs',async()=>{
   const {broker,mock}=setup();for(const req of [inbound('site.identity.inspect',{site_id:'wrong-site'}),inbound('site.identity.inspect',{untrusted:'x'.repeat(3000)}),new Request('https://site-read-broker.internal/v1/read',{method:'POST',headers:{'content-type':'application/json'},body:'invalid'}),new Request('https://site-read-broker.internal/v1/read',{method:'POST',headers:{'content-type':'text/plain'},body:'{}'})])assert.equal((await broker.fetch(req)).status,403);assert.deepEqual(mock.calls,[]);
+});
+
+test('bounded JSON reader cancels an unfinished stream on abort',{timeout:1000},async()=>{
+  let cancelled=false;
+  const ctl=new AbortController();
+  const stream=new ReadableStream({pull(){return new Promise(()=>{});},cancel(){cancelled=true;}});
+  const response=new Response(stream,{headers:{'content-type':'application/json'}});
+  const pending=boundedJson(response,2048,ctl.signal);
+  await new Promise(r=>setImmediate(r));ctl.abort();
+  await assert.rejects(pending);
+  assert.equal(cancelled,true);
+});
+test('caller cancellation returns promptly during stalled registry lookup',{timeout:1500},async()=>{
+  let release;const ctl=new AbortController();
+  const db={prepare(){return {bind(){return {all(){return new Promise(r=>{release=r;});}};}};}};
+  const {broker,mock}=setup({db});
+  const pending=broker.fetch(new Request(inbound(),{signal:ctl.signal}));
+  while(!release)await new Promise(r=>setImmediate(r));
+  ctl.abort();assert.equal((await pending).status,403);
+  release({results:[row]});await new Promise(r=>setImmediate(r));assert.deepEqual(mock.calls,[]);
+});
+test('caller cancellation during DNS lookup prevents late credential access',{timeout:1500},async()=>{
+  let release;let credentialCalls=0;const ctl=new AbortController();
+  const {broker,mock}=setup({resolve4:()=>new Promise(r=>{release=r;}),getCredential:async()=>{credentialCalls++;return credential;}});
+  const pending=broker.fetch(new Request(inbound(),{signal:ctl.signal}));
+  while(!release)await new Promise(r=>setImmediate(r));
+  ctl.abort();assert.equal((await pending).status,403);
+  release(['93.184.216.34']);await new Promise(r=>setImmediate(r));
+  assert.equal(credentialCalls,0);assert.deepEqual(mock.calls,[]);
 });

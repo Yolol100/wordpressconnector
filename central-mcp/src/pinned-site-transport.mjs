@@ -18,7 +18,9 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
   const target=new URL(origin+PATH);
   return {async fetch(incoming){
     const controller=new AbortController();
-    const stop=()=>controller.abort();
+    let rejectCancelled;
+    const cancelled=new Promise((_,reject)=>{rejectCancelled=reject;});
+    const stop=()=>{controller.abort();rejectCancelled(new AccessDenied('Site transport cancelled'));};
     let timer;
     try{
       if(!(incoming instanceof Request)||incoming.url!==target.href||incoming.method!=='POST'||incoming.redirect!=='manual'||incoming.headers.has('authorization')||incoming.headers.has('cookie'))fail();
@@ -26,7 +28,8 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
       if(incoming.signal.aborted)fail();
       const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new AccessDenied());},3000);});
       const run=async()=>{
-        const rpc=await boundedJson(incoming,4096);
+        const rpc=await boundedJson(incoming,4096,controller.signal);
+        controller.signal.throwIfAborted();
         const args=rpc?.params?.arguments;
         if(rpc?.jsonrpc!=='2.0'||rpc.method!=='tools/call'||Object.keys(rpc).sort().join(',')!=='id,jsonrpc,method,params'||!rpc.params||Object.keys(rpc.params).sort().join(',')!=='_meta,arguments,name'||rpc.params.name!=='wordpress_connector_execute'||!args||Object.keys(args).sort().join(',')!=='action,confirm,dry_run,payload,request_id'||!READ_ACTIONS.includes(args.action)||args.confirm!==false||args.dry_run!==true||!args.payload||Array.isArray(args.payload)||typeof args.payload!=='object'||Object.keys(args.payload).length||args.request_id!==rpc.id||typeof rpc.id!=='string'||!/^[0-9a-f-]{36}$/.test(rpc.id))fail();
         // Pin the actual TCP connection to a checked public IPv4 address;
@@ -51,7 +54,7 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
           req.on('error',reject);req.end(body);
         });
       };
-      return await Promise.race([run(),deadline]);
+      return await Promise.race([run(),deadline,cancelled]);
     }catch{throw new AccessDenied('Private site transport unavailable');}
     finally{clearTimeout(timer);if(incoming instanceof Request)incoming.signal.removeEventListener('abort',stop);}
   }};

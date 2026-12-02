@@ -67,3 +67,7 @@ npm run test:runtime -- --staging --broker
 ```
 
 Do not treat the existence of this test as evidence it has passed. The runtime suite requires built Workers and the pinned Miniflare dependency; a deployment remains prohibited until it and the real staging acceptance gates pass.
+
+## Cancellation and total time limits
+
+The gateway five-second deadline starts before its first registry query, including preflight and final readback. The broker and Node transport cancel bounded JSON readers when the caller aborts and fail closed if a stalled registry/DNS/transport resolves after cancellation. The broker and transport retain four- and three-second hard deadlines. All three read-only tool descriptors declare bounded read safety metadata; server-side authorization remains mandatory. No deployment or credential provisioning is implied.
