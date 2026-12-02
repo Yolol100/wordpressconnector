@@ -1,0 +1,49 @@
+name: TEST ONLY - disposable WordPress restore and lifecycle
+
+on:
+  pull_request:
+    paths:
+      - 'tests/disposable-site-restore-runtime.sh'
+      - '.github/workflows/central-mcp-foundation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    name: Disposable files and MySQL restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=root"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Checkout test-only exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: PHP and WP-CLI
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.2'
+          extensions: mysqli, zip
+          coverage: none
+          tools: wp-cli:2.12.0
+      - name: Run isolated full restore and native lifecycle
+        shell: bash
+        env:
+          WPCONNECTOR_QA_DISPOSABLE: '1'
+        run: |
+          bash -n tests/disposable-site-restore-runtime.sh
+          bash tests/disposable-site-restore-runtime.sh
