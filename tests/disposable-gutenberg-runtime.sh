@@ -58,4 +58,13 @@ wp_local eval '$hook="wpconnector_native_oauth_cleanup"; if (!has_action($hook))
 wp_local cron event run wpconnector_native_oauth_cleanup --due-now
 wp_local eval 'if (wp_next_scheduled("wpconnector_native_oauth_cleanup") && wp_next_scheduled("wpconnector_native_oauth_cleanup") <= time()) throw new RuntimeException("Due cleanup event still queued");'
 echo 'PASS actual due cleanup cron callback on disposable WordPress'
-echo 'DISPOSABLE GUTENBERG ADMIN AND CRON PASS'
+browser_id="$(wp_local post create --post_type=page --post_status=publish --post_title='Browser editor fixture' --post_content='<!-- wp:paragraph --><p>Browser initial fixture</p><!-- /wp:paragraph -->' --porcelain --user=admin)"
+[[ "$browser_id" =~ ^[0-9]+$ ]]
+command -v google-chrome >/dev/null
+google-chrome --version
+node "$GITHUB_WORKSPACE/tests/disposable-gutenberg-browser.mjs" "$browser_id"
+browser_content="$(wp_local post get "$browser_id" --field=post_content)"
+[[ "$browser_content" == *'Browser initial fixture'* && "$browser_content" == *'Browser saved fixture'* ]]
+wp_local eval '$id=(int)get_page_by_path("browser-editor-fixture")->ID; $blocks=parse_blocks(get_post($id)->post_content); $texts=[]; foreach($blocks as $block){if($block["blockName"]==="core/paragraph")$texts[]=$block["innerHTML"];} if(count($texts)!==2 || strpos($texts[0],"Browser initial fixture")===false || strpos($texts[1],"Browser saved fixture")===false) throw new RuntimeException("Browser database readback failed");'
+echo 'PASS real browser editor saved two blocks, independent PHP database readback'
+echo 'DISPOSABLE GUTENBERG ADMIN CRON AND BROWSER PASS'
