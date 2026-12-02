@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Full files/database restore and native lifecycle regression for disposable CI only.
 # No production access, no network deployment, no backup artifacts uploaded.
-set -euo pipefail
+set -eEuo pipefail
+trap 'echo "Restore fixture failed at line $LINENO" >&2' ERR
 umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${WPCONNECTOR_QA_DISPOSABLE:-}" == 1 ]]
 [[ -n "${RUNNER_TEMP:-}" && "$RUNNER_TEMP" == /* && "$RUNNER_TEMP" != / && -d "$RUNNER_TEMP" ]]
@@ -22,11 +23,15 @@ wp_origin() { wp --path="$origin" "$@"; }
 wp_restored() { wp --path="$restored" "$@"; }
 file_manifest() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); }
 table_manifest() {
-  local dir="$1" table result
-  wp --path="$dir" db query 'SHOW TABLES' --skip-column-names --batch | LC_ALL=C sort | while IFS= read -r table; do
-    [[ "$table" =~ ^wp_[a-zA-Z0-9_]+$ ]]
-    result="$(wp --path="$dir" db query "CHECKSUM TABLE $table EXTENDED" --skip-column-names --batch | cut -f2)"
-    [[ "$result" =~ ^[0-9]+$ ]]
+  local dir="$1" dbname table result
+  dbname="$(wp --path="$dir" config get DB_NAME)"
+  [[ "$dbname" == wordpress || "$dbname" == wordpress_restore ]]
+  [[ "$(wp --path="$dir" config get DB_HOST)" == 127.0.0.1:3306 ]]
+  local -a client=(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root --batch --skip-column-names --database="$dbname")
+  MYSQL_PWD=root "${client[@]}" --execute='SHOW TABLES' | LC_ALL=C sort | while IFS= read -r table; do
+    [[ "$table" =~ ^wp_[a-zA-Z0-9_]+$ ]] || { echo 'Invalid fixture table name' >&2; return 1; }
+    result="$(MYSQL_PWD=root "${client[@]}" --execute="CHECKSUM TABLE $table EXTENDED" | cut -f2)"
+    [[ "$result" =~ ^[0-9]+$ ]] || { echo "Invalid checksum for $table" >&2; return 1; }
     printf '%s\t%s\n' "$table" "$result"
   done
 }
@@ -64,7 +69,9 @@ wp_origin db export "$backup/database.sql" --add-drop-table --single-transaction
 test -s "$backup/database.sql"
 tar -C "$origin" -cf "$backup/files.tar" .
 file_manifest "$origin" > "$backup/files.sha256"
+echo "File manifest entries: $(wc -l < "$backup/files.sha256")"
 table_manifest "$origin" > "$backup/tables.tsv"
+echo "Table manifest entries: $(wc -l < "$backup/tables.tsv")"
 test "$(wc -l < "$backup/tables.tsv")" -ge 12
 (cd "$backup" && sha256sum database.sql files.tar files.sha256 tables.tsv > archive.sha256 && sha256sum -c archive.sha256)
 echo 'PASS complete files and MySQL backup with independent SHA-256 manifest'
