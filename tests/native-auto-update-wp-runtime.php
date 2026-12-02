@@ -117,7 +117,32 @@ if (! defined('DOING_CRON')) {
 }
 $check(wp_doing_cron(), 'WordPress background-update context');
 update_option('connector_update_qa_sentinel', 'retained');
-$before = hash_file('sha256', WP_PLUGIN_DIR . '/' . $plugin);
+$snapshot = static function (): array {
+    $root = WP_PLUGIN_DIR . '/wordpressconnector';
+    $tree = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
+    $files = array();
+    foreach ($tree as $entry) {
+        if ($entry->isLink() || ! $entry->isFile()) {
+            throw new RuntimeException('Unexpected installed plugin file type.');
+        }
+        $files[substr($entry->getPathname(), strlen($root) + 1)] = hash_file('sha256', $entry->getPathname());
+    }
+    ksort($files);
+    return $files;
+};
+$before = $snapshot();
+$downloadResults = array();
+// Observe the real Connector's pre-download filter; return its result
+// unchanged. Core versions may differ in propagating its WP_Error.
+add_filter('upgrader_pre_download', static function ($reply, $package, $upgrader, $hookExtra) use ($plugin, &$downloadResults) {
+    if (($hookExtra['plugin'] ?? '') === $plugin) {
+        $downloadResults[] = array(
+            'error' => is_wp_error($reply) ? $reply->get_error_code() : '',
+            'verified_digest' => is_string($reply) && is_file($reply) ? hash_file('sha256', $reply) : '',
+        );
+    }
+    return $reply;
+}, PHP_INT_MAX, 4);
 $offer = static function () use ($plugin, $check): object {
     delete_site_transient('update_plugins');
     wp_update_plugins();
@@ -140,11 +165,17 @@ $check(! $updater->should_update('plugin', $item, WP_PLUGIN_DIR) &&
 remove_filter('automatic_updater_disabled', '__return_true');
 $corrupt = true;
 $bad = $updater->update('plugin', $offer());
-$check(is_wp_error($bad) && $downloads === 1, 'corrupted streamed package rejected by native upgrader');
-$check(is_plugin_active($plugin) && hash_equals($before, hash_file('sha256', WP_PLUGIN_DIR . '/' . $plugin)), 'corruption left old active plugin intact');
+echo 'Corrupt fixture: streams=' . $downloads . '; Core result=' . (is_wp_error($bad) ? $bad->get_error_code() : gettype($bad)) . '; hook=' . wp_json_encode($downloadResults) . "\n";
+$check($downloads === 1 && count($downloadResults) === 1 &&
+    $downloadResults[0]['error'] === 'wordpressconnector_update_integrity' &&
+    $downloadResults[0]['verified_digest'] === '', 'corrupted streamed package rejected by actual Connector download hook');
+$check(is_plugin_active($plugin) && $before === $snapshot(), 'corruption left all old plugin files and active state intact');
 $corrupt = false;
 $result = (new WP_Automatic_Updater())->update('plugin', $offer());
-$check(! is_wp_error($result) && $result !== false && $downloads === 2, 'actual WordPress automatic updater installed verified candidate');
+echo 'Valid fixture: streams=' . $downloads . '; Core result=' . (is_wp_error($result) ? $result->get_error_code() : gettype($result)) . '; hook=' . wp_json_encode($downloadResults) . "\n";
+$check(! is_wp_error($result) && $result !== false && $downloads === 2 && count($downloadResults) === 2 &&
+    $downloadResults[1]['error'] === '' && hash_equals($packageDigest, $downloadResults[1]['verified_digest']),
+    'actual automatic updater received exact checksum-verified candidate');
 clearstatcache(true, WP_PLUGIN_DIR . '/' . $plugin);
 $installed = get_plugin_data(WP_PLUGIN_DIR . '/' . $plugin, false, false);
 $check($installed['Version'] === '1.20.19' && is_plugin_active($plugin), 'candidate installed and active');
