@@ -11,6 +11,7 @@ namespace Webactueel\WordPressConnector\Security;
 
 use RuntimeException;
 
+require_once __DIR__ . '/ReleaseApproval.php';
 require_once __DIR__ . '/trait-githuboidcmethods.php';
 
 /**
@@ -173,9 +174,9 @@ final class GitHubOidc {
 			'created_at' => time(),
 			'expires_at' => (int) $claims['exp'] + self::CLOCK_SKEW,
 		);
-		// add_option() uses the uniquely indexed option_name in WordPress's
-		// database: simultaneous requests cannot consume the same signed JWT.
-		if ( ! add_option( $key, $record, '', false ) ) {
+		// A database insert-only claim prevents simultaneous workers from
+		// consuming the same signed JWT even with a stale option cache.
+		if ( ! ReleaseApproval::insert_unique_claim( $key, $record ) ) {
 			if ( false !== get_option( $key, false ) ) {
 				throw new RuntimeException( 'GitHub OIDC token was already used.' );
 			}

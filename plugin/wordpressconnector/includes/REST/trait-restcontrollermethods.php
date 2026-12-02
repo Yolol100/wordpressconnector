@@ -108,6 +108,7 @@ trait RESTControllerMethods {
 					$reason,
 					array(
 						'Invalid asset upload metadata.',
+						'Duplicate request asset path.',
 						'Asset upload is not a valid HTTP upload.',
 						'Asset exceeds the per-file size limit.',
 						'Request asset limit exceeded (max 10 files / 25 MiB total).',

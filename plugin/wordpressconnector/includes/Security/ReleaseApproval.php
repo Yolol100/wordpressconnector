@@ -242,31 +242,55 @@ final class ReleaseApproval {
 		if ( null === $record || ! hash_equals( $record['id'], $expected_approval_id ) ) {
 			return false;
 		}
-		$now = time();
-		// Use an insert-only write against wp_options.option_name's UNIQUE
-		// index. WordPress add_option() uses ON DUPLICATE KEY UPDATE and can
-		// overwrite an existing claim during a concurrent cache-miss race.
-		// This single-use authorization must fail on duplicate keys across
-		// workers, even with an inconsistent external object cache.
-		global $wpdb;
-		if ( ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! method_exists( $wpdb, 'insert' ) ) {
-			return false;
-		}
-		$claimed = $wpdb->insert(
-			$wpdb->options,
-			array(
-				'option_name'  => self::CLAIM_PREFIX . $record['id'],
-				'option_value' => (string) $now,
-				'autoload'     => 'no',
-			),
-			array( '%s', '%s', '%s' )
-		);
-		if ( 1 !== $claimed ) {
-			return false;
-		}
 		// Never delete the shared approval slot here: another owner's newer
 		// approval may have replaced it between our read and the atomic claim.
-		// current_approval rejects a claimed ID, and the unique claim blocks reuse.
-		return true;
+		return self::insert_unique_claim( self::CLAIM_PREFIX . $record['id'], (string) time() );
+	}
+
+	/**
+	 * Shared insert-only primitive for Connector security claims.
+	 *
+	 * This is internal PHP storage, not a registered Connector action. Only
+	 * lock, request reservation, OIDC replay and release-consent claim keys
+	 * are accepted. WordPress add_option() is an upsert; its cached pre-read
+	 * cannot guarantee exclusivity across workers.
+	 *
+	 * @internal
+	 * @param string $key   Exact internal claim option name.
+	 * @param mixed  $value Native option value (scalar-only record or string).
+	 * @return bool Whether a new database row was inserted.
+	 */
+	public static function insert_unique_claim( string $key, $value ): bool {
+		if ( ! preg_match( '/\A(?:wpconnector_mutation_lock|wpconnector_processed_[a-f0-9]{64}|wpconnector_oidc_replay_[a-f0-9]{64}|wpconnector_oauth_release_claim_[a-f0-9]{32})\z/D', $key )
+			|| ( ! is_string( $value ) && ! is_array( $value ) ) ) {
+			return false;
+		}
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! method_exists( $wpdb, 'insert' ) || ! method_exists( $wpdb, 'suppress_errors' ) ) {
+			return false;
+		}
+
+		// Duplicate contention is expected. Never expose raw database errors,
+		// and restore the caller's error policy on every path.
+		$previous = $wpdb->suppress_errors( true );
+		try {
+			$claimed = $wpdb->insert(
+				$wpdb->options,
+				array(
+					'option_name'  => $key,
+					'option_value' => maybe_serialize( $value ),
+					'autoload'     => 'no',
+				),
+				array( '%s', '%s', '%s' )
+			);
+		} finally {
+			$wpdb->suppress_errors( $previous );
+		}
+
+		// Coordination rows are never autoloaded. Clear individual and
+		// negative option cache entries; a failed readback remains closed.
+		wp_cache_delete( $key, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		return 1 === $claimed;
 	}
 }
