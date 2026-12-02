@@ -58,7 +58,7 @@ class FleetHealthTests(unittest.TestCase):
             self.site[key]=False
             result=self.report()
             self.assertEqual(result["sites"][0]["overall"],"critical")
-            self.assertEqual(result["sites"][0]["checks"]["health"],"unknown")
+            self.assertEqual(result["sites"][0]["checks"]["health"],"critical")
             self.assertFalse(any(x["event"]=="recovered" for x in result["transitions"]))
             self.site[key]=True
         # Age the same observation, rather than fabricating an older sample.
@@ -125,7 +125,59 @@ class FleetHealthTests(unittest.TestCase):
         self.data["as_of"]+=1
         self.site["oauth_required"]=False
         self.site["oauth_expires_at"]=None
-        self.assertEqual(self.report()["transitions"][0]["event"],"scope_changed_reconcile")
+        report=self.report()
+        self.assertEqual(report["transitions"][0]["event"],"scope_changed_reconcile")
+        self.assertEqual(report["sites"][0]["checks"]["oauth"],"critical")
+        self.data["previous"]=previous(report)
+        self.data["as_of"]+=1
+        self.site["observed_at"]+=1
+        repeat=self.report()
+        self.assertEqual(repeat["sites"][0]["checks"]["oauth"],"critical")
+        self.assertEqual(repeat["transitions"][0]["event"],"scope_changed_reconcile")
+
+    def test_unknown_cannot_erase_incident_even_when_newer(self):
+        self.site["health"]="unreachable"
+        self.data["previous"]=previous(self.report())
+        self.data["as_of"]+=1
+        self.site["observed_at"]+=1
+        self.site["health"]=None
+        self.assertEqual(self.state("health"),"critical")
+        self.assertIn("recovery_unverified",[x["event"] for x in self.report()["transitions"]])
+        self.site["health"]="healthy"
+        self.assertEqual(self.state("health"),"ok")
+
+    def test_same_observation_cannot_lower_critical_to_warning(self):
+        self.site["health"]="unreachable"
+        self.data["previous"]=previous(self.report())
+        self.data["as_of"]+=1
+        self.site["health"]="degraded"
+        self.assertEqual(self.state("health"),"critical")
+        self.site["observed_at"]+=1
+        self.assertEqual(self.state("health"),"warning")
+
+    def test_entire_inventory_missing_stays_critical(self):
+        self.data["previous"]=previous(self.report())
+        self.data["as_of"]+=1
+        self.data["sites"]=[]
+        report=self.report()
+        self.assertEqual(report["summary"]["critical"],1)
+        self.assertFalse(report["sites"][0]["observation_present"])
+        self.data["previous"]=previous(report)
+        self.data["as_of"]+=1
+        self.assertEqual(self.report()["summary"]["critical"],1)
+        del self.data["previous"]
+        with self.assertRaises(health.EvidenceError):
+            self.report()
+
+    @unittest.skipUnless(os.name=="posix","POSIX private hardlink test")
+    def test_private_input_hardlink_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/"input.json"
+            p.write_text(json.dumps(self.data),encoding="utf-8")
+            p.chmod(0o600)
+            os.link(p,Path(directory)/"alias.json")
+            with self.assertRaises(health.EvidenceError):
+                health.read_private(p)
 
     def test_missing_site_requires_reconciliation(self):
         old=self.report()

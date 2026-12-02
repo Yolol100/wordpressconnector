@@ -128,8 +128,8 @@ def evaluate(data):
         raise EvidenceError("Unsupported schema version.")
     as_of = number(data["as_of"], 1)
     sites = data["sites"]
-    if not isinstance(sites, list) or not 1 <= len(sites) <= 500:
-        raise EvidenceError("Require one to 500 observations.")
+    if not isinstance(sites, list) or len(sites) > 500:
+        raise EvidenceError("Require at most 500 observations.")
     previous = data.get("previous")
     prior = {}
     if previous is not None:
@@ -147,6 +147,8 @@ def evaluate(data):
             if any(not isinstance(state, str) or state not in STATES for state in checks.values()):
                 raise EvidenceError("Invalid previous check state.")
             prior[ref] = (owner, timestamp(row["observed_at"], previous["as_of"]), checks)
+    if not sites and not prior:
+        raise EvidenceError("Require observations or a prior inventory.")
     rows, transitions, seen = [], [], set()
     for site in sites:
         states = observations(site, as_of)
@@ -166,11 +168,21 @@ def evaluate(data):
             # An old snapshot cannot prove recovery, even when re-evaluated
             # within the freshness window or after a prior missing report.
             before = old_checks.get(check)
-            if before in ("unknown", "warning", "critical") and states[check] == "ok" and not new_observation:
-                states[check] = before
-                transitions.append({"site_ref":ref,"owner_ref":owner,"check":check,
-                                    "event":"recovery_unverified","state":before})
-                continue
+            if before in ("unknown", "warning", "critical"):
+                candidate = states[check]
+                if candidate == "not_applicable":
+                    states[check] = before
+                    transitions.append({"site_ref":ref,"owner_ref":owner,"check":check,
+                                        "event":"scope_changed_reconcile","state":before})
+                    continue
+                if RANK[candidate] < RANK[before] and (
+                    candidate == "unknown" or not new_observation
+                    or states["authorization"] != "ok" or states["freshness"] != "ok"
+                ):
+                    states[check] = before
+                    transitions.append({"site_ref":ref,"owner_ref":owner,"check":check,
+                                        "event":"recovery_unverified","state":before})
+                    continue
             state, before = states[check], old_checks.get(check)
             event = None
             if state in ("unknown", "warning", "critical"):
@@ -180,13 +192,8 @@ def evaluate(data):
                     event = "escalated"
                 elif state != before:
                     event = "changed"
-            elif before in ("unknown", "warning", "critical"):
-                # A non-applicable scope does not prove a previously failing
-                # OAuth credential recovered. Require fresh observed OK.
-                if state == "ok":
-                    event = "recovered"
-                else:
-                    event = "scope_changed_reconcile"
+            elif before in ("unknown", "warning", "critical") and state == "ok":
+                event = "recovered"
             if event:
                 transitions.append({"site_ref": ref, "owner_ref": owner, "check": check, "event": event, "state": state})
         overall = max(states.values(), key=lambda s:RANK[s])
@@ -228,8 +235,8 @@ def read_private(path):
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise EvidenceError("Require regular private input file.")
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise EvidenceError("Require regular private input file with one link.")
         if os.name == "posix" and info.st_mode & 0o077:
             raise EvidenceError("Private input must not be group/world accessible.")
         content = handle.read(MAX_BYTES+1)
