@@ -1,0 +1,100 @@
+import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.mjs';
+import { loadAuthorizedSites } from './registry.mjs';
+
+const INGRESS = 'https://site-read-broker.internal/v1/read';
+const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
+const PATH = '/wp-json/webactueel-wordpress-connector/v1/mcp';
+const FIELDS = ['action','confirm','dry_run','origin','payload','site_id','subject','tenant_id'];
+const APPROVAL = ['expires_at','origin','site_id','subject','tenant_id'];
+const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, keys) => isObject(x) && Object.keys(x).sort().join(',') === keys.join(',');
+const fail = () => { throw new AccessDenied('Private site read unavailable'); };
+const json = (data, status=200) => new Response(JSON.stringify(data), {status, headers:{'content-type':'application/json','cache-control':'no-store'}});
+
+export function validateApproval(approval, now=Date.now()) {
+  if (!exact(approval, APPROVAL) || ![approval.site_id, approval.tenant_id, approval.subject].every(x => typeof x==='string' && ID.test(x)) ||
+      typeof approval.origin !== 'string' || canonicalSiteOrigin(approval.origin)!==approval.origin ||
+      !Number.isSafeInteger(approval.expires_at) || approval.expires_at<=now || approval.expires_at>now+86400000) fail();
+  return Object.freeze({...approval});
+}
+
+export async function boundedJson(message, limit) {
+  if (!message.body || !/^application\/json(?:\s*;|$)/i.test(message.headers.get('content-type')??'')) fail();
+  const reader=message.body.getReader(); const chunks=[]; let size=0;
+  try {
+    while(true) {
+      const {done,value}=await reader.read(); if(done) break;
+      size+=value.byteLength; if(size>limit) fail(); chunks.push(value);
+    }
+  } finally { void reader.cancel().catch(()=>{}); reader.releaseLock(); }
+  const bytes=new Uint8Array(size); let offset=0;
+  for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
+  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+}
+
+function validateEnvelope(value, approval) {
+  if (!exact(value,FIELDS) || value.dry_run!==true || value.confirm!==false || !exact(value.payload,[]) ||
+      !READ_ACTIONS.includes(value.action) || !['tenant_id','subject','site_id','origin'].every(k=>value[k]===approval[k])) fail();
+  return value;
+}
+
+function narrowResult(action, data, origin) {
+  if(!isObject(data)) fail();
+  if(action==='site.identity.inspect') {
+    const keys=['WPLANG','blogdescription','blogname','timezone_string'];
+    if(!exact(data.fields,keys) || !keys.every(k=>typeof data.fields[k]==='string' && data.fields[k].length<=1024) || !/^[a-f0-9]{64}$/.test(data.fingerprint??'')) fail();
+    return {fields:Object.fromEntries(keys.map(k=>[k,data.fields[k]])),fingerprint:data.fingerprint};
+  }
+  // Return only fixed capability booleans; no plugin inventory, paths, raw options or secrets.
+  if(!isObject(data.wordpress) || !isObject(data.builders) || data.wordpress.environment_type!=='staging' ||
+     typeof data.wordpress.site_url!=='string' || canonicalSiteOrigin(data.wordpress.site_url)!==origin) fail();
+  const keys=['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'];
+  if(!keys.every(k=>typeof data.builders[k]==='boolean')) fail();
+  return {environment:'staging',builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
+}
+
+async function checkGrant(db, actor, approval) {
+  const sites=(await loadAuthorizedSites(db,actor)).filter(x=>x.site_id===approval.site_id);
+  if(sites.length!==1 || sites[0].site_url!==approval.origin) fail();
+}
+
+// Private ingress only. The transport is a separately verified single-site credential
+// boundary (not global fetch); no public endpoint or caller-supplied URL is accepted.
+export function createSiteReadBroker({db, approval, transport, now=Date.now, uuid=()=>crypto.randomUUID()}) {
+  return {async fetch(request) {
+    let timer; const ctl=new AbortController();
+    const onAbort=()=>ctl.abort();
+    try {
+      if(!(request instanceof Request) || request.url!==INGRESS || request.method!=='POST' || request.headers.has('authorization') || request.headers.has('cookie') || !transport || typeof transport.fetch!=='function') fail();
+      request.signal.addEventListener('abort',onAbort,{once:true});
+      if(request.signal.aborted) fail();
+      const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new AccessDenied());},4000);});
+      const run=async()=>{
+        const approved=validateApproval(approval,now());
+        const input=validateEnvelope(await boundedJson(request,2048),approved);
+        const actor={verified:true,tenantId:approved.tenant_id,subject:approved.subject,scopes:['sites:read']};
+        await checkGrant(db,actor,approved); ctl.signal.throwIfAborted();
+        const call=async action=>{
+          const id=uuid();
+          if(typeof id!=='string' || !/^[0-9a-f-]{36}$/.test(id)) fail();
+          const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
+          const upstream=await transport.fetch(new Request(approved.origin+PATH,{method:'POST',redirect:'manual',signal:ctl.signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})}));
+          ctl.signal.throwIfAborted();
+          if(!(upstream instanceof Response) || upstream.status!==200 || upstream.redirected) fail();
+          const rpc=await boundedJson(upstream,65536);
+          const value=rpc?.result?.structuredContent?.result;
+          if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !isObject(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
+          return narrowResult(action,value.data,approved.origin);
+        };
+        // Check the actual WordPress environment before any identity result.
+        const discovery=await call('connector.discover');
+        validateApproval(approved,now()); await checkGrant(db,actor,approved); ctl.signal.throwIfAborted();
+        const result=input.action==='connector.discover'?discovery:await call(input.action);
+        validateApproval(approved,now()); await checkGrant(db,actor,approved); ctl.signal.throwIfAborted();
+        return json({ok:true,tenant_id:approved.tenant_id,subject:approved.subject,site_id:approved.site_id,origin:approved.origin,action:input.action,result});
+      };
+      return await Promise.race([run(),deadline]);
+    } catch { return json({ok:false,error:'Site read unavailable'},403); }
+    finally { clearTimeout(timer); if(request instanceof Request) request.signal.removeEventListener('abort',onAbort); }
+  }};
+}
