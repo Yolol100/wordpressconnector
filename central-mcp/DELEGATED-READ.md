@@ -71,3 +71,5 @@ Do not treat the existence of this test as evidence it has passed. The runtime s
 ## Cancellation and total time limits
 
 The gateway five-second deadline starts before its first registry query, including preflight and final readback. The broker and Node transport cancel bounded JSON readers when the caller aborts and fail closed if a stalled registry/DNS/transport resolves after cancellation. The broker and transport retain four- and three-second hard deadlines. All three read-only tool descriptors declare bounded read safety metadata; server-side authorization remains mandatory. No deployment or credential provisioning is implied.
+
+The approval's remaining lifetime also bounds the broker and native egress deadlines. Recheck approval after every registry query and immediately before each native call, including after asynchronous DNS and credential lookup in the trusted in-process adapter. Empty payload means zero keys (including no empty-name key); fingerprints must be scalar 64-character hexadecimal strings. Expiry, cancellation or invalid results fail closed. This does not provision a live broker or credential.

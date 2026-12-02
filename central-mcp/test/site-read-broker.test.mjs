@@ -32,7 +32,7 @@ function nativeMock({change=x=>x,status=200,after=()=>{}}={}){
     };return req;
   };return {request,calls};
 }
-const setup=({db=makeRegistry(),approved=approval,mock=nativeMock(),getCredential=async()=>credential,resolve4=async()=>['93.184.216.34']}={})=>({db,mock,broker:createSiteReadBroker({db,approval:approved,now:()=>time,transport:createPinnedSiteTransport({origin,getCredential,resolve4,request:mock.request,now:()=>time})})});
+const setup=({db=makeRegistry(),approved=approval,mock=nativeMock(),getCredential=async()=>credential,resolve4=async()=>['93.184.216.34'],now=()=>time}={})=>({db,mock,broker:createSiteReadBroker({db,approval:approved,now,transport:createPinnedSiteTransport({origin,getCredential,resolve4,request:mock.request,now})})});
 test('gateway to broker to native MCP: only redacted discovery capabilities returned',async()=>{
   const {db,broker,mock}=setup();const result=await executeDelegatedRead(db,broker,actor,row.id,'connector.discover');
   assert.deepEqual(result,{site_id:row.id,action:'connector.discover',executed:true,result:{environment:'staging',builders}});assert.deepEqual(mock.calls,['connector.discover']);
@@ -96,4 +96,53 @@ test('caller cancellation during DNS lookup prevents late credential access',{ti
   ctl.abort();assert.equal((await pending).status,403);
   release(['93.184.216.34']);await new Promise(r=>setImmediate(r));
   assert.equal(credentialCalls,0);assert.deepEqual(mock.calls,[]);
+});
+
+test('empty-name payload key is not an empty payload',async()=>{
+  const {broker,mock}=setup();
+  assert.equal((await broker.fetch(inbound('site.identity.inspect',{payload:{'':'not-empty'}}))).status,403);
+  assert.deepEqual(mock.calls,[]);
+});
+test('native fingerprint must be a scalar hexadecimal string',async()=>{
+  for(const fingerprint of [[identity.fingerprint],{value:identity.fingerprint},true,1]){
+    const {broker,mock}=setup({mock:nativeMock({change:x=>{
+      if(x.result.structuredContent.result.action==='site.identity.inspect')x.result.structuredContent.result.data.fingerprint=fingerprint;
+      return x;
+    }})});
+    assert.equal((await broker.fetch(inbound())).status,403);
+    assert.deepEqual(mock.calls,['connector.discover','site.identity.inspect']);
+  }
+});
+test('expiry during either registry query blocks next native call',async()=>{
+  for(const expireOn of [1,2,3]){
+    let now=time,reads=0;const db=makeRegistry();
+    const original=db.prepare.bind(db);
+    db.prepare=sql=>{const stmt=original(sql);return {bind(...args){const bound=stmt.bind(...args);return {async all(){
+      const rows=await bound.all();if(++reads===expireOn)now=approval.expires_at;return rows;
+    }};}};};
+    const {broker,mock}=setup({db,now:()=>now});
+    assert.equal((await broker.fetch(inbound())).status,403);
+    assert.deepEqual(mock.calls,[[],['connector.discover'],['connector.discover','site.identity.inspect']][expireOn-1]);
+  }
+});
+test('expiry during DNS or credential lookup blocks HTTPS and late credentials',async()=>{
+  for(const stage of ['dns','credential']){
+    let now=time,credentials=0;
+    const {broker,mock}=setup({now:()=>now,
+      resolve4:async()=>{if(stage==='dns')now=approval.expires_at;return ['93.184.216.34'];},
+      getCredential:async()=>{credentials++;if(stage==='credential')now=approval.expires_at;return {...credential,expires_at:time+120000};}
+    });
+    assert.equal((await broker.fetch(inbound())).status,403);
+    assert.deepEqual(mock.calls,[]);
+    assert.equal(credentials,stage==='dns'?0:1);
+  }
+});
+test('approval deadline cancels stalled native transport before late credential use',{timeout:1000},async()=>{
+  let release,credentials=0;
+  const {broker,mock}=setup({approved:{...approval,expires_at:time+60},resolve4:()=>new Promise(r=>{release=r;}),getCredential:async()=>{credentials++;return credential;}});
+  const pending=broker.fetch(inbound());
+  while(!release)await new Promise(r=>setImmediate(r));
+  assert.equal((await pending).status,403);
+  release(['93.184.216.34']);await new Promise(r=>setImmediate(r));
+  assert.equal(credentials,0);assert.deepEqual(mock.calls,[]);
 });
