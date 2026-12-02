@@ -79,15 +79,37 @@ export async function githubAuthorizeUrl(config, state, verifier, cryptoProvider
   return url.toString();
 }
 
-async function smallJson(response) {
+// Abort must cover the response body as well as fetching headers. A stalled
+// or non-cooperative stream must not hold an OAuth callback open.
+function cancelWithoutWaiting(stream) {
+  try { Promise.resolve(stream?.cancel()).catch(() => {}); } catch { /* Best effort. */ }
+}
+
+async function untilAbort(pending, signal) {
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(new Error('Central authentication unavailable'));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, {once:true});
+  });
+  try {
+    const value = await Promise.race([pending, aborted]);
+    if (signal.aborted) deny();
+    return value;
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function smallJson(response, signal) {
   const limit = 16384;
   const mediaType = (response?.headers?.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
   const declared = response?.headers?.get('content-length') ?? null;
-  if (response?.status !== 200 || response.redirected === true ||
+  if (signal.aborted || response?.status !== 200 || response.redirected === true ||
       (mediaType !== 'application/json' && !/^application\/[a-z0-9!#$&^_.+-]+\+json$/.test(mediaType)) ||
       (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) ||
       typeof response.body?.getReader !== 'function') {
-    try { await response?.body?.cancel(); } catch { /* Best-effort stream cleanup. */ }
+    cancelWithoutWaiting(response?.body);
     deny();
   }
   const reader = response.body.getReader();
@@ -96,28 +118,52 @@ async function smallJson(response) {
     let bytes = 0;
     let content = '';
     for (;;) {
-      const {done, value} = await reader.read();
+      if (signal.aborted) deny();
+      const {done, value} = await untilAbort(reader.read(), signal);
       if (done) break;
       bytes += value.byteLength;
       if (bytes > limit) deny();
       content += decoder.decode(value, {stream:true});
     }
     content += decoder.decode();
+    if (signal.aborted) deny();
     const parsed = JSON.parse(content);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) deny();
     return parsed;
   } catch {
-    try { await reader.cancel(); } catch { /* Best-effort stream cleanup. */ }
+    cancelWithoutWaiting(reader);
     deny();
   } finally {
     reader.releaseLock();
   }
 }
 
+// Preserve the existing eight-second per-request timeout. Explicitly race
+// both fetch and streamed body reads, and cancel a response arriving late.
+async function providerJson(fetchFn, url, options) {
+  const signal = AbortSignal.timeout(8000);
+  if (signal.aborted) deny();
+  let response;
+  try {
+    const pending = Promise.resolve(fetchFn(url, {...options, signal})).then(value => {
+      response = value;
+      if (signal.aborted) {
+        cancelWithoutWaiting(value?.body);
+        deny();
+      }
+      return value;
+    });
+    return await smallJson(await untilAbort(pending, signal), signal);
+  } catch {
+    if (signal.aborted) cancelWithoutWaiting(response?.body);
+    deny();
+  }
+}
+
 export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = fetch) {
   if (!CODE.test(code ?? '') || !VERIFIER.test(verifier ?? '') ||
       typeof fetchFn !== 'function') deny();
-  const tokenResponse = await fetchFn('https://github.com/login/oauth/access_token', {
+  const exchange = await providerJson(fetchFn, 'https://github.com/login/oauth/access_token', {
     method: 'POST',
     redirect: 'manual',
     headers: {
@@ -132,14 +178,12 @@ export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = 
       redirect_uri: config.callback,
       code_verifier: verifier,
     }),
-    signal: AbortSignal.timeout(8000),
   });
-  const exchange = await smallJson(tokenResponse);
   const token = exchange.access_token;
   if (typeof token !== 'string' || token.length < 20 || token.length > 1024 ||
       typeof exchange.token_type !== 'string' || exchange.token_type.toLowerCase() !== 'bearer') deny();
 
-  const userResponse = await fetchFn('https://api.github.com/user', {
+  const user = await providerJson(fetchFn, 'https://api.github.com/user', {
     method: 'GET',
     redirect: 'manual',
     headers: {
@@ -148,9 +192,7 @@ export async function verifiedGithubPrincipal(config, code, verifier, fetchFn = 
       'User-Agent': 'WebactueelCentralMCP',
       'X-GitHub-Api-Version': '2022-11-28',
     },
-    signal: AbortSignal.timeout(8000),
   });
-  const user = await smallJson(userResponse);
   if (!Number.isSafeInteger(user.id) || user.id <= 0 ||
       String(user.id) !== config.userId) deny();
   // The Github token is deliberately not included in OAuth grant props.
