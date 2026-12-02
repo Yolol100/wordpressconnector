@@ -139,8 +139,15 @@ namespace {
         || $calls !== $GLOBALS['release_calls']) {
         throw new \RuntimeException('Native updater affected an unrelated plugin.');
     }
-    if (false !== $adapter->nativeUpdateOffer(false, array('UpdateURI' => $uri, 'Version' => $newerVersion), $plugin, array())) {
-        throw new \RuntimeException('Native updater offered equal version.');
+    $equal = $adapter->nativeUpdateOffer(false, array('UpdateURI' => $uri, 'Version' => $newerVersion), $plugin, array());
+    if (! is_array($equal) || $equal['version'] !== $newerVersion || $equal['id'] !== $uri
+        || '' !== $equal['package'] || false !== $equal['autoupdate']) {
+        throw new \RuntimeException('Equal-version metadata must preserve Core opt-in without an installable package.');
+    }
+    // WordPress Core routes equal versions into no_update, which is used
+    // by WP_Plugins_List_Table to recognize update-supported plugins.
+    if (version_compare($equal['version'], $newerVersion, '>')) {
+        throw new \RuntimeException('Equal release would be treated as an upgrade.');
     }
     $GLOBALS['test_release_version'] = '1.18.9';
     if (false !== $adapter->nativeUpdateOffer(false, $meta, $plugin, array())) {
@@ -231,6 +238,43 @@ namespace {
         ! isset($GLOBALS['wp_site_transients']['update_plugins']->response['other/keep.php'])) {
         throw new \RuntimeException('Installed version did not clear its own stale native update.');
     }
+    $current = $GLOBALS['wp_site_transients']['update_plugins']->no_update[$plugin] ?? null;
+    if (! is_object($current) || $current->new_version !== $version[1] || $current->plugin !== $plugin
+        || $current->id !== $uri || '' !== $current->package || false !== $current->autoupdate
+        || ! isset($GLOBALS['wp_site_transients']['update_plugins']->no_update['other/nochange.php'])) {
+        throw new \RuntimeException('Current version is missing safe Core no_update metadata.');
+    }
+    // The next approved release must replace no_update with a normal offer,
+    // without setting automatic update consent or installing anything.
+    $GLOBALS['test_release_version'] = $newerVersion;
+    if (! $adapter->refreshNativeUpdateNotice(true) ||
+        isset($GLOBALS['wp_site_transients']['update_plugins']->no_update[$plugin]) ||
+        $GLOBALS['wp_site_transients']['update_plugins']->response[$plugin]->new_version !== $newerVersion ||
+        false !== $GLOBALS['wp_site_transients']['update_plugins']->response[$plugin]->autoupdate) {
+        throw new \RuntimeException('New release failed to replace current-version metadata safely.');
+    }
+    $GLOBALS['test_release_version'] = $version[1];
+    if (! $adapter->refreshNativeUpdateNotice(true)) {
+        throw new \RuntimeException('Current-version refresh failed.');
+    }
+    $GLOBALS['test_release_version'] = '1.18.9';
+    if (! $adapter->refreshNativeUpdateNotice(true) ||
+        isset($GLOBALS['wp_site_transients']['update_plugins']->response[$plugin]) ||
+        isset($GLOBALS['wp_site_transients']['update_plugins']->no_update[$plugin]) ||
+        ! isset($GLOBALS['wp_site_transients']['update_plugins']->no_update['other/nochange.php'])) {
+        throw new \RuntimeException('Older release retained stale connector metadata or affected another plugin.');
+    }
+    // A conflicting update provider must not be silently displaced by the
+    // equal-version manual refresh.
+    $GLOBALS['test_release_version'] = $version[1];
+    $conflicting = (object) array('id' => 'https://other.example/provider');
+    $GLOBALS['wp_site_transients']['update_plugins']->response[$plugin] = $conflicting;
+    if (! $adapter->refreshNativeUpdateNotice(true) ||
+        $GLOBALS['wp_site_transients']['update_plugins']->response[$plugin] !== $conflicting ||
+        isset($GLOBALS['wp_site_transients']['update_plugins']->no_update[$plugin])) {
+        throw new \RuntimeException('Equal release displaced a conflicting native offer.');
+    }
+    unset($GLOBALS['wp_site_transients']['update_plugins']->response[$plugin]);
     // Failed release API must not overwrite unrelated or existing update data.
     $GLOBALS['test_release_status'] = 503;
     $beforeFailure = serialize($GLOBALS['wp_site_transients']['update_plugins']);
