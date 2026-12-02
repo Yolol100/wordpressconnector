@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-$path=__DIR__.'/../plugin/wordpressconnector/includes/Admin/ElementorJsonImport.php';
+$path=__DIR__.'/../plugin/wordpressconnector/includes/Admin/class-elementorjsonimport.php';
 $source=file_get_contents($path);
 if(!is_string($source)||''===$source) {
     fwrite(STDERR,"ElementorJsonImport.php is missing or unreadable.\n");

@@ -15,11 +15,11 @@ $main=$read('plugin/wordpressconnector/wordpressconnector.php');
 $plugin=$read('plugin/wordpressconnector/includes/class-plugin.php');
 $elementor=$read('plugin/wordpressconnector/includes/Adapters/class-elementoradapter.php');
 $elementor.=$read('plugin/wordpressconnector/includes/Adapters/trait-elementoradapteractions.php');
-$capabilities=$read('plugin/wordpressconnector/includes/Adapters/ElementorCapabilitiesAdapter.php');
+$capabilities=$read('plugin/wordpressconnector/includes/Adapters/class-elementorcapabilitiesadapter.php');
 $forms=$read('plugin/wordpressconnector/includes/Adapters/class-elementorformsadapter.php');
-$export=$read('plugin/wordpressconnector/includes/Admin/ElementorJsonExport.php');
+$export=$read('plugin/wordpressconnector/includes/Admin/class-elementorjsonexport.php');
 $export.=$read('plugin/wordpressconnector/includes/Admin/trait-elementorjsonexportmethods.php');
-$import=$read('plugin/wordpressconnector/includes/Admin/ElementorJsonImport.php');
+$import=$read('plugin/wordpressconnector/includes/Admin/class-elementorjsonimport.php');
 $import.=$read('plugin/wordpressconnector/includes/Admin/trait-elementorjsonimportmethods.php');
 $settings=$read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $settings.=$read('plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
@@ -31,7 +31,7 @@ $normalizedForms=preg_replace('/\s+/','',$forms);
 if(!is_string($normalizedExport)||!is_string($normalizedImport)||!is_string($normalizedCapabilities)||!is_string($normalizedForms)) {
     exit(1);
 }
-foreach(array('includes/Security/GitHubOidc.php','includes/Adapters/AbilitiesAdapter.php','includes/Adapters/class-cachemaintenanceadapter.php','includes/Adapters/class-codesnippetsadapter.php','includes/Adapters/ElementorCapabilitiesAdapter.php','includes/Adapters/class-elementorformsadapter.php','includes/Admin/ElementorJsonExport.php','includes/Admin/ElementorJsonImport.php','includes/Adapters/class-yoastadapter.php') as $relative) {
+foreach(array('includes/Security/GitHubOidc.php','includes/Adapters/AbilitiesAdapter.php','includes/Adapters/class-cachemaintenanceadapter.php','includes/Adapters/class-codesnippetsadapter.php','includes/Adapters/class-elementorcapabilitiesadapter.php','includes/Adapters/class-elementorformsadapter.php','includes/Admin/class-elementorjsonexport.php','includes/Admin/class-elementorjsonimport.php','includes/Adapters/class-yoastadapter.php') as $relative) {
     if(strpos($main,$relative)===false) {
         fwrite(STDERR,"Main plugin bootstrap is missing {$relative}.\n");
         exit(1);
@@ -96,5 +96,31 @@ foreach(array('Reconnect trusted GitHub Actions','REST health endpoint','Legacy 
 if(strpos($settings,'WP Agent')!==false) {
     fwrite(STDERR,"Retired WP Agent preference remains in connector settings.\n");
     exit(1);
+}
+// The legacy include and canonical path load the same class in either order.
+foreach (array(
+    array('includes/Adapters/ElementorCapabilitiesAdapter.php', 'includes/Adapters/class-elementorcapabilitiesadapter.php', 'Webactueel\\WordPressConnector\\Adapters\\ElementorCapabilitiesAdapter'),
+    array('includes/Admin/ElementorJsonExport.php', 'includes/Admin/class-elementorjsonexport.php', 'Webactueel\\WordPressConnector\\Admin\\ElementorJsonExport'),
+    array('includes/Admin/ElementorJsonImport.php', 'includes/Admin/class-elementorjsonimport.php', 'Webactueel\\WordPressConnector\\Admin\\ElementorJsonImport'),
+    array('includes/Support/Input.php', 'includes/Support/class-input.php', 'Webactueel\\WordPressConnector\\Support\\Input'),
+    array('includes/Runtime/SnapshotStore.php', 'includes/Runtime/class-snapshotstore.php', 'Webactueel\\WordPressConnector\\Runtime\\SnapshotStore'),
+    array('includes/Security/SitePairing.php', 'includes/Security/class-sitepairing.php', 'Webactueel\\WordPressConnector\\Security\\SitePairing'),
+) as $index => $entry) {
+    list($legacy, $canonical, $class) = $entry;
+    $legacy = $root . '/plugin/wordpressconnector/' . $legacy;
+    $canonical = $root . '/plugin/wordpressconnector/' . $canonical;
+    if (!is_file($legacy) || !is_file($canonical)) {
+        throw new RuntimeException('Missing legacy or canonical class include.');
+    }
+    if ($index % 2 === 0) {
+        require_once $legacy;
+        require_once $canonical;
+    } else {
+        require_once $canonical;
+        require_once $legacy;
+    }
+    if (!class_exists($class, false) || (new ReflectionClass($class))->getFileName() !== realpath($canonical)) {
+        throw new RuntimeException('Legacy include does not resolve to canonical class.');
+    }
 }
 echo "single-plugin zero-config contract OK\n";
