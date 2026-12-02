@@ -1,0 +1,182 @@
+name: TEST ONLY - connector release integration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'central-mcp/**'
+      - '.github/workflows/central-mcp-foundation.yml'
+      - 'tests/native-auto-update-wp-runtime.php'
+  pull_request:
+    paths:
+      - 'central-mcp/**'
+      - '.github/workflows/central-mcp-foundation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-mcp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  central-mcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the tested Node.js version
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+
+      - name: Require a complete central MCP source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in central-mcp/package.json central-mcp/package-lock.json \
+            central-mcp/auth/package.json central-mcp/auth/package-lock.json \
+            central-mcp/src/worker.mjs central-mcp/auth/src/worker.mjs \
+            central-mcp/auth/src/consent-form.mjs central-mcp/schema.sql \
+            central-mcp/runtime-integration.mjs; do
+            if ! test -s "$file"; then
+              echo "::error::Required central MCP source missing: $file"
+              exit 1
+            fi
+          done
+
+      - name: Install and verify both pinned dependency trees
+        working-directory: central-mcp
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix auth --no-audit --no-fund
+          npm run verify
+
+      - name: Exercise isolated default and staging OAuth/MCP runtime
+        working-directory: central-mcp
+        run: |
+          npm run test:runtime
+          npm run test:runtime -- --staging
+
+      - name: Verify staging deployment packages without uploads or provisioning
+        working-directory: central-mcp
+        env:
+          CENTRAL_STAGING_D1_ID: '20000000-1111-4222-8333-444444444444'
+          CENTRAL_STAGING_KV_ID: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+          CENTRAL_STAGING_GITHUB_CLIENT_ID: 'FixtureStagingClient'
+          CENTRAL_STAGING_GITHUB_USER_ID: '123456789'
+        run: |
+          ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
+          (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
+
+      - name: Verify SQLite tenant foreign-key isolation
+        run: |
+          python3 -I -B - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          connection = sqlite3.connect(":memory:")
+          connection.executescript(Path("central-mcp/schema.sql").read_text())
+          assert connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
+          connection.execute(
+              "INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,?)",
+              ("fixture-site","fixture-tenant","https://example.com","Fixture","active",1),
+          )
+          connection.execute(
+              "INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,?)",
+              ("fixture-site","fixture-tenant","fixture-admin",1),
+          )
+          try:
+              connection.execute(
+                  "INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,?)",
+                  ("fixture-site","other-tenant","other-user",1),
+              )
+          except sqlite3.IntegrityError:
+              print("Cross-tenant foreign key guard PASS")
+          else:
+              raise AssertionError("Cross-tenant grant accepted")
+          assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+          PY
+
+  native-auto-update:
+    name: Disposable native WordPress automatic upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=root"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: Checkout test-only exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: PHP and WP-CLI
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.2'
+          extensions: mysqli, zip
+          coverage: none
+          tools: wp-cli:2.12.0
+      - name: Verify published baseline and build reproducible exact main candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha=32ba65c4ac7ed4d2a62816eaaa3a0b58440aabf2
+          git diff --exit-code "$source_sha" HEAD -- plugin/wordpressconnector
+          source_epoch="$(git show -s --format=%ct "$source_sha")"
+          mkdir -p "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/repeat"
+          for d in candidate repeat; do
+            python3 scripts/build-release-package.py --source plugin/wordpressconnector --zip "$RUNNER_TEMP/$d/wordpressconnector.zip" --sbom "$RUNNER_TEMP/$d/wordpressconnector.spdx.json" --source-commit "$source_sha" --source-date-epoch "$source_epoch"
+          done
+          cmp "$RUNNER_TEMP/candidate/wordpressconnector.zip" "$RUNNER_TEMP/repeat/wordpressconnector.zip"
+          cmp "$RUNNER_TEMP/candidate/wordpressconnector.spdx.json" "$RUNNER_TEMP/repeat/wordpressconnector.spdx.json"
+          python3 -B scripts/verify-release-supply-chain.py "$RUNNER_TEMP/candidate/wordpressconnector.zip" "$RUNNER_TEMP/candidate/wordpressconnector.spdx.json"
+          sha256sum "$RUNNER_TEMP/candidate/wordpressconnector.zip"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 -o "$RUNNER_TEMP/previous.zip" https://github.com/Yolol100/wordpressconnector/releases/download/v1.20.10/wordpressconnector.zip
+          printf 'a03d2cc165e43e80153688ff298dba8c5f7a114648af9840d69fbe22ad5c3190  %s\n' "$RUNNER_TEMP/previous.zip" | sha256sum -c -
+      - name: Fresh local WordPress with exact previous release
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/connector-update-wordpress"
+          wp core download --version=7.1.5 --path="$root" --force
+          wp config create --path="$root" --dbname=wordpress --dbuser=root --dbpass=root --dbhost=127.0.0.1:3306 --skip-check
+          wp config set WP_ENVIRONMENT_TYPE local --path="$root"
+          wp config set FS_METHOD direct --path="$root"
+          wp config set DISABLE_WP_CRON true --raw --path="$root"
+          wp core install --path="$root" --url=http://127.0.0.1:8765 --title='Disposable connector update fixture' --admin_user=admin --admin_password=disposable-ci-password --admin_email=admin@example.test --skip-email
+          wp plugin install "$RUNNER_TEMP/previous.zip" --activate --path="$root"
+          test "$(wp plugin get wordpressconnector --field=version --path="$root")" = 1.20.10
+      - name: Real Core background upgrade, opt-in and corrupt package failure
+        shell: bash
+        env:
+          WPCONNECTOR_QA_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/connector-update-wordpress"
+          export WPCONNECTOR_QA_PACKAGE="$RUNNER_TEMP/candidate/wordpressconnector.zip"
+          export WPCONNECTOR_QA_SHA256="$(sha256sum "$WPCONNECTOR_QA_PACKAGE" | cut -d' ' -f1)"
+          php -S 127.0.0.1:8765 -t "$root" > "$RUNNER_TEMP/connector-fixture-http.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8765/ > /dev/null
+          wp eval-file "$GITHUB_WORKSPACE/tests/native-auto-update-wp-runtime.php" --user=admin --path="$root"
+          test "$(wp plugin get wordpressconnector --field=version --path="$root")" = 1.20.19
+          wp plugin is-active wordpressconnector --path="$root"
+          wp eval-file "$GITHUB_WORKSPACE/tests/native-auto-update-wp-runtime.php" --user=admin --path="$root"
+          curl --fail --silent --show-error http://127.0.0.1:8765/ > /dev/null
+          echo 'Disposable native update and fresh process checks PASS'
