@@ -134,7 +134,8 @@ try {
 $pythonScripts = @('tests/release-supply-chain-tests.py',
     'tests/wpcs-regression-gate-tests.py',
     'tests/plan-readonly-audit-tests.py',
-    'tests/plan-fleet-release-tests.py')
+    'tests/plan-fleet-release-tests.py',
+    'tests/fleet-health-tests.py')
 $pythonExitCode = 125
 $nodeExitCode = 125
 if ($exitCode -eq 0) {
