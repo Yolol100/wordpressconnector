@@ -5,6 +5,25 @@ const ENDPOINT = 'https://site-read-broker.internal/v1/read';
 const MAX_BYTES = 65536;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 
+const IDENTITY_FIELDS = ['WPLANG', 'blogdescription', 'blogname', 'timezone_string'];
+const BUILDER_FIELDS = ['gutenberg', 'elementor', 'elementor_pro', 'woocommerce', 'acf', 'yoast', 'wordpress_abilities'];
+const exact = (value, keys) => value !== null && typeof value === 'object' &&
+  !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
+
+// A private broker is necessary but does not relax the central disclosure contract.
+function validDelegatedResult(action, result) {
+  if (action === 'site.identity.inspect') {
+    return exact(result, ['fields', 'fingerprint']) && exact(result.fields, IDENTITY_FIELDS) &&
+      IDENTITY_FIELDS.every(k => typeof result.fields[k] === 'string' && result.fields[k].length <= 1024) &&
+      typeof result.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(result.fingerprint);
+  }
+  if (action === 'connector.discover') {
+    return exact(result, ['environment', 'builders']) && result.environment === 'staging' &&
+      exact(result.builders, BUILDER_FIELDS) && BUILDER_FIELDS.every(k => typeof result.builders[k] === 'boolean');
+  }
+  return false;
+}
+
 // The broker must be a separately configured private Worker service binding.
 // It must independently verify current membership, site grant, origin and
 // per-site WordPress credentials before contacting the exact WordPress MCP
@@ -80,8 +99,7 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
         Object.keys(data).sort().join(',') !== expected.join(',') ||
         data.ok !== true || data.site_id !== siteId || data.action !== action ||
         data.tenant_id !== actor.tenantId || data.subject !== actor.subject ||
-        data.origin !== envelope.origin || !data.result ||
-        typeof data.result !== 'object' || Array.isArray(data.result)) {
+        data.origin !== envelope.origin || !validDelegatedResult(action, data.result)) {
       throw new AccessDenied('Site response identity mismatch');
     }
     // A revocation during the broker call must prevent disclosure to the caller.

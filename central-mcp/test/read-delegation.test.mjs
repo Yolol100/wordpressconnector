@@ -11,13 +11,15 @@ function registry(rows=[row]) {
     return {bind(tenant,subject){assert.equal(tenant,actor.tenantId);assert.equal(subject,actor.subject);return {async all(){count++;return {results:rows.slice()};}};}};
   }};
 }
-const envelope = (action='site.identity.inspect') => ({ok:true,site_id:row.id,action,tenant_id:actor.tenantId,subject:actor.subject,origin:row.canonical_origin,result:{verified:true}});
+const identity={fields:{WPLANG:'',blogdescription:'Fixture',blogname:'Fixture',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
+const discovery={environment:'staging',builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,false]))};
+const envelope = (action='site.identity.inspect') => ({ok:true,site_id:row.id,action,tenant_id:actor.tenantId,subject:actor.subject,origin:row.canonical_origin,result:action==='site.identity.inspect'?identity:discovery});
 const json = value => new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}});
 for (const action of ['site.identity.inspect','connector.discover']) {
   test('delegates only '+action+' over the private binding', async () => {
     const db=registry(); let called=0;
     const broker={async fetch(request){called++;assert.equal(request.url,'https://site-read-broker.internal/v1/read');assert.equal(request.redirect,'manual');assert.equal(request.headers.has('authorization'),false);assert.deepEqual(await request.json(),{tenant_id:actor.tenantId,subject:actor.subject,origin:row.canonical_origin,site_id:row.id,action,payload:{},dry_run:true,confirm:false});return json(envelope(action));}};
-    assert.deepEqual(await executeDelegatedRead(db,broker,actor,row.id,action),{site_id:row.id,action,executed:true,result:{verified:true}});
+    assert.deepEqual(await executeDelegatedRead(db,broker,actor,row.id,action),{site_id:row.id,action,executed:true,result:envelope(action).result});
     assert.equal(called,1);assert.equal(db.count,2);
   });
 }
@@ -36,6 +38,21 @@ test('rejects absent broker, forged actor, caller-selected origin and mutations'
 test('rejects wrong identity, failed response, malformed or oversized payloads',async()=>{
   for(const response of [json({...envelope(),tenant_id:'other-tenant'}),json({...envelope(),origin:'https://other.example.com'}),json({...envelope(),action:'post.update'}),json({...envelope(),subject:'other-user'}),json({...envelope(),site_id:'other-site'}),json({...envelope(),ok:false}),json({...envelope(),result:null}),json({...envelope(),unexpected:'not allowed'}),new Response(JSON.stringify(envelope()),{headers:{'content-type':'text/plain'}}),new Response('bad',{status:503}),new Response('',{status:302,headers:{location:'https://other.example.com'}}),new Response('bad',{headers:{'content-type':'application/json'}}),json({...envelope(),result:{data:'x'.repeat(65536)}})]){
     await assert.rejects(executeDelegatedRead(registry(),{fetch:async()=>response},actor,row.id,'site.identity.inspect'),AccessDenied);
+  }
+});
+test('central disclosure rejects malformed or expanded action results independently of the broker',async()=>{
+  const cases=[
+    ['site.identity.inspect', {...identity,unexpected:'fixture'}],
+    ['site.identity.inspect', {...identity,fields:{...identity.fields,unexpected:'fixture'}}],
+    ['site.identity.inspect', {...identity,fingerprint:'bad'}],
+    ['site.identity.inspect', {...identity,fields:{...identity.fields,blogname:'x'.repeat(1025)}}],
+    ['connector.discover', {...discovery,unexpected:'fixture'}],
+    ['connector.discover', {...discovery,builders:{...discovery.builders,unexpected:true}}],
+    ['connector.discover', {...discovery,environment:'production'}],
+    ['connector.discover', {...discovery,builders:{...discovery.builders,acf:1}}],
+  ];
+  for(const [action,result] of cases){
+    await assert.rejects(executeDelegatedRead(registry(),{fetch:async()=>json({...envelope(action),result})},actor,row.id,action),AccessDenied);
   }
 });
 test('denies disclosure if the site grant is revoked during dispatch',async()=>{
