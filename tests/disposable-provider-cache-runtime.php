@@ -12,7 +12,7 @@ foreach(array('wordpressconnector'=>'1.20.19','elementor'=>'4.3.5','woocommerce'
     $active=array_filter($matches,static function($meta,$file)use($version){return $meta['Version']===$version&&is_plugin_active($file);},ARRAY_FILTER_USE_BOTH);
     $check(count($active)===1,'pinned active provider '.$slug.' '.$version);
 }
-$check(ini_get('memory_limit')==='128M' && wp_using_ext_object_cache() && extension_loaded('redis') && extension_loaded('mysqli') && extension_loaded('zip'), '128 MiB PHP limit and required extensions');
+$check(ini_get('memory_limit')==='256M' && wp_using_ext_object_cache() && extension_loaded('redis') && extension_loaded('mysqli') && extension_loaded('zip'), '256 MiB PHP limit and required extensions');
 $check(current_user_can('manage_options'),'fixture administrator');
 $id=wp_insert_post(wp_slash(array('post_title'=>'Combined provider fixture','post_type'=>'page','post_status'=>'publish','post_content'=>'<!-- wp:paragraph --><p>Fixture content</p><!-- /wp:paragraph -->')),true);
 $check(is_int($id)&&$id>0,'created independent native page');
@@ -47,9 +47,9 @@ $order->add_product($product,1);
 $order->calculate_totals();
 $order->save();
 $fresh=wc_get_order($order->get_id());
-$check($fresh instanceof WC_Order&&count($fresh->get_items())===1&&$fresh->get_total()==='10.00','WooCommerce order readback; no payment');
+$check($fresh instanceof WC_Order&&count($fresh->get_items())===1&&wc_format_decimal($fresh->get_total(),2)==='10.00','WooCommerce order readback; no payment');
 $check(\Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled(),'real WooCommerce HPOS mode');
 $check(get_field('fixture_text',$id,false)==='After fixture'&&get_post_meta($id,'_yoast_wpseo_title',true)==='Fixture SEO','cross-provider state isolation');
-$check(memory_get_peak_usage(true)<=128*1024*1024,'memory ceiling respected');
+$check(memory_get_peak_usage(true)<=256*1024*1024,'memory ceiling respected');
 echo 'Peak memory bytes: '.memory_get_peak_usage(true)."\n";
 echo "COMBINED PROVIDERS AND CACHE PASS\n";

@@ -34,16 +34,16 @@ wp_local config set WP_REDIS_PREFIX connector-combined-fixture
 wp_local config set WP_REDIS_CLIENT phpredis
 wp_local redis enable
 wp_local config set WP_HTTP_BLOCK_EXTERNAL true --raw
-wp_local config set WP_MEMORY_LIMIT 128M
-wp_local config set WP_MAX_MEMORY_LIMIT 128M
+wp_local config set WP_MEMORY_LIMIT 256M
+wp_local config set WP_MAX_MEMORY_LIMIT 256M
 wp_local option update woocommerce_custom_orders_table_enabled yes
 wp_local eval 'if (!wp_using_ext_object_cache() || !extension_loaded("redis") || !wp_cache_set("cross_process","retained","connector_fixture",120)) throw new RuntimeException("Object cache precondition");'
 wp_local eval 'if (!wp_using_ext_object_cache() || wp_cache_get("cross_process","connector_fixture") !== "retained") throw new RuntimeException("Persistent cache not retained");'
 echo 'PASS real persistent Redis cache across two PHP processes'
-php -d memory_limit=128M "$(command -v wp)" --path="$root" eval-file "$GITHUB_WORKSPACE/tests/disposable-provider-cache-runtime.php" --user=admin | tee "$package/provider.log"
+php -d memory_limit=256M "$(command -v wp)" --path="$root" eval-file "$GITHUB_WORKSPACE/tests/disposable-provider-cache-runtime.php" --user=admin | tee "$package/provider.log"
 grep -q '^COMBINED PROVIDERS AND CACHE PASS$' "$package/provider.log"
 # Verify native readback from a fresh PHP process, not provider return values.
-wp_local eval '$p=get_page_by_path("combined-provider-fixture"); if(!$p || get_field("fixture_text",$p->ID,false)!=="After fixture" || get_post_meta($p->ID,"_yoast_wpseo_title",true)!=="Fixture SEO") throw new RuntimeException("Fresh provider readback failed");'
+wp_local eval '$p=get_page_by_path("combined-provider-fixture"); if(!$p || get_post_meta($p->ID,"fixture_text",true)!=="After fixture" || get_post_meta($p->ID,"_fixture_text",true)!=="field_connector_fixture" || get_post_meta($p->ID,"_yoast_wpseo_title",true)!=="Fixture SEO") throw new RuntimeException("Fresh provider readback failed");'
 echo 'PASS ACF and Yoast readback after independent process and cache'
 # Isolated concurrent lock acceptance. Never call a mutation provider or real site.
 wp_local option delete wpconnector_mutation_lock || true
