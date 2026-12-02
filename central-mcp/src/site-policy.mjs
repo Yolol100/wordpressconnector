@@ -19,9 +19,10 @@ const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 const SCOPE_READ = 'sites:read';
 const SCOPE_WRITE = 'sites:write';
 export const READ_ACTIONS = Object.freeze([
-  // WordPress MCP explicitly permits this empty-payload inspection with wpconnector:read.
-  // connector.setup.inspect remains admin-only and must not be advertised as read scope.
+  // These are the exact empty-payload native WordPress OAuth read probes.
+  // connector.setup.inspect remains admin-only.
   'site.identity.inspect',
+  'connector.discover',
 ]);
 
 function isRecord(value) {
