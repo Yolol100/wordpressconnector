@@ -112,8 +112,12 @@ php -S 127.0.0.1:8765 -t "$restored" > "$backup/http.log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
 curl --fail --silent --show-error --retry 5 --retry-connrefused "$url/" > /dev/null
-curl --fail --silent --show-error "$url/?rest_route=/webactueel-wordpress-connector/v1/presence" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["ok"] is True and v["connector"]=="webactueel-wordpress-connector"'
-echo 'PASS restored page, REST presence, plugin, cron and source isolation'
+status="$(curl --silent --show-error --output "$backup/http-presence.json" --write-out '%{http_code}' "$url/?rest_route=/webactueel-wordpress-connector/v1/presence")"
+test "$status" = 403
+python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); assert v["code"]=="wpconnector_https_required"' "$backup/http-presence.json"
+# Simulate HTTPS only in this isolated WP-CLI process, never claim real TLS.
+wp_restored eval '$_SERVER["HTTPS"]="on"; if (!is_ssl()) throw new RuntimeException("HTTPS fixture precondition"); $r=rest_do_request(new WP_REST_Request("GET","/webactueel-wordpress-connector/v1/presence")); if ($r->get_status()!==200 || $r->get_data()["ok"]!==true) throw new RuntimeException("HTTPS presence failed"); $h=rest_do_request(new WP_REST_Request("GET","/webactueel-wordpress-connector/v1/health")); if ($h->get_status()!==401) throw new RuntimeException("Anonymous HTTPS health unexpectedly accepted");'
+echo 'PASS restored page, HTTP denial, simulated HTTPS REST presence, plugin, cron and source isolation'
 kill "$server_pid"
 wait "$server_pid" || true
 trap - EXIT
