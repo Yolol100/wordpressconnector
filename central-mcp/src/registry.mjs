@@ -1,4 +1,4 @@
-import { AccessDenied, listVisibleSites } from './site-policy.mjs';
+import { AccessDenied, assertReadPrincipal, listVisibleSites } from './site-policy.mjs';
 
 const SELECT_SITES = `
 SELECT s.id, s.tenant_id, s.canonical_origin, s.label,
@@ -20,17 +20,25 @@ ORDER BY s.id
 LIMIT 100`;
 
 export async function loadAuthorizedSites(db, actor) {
-  if (actor?.verified !== true || typeof actor.tenantId !== 'string' ||
-      typeof actor.subject !== 'string' || !Array.isArray(actor.scopes) ||
-      !actor.scopes.includes('sites:read')) {
-    throw new AccessDenied('Verified OAuth identity required before registry access');
-  }
+  assertReadPrincipal(actor);
   if (!db || typeof db.prepare !== 'function') {
     throw new AccessDenied('Site registry is unavailable');
   }
   const result = await db.prepare(SELECT_SITES).bind(actor.tenantId, actor.subject).all();
-  if (!result || !Array.isArray(result.results)) {
+  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > 100) {
     throw new AccessDenied('Site registry returned an invalid response');
+  }
+  // SQL primary keys and LIMIT already guarantee this on a healthy D1
+  // database. Do not select the first row or coerce a subject into a grant
+  // key when a malformed adapter response violates those guarantees.
+  const seen = new Set();
+  for (const row of result.results) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) ||
+        typeof row.id !== 'string' || typeof row.tenant_id !== 'string' ||
+        typeof row.subject !== 'string' || seen.has(row.id)) {
+      throw new AccessDenied('Site registry returned an invalid response');
+    }
+    seen.add(row.id);
   }
   return listVisibleSites(actor, result.results.map(row => ({
     id: row.id,

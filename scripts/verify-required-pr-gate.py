@@ -15,11 +15,14 @@ import urllib.request
 
 RUNTIME_PREFIXES = ("requests/", "results/", "receipts/", "assets/inbox/")
 DOCKER_PREFIX = "plugin/wordpressconnector/"
+CENTRAL_PREFIX = "central-mcp/"
+CENTRAL_WORKFLOW = "central-mcp-foundation.yml"
 # Treat CI, release and the gate's own trusted implementation as protected
 # governance surfaces: allowing a PR to rewrite these would let it fabricate
 # the required green checks. Review and bootstrap these independently.
 PROTECTED_GOVERNANCE_PATHS = frozenset({
     ".github/workflows/ci.yml",
+    ".github/workflows/central-mcp-foundation.yml",
     ".github/workflows/docker-runtime-smoke.yml",
     ".github/workflows/required-pr-gate.yml",
     ".github/workflows/release.yml",
@@ -149,8 +152,12 @@ def verify_head(client, number, expected):
 def verify(client, number, head, deadline_seconds=1560, sleep_seconds=15):
     validate_identity(client.repo, number, head)
     verify_head(client, number, head)
-    needs_docker = classify_paths(changed_paths(client, number))
+    paths = changed_paths(client, number)
+    needs_docker = classify_paths(paths)
+    needs_central = any(path.startswith(CENTRAL_PREFIX) for path in paths)
     names = ["ci.yml", "wpcs-audit.yml"] + (["docker-runtime-smoke.yml"] if needs_docker else [])
+    if needs_central:
+        names.append(CENTRAL_WORKFLOW)
     started = time.monotonic()
     while True:
         unfinished = []
@@ -165,7 +172,11 @@ def verify(client, number, head, deadline_seconds=1560, sleep_seconds=15):
                 raise GateError("%s completed without success (%s)." % (workflow, run.get("conclusion")))
         if not unfinished:
             verify_head(client, number, head)
-            return {"sha": head, "pr": number, "ci": "success", "wpcs": "success", "docker_required": needs_docker}
+            return {
+                "sha": head, "pr": number, "ci": "success", "wpcs": "success",
+                "docker_required": needs_docker, "central_required": needs_central,
+                "central": "success" if needs_central else "not_applicable",
+            }
         if time.monotonic() - started >= deadline_seconds:
             raise GateError("Required workflow verification timed out: " + ", ".join(unfinished))
         time.sleep(sleep_seconds)

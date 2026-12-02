@@ -70,13 +70,33 @@ trait ConnectorUpdateAdapterActions {
 				$offer['plugin']                        = self::PLUGIN_FILE;
 				$updates->response[ self::PLUGIN_FILE ] = (object) $offer;
 				unset( $updates->no_update[ self::PLUGIN_FILE ] );
-			} elseif ( isset( $updates->response[ self::PLUGIN_FILE ] ) ) {
-				// Only discard an obsolete update which this connector owns.
-				$existing = $updates->response[ self::PLUGIN_FILE ];
-				$identity = is_object( $existing ) ? ( $existing->id ?? null ) :
-					( is_array( $existing ) ? ( $existing['id'] ?? null ) : null );
-				if ( self::UPDATE_URI === $identity ) {
-					unset( $updates->response[ self::PLUGIN_FILE ] );
+			} else {
+				if ( isset( $updates->response[ self::PLUGIN_FILE ] ) ) {
+					// Only discard an obsolete update which this connector owns.
+					$existing = $updates->response[ self::PLUGIN_FILE ];
+					$identity = is_object( $existing ) ? ( $existing->id ?? null ) :
+						( is_array( $existing ) ? ( $existing['id'] ?? null ) : null );
+					if ( self::UPDATE_URI === $identity ) {
+						unset( $updates->response[ self::PLUGIN_FILE ] );
+					}
+				}
+				// Preserve Core's normal per-plugin opt-in UI when up to date.
+				// Do not overwrite a conflicting offer or advertise a downgrade.
+				if ( ! isset( $updates->response[ self::PLUGIN_FILE ] ) && version_compare( $release['version'], $installed, '==' ) ) {
+					$offer = $this->native_offer_from_release( $release, $installed );
+					if ( ! is_array( $offer ) ) {
+						return false;
+					}
+					$offer['new_version']                    = $offer['version'];
+					$offer['plugin']                         = self::PLUGIN_FILE;
+					$updates->no_update[ self::PLUGIN_FILE ] = (object) $offer;
+				} elseif ( isset( $updates->no_update[ self::PLUGIN_FILE ] ) ) {
+					$existing = $updates->no_update[ self::PLUGIN_FILE ];
+					$identity = is_object( $existing ) ? ( $existing->id ?? null ) :
+						( is_array( $existing ) ? ( $existing['id'] ?? null ) : null );
+					if ( self::UPDATE_URI === $identity ) {
+						unset( $updates->no_update[ self::PLUGIN_FILE ] );
+					}
 				}
 			}
 			set_site_transient( 'update_plugins', $updates );

@@ -58,8 +58,26 @@ jobs:
       - name: Exercise isolated default and staging OAuth/MCP runtime
         working-directory: central-mcp
         run: |
+          set -euo pipefail
           npm run test:runtime
           npm run test:runtime -- --staging
+          # Before the optional private broker exists, the two base modes
+          # are the contract. Once any broker component appears, fail closed
+          # unless the complete broker implementation is present and tested.
+          broker_files=(src/read-delegation.mjs src/site-read-broker.mjs src/pinned-site-transport.mjs test/read-delegation.test.mjs test/site-read-broker.test.mjs)
+          present=0
+          for file in "${broker_files[@]}"; do
+            if test -e "$file"; then present=$((present+1)); fi
+          done
+          if test "$present" -ne 0; then
+            test "$present" -eq "${#broker_files[@]}"
+            for file in "${broker_files[@]}"; do test -s "$file"; done
+            npm run test:runtime -- --broker
+            npm run test:runtime -- --staging --broker
+          fi
+
+      - name: Test candidate trusted-gate logic without secrets
+        run: python3 -I -B tests/required-pr-gate-tests.py
 
       - name: Verify staging deployment packages without uploads or provisioning
         working-directory: central-mcp
