@@ -15,6 +15,7 @@ if (wp_get_environment_type()!=='local'||home_url('/')!=='http://127.0.0.1:8765/
     throw new RuntimeException('Unexpected bootstrapped fixture environment.');
 }
 wp_set_current_user((int)get_user_by('login','admin')->ID);
+(static function (): void {
 $check=static function(bool $ok,string $label):void { if(!$ok)throw new RuntimeException($label);echo "PASS $label\n"; };
 require_once ABSPATH.'wp-admin/includes/plugin.php';
 foreach(array('wordpressconnector'=>'1.20.19','elementor'=>'4.3.5','woocommerce'=>'11.3.1','advanced-custom-fields'=>'6.8.12','wordpress-seo'=>'28.7','redis-cache'=>'3.0.2') as $slug=>$version){
@@ -65,3 +66,4 @@ $check(get_field('fixture_text',$id,false)==='After fixture'&&get_post_meta($id,
 $check(ini_parse_quantity(ini_get('memory_limit'))===256*1024*1024 && memory_get_peak_usage(true)<=256*1024*1024,'memory ceiling respected throughout provider checks');
 echo 'Peak memory bytes: '.memory_get_peak_usage(true)."\n";
 echo "COMBINED PROVIDERS AND CACHE PASS\n";
+})();

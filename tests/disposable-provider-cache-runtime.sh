@@ -4,7 +4,7 @@ trap 'echo "Combined fixture failed at line $LINENO" >&2' ERR
 umask 077
 [[ "$GITHUB_ACTIONS" == true && "$WPCONNECTOR_QA_DISPOSABLE" == 1 && -d "$RUNNER_TEMP" && "$RUNNER_TEMP" != / ]]
 cd "$GITHUB_WORKSPACE"
-source_sha=43baaa03c6209ea49156a981b2729ce67dd7ae58
+source_sha=102523baabc27f0d2394888b4a24478904ffdff2
 git diff --exit-code "$source_sha" HEAD -- plugin/wordpressconnector
 root="$RUNNER_TEMP/connector-combined-wordpress"
 package="$RUNNER_TEMP/combined-package"
@@ -12,7 +12,11 @@ package="$RUNNER_TEMP/combined-package"
 mkdir -m 700 "$root" "$package"
 source_epoch="$(git show -s --format=%ct "$source_sha")"
 python3 -I -B scripts/build-release-package.py --source plugin/wordpressconnector --zip "$package/wordpressconnector.zip" --sbom "$package/wordpressconnector.spdx.json" --source-commit "$source_sha" --source-date-epoch "$source_epoch"
-printf 'e74900486ad8e7a5bf8f8c4665b6aabcc8d098cb47fd5c5ebc8d2aa80a8079aa  %s\n' "$package/wordpressconnector.zip" | sha256sum -c -
+python3 -I -B scripts/build-release-package.py --source plugin/wordpressconnector --zip "$package/repeat.zip" --sbom "$package/repeat.spdx.json" --source-commit "$source_sha" --source-date-epoch "$source_epoch"
+cmp "$package/wordpressconnector.zip" "$package/repeat.zip"
+cmp "$package/wordpressconnector.spdx.json" "$package/repeat.spdx.json"
+python3 -I -B scripts/verify-release-supply-chain.py "$package/wordpressconnector.zip" "$package/wordpressconnector.spdx.json"
+sha256sum "$package/wordpressconnector.zip"
 wp_local() { wp --path="$root" "$@"; }
 url=http://127.0.0.1:8765
 wp_local core download --version=7.1.5 --force
@@ -48,34 +52,43 @@ if [[ "$provider_status" == 0 ]]; then
   [[ "$provider_status" != 0 ]] || echo 'PASS ACF and Yoast readback after independent process and cache'
 fi
 echo "Combined provider result: $provider_status"
-# Isolated concurrent lock acceptance. Never call a mutation provider or real site.
+# Two independent real processes reach the same INSERT concurrently. All
+# data and tokens are synthetic, local to the runner, never uploaded.
 wp_local eval 'if (get_option("wpconnector_mutation_lock",null)!==null) throw new RuntimeException("Unexpected existing lock");'
-export WPCONNECTOR_QA_RACE_DIR="$package/race"
-mkdir -m 700 "$WPCONNECTOR_QA_RACE_DIR"
-WPCONNECTOR_QA_WORKER=one wp_local eval-file "$GITHUB_WORKSPACE/tests/disposable-mutation-exclusion-worker.php" --user=admin > "$package/worker-one.log" 2>&1 &
-first=$!
-WPCONNECTOR_QA_WORKER=two wp_local eval-file "$GITHUB_WORKSPACE/tests/disposable-mutation-exclusion-worker.php" --user=admin > "$package/worker-two.log" 2>&1 &
-second=$!
-first_status=0
-second_status=0
-wait "$first" || first_status=$?
-wait "$second" || second_status=$?
-if [[ "$first_status" != 0 || "$second_status" != 0 ]]; then
-  cat "$package/worker-one.log" "$package/worker-two.log"
-  exit 1
-fi
-test -f "$WPCONNECTOR_QA_RACE_DIR/one.ready"
-test -f "$WPCONNECTOR_QA_RACE_DIR/two.ready"
-python3 - "$WPCONNECTOR_QA_RACE_DIR" <<'PY'
+for phase in lock reservation; do
+  export WPCONNECTOR_QA_PHASE="$phase"
+  export WPCONNECTOR_QA_RACE_DIR="$package/race-$phase"
+  mkdir -m 700 "$WPCONNECTOR_QA_RACE_DIR"
+  WPCONNECTOR_QA_WORKER=one wp_local eval-file "$GITHUB_WORKSPACE/tests/disposable-mutation-exclusion-worker.php" --user=admin > "$package/$phase-one.log" 2>&1 &
+  first=$!
+  WPCONNECTOR_QA_WORKER=two wp_local eval-file "$GITHUB_WORKSPACE/tests/disposable-mutation-exclusion-worker.php" --user=admin > "$package/$phase-two.log" 2>&1 &
+  second=$!
+  first_status=0
+  second_status=0
+  wait "$first" || first_status=$?
+  wait "$second" || second_status=$?
+  if [[ "$first_status" != 0 || "$second_status" != 0 ]]; then
+    cat "$package/$phase-one.log" "$package/$phase-two.log"
+    exit 1
+  fi
+  test -f "$WPCONNECTOR_QA_RACE_DIR/one.ready"
+  test -f "$WPCONNECTOR_QA_RACE_DIR/two.ready"
+  python3 - "$WPCONNECTOR_QA_RACE_DIR" "$phase" <<'PY'
 from pathlib import Path
 import sys
 root=Path(sys.argv[1])
 values=[(root / (name+".result")).read_text().strip() for name in ("one","two")]
 assert all(value in ("acquired","denied") for value in values)
 count=values.count("acquired")
-print("Concurrent lock acquisitions:",count)
+print(sys.argv[2]+" concurrent acquisitions:",count)
 if count != 1:
-    raise SystemExit("FAIL: exclusive mutation lock contract violated in controlled fixture")
-print("PASS exclusive concurrent lock contract")
+    raise SystemExit("FAIL: exclusive atomic claim violated in controlled fixture")
+(root/"winner").write_text(("one","two")[values.index("acquired")])
 PY
+  if [[ "$phase" == lock ]]; then
+    wp_local eval '$dir=getenv("WPCONNECTOR_QA_RACE_DIR"); $winner=trim(file_get_contents($dir."/winner")); $token=trim(file_get_contents($dir."/".$winner.".token")); $store=new \Webactueel\WordPressConnector\Runtime\ProcessedStore(); $raw=get_option("wpconnector_mutation_lock",null); $record=json_decode($raw,true); if($record["request_id"]!=="fixture-race-".$winner||!hash_equals($record["token"],$token)) throw new RuntimeException("Wrong lock owner"); $store->releaseMutationLock("wrong-test-token"); if(get_option("wpconnector_mutation_lock",null)!==$raw) throw new RuntimeException("Wrong token released lock"); $store->releaseMutationLock($token); if(get_option("wpconnector_mutation_lock",null)!==null) throw new RuntimeException("Owner could not release lock"); echo "PASS exclusive lock and owner-only release\n";'
+  else
+    wp_local eval '$dir=getenv("WPCONNECTOR_QA_RACE_DIR"); $winner=trim(file_get_contents($dir."/winner")); $store=new \Webactueel\WordPressConnector\Runtime\ProcessedStore(); $record=$store->get("fixture-race-reservation"); if(($record["state"]??null)!=="pending"||($record["fingerprint"]??null)!==hash("sha256","fixture-".$winner))throw new RuntimeException("Duplicate claim overwrote winning reservation"); echo "PASS exclusive durable reservation and winning row readback\n";'
+  fi
+done
 exit "$provider_status"
