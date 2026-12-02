@@ -157,3 +157,31 @@ test('requires live administrator-enrolled GitHub membership for each registry r
     sqlite.close();
   }
 });
+
+test('registry rejects ambiguous, failed, oversized and non-scalar rows before listing or planning', async () => {
+  const cases = [
+    {success:false, results:[row]},
+    {results:[row, {...row, canonical_origin:'https://other.example.com'}]},
+    {results:[row, {...row, tenant_id:'other-tenant'}]},
+    {results:[{...row, id:['site-acdrive']}]},
+    {results:[{...row, subject:Number(actor.subject)}]},
+    {results:[{...row, tenant_id:[actor.tenantId]}]},
+    {results:[null]},
+    {results:Array.from({length:101}, (_, i) => ({...row, id:'site-'+i}))},
+  ];
+  for (const response of cases) {
+    const db = {prepare(){return{bind(){return{async all(){return response;}};}};}};
+    await assert.rejects(loadAuthorizedSites(db, actor), AccessDenied);
+  }
+});
+
+test('rejects invalid string identities before database access', async () => {
+  let queries = 0;
+  const db = {prepare(){queries++; throw new Error('must not query');}};
+  for (const identity of [
+    {...actor, subject:'../wrong'}, {...actor, tenantId:''},
+    {...actor, subject:[actor.subject]}, {...actor, tenantId:[actor.tenantId]},
+    {...actor, subject:actor.subject+' '.repeat(100)},
+  ]) await assert.rejects(loadAuthorizedSites(db, identity), AccessDenied);
+  assert.equal(queries, 0);
+});

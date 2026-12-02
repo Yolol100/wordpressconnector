@@ -32,9 +32,13 @@ function hasScope(actor, scope) {
   return Array.isArray(actor.scopes) && actor.scopes.includes(scope);
 }
 
-function assertPrincipal(actor) {
+function isIdentifier(value) {
+  return typeof value === 'string' && ID.test(value);
+}
+
+export function assertReadPrincipal(actor) {
   if (!isRecord(actor) || actor.verified !== true ||
-      !ID.test(actor.tenantId ?? '') || !ID.test(actor.subject ?? '') ||
+      !isIdentifier(actor.tenantId) || !isIdentifier(actor.subject) ||
       !hasScope(actor, SCOPE_READ)) {
     throw new AccessDenied('Verified OAuth identity with read scope required');
   }
@@ -71,7 +75,7 @@ export function canonicalSiteOrigin(input) {
 }
 
 function siteGrant(actor, site) {
-  if (!isRecord(site) || !ID.test(site.id ?? '') ||
+  if (!isRecord(site) || !isIdentifier(site.id) ||
       site.tenantId !== actor.tenantId || site.status !== 'active' ||
       site.revokedAt || site.originVerified !== true ||
       !isRecord(site.grants)) {
@@ -90,7 +94,7 @@ function siteGrant(actor, site) {
 }
 
 export function listVisibleSites(actor, sites) {
-  const identity = assertPrincipal(actor);
+  const identity = assertReadPrincipal(actor);
   if (!Array.isArray(sites)) {
     throw new AccessDenied('Invalid site registry');
   }
@@ -103,8 +107,8 @@ export function listVisibleSites(actor, sites) {
 }
 
 export function authorizeSiteRead(actor, sites, siteId, action, payload = {}) {
-  const identity = assertPrincipal(actor);
-  if (!ID.test(siteId ?? '') || !READ_ACTIONS.includes(action) ||
+  const identity = assertReadPrincipal(actor);
+  if (!isIdentifier(siteId) || !READ_ACTIONS.includes(action) ||
       !isRecord(payload) || Object.keys(payload).length !== 0 || !Array.isArray(sites)) {
     throw new AccessDenied('Unsupported read action');
   }
@@ -124,7 +128,7 @@ export function authorizeSiteRead(actor, sites, siteId, action, payload = {}) {
 }
 
 export function authorizeSiteMutation(actor, sites, siteId, action, intent) {
-  const identity = assertPrincipal(actor);
+  const identity = assertReadPrincipal(actor);
   const matches = Array.isArray(sites) ? sites.filter(site => site?.id === siteId) : [];
   if (matches.length !== 1) {
     throw new SiteNotFound();
