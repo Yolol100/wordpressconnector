@@ -11,6 +11,40 @@ set_error_handler(static function ($severity, $message): void {
 // The repository's separate MySQL/WordPress matrix provides full runtime proof.
 class WooCommerce {}
 class WC_Product {}
+class WC_Product_Simple extends WC_Product
+{
+    private int $id;
+    private string $name = 'Original product';
+
+    public function __construct(int $id = 0) { $this->id = $id; }
+    public function get_id(): int { return $this->id; }
+    public function get_type(): string { return 'simple'; }
+    public function get_name(): string { return $this->name; }
+    public function set_name($value): void { $this->name = (string) $value; }
+    public function save() {
+        ++$GLOBALS['product_save_calls'];
+        if (0 === $this->id) { $this->id = 101; }
+        if ('changed-object-id' === $GLOBALS['product_save_mode']) { $this->id = 102; }
+        $GLOBALS['product_saved'] = clone $this;
+        if ('zero' === $GLOBALS['product_save_mode']) { return 0; }
+        if ('string' === $GLOBALS['product_save_mode']) { return (string) $this->id; }
+        if ('different-id' === $GLOBALS['product_save_mode']) { return 103; }
+        return 'changed-object-id' === $GLOBALS['product_save_mode'] ? 101 : $this->id;
+    }
+    public function __call($method, $args) {
+        if (in_array($method, array('get_category_ids', 'get_tag_ids', 'get_gallery_image_ids',
+            'get_upsell_ids', 'get_cross_sell_ids', 'get_attributes', 'get_downloads'), true)) {
+            return array();
+        }
+        return null;
+    }
+}
+class WC_Product_External extends WC_Product {}
+class WC_Product_Grouped extends WC_Product {}
+class WPC_Wrong_Product_Type extends WC_Product_Simple
+{
+    public function get_type(): string { return 'variable'; }
+}
 class WC_Product_Variable extends WC_Product {
     public function get_children(): array { return array(); }
 }
@@ -37,9 +71,24 @@ class WC_Product_Variation extends WC_Product
 $GLOBALS['variation_saved'] = false;
 $GLOBALS['readback_mode'] = 'success';
 $GLOBALS['woo_id_lookups'] = array();
+$GLOBALS['product_saved'] = null;
+$GLOBALS['product_save_calls'] = 0;
+$GLOBALS['product_save_mode'] = 'success';
+$GLOBALS['product_readback_mode'] = 'success';
 function wc_get_product($id)
 {
     $GLOBALS['woo_id_lookups'][] = $id;
+    if (101 === $id) {
+        if (null === $GLOBALS['product_saved']) {
+            return 'wrong-initial-id' === $GLOBALS['product_readback_mode'] ? new WC_Product_Simple(102) : new WC_Product_Simple(101);
+        }
+        switch ($GLOBALS['product_readback_mode']) {
+            case 'missing': return false;
+            case 'wrong-type': return new WPC_Wrong_Product_Type(101);
+            case 'wrong-id': return new WC_Product_Simple(102);
+            default: return clone $GLOBALS['product_saved'];
+        }
+    }
     if (11 === (int) $id) {
         return new WC_Product_Variable();
     }
@@ -165,4 +214,70 @@ if (11 !== ($canonicalPreview['would_create']['product_id'] ?? null)
     || $GLOBALS['variation_saved'] !== false) {
     throw new RuntimeException('Valid variation creation preview or parent ID changed.');
 }
-echo "WooCommerce variation CRUD readback: missing, wrong type, success, rollback OK\n";
+// Product mutation identities are distinct from variation identities.
+// A successful return must refer to the exact saved and reloaded product.
+foreach (array('create', 'update') as $action) {
+    $method = 'create' === $action ? 'productCreate' : 'productUpdate';
+    $payload = 'create' === $action
+        ? array('type' => 'simple', 'name' => 'New product')
+        : array('id' => '000101', 'name' => 'New product');
+    foreach (array('zero', 'string', 'different-id', 'changed-object-id') as $mode) {
+        $GLOBALS['product_saved'] = null;
+        $GLOBALS['product_save_mode'] = $mode;
+        $GLOBALS['product_readback_mode'] = 'success';
+        $beforeCalls = $GLOBALS['product_save_calls'];
+        try {
+            $adapter->$method($payload, array('dry_run' => false));
+            throw new RuntimeException('Invalid product save accepted: '.$mode);
+        } catch (RuntimeException $error) {
+            if ('WooCommerce product save failed.' !== $error->getMessage()) { throw $error; }
+        }
+        if ($beforeCalls + 1 !== $GLOBALS['product_save_calls']) {
+            throw new RuntimeException('Invalid save was replayed.');
+        }
+    }
+    $GLOBALS['product_save_mode'] = 'success';
+    foreach (array('missing', 'wrong-type', 'wrong-id') as $mode) {
+        $GLOBALS['product_saved'] = null;
+        $GLOBALS['product_readback_mode'] = $mode;
+        $beforeCalls = $GLOBALS['product_save_calls'];
+        try {
+            $adapter->$method($payload, array('dry_run' => false));
+            throw new RuntimeException('Invalid product readback accepted: '.$mode);
+        } catch (RuntimeException $error) {
+            $expected = 'create' === $action
+                ? 'Saved WooCommerce product identity could not be verified.'
+                : 'Updated WooCommerce product identity could not be verified.';
+            if ($expected !== $error->getMessage()) { throw $error; }
+        }
+        if ($beforeCalls + 1 !== $GLOBALS['product_save_calls']) {
+            throw new RuntimeException('Invalid readback was replayed.');
+        }
+    }
+    $GLOBALS['product_saved'] = null;
+    $GLOBALS['product_readback_mode'] = 'success';
+    $beforeCalls = $GLOBALS['product_save_calls'];
+    $preview = $adapter->$method($payload, array('dry_run' => true));
+    if ($beforeCalls !== $GLOBALS['product_save_calls'] || isset($preview['_rollback'])) {
+        throw new RuntimeException('Product preview caused a write.');
+    }
+    $result = $adapter->$method($payload, array('dry_run' => false));
+    $after = 'create' === $action ? $result['product'] : $result['after'];
+    if (101 !== $after['id'] || 'simple' !== $after['type'] || 'New product' !== $after['name']
+        || !isset($result['_rollback']['action']) || $beforeCalls + 1 !== $GLOBALS['product_save_calls']) {
+        throw new RuntimeException('Valid product mutation or rollback changed.');
+    }
+}
+$GLOBALS['product_saved'] = null;
+$GLOBALS['product_readback_mode'] = 'wrong-initial-id';
+foreach (array(true, false) as $dryRun) {
+    $beforeCalls = $GLOBALS['product_save_calls'];
+    try {
+        $adapter->productUpdate(array('id' => 101, 'name' => 'Wrong'), array('dry_run' => $dryRun));
+        throw new RuntimeException('Mismatched initial product was accepted.');
+    } catch (RuntimeException $error) {
+        if ('Product not found.' !== $error->getMessage()) { throw $error; }
+    }
+    if ($beforeCalls !== $GLOBALS['product_save_calls']) { throw new RuntimeException('Wrong initial product was saved.'); }
+}
+echo "WooCommerce product and variation CRUD identity/readback contract OK\n";
