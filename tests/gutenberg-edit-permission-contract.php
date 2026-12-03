@@ -66,7 +66,10 @@ function wp_update_post( $fields, $return_error = false ) {
 		return $GLOBALS['gutenberg_contract_provider_result'];
 	}
 	$id = (int) $fields['ID'];
-	$GLOBALS['gutenberg_contract_posts'][ $id ]->post_content = (string) $fields['post_content'];
+	if ( ! empty( $GLOBALS['gutenberg_contract_ignore_write'] ) ) {
+		return $id;
+	}
+	$GLOBALS['gutenberg_contract_posts'][ $id ]->post_content = $GLOBALS['gutenberg_contract_transformed_content'] ?? (string) $fields['post_content'];
 	return $id;
 }
 
@@ -143,12 +146,14 @@ if ( $GLOBALS['gutenberg_contract_write_calls'] !== 0
 $written = $adapter->replace( $replace, array( 'dry_run' => false ) );
 if ( $GLOBALS['gutenberg_contract_posts'][71]->post_content !== 'New A'
 	|| $GLOBALS['gutenberg_contract_write_calls'] !== 1
+	|| true !== ( $written['readback_verified'] ?? null )
 	|| ( $written['_rollback']['payload']['content'] ?? '' ) !== 'Original A' ) {
 	throw new RuntimeException( 'Authorized Gutenberg replace or rollback contract regressed.' );
 }
 $patched = $adapter->patch( $patch, array( 'dry_run' => false ) );
 if ( $GLOBALS['gutenberg_contract_posts'][71]->post_content !== 'New B'
 	|| $GLOBALS['gutenberg_contract_write_calls'] !== 2
+	|| true !== ( $patched['readback_verified'] ?? null )
 	|| ( $patched['_rollback']['payload']['content'] ?? '' ) !== 'New A' ) {
 	throw new RuntimeException( 'Authorized Gutenberg patch or rollback contract regressed.' );
 }
@@ -293,4 +298,38 @@ foreach ( array( new WP_Error(), 0, false, 72, '71' ) as $provider_result ) {
 }
 unset( $GLOBALS['gutenberg_contract_provider_result'] );
 
-echo "Gutenberg post editing permission contract OK\n";
+// A successful provider return is not proof of persisted content. Exercise
+// both silent no-op and transformed writes; never replay or overwrite them.
+foreach ( array( 'gutenberg_contract_ignore_write' => true, 'gutenberg_contract_transformed_content' => 'Provider changed content' ) as $mode => $value ) {
+	$GLOBALS[ $mode ] = $value;
+	try {
+		foreach ( array( 'replace' => $replace, 'patch' => $patch ) as $method => $payload ) {
+			$GLOBALS['gutenberg_contract_posts'][71]->post_content = 'Original before mismatch';
+			$calls = $GLOBALS['gutenberg_contract_write_calls'];
+			try {
+				$adapter->$method( $payload, array( 'dry_run' => false ) );
+				throw new RuntimeException( 'Unverified Gutenberg save was reported as successful.' );
+			} catch ( RuntimeException $error ) {
+				if ( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' !== $error->getMessage() ) {
+					throw $error;
+				}
+			}
+			$expected = 'gutenberg_contract_ignore_write' === $mode ? 'Original before mismatch' : $value;
+			if ( $calls + 1 !== $GLOBALS['gutenberg_contract_write_calls']
+				|| $expected !== $GLOBALS['gutenberg_contract_posts'][71]->post_content
+				|| 'Original B' !== $GLOBALS['gutenberg_contract_posts'][72]->post_content ) {
+				throw new RuntimeException( 'Unverified Gutenberg save retried, overwrote provider state or changed another post.' );
+			}
+		}
+	} finally {
+		unset( $GLOBALS[ $mode ] );
+	}
+}
+$GLOBALS['gutenberg_contract_posts'][71]->post_content = 'Exact original';
+$success = $adapter->replace( $replace, array( 'dry_run' => false ) );
+$restored = $adapter->replace( $success['_rollback']['payload'], array( 'dry_run' => false ) );
+if ( true !== ( $restored['readback_verified'] ?? null )
+	|| 'Exact original' !== $GLOBALS['gutenberg_contract_posts'][71]->post_content ) {
+	throw new RuntimeException( 'Verified Gutenberg rollback did not restore original content.' );
+}
+echo "Gutenberg post editing permission and persisted-content contract OK\n";

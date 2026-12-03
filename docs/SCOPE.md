@@ -16,7 +16,7 @@ Additional CSS is handled through WordPress core `wp_get_custom_css()`, `wp_get_
 
 ## Gutenberg
 
-Parse, inspect, replace and patch serialized block trees using WordPress block parsing/serialization while preserving unrelated blocks.
+Parse, inspect, replace and patch serialized block trees using WordPress block parsing/serialization while preserving unrelated blocks. A successful replace or patch requires exact stored-content readback and returns `readback_verified=true`. If WordPress rejects or transforms the requested document, the connector does not report success or issue a blind compensating write; inspect the current post and reconcile the outcome before retrying.
 
 ## Native Site Editor (block themes)
 
