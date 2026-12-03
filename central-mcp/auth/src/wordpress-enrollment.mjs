@@ -33,7 +33,7 @@ function callbackQuery(url,{issuer,wordpress=false}={}){
       [...q.keys()].some(k=>!['state','code','error','iss',...(wordpress?[]:['error_description','error_uri'])].includes(k)))fail();
   const state=q.get('state'),code=q.get('code'),error=q.get('error'),iss=q.get('iss');
   if(!state||!HEX.test(state)||Boolean(code)===Boolean(error)||(wordpress?iss!==issuer:(iss!==null&&iss!==issuer)))fail();
-  if(code&&!(wordpress?WP_TOKEN.test(code):/^[A-Za-z0-9._~-]{8,2048}$/.test(code)))fail();
+  if(code&&!(wordpress?WP_TOKEN.test(code):/^[A-Za-z0-9._~:-]{8,2048}$/.test(code)))fail();
   if(error&&!/^[a-z_]{3,80}$/.test(error))fail();
   return {state,code,error};
 }

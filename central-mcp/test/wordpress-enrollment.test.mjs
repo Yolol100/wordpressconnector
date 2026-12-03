@@ -117,7 +117,7 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
     assert.equal(target.searchParams.get('client_id'),clientId);assert.equal(target.searchParams.get('redirect_uri'),CENTRAL_CALLBACK);
     assert.equal(target.searchParams.get('scope'),'sites:read');assert.equal(target.searchParams.get('code_challenge_method'),'S256');
     centralVerifierHash=target.searchParams.get('code_challenge');
-    return {url:CENTRAL_CALLBACK+'?'+new URLSearchParams({state:target.searchParams.get('state'),code:'synthetic-central-code'}),cookie};
+    return {url:CENTRAL_CALLBACK+'?'+new URLSearchParams({state:target.searchParams.get('state'),code:'123456789:fixtureGrantId:syntheticCentralCode'}),cookie};
   }
   async function central(controller){
     const first=await start(controller);

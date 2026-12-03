@@ -111,7 +111,7 @@ async function register(callback,name,grantTypes){
   assert.equal(response.status,201);const {client_id:id}=await response.json();assert.ok(id);return id;
 }
 async function authenticate(url){
-  const page=await browser(url);assert.equal(page.status,200);
+  const page=await browser(url);assert.equal(page.status,200,'central provider consent page');
   const handle=(await page.text()).match(/name="handle" value="([^"]+)"/)?.[1];assert.ok(handle);
   const submit=await browser(AUTH+'/authorize',{...form({handle,decision:'approve'}),
     headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,referer:AUTH+'/authorize'}});
@@ -135,8 +135,26 @@ try{
   pass('default auth Worker exposes no enrollment');
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
   const appClient=await register(appCallback,'Fixture existing MCP client',['authorization_code','refresh_token']);
+  // Miniflare version/option adapters may discard ephemeral KV state across
+  // instances. Carry only the two actual synthetic DCR metadata records,
+  // not grants, tokens or any external account data, into the second fixture.
+  const initialKv=await mf.getKVNamespace('OAUTH_KV','auth');
+  const registrations=await Promise.all([[browserClient,CENTRAL_CALLBACK],[appClient,appCallback]].map(async([id,callback])=>{
+    const name='client:'+id,raw=await initialKv.get(name);
+    assert.ok(raw);const client=JSON.parse(raw);
+    assert.equal(client.clientId,id);assert.deepEqual(client.redirectUris,[callback]);assert.equal(client.tokenEndpointAuthMethod,'none');
+    return [name,raw];
+  }));
   await mf.dispose();mf=null;
   mf=new Miniflare(await options(browserClient));await secret('GITHUB_CLIENT_SECRET',loginSecret);await secret('SITE_ENROLLMENT_KEY',key);
+  const nextKv=await mf.getKVNamespace('OAUTH_KV','auth');
+  for(const [name,raw] of registrations){
+    const present=await nextKv.get(name);
+    if(present===null)await nextKv.put(name,raw);
+    else assert.equal(present,raw);
+    assert.equal(await nextKv.get(name),raw);
+  }
+  pass('actual provider-registered fixture client metadata verified after reconfiguration');
   const db=await mf.getD1Database('REGISTRY','resource');
   for(const filename of ['schema.sql','schema-enrollment.sql']){
     const sql=await readFile(filename,'utf8');
