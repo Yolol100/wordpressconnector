@@ -316,22 +316,66 @@ $restoreNeeded = false;
 $httpMock = null;
 $cronContext = static function () { return true; };
 $blockRemote = static function () { return new WP_Error('fixture_external_http_blocked'); };
-$run = static function (array $command, string $label) use ($log): void {
-    $process = proc_open($command, array(0 => array('file', '/dev/null', 'r'), 1 => array('file', $log, 'a'), 2 => array('file', $log, 'a')), $pipes);
-    if (! is_resource($process) || 0 !== proc_close($process)) {
-        throw new RuntimeException('Isolated subprocess failed: ' . $label);
+$run = static function (array $command, string $label, ?string $input = null, ?string $output = null, ?array $env = null) use ($log): void {
+    $process = proc_open($command, array(
+        0 => array('file', $input ?? '/dev/null', 'r'),
+        1 => array('file', $output ?? $log, null === $output ? 'a' : 'w'),
+        2 => array('file', $log, 'a')
+    ), $pipes, null, $env);
+    $status = is_resource($process) ? proc_close($process) : -1;
+    if (0 !== $status) {
+        throw new RuntimeException('Isolated subprocess failed: ' . $label . ' (exit ' . $status . ')');
     }
 };
-$wp = array('wp', '--path=' . ABSPATH, '--skip-plugins', '--skip-themes', '--quiet');
-$export = static function (string $file) use ($run, $wp): void {
-    $run(array_merge($wp, array('db', 'export', $file, '--skip-comments', '--skip-dump-date', '--order-by-primary', '--skip-extended-insert', '--no-tablespaces')), 'database_export');
-    clearstatcache(true, $file);
-    if (! is_file($file) || filesize($file) < 1) {
-        throw new RuntimeException('Database snapshot was not created.');
-    }
-};
+$identity = $work . '/database-identity.txt';
+$export = null;
+$import = null;
 try {
-    // Independent full SQL snapshot before changing the opt-in or any plugin file.
+    // Use the native MySQL 8.4 tools inside the existing CI service, not
+    // the runner's potentially missing or incompatible host dump client.
+    // Bind that service independently to the exact database WordPress uses.
+    if ('root' !== DB_USER || 'root' !== DB_PASSWORD) {
+        throw new RuntimeException('Unexpected disposable database credentials.');
+    }
+    $run(array('docker', 'ps', '--no-trunc', '--filter', 'ancestor=mysql:8.4',
+        '--filter', 'publish=3306', '--filter', 'status=running', '--format', '{{.ID}}'),
+        'identify_mysql_service', null, $identity);
+    $service = trim((string) file_get_contents($identity));
+    if (! preg_match('/^[a-f0-9]{64}$/D', $service)) {
+        throw new RuntimeException('Cannot uniquely identify the existing MySQL CI service.');
+    }
+    $run(array('docker', 'inspect', '--format', '{{.Config.Image}}|{{json .NetworkSettings.Ports}}', $service),
+        'verify_mysql_service', null, $identity);
+    $identityParts = explode('|', trim((string) file_get_contents($identity)), 2);
+    $ports = json_decode($identityParts[1] ?? '', true);
+    if ('mysql:8.4' !== ($identityParts[0] ?? '') || ! is_array($ports)
+        || ! in_array('3306', array_column($ports['3306/tcp'] ?? array(), 'HostPort'), true)) {
+        throw new RuntimeException('MySQL service image or mapped port differs from the disposable fixture.');
+    }
+    $mysqlEnv = array_merge(getenv(), array('MYSQL_PWD' => DB_PASSWORD));
+    $docker = array('docker', 'exec', '-i', '--env', 'MYSQL_PWD', $service);
+    $connection = array('--user=' . DB_USER, '--protocol=TCP', '--host=127.0.0.1', '--port=3306');
+    $mysql = array_merge($docker, array('mysql'), $connection);
+    $run(array_merge($mysql, array('--batch', '--skip-column-names', '--execute=SELECT @@server_uuid', DB_NAME)),
+        'verify_mysql_server_uuid', null, $identity, $mysqlEnv);
+    $uuid = trim((string) file_get_contents($identity));
+    if ('' === $uuid || $uuid !== $wpdb->get_var('SELECT @@server_uuid')) {
+        throw new RuntimeException('Docker service does not match the live disposable WordPress database.');
+    }
+    $export = static function (string $file) use ($run, $docker, $connection, $mysqlEnv): void {
+        $run(array_merge($docker, array('mysqldump'), $connection,
+            array('--skip-comments', '--skip-dump-date', '--order-by-primary', '--skip-extended-insert',
+                '--no-tablespaces', '--set-gtid-purged=OFF', DB_NAME)),
+            'database_export', null, $file, $mysqlEnv);
+        clearstatcache(true, $file);
+        if (! is_file($file) || filesize($file) < 1) {
+            throw new RuntimeException('Database snapshot was not created.');
+        }
+    };
+    $import = static function (string $file) use ($run, $mysql, $mysqlEnv): void {
+        $run(array_merge($mysql, array(DB_NAME)), 'database_restore', $file, null, $mysqlEnv);
+    };
+    // Independent full SQL snapshot before changing opt-in or plugin files.
     $export($dump);
     $snapshotReady = true;
     $dumpHash = hash_file('sha256', $dump);
@@ -558,7 +602,7 @@ try {
             if (! $snapshotReady || hash_file('sha256', $dump) !== $dumpHash) {
                 throw new RuntimeException('Independent SQL backup integrity mismatch.');
             }
-            $run(array_merge($wp, array('db', 'import', $dump)), 'database_restore');
+            $import($dump);
             $export($recoveredDump);
             if ($dumpHash !== hash_file('sha256', $recoveredDump)) {
                 throw new RuntimeException('Independent database re-export differs from original SQL snapshot.');
@@ -574,7 +618,7 @@ try {
             echo "Independent recovery: exact original plugin file hashes, full SQL re-export hash, real database row and fresh WordPress bootstrap OK.\n";
         }
     } finally {
-        foreach (array($dump, $recoveredDump, $router, $log, $work . '/fatal.zip', $work . '/healthy.zip') as $artifact) {
+        foreach (array($dump, $recoveredDump, $router, $log, $identity, $work . '/fatal.zip', $work . '/healthy.zip') as $artifact) {
             if (is_file($artifact) && ! unlink($artifact)) {
                 throw new RuntimeException('Isolated recovery artifact cleanup failed.');
             }
