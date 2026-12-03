@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "site_url": "https://andrewbaeten.nl",
+  "request_id": "andrewbaeten-update-preview-20261203-b4e7",
+  "action": "connector.update.apply",
+  "payload": {},
+  "dry_run": true,
+  "confirm": false
+}
