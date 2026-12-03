@@ -11,7 +11,6 @@ namespace Webactueel\WordPressConnector\Admin;
 
 use Webactueel\WordPressConnector\Security\SitePairing;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
-use Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter;
 
 /**
  * Canonical implementations with native compatibility aliases.

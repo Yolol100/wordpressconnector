@@ -11,7 +11,7 @@ import {createPinnedSiteOAuth} from '../src/pinned-site-transport.mjs';
 import {createWordPressVault} from '../src/wordpress-vault.mjs';
 import {createEnrollmentController} from '../auth/src/wordpress-enrollment.mjs';
 import {createEnrollmentSessionStore} from '../auth/src/enrollment-session.mjs';
-import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE,PREPARE_INGRESS,ABORT_INGRESS,challenge,digestHex} from '../src/wordpress-oauth-contract.mjs';
+import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE,challenge} from '../src/wordpress-oauth-contract.mjs';
 import {loadAuthorizedSites} from '../src/registry.mjs';
 import {executeDelegatedRead} from '../src/read-delegation.mjs';
 

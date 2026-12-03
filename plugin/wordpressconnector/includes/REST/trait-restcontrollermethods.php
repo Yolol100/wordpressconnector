@@ -12,9 +12,6 @@ namespace Webactueel\WordPressConnector\REST;
 use RuntimeException;
 use Throwable;
 use Webactueel\WordPressConnector\Runtime\Request;
-use Webactueel\WordPressConnector\Runtime\Runner;
-use Webactueel\WordPressConnector\Security\GitHubOidc;
-use Webactueel\WordPressConnector\Security\Policy;
 
 /**
  * Canonical implementations with native legacy method aliases in the host.

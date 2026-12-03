@@ -4,7 +4,7 @@
 import {STAGING} from '../../staging-config.mjs';
 import {canonicalSiteOrigin} from '../../src/site-policy.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
-import {CENTRAL_CALLBACK,WP_CALLBACK,PREPARE_INGRESS,ABORT_INGRESS,
+import {CENTRAL_CALLBACK,PREPARE_INGRESS,ABORT_INGRESS,
   ID,HEX,WP_TOKEN,PKCE,exact,record,fail,digestHex,randomHex,challenge,bindingOf,wordpressAuthorizeUrl} from '../../src/wordpress-oauth-contract.mjs';
 import {createEnrollmentSessionStore} from './enrollment-session.mjs';
 const CONNECT='/wordpress/connect',CENTRAL='/wordpress/central-callback',WORDPRESS='/wordpress/callback';
