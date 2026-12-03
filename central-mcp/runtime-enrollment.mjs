@@ -63,6 +63,7 @@ const nativeRequest=(url,options,callback)=>{
 async function options(browserClient){
   const enabled=Boolean(browserClient);
   return convertV4MiniflareOptions({host:'127.0.0.1',port:0,kvPersist:join(root,'kv'),d1Persist:join(root,'d1'),workers:[
+    {...common,name:'driver',script:`export default {async fetch(req,env){const url=${JSON.stringify(MCP)};const headers=new Headers(req.headers);headers.set('host',new URL(url).host);return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
     {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
       bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{})},
       serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
@@ -87,7 +88,7 @@ async function options(browserClient){
   ]});
 }
 const fetchLocal=(url,init={})=>{
-  assert.ok([AUTH,new URL(MCP).origin].includes(new URL(url).origin));
+  assert.ok([AUTH,new URL(MCP).origin,'https://fixture-driver.example'].includes(new URL(url).origin));
   return mf.dispatchFetch(url,{...init,redirect:'manual'});
 };
 async function secret(binding,value){
@@ -123,8 +124,11 @@ async function authenticate(url){
 async function rpc(token,name,args){
   const id=nonce();
   const payload={jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args,_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'enrollment-runtime',version:'1'},'io.modelcontextprotocol/clientCapabilities':{}}}};
-  const res=await fetchLocal(MCP,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':name},body:JSON.stringify(payload)});
-  assert.equal(res.status,200);const value=(await res.json()).result;assert.ok(value);return value;
+  const res=await fetchLocal('https://fixture-driver.example/mcp',{method:'POST',headers:{host:new URL(MCP).host,authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':name},body:JSON.stringify(payload)});
+  assert.equal(res.status,200,'MCP HTTP for '+name);
+  const raw=await res.text();let parsed;
+  try{parsed=JSON.parse(raw);}catch{const line=raw.split('\n').find(x=>x.startsWith('data:'));if(line)parsed=JSON.parse(line.slice(5));}
+  assert.ok(parsed?.result,'MCP result for '+name);return parsed.result;
 }
 const toolData=x=>{assert.notEqual(x.isError,true);return JSON.parse(x.content[0].text);};
 try{
@@ -194,7 +198,7 @@ try{
   const login=AUTH+'/authorize?'+new URLSearchParams({client_id:appClient,redirect_uri:appCallback,response_type:'code',scope:'sites:read offline_access',state,code_challenge:digest(verifier),code_challenge_method:'S256',resource:MCP});
   const app=await authenticate(login);assert.equal(app.origin,new URL(appCallback).origin);
   const tokens=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:app.searchParams.get('code'),code_verifier:verifier,client_id:appClient,redirect_uri:appCallback,resource:MCP}));
-  assert.equal(tokens.status,200);const {access_token:appToken}=await tokens.json();
+  assert.equal(tokens.status,200,'existing app token exchange');const {access_token:appToken}=await tokens.json();assert.ok(appToken);pass('independent existing app OAuth grant');
   const sites=toolData(await rpc(appToken,'wordpress_sites_list',{})).sites;assert.equal(sites.length,1);assert.equal(sites[0].site_url,origin);assert.equal(sites[0].access,'read');
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');
@@ -206,5 +210,5 @@ try{
   assert.equal(calls.length,previous);pass('registry revocation prevents subsequent native access');
   assert.deepEqual(unexpected,[]);pass('no unexpected external requests');
   console.log('ENROLLMENT_RUNTIME_PASS');
-}catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message);process.exitCode=1;}
+}catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message,e.stack?.split('\n').slice(1,4).join('\n'));process.exitCode=1;}
 finally{if(mf)await mf.dispose();vaultDb.close();await rm(root,{recursive:true,force:true,maxRetries:3});console.log('ENROLLMENT_FIXTURE_REMOVED');}
