@@ -654,6 +654,107 @@ update_option( 'wpconnector_native_oauth_enabled', array( 'site' => 'https://exa
 must( ! NativeOAuthServer::is_enabled(), 'Plain HTTP never enables OAuth' );
 must( NativeOAuthServer::has_prior_approval(), 'Stored approval remains visible for revocation even when native mode is blocked' );
 $GLOBALS['ssl_ready'] = true;
+// Independent central-client fixture. No real site, credential, callback or
+// deployment is used. Reuse the native grant lifecycle, never a second issuer.
+$GLOBALS['options'] = array(
+    'wpconnector_native_oauth_enabled' => array( 'site' => 'https://example.invalid', 'approved_by' => 123 ),
+    'wpconnector_native_oauth_installation' => str_repeat( 'c', 64 ),
+);
+$GLOBALS['transients'] = array();
+$GLOBALS['transient_expires'] = array();
+$GLOBALS['environment'] = 'staging';
+$GLOBALS['file_edit_allowed'] = true;
+$central = $params;
+$central['client_id'] = 'webactueel-central-mcp-staging';
+$central['redirect_uri'] = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
+must( null === internal( 'authorization_params', array( $central ) ), 'Central client disabled by default even on staging' );
+define( 'WPCONNECTOR_CENTRAL_STAGING_ORIGIN', 'https://example.invalid' );
+must( internal( 'authorization_params', array( $central ) ) === $central, 'Owner-pinned staging client accepted' );
+$http_before = count( $GLOBALS['http_calls'] );
+must( internal( 'client_valid', array( $central['client_id'], $central['redirect_uri'] ) ), 'Exact central public client statically registered' );
+must( count( $GLOBALS['http_calls'] ) === $http_before, 'Central client does not fetch arbitrary client metadata' );
+foreach ( array(
+    array( 'redirect_uri', $params['redirect_uri'] ),
+    array( 'redirect_uri', $central['redirect_uri'] . '?extra=1' ),
+    array( 'client_id', $params['client_id'] ),
+    array( 'scope', 'wpconnector:read wpconnector:files' ),
+    array( 'scope', 'wpconnector:update' ),
+    array( 'code_challenge_method', 'plain' ),
+    array( 'resource', 'https://other.example.invalid/wp-json/webactueel-wordpress-connector/v1/mcp' ),
+) as $change ) {
+    $bad = $central;
+    $bad[ $change[0] ] = $change[1];
+    must( null === internal( 'authorization_params', array( $bad ) ), 'Central client rejects ' . $change[0] );
+}
+$GLOBALS['home_origin'] = 'https://other.example.invalid';
+must( null === internal( 'authorization_params', array( $central ) ), 'Copied origin cannot inherit central registration' );
+$GLOBALS['home_origin'] = 'https://example.invalid';
+$GLOBALS['environment'] = 'production';
+must( null === internal( 'authorization_params', array( $central ) ), 'Production cannot authorize central staging client' );
+$GLOBALS['environment'] = 'staging';
+$central_owner = array_merge( $owner, array( 'client_id' => $central['client_id'], 'redirect_uri' => $central['redirect_uri'] ) );
+$central_code = internal( 'issue', array( 'code', $central_owner, 300 ) );
+must( is_string( $central_code ), 'Central authorization code can be issued after the existing admin consent path' );
+$central_body = base_token( 'authorization_code', $central_code, $verifier );
+$central_body['client_id'] = $central['client_id'];
+$central_body['redirect_uri'] = $central['redirect_uri'];
+must( 'invalid_grant' === $server->token( token_request( base_token( 'authorization_code', $central_code, $verifier ) ) )->get_data()['error'],
+    'Another OAuth client cannot consume a known central authorization code' );
+$central_result = $server->token( token_request( $central_body ) );
+must( 200 === $central_result->get_status(), 'Central client exchanges exact code using PKCE' );
+$central_pair = $central_result->get_data();
+$central_claims = NativeOAuthServer::introspect( $central_pair['access_token'] );
+must( is_array( $central_claims ) && $central_claims['client_id'] === $central['client_id']
+    && $central_claims['scope'] === 'wpconnector:read' && $central_claims['aud'] === array( $resource ),
+    'Native access claims retain central client, exact audience and read scope' );
+$central_resource = new OAuthResourceServer();
+must( true === $central_resource->authenticate( new WP_REST_Request( array( 'authorization' => 'Bearer ' . $central_pair['access_token'] ) ) ),
+    'Existing MCP protected-resource authentication accepts the site-scoped central read token' );
+must( ! $central_resource->can_edit_staging_files() && ! $central_resource->canSelfUpdate(),
+    'Central read token never implies files or updates even when staging editor is available' );
+must( 'invalid_grant' === $server->token( token_request( array(
+    'grant_type' => 'authorization_code', 'client_id' => $central['client_id'],
+    'redirect_uri' => $central['redirect_uri'], 'resource' => $resource,
+    'code' => $central_code, 'code_verifier' => $verifier,
+) ) )->get_data()['error'], 'Central code replay denied' );
+$central_refresh = array( 'grant_type' => 'refresh_token', 'client_id' => $central['client_id'],
+    'resource' => $resource, 'refresh_token' => $central_pair['refresh_token'] );
+$cross_refresh = array_merge( $central_refresh, array( 'client_id' => $params['client_id'] ) );
+must( 'invalid_grant' === $server->token( token_request( $cross_refresh ) )->get_data()['error'], 'Other client cannot refresh central grant' );
+must( 200 === $server->revoke( token_request( array( 'client_id' => $params['client_id'], 'token' => $central_pair['access_token'] ) ) )->get_status()
+    && null !== NativeOAuthServer::introspect( $central_pair['access_token'] ), 'Cross-client revocation does not affect central grant' );
+$central_rotated = $server->token( token_request( $central_refresh ) );
+must( 200 === $central_rotated->get_status(), 'Central refresh rotates its own tokens' );
+$central_next = $central_rotated->get_data();
+must( 'invalid_grant' === $server->token( token_request( $cross_refresh ) )->get_data()['error']
+    && null !== NativeOAuthServer::introspect( $central_next['access_token'] ), 'Other client cannot trigger spent-token grant revocation' );
+$GLOBALS['user_allowed'] = false;
+must( null === NativeOAuthServer::introspect( $central_next['access_token'] ), 'Administrator role downgrade denies central token' );
+$GLOBALS['user_allowed'] = true;
+$GLOBALS['environment'] = 'production';
+must( null === NativeOAuthServer::introspect( $central_next['access_token'] ), 'Central token cannot be used on production' );
+must( 'invalid_client' === $server->token( token_request( array_merge( $central_refresh, array( 'refresh_token' => $central_next['refresh_token'] ) ) ) )->get_data()['error'],
+    'Central refresh cannot issue production credentials' );
+$GLOBALS['environment'] = 'staging';
+must( 'invalid_grant' === $server->token( token_request( $central_refresh ) )->get_data()['error']
+    && null === NativeOAuthServer::introspect( $central_next['access_token'] ), 'Same-client refresh reuse revokes its own grant' );
+$chatgpt_code = internal( 'issue', array( 'code', $owner, 300 ) );
+$chatgpt_body = base_token( 'authorization_code', $chatgpt_code, $verifier );
+$central_cross = array_merge( $chatgpt_body, array( 'client_id' => $central['client_id'], 'redirect_uri' => $central['redirect_uri'] ) );
+must( 'invalid_grant' === $server->token( token_request( $central_cross ) )->get_data()['error'], 'Central client cannot consume ChatGPT code' );
+$chatgpt_pair = $server->token( token_request( $chatgpt_body ) );
+must( 200 === $chatgpt_pair->get_status()
+    && NativeOAuthServer::introspect( $chatgpt_pair->get_data()['access_token'] )['client_id'] === $params['client_id'], 'Original ChatGPT client retains independent grant' );
+$central_new = internal( 'issue', array( 'code', $central_owner, 300 ) );
+$central_body['code'] = $central_new;
+$central_new_result = $server->token( token_request( $central_body ) );
+must( 200 === $central_new_result->get_status(), 'Independent central grant reissued' );
+$central_new_pair = $central_new_result->get_data();
+must( 200 === $server->revoke( token_request( array( 'client_id' => $central['client_id'], 'token' => $central_new_pair['refresh_token'] ) ) )->get_status()
+    && null === NativeOAuthServer::introspect( $central_new_pair['access_token'] ), 'Central client revokes its complete grant' );
+must( null !== NativeOAuthServer::introspect( $chatgpt_pair->get_data()['access_token'] ), 'Central revocation preserves ChatGPT grant' );
+$GLOBALS['environment'] = 'production';
+
 define( 'WPCONNECTOR_OAUTH_ISSUER', 'https://external-issuer.example.invalid' );
 must( ! NativeOAuthServer::is_enabled(), 'External OAuth temporarily suppresses native mode' );
 must( NativeOAuthServer::has_prior_approval(), 'Old native approval remains revocable while external mode is selected' );
