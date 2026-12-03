@@ -160,6 +160,87 @@ function oauth_probe( $headers ) {
 	return array( $result, $client->isAuthenticated(), $client->canSelfUpdate() );
 }
 
+// Exercise the real terminating callback in a separate PHP process so the
+// expected HTTP status and metadata body can be observed without replacing exit.
+if ( ($argv[1] ?? '') === '--well-known-probe' ) {
+    $case = json_decode( $argv[2], true, 512, JSON_THROW_ON_ERROR );
+    $GLOBALS['oauth_case']['plain_rest'] = $case['plain'];
+    $GLOBALS['oauth_case']['ssl'] = $case['ssl'];
+    $_SERVER['REQUEST_URI'] = $case['uri'];
+    $_SERVER['REQUEST_METHOD'] = $case['method'];
+    $GLOBALS['oauth_case']['response_status'] = null;
+    $GLOBALS['oauth_case']['no_cache'] = false;
+    function status_header( int $status ): void { $GLOBALS['oauth_case']['response_status'] = $status; }
+    function nocache_headers(): void { $GLOBALS['oauth_case']['no_cache'] = true; }
+    function wp_json_encode( $value, int $flags = 0 ) { return json_encode( $value, $flags ); }
+    ob_start();
+    register_shutdown_function( static function (): void {
+        $body = ob_get_clean();
+        echo json_encode( array(
+            'status' => $GLOBALS['oauth_case']['response_status'],
+            'no_cache' => $GLOBALS['oauth_case']['no_cache'],
+            'body' => $body,
+        ), JSON_THROW_ON_ERROR );
+    } );
+    $resource = new OAuthResourceServer();
+    $resource->register();
+    if ( $case['entry'] === 'hook' ) {
+        ($GLOBALS['oauth_case']['hooks']['init'])();
+    } else {
+        $resource->{$case['entry']}();
+    }
+    exit(0);
+}
+function well_known_probe( array $case ): array {
+    $pipes = array();
+    $process = proc_open(
+        array( PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'auto_prepend_file=' . __DIR__ . '/php-compat.php', __FILE__, '--well-known-probe', json_encode( $case, JSON_THROW_ON_ERROR ) ),
+        array( 0 => array( 'pipe', 'r' ), 1 => array( 'pipe', 'w' ), 2 => array( 'pipe', 'w' ) ),
+        $pipes
+    );
+    assert_oauth( is_resource( $process ), 'Well-known probe must start.' );
+    fclose( $pipes[0] );
+    $output = stream_get_contents( $pipes[1] );
+    fclose( $pipes[1] );
+    $errors = stream_get_contents( $pipes[2] );
+    fclose( $pipes[2] );
+    assert_oauth( 0 === proc_close( $process ) && '' === $errors, 'Well-known probe must terminate without warnings: ' . $errors );
+    return json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
+}
+function check_well_known_requests( array $entries ): void {
+    foreach ( array( false, true ) as $plain ) {
+        $GLOBALS['oauth_case']['plain_rest'] = $plain;
+        $url = OAuthResourceServer::wellKnownUrl();
+        $origin = 'https://example.invalid';
+        $target = substr( $url, strlen( $origin ) );
+        $metadata = OAuthResourceServer::metadata();
+        foreach ( $entries as $entry ) {
+            foreach ( array( $target, $url ) as $uri ) {
+                $case = array( 'plain' => $plain, 'ssl' => true, 'uri' => $uri, 'method' => 'GET', 'entry' => $entry );
+                $valid = well_known_probe( $case );
+                assert_oauth( 200 === $valid['status'] && $valid['no_cache'] && json_decode( $valid['body'], true ) === $metadata,
+                    'Canonical origin/absolute-form must preserve metadata: ' . $entry );
+                foreach ( array( 'POST', 'HEAD', 'get', ' GET', "G\\ET", array( 'GET' ), null ) as $method ) {
+                    $rejected = well_known_probe( array_replace( $case, array( 'method' => $method ) ) );
+                    assert_oauth( 405 === $rejected['status'] && '' === $rejected['body'], 'Invalid method must not serve metadata.' );
+                }
+                $insecure = well_known_probe( array_replace( $case, array( 'ssl' => false ) ) );
+                assert_oauth( 404 === $insecure['status'] && '' === $insecure['body'], 'Insecure transport must not serve metadata.' );
+            }
+            foreach ( array( 'https://other.invalid' . $target, 'http://example.invalid' . $target,
+                '//other.invalid' . $target, $target . '#fragment', $target . '&extra=1',
+                $target . "\n", $target . '\\', array( $target ), null, '', '/unrelated' ) as $uri ) {
+                $rejected = well_known_probe( array( 'plain' => $plain, 'ssl' => true, 'uri' => $uri, 'method' => 'GET', 'entry' => $entry ) );
+                assert_oauth( null === $rejected['status'] && ! $rejected['no_cache'] && '' === $rejected['body'],
+                    'Only the exact configured request target may serve metadata: ' . json_encode( $uri ) );
+            }
+        }
+    }
+    $GLOBALS['oauth_case']['plain_rest'] = false;
+}
+
+check_well_known_requests( array( 'hook', 'serveWellKnown', 'serve_well_known' ) );
+
 $assertion_count = 0;
 assert_oauth( OAuthResourceServer::isConfigured(), 'Owner approval and all provider constants must be required.' );
 $metadata = OAuthResourceServer::metadata();
