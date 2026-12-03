@@ -147,4 +147,55 @@ if (0 !== $status || false !== ($missingReceipt['rollback_preflight_verified'] ?
     throw new RuntimeException('Unverified rollback preview must fail closed.');
 }
 
+
+// A valid multilingual result must never become malformed JSON at a byte boundary.
+$utf8Request = array('version'=>1,'request_id'=>'receipt-utf8-0001','action'=>'post.get','dry_run'=>true,'confirm'=>false,'payload'=>array('post_id'=>1));
+foreach (array("\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80") as $character) {
+    for ($split = 1; $split < strlen($character); ++$split) {
+        $titlePrefix = str_repeat('a', 240 - $split);
+        $excerptPrefix = str_repeat('b', 800 - $split);
+        $utf8Result = array(
+            'version'=>1,'ok'=>true,'request_id'=>$utf8Request['request_id'],'action'=>'post.get','dry_run'=>true,
+            'data'=>array('post'=>array('id'=>1,'title'=>$titlePrefix.$character,'excerpt'=>$excerptPrefix.$character)),
+        );
+        list($status, $output, $utf8Receipt) = $run($write('utf8-request', $utf8Request), $write('utf8-result', $utf8Result), 'utf8-receipt');
+        if (0 !== $status || ($utf8Receipt['post']['title'] ?? null) !== $titlePrefix
+            || ($utf8Receipt['post']['excerpt'] ?? null) !== $excerptPrefix . "\xe2\x80\xa6") {
+            throw new RuntimeException('Public receipt UTF-8 byte-boundary regression: ' . $output);
+        }
+    }
+}
+
+
+$acfUtf8Request = array('version'=>1,'request_id'=>'receipt-acf-utf8-0001','action'=>'acf.field_groups','dry_run'=>true,'confirm'=>false,'payload'=>array('post_id'=>1));
+foreach (array("\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80") as $character) {
+    for ($split = 1; $split < strlen($character); ++$split) {
+        $prefix = str_repeat('a', 160 - $split);
+        $result = array('version'=>1,'ok'=>true,'request_id'=>$acfUtf8Request['request_id'],
+            'action'=>'acf.field_groups','dry_run'=>true,'data'=>array('field_groups'=>array(
+                array('key'=>'group_fixture','title'=>$prefix.$character,'fields'=>array(
+                    array('key'=>'field_fixture','name'=>'fixture','label'=>$prefix.$character,'type'=>'text','required'=>false),
+                )),
+            )));
+        list($status, $output, $acfReceipt) = $run($write('acf-utf8-request', $acfUtf8Request), $write('acf-utf8-result', $result), 'acf-utf8-receipt');
+        if (0 !== $status || ($acfReceipt['field_groups'][0]['title'] ?? null) !== $prefix
+            || ($acfReceipt['field_groups'][0]['fields'][0]['label'] ?? null) !== $prefix
+            || ($acfReceipt['field_groups'][0]['key'] ?? null) !== 'group_fixture'
+            || ($acfReceipt['field_groups'][0]['fields'][0]['key'] ?? null) !== 'field_fixture'
+            || ($acfReceipt['readback_verified'] ?? null) !== null) {
+            throw new RuntimeException('Public receipt ACF UTF-8 boundary regression: ' . $output);
+        }
+    }
+}
+// Do not change fail-closed behavior for malformed identity fields.
+$identityRequest = array('version'=>1,'request_id'=>'receipt-id-utf8-0001','action'=>'elementor.header_links.replace','dry_run'=>true,'confirm'=>false,'payload'=>array());
+$identityResult = array('version'=>1,'ok'=>true,'request_id'=>$identityRequest['request_id'],
+    'action'=>'elementor.header_links.replace','dry_run'=>true,'data'=>array(
+        'changes'=>array(array('element_id'=>str_repeat('a',63)."\xc3\xa9"),array('element_id'=>'valid_fixture')),
+    ));
+list($status, $output, $identityReceipt) = $run($write('identity-utf8-request', $identityRequest), $write('identity-utf8-result', $identityResult), 'identity-utf8-receipt');
+if (0 !== $status || ($identityReceipt['element_ids'] ?? null) !== array('valid_fixture')) {
+    throw new RuntimeException('Public receipt must not create a valid ID by dropping part of an invalid ID.');
+}
+
 echo "public receipt self-contained workspace contract OK\n";
