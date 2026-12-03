@@ -1,6 +1,6 @@
 <?php
 /**
- * Backward-compatible include for the moved implementation.
+ * Backward-compatible include for the moved class implementation.
  *
  * @package WordPressConnector
  */
