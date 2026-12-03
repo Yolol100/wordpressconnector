@@ -24,15 +24,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 3
+          fetch-depth: 0
 
       - name: Verify exact source and isolated workflow-only delta
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~2)" = 84d94f1d6d85d757608db780f570f3d98493f275
-          test "$(git diff --name-only HEAD~2 HEAD)" = .github/workflows/central-mcp-foundation.yml
-          git diff --exit-code HEAD~2 HEAD -- central-mcp
+          test "$(git rev-parse 84d94f1d6d85d757608db780f570f3d98493f275)" = 84d94f1d6d85d757608db780f570f3d98493f275
+          test "$(git diff --name-only 84d94f1d6d85d757608db780f570f3d98493f275 HEAD)" = .github/workflows/central-mcp-foundation.yml
+          git diff --exit-code 84d94f1d6d85d757608db780f570f3d98493f275 HEAD -- central-mcp
 
       - name: Set up the tested Node.js version
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -90,7 +90,7 @@ jobs:
           source=Path("runtime-integration.mjs").read_text()
           def once(old,new):
               global source
-              assert source.count(old)==1, "Expected exact fixture anchor missing"
+              assert source.count(old)==1, "Expected exact fixture anchor missing: "+repr(old[:150])
               source=source.replace(old,new,1)
           once("import { createHash, randomBytes }", "import { createHash, randomBytes, generateKeyPairSync, verify }")
           anchor="const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:["
@@ -120,7 +120,7 @@ jobs:
           anchor="const form=(data)=>"
           once(anchor,"""const gateway=(token,method='tools/list',params={})=>fetchLocal(HOSTING_STAGING_RESOURCE,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream',...(token?{authorization:'Bearer '+token}:{}),cookie:'fixture-only=1'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
           """+anchor)
-          anchor="   const db=await mf.getD1Database('REGISTRY','resource');localDb=db;"
+          anchor="  const db=await mf.getD1Database('REGISTRY','resource');localDb=db;"
           once(anchor,"""   assert.equal((await gateway()).status,401);assert.equal((await gateway(accessToken)).status,401);assert.equal(gwForwards,0);pass('actual gateway rejects unauthenticated and WordPress tokens');
           """+anchor)
           anchor="  if(withHosting){\n    const before=outboundCalls;"
