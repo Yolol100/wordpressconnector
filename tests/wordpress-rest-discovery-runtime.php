@@ -420,8 +420,24 @@ try {
             $ddl = $query('SHOW CREATE TABLE ' . "\x60" . $table . "\x60");
             $rows = $query('SELECT ' . implode(',', $expressions) . ' FROM ' . "\x60" . $table . "\x60"
                 . ' ORDER BY ' . implode(',', range(1, count($columns))));
+            // Separately identify the dynamic next-ID counter in the table
+            // options. Keep the exact DDL hash too; never ignore other DDL.
+            $ddlParts = explode("\n) ENGINE=", $ddl, 2);
+            if (2 !== count($ddlParts)) {
+                throw new RuntimeException('Unexpected SHOW CREATE TABLE format.');
+            }
+            $counter = null;
+            $normalizedOptions = $ddlParts[1];
+            if (preg_match('/\bAUTO_INCREMENT\b/', $ddlParts[0])) {
+                $counter = preg_match('/(?:^| )AUTO_INCREMENT=([0-9]+)(?: |$)/', $normalizedOptions, $match) ? $match[1] : '1';
+                if (! preg_match('/^[1-9][0-9]{0,19}$/D', $counter)) {
+                    throw new RuntimeException('Unexpected auto-increment counter.');
+                }
+                $normalizedOptions = preg_replace('/ AUTO_INCREMENT=[0-9]+(?= |$)/', '', $normalizedOptions);
+            }
             $state['tables'][$table] = array('ddl' => hash('sha256', $ddl),
-                'rows' => substr_count($rows, "\n"), 'data' => hash('sha256', $rows));
+                'schema' => hash('sha256', $ddlParts[0] . "\n) ENGINE=" . $normalizedOptions),
+                'counter' => $counter, 'rows' => substr_count($rows, "\n"), 'data' => hash('sha256', $rows));
         }
         return $state;
     };
@@ -654,8 +670,31 @@ try {
                 throw new RuntimeException('Independent SQL backup integrity mismatch.');
             }
             $import($dump);
-            $export($recoveredDump);
             $afterDatabase = $databaseState();
+            // SQL imports can reconstruct identical rows but not preserve the
+            // exact next-ID counters. Reconcile only an isolated counter drift,
+            // never a changed schema or data set. Restore from the captured
+            // independent pre-update metadata and read every table back again.
+            $reconciledCounters = 0;
+            if ($beforeDatabase['database'] === $afterDatabase['database']
+                && array_keys($beforeDatabase['tables']) === array_keys($afterDatabase['tables'])) {
+                foreach ($beforeDatabase['tables'] as $table => $beforeTable) {
+                    $afterTable = $afterDatabase['tables'][$table];
+                    if ($beforeTable['schema'] === $afterTable['schema']
+                        && $beforeTable['rows'] === $afterTable['rows']
+                        && $beforeTable['data'] === $afterTable['data']
+                        && null !== $beforeTable['counter'] && null !== $afterTable['counter']
+                        && $beforeTable['counter'] !== $afterTable['counter']) {
+                        $query('ALTER TABLE ' . "\x60" . $table . "\x60" . ' AUTO_INCREMENT=' . $beforeTable['counter']);
+                        ++$reconciledCounters;
+                    }
+                }
+            }
+            if ($reconciledCounters > 0) {
+                $afterDatabase = $databaseState();
+            }
+            $export($recoveredDump);
+            echo 'Independent database restore: reconciled ' . $reconciledCounters . " original next-ID counters.\n";
             if ($beforeDatabase !== $afterDatabase) {
                 // Emit only bounded fixture table names and mismatch categories,
                 // never SQL, row contents, option values or database credentials.
@@ -665,7 +704,7 @@ try {
                     $afterTable = $afterDatabase['tables'][$table] ?? array();
                     if ($beforeTable !== $afterTable) {
                         $parts = array();
-                        foreach (array('ddl', 'rows', 'data') as $field) {
+                        foreach (array('ddl', 'schema', 'counter', 'rows', 'data') as $field) {
                             if (($beforeTable[$field] ?? null) !== ($afterTable[$field] ?? null)) {
                                 $parts[] = $field;
                             }
