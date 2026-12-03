@@ -493,6 +493,33 @@ try {
 } finally {
     unset($GLOBALS['menu_location_drop_write']);
 }
+// Repairing an orphaned location cannot safely recreate its invalid old target.
+$GLOBALS['menu_location_data'] = array('primary' => 999, 'secondary' => 101);
+$repairPreview = $adapter->menuLocationSet(array('location' => 'primary', 'menu_id' => 101), array('dry_run' => true));
+if (false !== ($repairPreview['rollback_supported'] ?? null) || 999 !== $repairPreview['before']) {
+    throw new RuntimeException('Orphaned assignment preview promised invalid rollback.');
+}
+$repair = $adapter->menuLocationSet(array('location' => 'primary', 'menu_id' => 101), array('dry_run' => false));
+if (false !== ($repair['rollback_supported'] ?? null) || isset($repair['_rollback']) ||
+    array('primary' => 101, 'secondary' => 101) !== $GLOBALS['menu_location_data']) {
+    throw new RuntimeException('Orphan repair returned unusable rollback or changed another location.');
+}
+$GLOBALS['menu_location_data']['primary'] = '101junk';
+foreach (array(true, false) as $dryRun) {
+    $writes = $GLOBALS['menu_location_writes'];
+    try {
+        $adapter->menuLocationSet(array('location' => 'primary', 'menu_id' => 101), array('dry_run' => $dryRun));
+        throw new RuntimeException('Malformed existing assignment accepted.');
+    } catch (RuntimeException $error) {
+        if ('Existing menu location state is malformed.' !== $error->getMessage()) {
+            throw $error;
+        }
+    }
+    if ($writes !== $GLOBALS['menu_location_writes'] || '101junk' !== $GLOBALS['menu_location_data']['primary']) {
+        throw new RuntimeException('Malformed existing location changed state.');
+    }
+}
+$GLOBALS['menu_location_data'] = array('primary' => 101);
 $providerCases = array(
     array('menuCreate', array('name' => 'New'), 'create', 'WordPress menu creation failed.', array(new WP_Error(), false, 0, -1, '404')),
     array('menuUpdate', array('id' => 101, 'name' => 'New'), 'update', 'WordPress menu update failed.', array(new WP_Error(), false, 0, 999, '101')),
