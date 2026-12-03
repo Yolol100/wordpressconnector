@@ -41,7 +41,13 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
         const approval=vault.approval(input);
         const broker=createSiteReadBroker({db:registry,approval,now,transport:createPinnedSiteTransport({
           origin,resolve4,request,now,getCredential:signal=>vault.activeCredential(approval,signal,assertGrant)})});
-        return await broker.fetch(new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:req.signal}));
+        const response=await broker.fetch(new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:req.signal}));
+        req.signal.throwIfAborted();
+        if(response.status===200){
+          // A private vault revoke during native I/O must not return data.
+          vault.approval(input);await assertGrant(approval,req.signal);vault.approval(input);
+        }
+        return response;
       }
       if(req.url===PREPARE_INGRESS){
         const input=await boundedJson(req,4096,req.signal);

@@ -668,8 +668,14 @@ $central = $params;
 $central['client_id'] = 'webactueel-central-mcp-staging';
 $central['redirect_uri'] = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
 must( null === internal( 'authorization_params', array( $central ) ), 'Central client disabled by default even on staging' );
+must( '' === NativeOAuthServer::central_connection_url(), 'No setup link before explicit staging pin' );
 define( 'WPCONNECTOR_CENTRAL_STAGING_ORIGIN', 'https://example.invalid' );
 must( internal( 'authorization_params', array( $central ) ) === $central, 'Owner-pinned staging client accepted' );
+must( 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/connect?origin=https%3A%2F%2Fexample.invalid' === NativeOAuthServer::central_connection_url(),
+    'Administrator sees only the fixed existing central enrollment link' );
+$GLOBALS['user_allowed'] = false;
+must( '' === NativeOAuthServer::central_connection_url(), 'Non-administrator does not receive central setup link' );
+$GLOBALS['user_allowed'] = true;
 $http_before = count( $GLOBALS['http_calls'] );
 must( internal( 'client_valid', array( $central['client_id'], $central['redirect_uri'] ) ), 'Exact central public client statically registered' );
 must( count( $GLOBALS['http_calls'] ) === $http_before, 'Central client does not fetch arbitrary client metadata' );
@@ -691,6 +697,7 @@ must( null === internal( 'authorization_params', array( $central ) ), 'Copied or
 $GLOBALS['home_origin'] = 'https://example.invalid';
 $GLOBALS['environment'] = 'production';
 must( null === internal( 'authorization_params', array( $central ) ), 'Production cannot authorize central staging client' );
+must( '' === NativeOAuthServer::central_connection_url(), 'Production does not expose staging setup link' );
 $GLOBALS['environment'] = 'staging';
 $central_owner = array_merge( $owner, array( 'client_id' => $central['client_id'], 'redirect_uri' => $central['redirect_uri'] ) );
 $central_code = internal( 'issue', array( 'code', $central_owner, 300 ) );
