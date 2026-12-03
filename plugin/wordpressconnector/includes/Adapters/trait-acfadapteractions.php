@@ -237,7 +237,7 @@ trait AcfAdapterActions {
 			throw new RuntimeException( 'acf.schema.remove_text_fields requires a valid post_id, group_key and 1-12 field definitions.' );
 		}
 		$this->assert_group_applies_to_post( $group_key, $post_id );
-		$group_id   = $this->group_id( $group_key );
+		$group_id      = $this->group_id( $group_key );
 		$rollback_mode = $context['rollback_mode'] ?? false;
 		$normalized    = $this->normalize_requested_text_fields( $requested, true === $rollback_mode );
 
