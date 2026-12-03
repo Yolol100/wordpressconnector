@@ -141,7 +141,7 @@ foreach (array('valid', 'damaged_stream', 'different_source') as $case) {
     }
     $downloads = array();
     $seen = array();
-    $fixtureError = false;
+    $fixtureError = '';
     $mock = null;
     try {
         $zip = new ZipArchive();
@@ -168,27 +168,48 @@ foreach (array('valid', 'damaged_stream', 'different_source') as $case) {
         }
         $mock = static function ($preempt, $args, $url) use ($responses, $packageUrl, $bytes, $case, &$downloads, &$seen, &$fixtureError) {
             $seen[] = $url;
+            $target = null;
+            if (false !== $preempt) {
+                $fixtureError = 'prior_http_filter';
+                return new WP_Error('fixture_prior_http_filter');
+            }
             if ($url === $packageUrl) {
                 $target = $args['filename'] ?? null;
                 if (true !== ($args['stream'] ?? null) || true !== ($args['sslverify'] ?? null)
-                    || 20971521 !== ($args['limit_response_size'] ?? null) || ! is_string($target) || ! is_file($target)) {
-                    $fixtureError = true;
+                    || 20971521 !== ($args['limit_response_size'] ?? null)) {
+                    $fixtureError = 'stream_arguments';
                     return new WP_Error('fixture_stream_contract');
+                }
+                if (! is_string($target) || '' === $target) {
+                    $fixtureError = 'stream_filename';
+                    return new WP_Error('fixture_stream_filename');
+                }
+                clearstatcache(true, $target);
+                if (! is_file($target) || is_link($target)) {
+                    $fixtureError = 'stream_target';
+                    return new WP_Error('fixture_stream_target');
                 }
                 $downloads[] = $target;
                 $wire = 'damaged_stream' === $case ? $bytes . 'damaged' : $bytes;
                 if (strlen($wire) !== file_put_contents($target, $wire)) {
-                    $fixtureError = true;
+                    $fixtureError = 'stream_write';
                     return new WP_Error('fixture_stream_write');
+                }
+                // A pre_http_request fixture replaces the transport, so
+                // reproduce completed streaming and invalidate cached file stats.
+                clearstatcache(true, $target);
+                if (strlen($wire) !== filesize($target) || hash('sha256', $wire) !== hash_file('sha256', $target)) {
+                    $fixtureError = 'stream_readback';
+                    return new WP_Error('fixture_stream_readback');
                 }
                 $responseBody = '';
             } elseif (array_key_exists($url, $responses)) {
                 $responseBody = $responses[$url];
             } else {
-                $fixtureError = true;
+                $fixtureError = 'unexpected_http';
                 return new WP_Error('fixture_unexpected_http');
             }
-            return array('response' => array('code' => 200, 'message' => 'OK'), 'headers' => array(), 'body' => $responseBody, 'cookies' => array());
+            return array('response' => array('code' => 200, 'message' => 'OK'), 'headers' => array(), 'body' => $responseBody, 'cookies' => array(), 'filename' => $target);
         };
         add_filter('pre_http_request', $mock, 10, 3);
         $result = $upgrader->download_package($packageUrl, true, array('plugin' => $nativeFile, 'type' => 'plugin', 'action' => 'update'));
@@ -196,8 +217,20 @@ foreach (array('valid', 'damaged_stream', 'different_source') as $case) {
         if ('damaged_stream' !== $case) {
             $expectedUrls = array_merge($expectedUrls, array_keys($sourceResponses));
         }
-        if ($fixtureError || $seen !== $expectedUrls || 1 !== count($downloads)) {
-            throw new RuntimeException('Unexpected native download HTTP fixture path: ' . $case);
+        if ('' !== $fixtureError || $seen !== $expectedUrls || 1 !== count($downloads)) {
+            // Log only synthetic endpoint labels, never arbitrary URLs or response bodies.
+            $knownUrls = array_merge(array($repoApi . '/releases/latest', $checksumUrl, $packageUrl), array_keys($sourceResponses));
+            $labels = array('release', 'checksum', 'package', 'compare', 'commit', 'tree');
+            $trace = array_map(static function ($url) use ($knownUrls, $labels) {
+                $index = array_search($url, $knownUrls, true);
+                return false === $index ? 'unexpected' : $labels[$index];
+            }, $seen);
+            $resultLabel = is_wp_error($result)
+                ? ('wordpressconnector_update_integrity' === $result->get_error_code() ? 'integrity_error' : 'other_error')
+                : (is_string($result) ? 'path' : 'other');
+            throw new RuntimeException('Unexpected native download HTTP fixture path: ' . $case
+                . '; fixture=' . ('' === $fixtureError ? 'none' : $fixtureError)
+                . '; trace=' . implode(',', $trace) . '; downloads=' . count($downloads) . '; result=' . $resultLabel);
         }
         if ('valid' === $case) {
             if ($result !== $downloads[0] || ! is_file($result) || hash_file('sha256', $result) !== $digest) {
