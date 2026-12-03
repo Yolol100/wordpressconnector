@@ -195,15 +195,17 @@ try{
         };return req;
       }});
     pairingProofHandler=createPrivateOwnerProofHandler({verifyOwner});
-    await assert.rejects(enrollment.reserve('invalid-local-token-not-real',{origin:pairingOrigin}));
+    await assert.rejects(async()=>await enrollment.reserve('invalid-local-token-not-real',{origin:pairingOrigin}));
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM central_pairing_challenges').first()).n,0);
+    pass('invalid central token denied before private enrollment');
     const pendingSite=await enrollment.reserve(accessToken,{origin:pairingOrigin});
     assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);
     const storedChallenge=await db.prepare('SELECT secret_hash,consumed_at FROM central_pairing_challenges WHERE site_id=?').bind(pendingSite.site_id).first();
     assert.equal(storedChallenge.secret_hash,createHash('sha256').update(pendingSite.secret).digest('hex'));
     assert.equal(storedChallenge.consumed_at,null);pass('real D1 pending pairing invisible; digest only');
     const pairInput={site_id:pendingSite.site_id,origin:pendingSite.origin,secret:pendingSite.secret};
-    await assert.rejects(enrollment.complete(accessToken,{...pairInput,secret:'0'.repeat(64)}));
-    await assert.rejects(enrollment.complete(accessToken,pairInput));assert.deepEqual(pairingCalls,[]);
+    await assert.rejects(async()=>await enrollment.complete(accessToken,{...pairInput,secret:'0'.repeat(64)}));
+    await assert.rejects(async()=>await enrollment.complete(accessToken,pairInput));assert.deepEqual(pairingCalls,[]);
     pairingConsent={site_id:pendingSite.site_id,tenant_id:TENANT,subject:SUBJECT,origin:pairingOrigin,
       challenge_sha256:storedChallenge.secret_hash,expires_at:pendingSite.expires_at,consent_id:'fixture-owner-consent',
       administrator_approved:true,approved_at:Date.now(),revoked_at:null,scope:'wpconnector:read'};
@@ -213,12 +215,12 @@ try{
     assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id).sort(),['fixture-site',pendingSite.site_id].sort());
     const pairedGrant=await db.prepare('SELECT read_granted,write_granted FROM central_site_grants WHERE site_id=?').bind(pendingSite.site_id).first();
     assert.deepEqual(pairedGrant,{read_granted:1,write_granted:0});
-    await assert.rejects(enrollment.complete(accessToken,pairInput));pass('real D1 atomic read-only pairing and replay denial');
+    await assert.rejects(async()=>await enrollment.complete(accessToken,pairInput));pass('real D1 atomic read-only pairing and replay denial');
     await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(pendingSite.site_id).run();
     assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('paired grant revocation hides site');
 
   }else{
-    await assert.rejects(enrollment.reserve(accessToken,{origin:'https://pairing.example.com'}));
+    await assert.rejects(async()=>await enrollment.reserve(accessToken,{origin:'https://pairing.example.com'}));
     assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM central_pairing_challenges').first()).n,0);
     assert.equal(pairingProofCalls,0);pass('private enrollment disabled outside approved staging broker fixture');
   }
@@ -246,7 +248,7 @@ try{
   }
   await db.prepare("UPDATE central_identity_links SET revoked_at=CURRENT_TIMESTAMP WHERE tenant_id=?").bind(TENANT).run();
   assert.deepEqual(toolData(await list()),{sites:[]});pass('membership revocation effective immediately');
-  await assert.rejects(enrollment.reserve(accessToken,{origin:'https://another-pairing.example.com'}));
+  await assert.rejects(async()=>await enrollment.reserve(accessToken,{origin:'https://another-pairing.example.com'}));
   pass('private enrollment cannot reserve with revoked membership');
   if(withBroker){assert.equal(result(await rpc(accessToken,'tools/call',{name:'wordpress_site_read_execute',arguments:{site_id:'fixture-site',action:'site.identity.inspect'}})).isError,true);assert.equal(brokerCalls,3);assert.equal(nativeCalls,4);pass('revoked membership prevents private dispatch');}
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:refreshToken,client_id:clientId,resource:MCP}));assert.equal(r.status,200);const refreshed=await r.json();assert.ok(refreshed.access_token);accessToken=refreshed.access_token;pass('refresh token');
