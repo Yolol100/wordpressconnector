@@ -166,6 +166,27 @@ try{
   }
   await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
   broker=createManagedSiteBroker({registry:db,vaultDb,key:Buffer.from(key,'hex'),origin,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
+  // Probe the same dedicated browser client directly against the real provider.
+  // An abandoned enrollment must not leave a normal long-lived app grant.
+  const probeVerifier=nonce();
+  const probeLogin=AUTH+'/authorize?'+new URLSearchParams({client_id:browserClient,redirect_uri:CENTRAL_CALLBACK,response_type:'code',scope:'sites:read',state:nonce(),code_challenge:digest(probeVerifier),code_challenge_method:'S256',resource:MCP});
+  const probe=await authenticate(probeLogin);
+  const probeExchange=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:probe.searchParams.get('code'),code_verifier:probeVerifier,client_id:browserClient,redirect_uri:CENTRAL_CALLBACK,resource:MCP}));
+  assert.equal(probeExchange.status,200);
+  const temporary=await probeExchange.json();
+  assert.equal(temporary.expires_in,300,'dedicated enrollment access must expire in five minutes');
+  assert.equal(Object.hasOwn(temporary,'refresh_token'),false,'dedicated enrollment must not issue refresh tokens');
+  const meta=await (await fetchLocal(AUTH+'/.well-known/oauth-authorization-server')).json();
+  assert.equal((await fetchLocal(meta.revocation_endpoint,form({token:temporary.access_token,token_type_hint:'access_token',client_id:browserClient}))).status,200);
+  assert.equal((await fetchLocal(MCP,{headers:{authorization:'Bearer '+temporary.access_token}})).status,401);
+  cookies.clear();pass('dedicated browser client has five-minute non-refreshable access');
+  const broadVerifier=nonce();
+  const broadLogin=AUTH+'/authorize?'+new URLSearchParams({client_id:browserClient,redirect_uri:CENTRAL_CALLBACK,response_type:'code',scope:'sites:read offline_access',state:nonce(),code_challenge:digest(broadVerifier),code_challenge_method:'S256',resource:MCP});
+  const broad=await authenticate(broadLogin);
+  const broadExchange=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:broad.searchParams.get('code'),code_verifier:broadVerifier,client_id:browserClient,redirect_uri:CENTRAL_CALLBACK,resource:MCP}));
+  assert.equal(broadExchange.status,400);
+  assert.equal((await broadExchange.json()).error,'invalid_grant');
+  cookies.clear();pass('dedicated browser client rejects expanded scopes');
   const start=await browser(AUTH+'/wordpress/connect?'+new URLSearchParams({origin}));
   assert.equal(start.status,302);assert.match(start.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Lax/);
   const centralURL=new URL(start.headers.get('location'));assert.equal(centralURL.searchParams.get('redirect_uri'),CENTRAL_CALLBACK);
@@ -211,7 +232,10 @@ try{
   const login=AUTH+'/authorize?'+new URLSearchParams({client_id:appClient,redirect_uri:appCallback,response_type:'code',scope:'sites:read offline_access',state,code_challenge:digest(verifier),code_challenge_method:'S256',resource:MCP});
   const app=await authenticate(login);assert.equal(app.origin,new URL(appCallback).origin);
   const tokens=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:app.searchParams.get('code'),code_verifier:verifier,client_id:appClient,redirect_uri:appCallback,resource:MCP}));
-  assert.equal(tokens.status,200,'existing app token exchange');const {access_token:appToken}=await tokens.json();assert.ok(appToken);pass('independent existing app OAuth grant');
+  assert.equal(tokens.status,200,'existing app token exchange');const appPair=await tokens.json();
+  const appToken=appPair.access_token;assert.ok(appToken);assert.ok(appPair.refresh_token);
+  assert.equal(appPair.expires_in,3600,'existing app lifetime unchanged');
+  pass('independent existing app OAuth grant and refresh capability unchanged');
   const sites=toolData(await rpc(appToken,'wordpress_sites_list',{})).sites;assert.equal(sites.length,1);assert.equal(sites[0].site_url,origin);assert.equal(sites[0].access,'read');
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');

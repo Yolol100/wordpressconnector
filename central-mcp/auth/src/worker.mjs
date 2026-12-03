@@ -1,5 +1,6 @@
 import {
   AuthorizationError,
+  OAuthError,
   OAuthAuthorizationServer,
   authorizationErrorRedirect,
 } from '@cloudflare/workers-oauth-provider';
@@ -11,6 +12,7 @@ import {
 import {readConsentForm} from './consent-form.mjs';
 import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
+import {STAGING} from '../../staging-config.mjs';
 
 const provider = new OAuthAuthorizationServer({
   issuer: workerBindings.ISSUER,
@@ -18,6 +20,21 @@ const provider = new OAuthAuthorizationServer({
   scopesSupported: [READ_SCOPE, 'offline_access'],
   clientIdMetadataDocumentEnabled: true,
   clientRegistrationEndpoint: '/oauth/register',
+  // Browser enrollment is temporary, not another persistent MCP client.
+  // Limit only the exact separately registered staging client, including
+  // direct token exchanges; all existing app grants retain their defaults.
+  tokenExchangeCallback({env,clientId,subjectClientId,grantType,scope,requestedScope,resource}){
+    const dedicated=env?.SITE_ENROLLMENT_CLIENT_ID;
+    if(typeof dedicated!=='string'||!dedicated||(clientId!==dedicated&&subjectClientId!==dedicated))return;
+    if(env.SITE_ENROLLMENT_ENABLED!=='1'||env.DEPLOYMENT_MODE!=='staging'||
+        env.ISSUER!==STAGING.issuer||env.MCP_SERVER_URL!==STAGING.resource||env.TENANT_ID!==STAGING.tenant||
+        grantType!=='authorization_code'||clientId!==dedicated||subjectClientId!==dedicated||resource!==STAGING.resource||
+        !Array.isArray(scope)||scope.length!==1||scope[0]!==READ_SCOPE||
+        !Array.isArray(requestedScope)||requestedScope.length!==1||requestedScope[0]!==READ_SCOPE){
+      throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
+    }
+    return {accessTokenTTL:300,refreshTokenTTL:0};
+  },
 });
 
 function escapeHtml(value) {
