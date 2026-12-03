@@ -1,11 +1,12 @@
 import { OAuthResourceServer, insufficientScope } from '@cloudflare/workers-oauth-provider';
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler, getMcpAuthContext } from 'agents/mcp/server';
-import { env as bindings } from 'cloudflare:workers';
+import { env as bindings, WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import { AccessDenied, authorizeSiteRead, READ_ACTIONS } from './site-policy.mjs';
 import { loadAuthorizedSites } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
+import { createPrivateEnrollment } from './pairing-challenge.mjs';
 
 const READ_SCOPE = 'sites:read';
 
@@ -103,6 +104,25 @@ function createServer() {
   }
 
   return server;
+}
+
+
+/**
+ * Named private service entrypoint on this same Worker, not an HTTP route
+ * or MCP tool. Bind ONLY from the accepted owner-consent controller.
+ * Both methods independently validate the central token; the broker sees
+ * only the exact challenge digest and never sees that token.
+ */
+export class SiteEnrollment extends WorkerEntrypoint {
+  fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
+
+  async reserve(accessToken,input) {
+    return createPrivateEnrollment(this.env).reserve(accessToken,input);
+  }
+
+  async complete(accessToken,input) {
+    return createPrivateEnrollment(this.env).complete(accessToken,input);
+  }
 }
 
 const handler = createMcpHandler(createServer, {

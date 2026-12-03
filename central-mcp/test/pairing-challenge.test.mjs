@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {createSitePairing} from '../src/pairing-challenge.mjs';
+import {createSitePairing,createPrivateEnrollment} from '../src/pairing-challenge.mjs';
+import {STAGING} from '../staging-config.mjs';
+import {createPrivateOwnerProofHandler,OWNER_PROOF_INGRESS} from '../src/site-read-broker.mjs';
 import {loadAuthorizedSites} from '../src/registry.mjs';
 import {AccessDenied} from '../src/site-policy.mjs';
 
@@ -182,4 +184,98 @@ test('pre-existing grant on pending site fails closed instead of promoting it',a
 test('revoking the enrolled identity immediately hides successfully paired site',async t=>{
   const f=fixture(t);await f.complete(await f.reserve());
   f.sql.exec("UPDATE central_identity_links SET revoked_at='fixture'");assert.deepEqual(await f.visible(),[]);
+});
+
+const stagingActor={verified:true,tenantId:STAGING.tenant,subject:'123456789',scopes:['sites:read']};
+const stagingToken='synthetic-central-access-token-not-real';
+const tokenContext={audience:STAGING.resource,props:{tenantId:STAGING.tenant,userId:stagingActor.subject},
+  userId:stagingActor.subject,clientId:'fixture-client',scope:['sites:read']};
+function privateFixture(t,{context=tokenContext,changeContext,proofChange}={}){
+  const f=fixture(t,{member:false});
+  f.sql.prepare(`INSERT INTO central_identity_links (provider,provider_subject,tenant_id,subject,status,approved_at)
+    VALUES ('github',?,?,?,'active','fixture')`).run(stagingActor.subject,stagingActor.tenantId,stagingActor.subject);
+  let authCalls=0,proofCalls=0;
+  const env={REGISTRY:f.db,SITE_ENROLLMENT_ENABLED:'1',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+    AUTH_SERVER:{async validateToken(resource,token){
+      assert.equal(resource,STAGING.resource);assert.equal(token,stagingToken);authCalls++;
+      return changeContext?changeContext(authCalls):context;
+    }},
+    SITE_READ_BROKER:{async fetch(request){
+      proofCalls++;assert.equal(request.url,OWNER_PROOF_INGRESS);
+      assert.equal(request.headers.has('authorization'),false);assert.equal(request.headers.has('cookie'),false);
+      const b=await request.json();assert.equal('secret' in b,false);assert.ok(!JSON.stringify(b).includes(stagingToken));
+      const proof={...b,administrator_approved:true,origin_verified:true,read_verified:true,
+        environment:'staging',scope:'wpconnector:read',verified_at:Math.floor(Date.now()/1000)};
+      return Response.json(proofChange?proofChange(proof):proof);
+    }}};
+  return {...f,env,counts:()=>({authCalls,proofCalls}),enrollment:()=>createPrivateEnrollment(env)};
+}
+test('private enrollment requires exact staging endpoints, explicit flag and both private services',t=>{
+  const f=privateFixture(t);
+  for(const patch of [{SITE_ENROLLMENT_ENABLED:undefined},{SITE_ENROLLMENT_ENABLED:true},
+    {MCP_SERVER_URL:'https://production.example.com/mcp'},{AUTH_SERVER_URL:'https://wrong.example.com'},
+    {AUTH_SERVER:null},{SITE_READ_BROKER:null},{REGISTRY:null}]) {
+    assert.throws(()=>createPrivateEnrollment({...f.env,...patch}),AccessDenied);
+  }
+  assert.deepEqual(f.counts(),{authCalls:0,proofCalls:0});
+  assert.equal(f.state().sites.length,0);
+});
+test('private adapter validates real principal shape and central resource before reservation',async t=>{
+  for(const ctx of [null,{...tokenContext,audience:'https://wrong.example.com/mcp'},
+    {...tokenContext,scope:[]},{...tokenContext,userId:'987654321'},
+    {...tokenContext,props:{...tokenContext.props,tenantId:'other-tenant'}},
+    {...tokenContext,clientId:''}]) {
+    const f=privateFixture(t,{context:ctx});
+    await denied(f.enrollment().reserve(stagingToken,{origin}));
+    assert.equal(f.state().sites.length,0);assert.equal(f.counts().proofCalls,0);
+  }
+});
+test('private adapter uses the same token principal, revalidates after proof, never forwards token',async t=>{
+  const f=privateFixture(t),e=f.enrollment(),p=await e.reserve(stagingToken,{origin});
+  assert.equal(f.state().grants.length,0);
+  assert.deepEqual(await e.complete(stagingToken,{site_id:p.site_id,origin:p.origin,secret:p.secret}),
+    {site_id:p.site_id,site_url:origin,access:'read'});
+  assert.deepEqual(f.counts(),{authCalls:3,proofCalls:1});
+  assert.equal(f.state().grants[0].write_granted,0);
+});
+test('private adapter blocks revoked/changed central token during owner proof',async t=>{
+  for(const changed of [null,{...tokenContext,clientId:'other-client'},{...tokenContext,userId:'987654321'}]){
+    const f=privateFixture(t,{changeContext:n=>n<3?tokenContext:changed}),e=f.enrollment();
+    const p=await e.reserve(stagingToken,{origin}),s=f.state();
+    await denied(e.complete(stagingToken,{site_id:p.site_id,origin:p.origin,secret:p.secret}));
+    assert.deepEqual(f.state(),s);
+  }
+});
+test('private adapter never activates on mismatched or credential-bearing proof',async t=>{
+  for(const change of [p=>({...p,subject:'987654321'}),p=>({...p,token:stagingToken})]){
+    const f=privateFixture(t,{proofChange:change}),e=f.enrollment(),p=await e.reserve(stagingToken,{origin});
+    await denied(e.complete(stagingToken,{site_id:p.site_id,origin:p.origin,secret:p.secret}));
+    assert.equal(f.state().grants.length,0);
+  }
+});
+const proofInput={site_id:'site-fixture',tenant_id:STAGING.tenant,subject:stagingActor.subject,origin,
+  challenge_sha256:'b'.repeat(64),expires_at:1300};
+const proofRequest=(input=proofInput,headers={},url=OWNER_PROOF_INGRESS)=>new Request(url,{method:'POST',
+  headers:{'content-type':'application/json',...headers},body:JSON.stringify(input)});
+const validProof=b=>({...b,administrator_approved:true,origin_verified:true,read_verified:true,
+  environment:'staging',scope:'wpconnector:read',verified_at:1000});
+test('same private broker proof handler rejects unauthorized envelopes before calling verifier',async()=>{
+  let calls=0;const h=createPrivateOwnerProofHandler({now:()=>1000000,verifyOwner:async b=>{calls++;return validProof(b);}});
+  for(const request of [proofRequest(proofInput,{authorization:'Bearer should-not-forward'}),
+    proofRequest(proofInput,{cookie:'wrong=true'}),proofRequest(proofInput,{},'https://public.example.com/v1/pairing/verify'),
+    proofRequest({...proofInput,secret:'not-allowed'}),proofRequest({...proofInput,expires_at:1000}),
+    proofRequest({...proofInput,expires_at:1301}),proofRequest({...proofInput,origin:'https://127.0.0.1'}),
+    proofRequest({...proofInput,origin:'https://other.example.com/path'})]) {
+    assert.equal((await h.fetch(request)).status,403);
+  }
+  assert.equal(calls,0);const response=await h.fetch(proofRequest());
+  assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await response.json(),validProof(proofInput));assert.equal(calls,1);
+});
+test('private proof handler rejects verifier output that is not exact, current staging read proof',async()=>{
+  for(const change of [p=>({...p,token:stagingToken}),p=>({...p,subject:'987654321'}),
+    p=>({...p,administrator_approved:false}),p=>({...p,environment:'production'}),p=>({...p,verified_at:999})]){
+    const h=createPrivateOwnerProofHandler({now:()=>1000000,verifyOwner:async b=>change(validProof(b))});
+    assert.equal((await h.fetch(proofRequest())).status,403);
+  }
 });

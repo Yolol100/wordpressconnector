@@ -2,6 +2,7 @@ import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.m
 import { loadAuthorizedSites } from './registry.mjs';
 
 const INGRESS = 'https://site-read-broker.internal/v1/read';
+export const OWNER_PROOF_INGRESS = 'https://site-read-broker.internal/v1/pairing/verify';
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 export const NATIVE_MCP_PATH = '/wp-json/webactueel-wordpress-connector/v1/mcp';
 const FIELDS = ['action','confirm','dry_run','origin','payload','site_id','subject','tenant_id'];
@@ -124,5 +125,51 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
       return await Promise.race([run(),deadline,cancelled]);
     } catch { return json({ok:false,error:'Site read unavailable'},403); }
     finally { clearTimeout(timer); if(request instanceof Request) request.signal.removeEventListener('abort',onAbort); }
+  }};
+}
+
+/**
+ * Private proof handler for the same broker service, independent of the read
+ * grant (which does not exist yet). The injected verifier MUST be the trusted
+ * challenge-bound consent/vault verifier, never supplied by a caller.
+ * Do not expose this handler as a public HTTP route.
+ */
+export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now}={}) {
+  if(typeof verifyOwner!=='function'||typeof now!=='function')fail();
+  return {async fetch(request){
+    const ctl=new AbortController();let timer,rejectCancelled;
+    const cancelled=new Promise((_,reject)=>{rejectCancelled=reject;});
+    const onAbort=()=>{ctl.abort();rejectCancelled(new AccessDenied());};
+    try {
+      if(!(request instanceof Request)||request.url!==OWNER_PROOF_INGRESS||request.method!=='POST'||
+          request.headers.has('authorization')||request.headers.has('cookie'))fail();
+      request.signal.addEventListener('abort',onAbort,{once:true});
+      if(request.signal.aborted)fail();
+      const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new AccessDenied());},4000);});
+      const run=async()=>{
+        const input=await boundedJson(request,2048,ctl.signal);
+        ctl.signal.throwIfAborted();
+        if(!exact(input,['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'])||
+            typeof input.challenge_sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.challenge_sha256)||
+            !Number.isSafeInteger(input.expires_at)||!Number.isSafeInteger(input.expires_at*1000))fail();
+        const time=now();
+        validateApproval({site_id:input.site_id,tenant_id:input.tenant_id,subject:input.subject,
+          origin:input.origin,expires_at:input.expires_at*1000},time);
+        if(input.expires_at*1000-time>300000)fail();
+        const binding=Object.freeze({...input});
+        const proof=await verifyOwner(binding,ctl.signal);
+        ctl.signal.throwIfAborted();
+        if(!isObject(proof)||!exact(proof,[...Object.keys(binding),'administrator_approved','origin_verified',
+            'read_verified','environment','scope','verified_at'])||
+            !Object.keys(binding).every(k=>proof[k]===binding[k])||
+            proof.administrator_approved!==true||proof.origin_verified!==true||proof.read_verified!==true||
+            proof.environment!=='staging'||proof.scope!=='wpconnector:read'||
+            !Number.isSafeInteger(proof.verified_at)||proof.verified_at<Math.floor(time/1000)||
+            proof.verified_at>Math.floor(now()/1000)||now()>=input.expires_at*1000)fail();
+        return json(proof);
+      };
+      return await Promise.race([run(),deadline,cancelled]);
+    } catch { return json({ok:false,error:'Site pairing unavailable'},403); }
+    finally {clearTimeout(timer);if(request instanceof Request)request.signal.removeEventListener('abort',onAbort);}
   }};
 }

@@ -3,6 +3,8 @@
 // pinned-origin verifier. Never take this dependency or its result from a
 // browser/model request. No credential or raw challenge is stored in D1.
 import { AccessDenied, assertReadPrincipal, canonicalSiteOrigin } from './site-policy.mjs';
+import { STAGING } from '../staging-config.mjs';
+import { boundedJson, OWNER_PROOF_INGRESS } from './site-read-broker.mjs';
 
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 const HEX = /^[a-f0-9]{64}$/;
@@ -179,6 +181,65 @@ export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.
       ]);
       single(granted,siteId); single(activated,siteId); single(consumed,siteId);
       return Object.freeze({site_id:siteId,site_url:origin,access:'read'});
+    },
+  });
+}
+
+/**
+ * Adapter for the resource Worker's PRIVATE named entrypoint only.
+ * The existing authenticated read resource and broker are reused. A public
+ * sites:read token alone cannot invoke this entrypoint. An active membership,
+ * explicit private binding/flag and independently verified owner approval
+ * remain mandatory; no site grant may be inferred from installation.
+ */
+export function createPrivateEnrollment(env) {
+  if(!env || env.SITE_ENROLLMENT_ENABLED!=='1' ||
+      env.MCP_SERVER_URL!==STAGING.resource || env.AUTH_SERVER_URL!==STAGING.issuer ||
+      typeof env.AUTH_SERVER?.validateToken!=='function' ||
+      typeof env.SITE_READ_BROKER?.fetch!=='function' ||
+      typeof env.REGISTRY?.prepare!=='function' || typeof env.REGISTRY?.batch!=='function') fail();
+  async function authenticate(token) {
+    if(typeof token!=='string'||token.length<20||token.length>4096||/[\s\x00-\x1f\x7f]/.test(token))fail();
+    let validated;
+    try { validated=await env.AUTH_SERVER.validateToken(STAGING.resource,token); } catch { fail(); }
+    if(!isRecord(validated)||validated.audience!==STAGING.resource||
+        !isRecord(validated.props)||validated.props.tenantId!==STAGING.tenant||
+        typeof validated.props.userId!=='string'||!/^[1-9][0-9]{2,19}$/.test(validated.props.userId)||
+        validated.userId!==validated.props.userId||!Array.isArray(validated.scope)||
+        !validated.scope.includes('sites:read')||typeof validated.clientId!=='string'||
+        !validated.clientId||validated.clientId.length>2048)fail();
+    return Object.freeze({actor:Object.freeze({verified:true,tenantId:STAGING.tenant,
+      subject:validated.userId,scopes:Object.freeze(['sites:read'])}),clientId:validated.clientId});
+  }
+  function coordinator(token,initial) {
+    return createSitePairing({db:env.REGISTRY,verifyOwner:async(binding,signal)=>{
+      signal.throwIfAborted();
+      // No central bearer or raw challenge is passed to the private site broker.
+      const response=await env.SITE_READ_BROKER.fetch(new Request(OWNER_PROOF_INGRESS,{
+        method:'POST',redirect:'manual',signal,headers:{'content-type':'application/json',
+          accept:'application/json','cache-control':'no-store'},body:JSON.stringify(binding)}));
+      if(signal.aborted||!(response instanceof Response)||response.status!==200||response.redirected){
+        if(response instanceof Response&&response.body)void response.body.cancel().catch(()=>{});
+        fail();
+      }
+      const proof=await boundedJson(response,4096,signal);
+      signal.throwIfAborted();
+      // Revalidate the same central grant after the slow owner proof. The
+      // coordinator's transactional membership predicate is checked again.
+      const current=await authenticate(token);
+      signal.throwIfAborted();
+      if(current.actor.subject!==initial.actor.subject||current.clientId!==initial.clientId)fail();
+      return proof;
+    }});
+  }
+  return Object.freeze({
+    async reserve(token,input){
+      const identity=await authenticate(token);
+      return coordinator(token,identity).reserve(identity.actor,input);
+    },
+    async complete(token,input){
+      const identity=await authenticate(token);
+      return coordinator(token,identity).complete(identity.actor,input);
     },
   });
 }
