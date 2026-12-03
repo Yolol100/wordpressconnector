@@ -435,7 +435,7 @@ try {
                 }
                 $normalizedOptions = preg_replace('/ AUTO_INCREMENT=[0-9]+(?= |$)/', '', $normalizedOptions);
             }
-            $state['tables'][$table] = array('ddl' => hash('sha256', $ddl),
+            $state['tables'][$table] = array('ddl' => hash('sha256', $ddl), 'ddl_text' => $ddl,
                 'schema' => hash('sha256', $ddlParts[0] . "\n) ENGINE=" . $normalizedOptions),
                 'counter' => $counter, 'rows' => substr_count($rows, "\n"), 'data' => hash('sha256', $rows));
         }
@@ -710,6 +710,22 @@ try {
                             }
                         }
                         $differences[] = $table . ':' . implode(',', $parts);
+                        if (1 === count($differences) && isset($beforeTable['ddl_text'], $afterTable['ddl_text'])) {
+                            // This is the generated core schema of the isolated
+                            // database only, never its rows. Mask string literals.
+                            $redact = static function (array $lines): string {
+                                $safe = array();
+                                foreach (array_slice($lines, 0, 4) as $line) {
+                                    $safe[] = substr((string) preg_replace("/'(?:''|[^'])*'/", "'[literal]'", $line), 0, 250);
+                                }
+                                return wp_json_encode($safe);
+                            };
+                            $beforeLines = explode("\n", $beforeTable['ddl_text']);
+                            $afterLines = explode("\n", $afterTable['ddl_text']);
+                            echo 'Isolated schema delta for ' . $table
+                                . ': before=' . $redact(array_values(array_diff($beforeLines, $afterLines)))
+                                . '; after=' . $redact(array_values(array_diff($afterLines, $beforeLines))) . "\n";
+                        }
                     }
                 }
                 throw new RuntimeException('Independent database schema or row fingerprint mismatch: ' . implode(';', $differences));
