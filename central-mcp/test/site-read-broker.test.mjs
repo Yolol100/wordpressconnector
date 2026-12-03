@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {createSiteReadBroker,boundedJson} from '../src/site-read-broker.mjs';
-import {createPinnedSiteTransport,isPublicIPv4} from '../src/pinned-site-transport.mjs';
+import {createPinnedSiteTransport,isPublicIPv4,createSiteOwnerVerifier} from '../src/pinned-site-transport.mjs';
 import {executeDelegatedRead} from '../src/read-delegation.mjs';
 const origin='https://fixture.example.com';
 const target=origin+'/wp-json/webactueel-wordpress-connector/v1/mcp';
@@ -145,4 +145,89 @@ test('approval deadline cancels stalled native transport before late credential 
   assert.equal((await pending).status,403);
   release(['93.184.216.34']);await new Promise(r=>setImmediate(r));
   assert.equal(credentials,0);assert.deepEqual(mock.calls,[]);
+});
+
+const pairingBinding={site_id:approval.site_id,tenant_id:approval.tenant_id,subject:approval.subject,
+  origin,challenge_sha256:'b'.repeat(64),expires_at:Math.floor(approval.expires_at/1000)};
+const pairingConsent={...pairingBinding,consent_id:'fixture-consent-1',administrator_approved:true,
+  approved_at:time,revoked_at:null,scope:'wpconnector:read'};
+function ownerFixture({consent=pairingConsent,mock=nativeMock(),loadCredential=async()=>credential,
+  resolve4=async()=>['93.184.216.34'],now=()=>time,loadConsent}={}) {
+  let loads=0,credentials=0;
+  const verify=createSiteOwnerVerifier({now,resolve4,request:mock.request,
+    loadConsent:async(b,signal)=>{loads++;assert.deepEqual(b,pairingBinding);assert.equal(signal.aborted,false);return loadConsent?loadConsent(b,signal):consent;},
+    loadCredential:async(b,id,signal)=>{credentials++;assert.deepEqual(b,pairingBinding);assert.equal(id,pairingConsent.consent_id);assert.equal(signal.aborted,false);return loadCredential(b,id,signal);}});
+  return {mock,verify,counts:()=>({loads,credentials})};
+}
+const proofSignal=()=>new AbortController().signal;
+test('owner verifier proves exact staging origin and authenticated identity through existing pinned HTTPS adapter',async()=>{
+  const f=ownerFixture();const proof=await f.verify(pairingBinding,proofSignal());
+  assert.deepEqual(proof,{...pairingBinding,administrator_approved:true,origin_verified:true,
+    read_verified:true,environment:'staging',scope:'wpconnector:read',verified_at:Math.floor(time/1000)});
+  assert.deepEqual(f.mock.calls,['connector.discover','site.identity.inspect']);
+  assert.equal(f.counts().credentials,2);assert.ok(f.counts().loads>=7);
+  assert.ok(!JSON.stringify(proof).includes(credential.token));
+  assert.equal('consent_id' in proof,false);assert.equal('fields' in proof,false);
+});
+test('owner verifier requires independent private consent and credential providers',()=>{
+  assert.throws(()=>createSiteOwnerVerifier({loadCredential:async()=>credential}));
+  assert.throws(()=>createSiteOwnerVerifier({loadConsent:async()=>pairingConsent}));
+});
+for(const [name,consent] of [
+  ['absent consent',null],
+  ['wrong challenge',{...pairingConsent,challenge_sha256:'c'.repeat(64)}],
+  ['wrong owner',{...pairingConsent,subject:'other-user'}],
+  ['wrong origin',{...pairingConsent,origin:'https://other.example.com'}],
+  ['revoked consent',{...pairingConsent,revoked_at:time}],
+  ['no administrator approval',{...pairingConsent,administrator_approved:false}],
+  ['write consent rejected',{...pairingConsent,scope:'wpconnector:write'}],
+  ['stale consent',{...pairingConsent,approved_at:approval.expires_at-300001}],
+  ['future consent',{...pairingConsent,approved_at:time+1}],
+  ['credential embedded in consent',{...pairingConsent,token:credential.token}],
+])test('owner verifier rejects '+name+' before credential lookup',async()=>{
+  const f=ownerFixture({consent});await assert.rejects(f.verify(pairingBinding,proofSignal()));
+  assert.equal(f.counts().credentials,0);assert.deepEqual(f.mock.calls,[]);
+});
+test('owner verifier refuses wrong token scope or audience before HTTPS',async()=>{
+  for(const c of [{...credential,scope:'wpconnector:write'},{...credential,audience:'https://other.example.com'},{...credential,expires_at:time}]) {
+    const f=ownerFixture({loadCredential:async()=>c});
+    await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(f.mock.calls,[]);
+  }
+});
+test('owner verifier never grants on a public presence or failed native read',async()=>{
+  for(const mock of [nativeMock({status:401}),nativeMock({change:v=>{v.result.structuredContent.result.data={ok:true,connector:'webactueel-wordpress-connector'};return v;}})]) {
+    const f=ownerFixture({mock});await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(mock.calls,['connector.discover']);
+  }
+});
+test('owner verifier refuses wrong native site or production environment',async()=>{
+  for(const change of [v=>{v.result.structuredContent.result.data.wordpress.site_url='https://other.example.com';return v;},
+    v=>{v.result.structuredContent.result.data.wordpress.environment_type='production';return v;}]) {
+    const f=ownerFixture({mock:nativeMock({change})});await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(f.mock.calls,['connector.discover']);
+  }
+});
+test('owner verifier rejects a failed or malformed second native identity',async()=>{
+  const f=ownerFixture({mock:nativeMock({change:v=>{if(v.result.structuredContent.result.action==='site.identity.inspect')v.result.structuredContent.result.data.fingerprint='bad';return v;}})});
+  await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(f.mock.calls,['connector.discover','site.identity.inspect']);
+});
+test('owner verifier stops before next native request if consent revoked during discovery',async()=>{
+  let revoked=false;const mock=nativeMock({after:()=>{revoked=true;}});
+  const f=ownerFixture({mock,loadConsent:async()=>({...pairingConsent,revoked_at:revoked?time:null})});
+  await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(mock.calls,['connector.discover']);
+});
+test('owner verifier never sends credential after vault-side consent revocation',async()=>{
+  let revoked=false;const f=ownerFixture({loadConsent:async()=>({...pairingConsent,revoked_at:revoked?time:null}),
+    loadCredential:async()=>{revoked=true;return credential;}});
+  await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(f.mock.calls,[]);
+});
+test('owner verifier rejects changed consent id or approval time during verification',async()=>{
+  for(const patch of [{consent_id:'fixture-consent-2'},{approved_at:time-1}]){
+    let changed=false;const f=ownerFixture({loadConsent:async()=>({...pairingConsent,...(changed?patch:{})}),
+      loadCredential:async()=>{changed=true;return credential;}});
+    await assert.rejects(f.verify(pairingBinding,proofSignal()));assert.deepEqual(f.mock.calls,[]);
+  }
+});
+test('owner verifier cancellation prevents late vault token use',async()=>{
+  const controller=new AbortController();
+  const f=ownerFixture({loadCredential:async()=>{controller.abort();return credential;}});
+  await assert.rejects(f.verify(pairingBinding,controller.signal));assert.deepEqual(f.mock.calls,[]);
 });

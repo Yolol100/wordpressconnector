@@ -3,7 +3,7 @@ import { loadAuthorizedSites } from './registry.mjs';
 
 const INGRESS = 'https://site-read-broker.internal/v1/read';
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
-const PATH = '/wp-json/webactueel-wordpress-connector/v1/mcp';
+export const NATIVE_MCP_PATH = '/wp-json/webactueel-wordpress-connector/v1/mcp';
 const FIELDS = ['action','confirm','dry_run','origin','payload','site_id','subject','tenant_id'];
 const APPROVAL = ['expires_at','origin','site_id','subject','tenant_id'];
 const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -58,6 +58,28 @@ function narrowResult(action, data, origin) {
   return {environment:'staging',builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
 }
 
+// Canonical native read envelope for the existing granted-site broker and
+// private owner verifier. Callers must independently establish current consent.
+export async function callNativeRead({approval,transport,action,signal,now=Date.now,uuid=()=>crypto.randomUUID()}) {
+  if(!signal || !transport || typeof transport.fetch!=='function' || !READ_ACTIONS.includes(action)) fail();
+  signal.throwIfAborted();
+  const approved=validateApproval(approval,now());
+  const id=uuid();
+  if(typeof id!=='string' || !/^[0-9a-f-]{36}$/.test(id)) fail();
+  const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
+  const upstream=await transport.fetch(new Request(approved.origin+NATIVE_MCP_PATH,{method:'POST',redirect:'manual',signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})}),{approvalExpiresAt:approved.expires_at});
+  if(signal.aborted || !(upstream instanceof Response) || upstream.status!==200 || upstream.redirected){
+    if(upstream instanceof Response && upstream.body)void upstream.body.cancel().catch(()=>{});
+    fail();
+  }
+  const rpc=await boundedJson(upstream,65536,signal);
+  signal.throwIfAborted();
+  validateApproval(approved,now());
+  const value=rpc?.result?.structuredContent?.result;
+  if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !isObject(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
+  return narrowResult(action,value.data,approved.origin);
+}
+
 async function checkGrant(db, actor, approval) {
   const sites=(await loadAuthorizedSites(db,actor)).filter(x=>x.site_id===approval.site_id);
   if(sites.length!==1 || sites[0].site_url!==approval.origin) fail();
@@ -91,22 +113,7 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
           validateApproval(approved,now());
         };
         await current();
-        const call=async action=>{
-          ctl.signal.throwIfAborted();
-          validateApproval(approved,now());
-          const id=uuid();
-          if(typeof id!=='string' || !/^[0-9a-f-]{36}$/.test(id)) fail();
-          const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
-          const upstream=await transport.fetch(new Request(approved.origin+PATH,{method:'POST',redirect:'manual',signal:ctl.signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})}),{approvalExpiresAt:approved.expires_at});
-          if(ctl.signal.aborted || !(upstream instanceof Response) || upstream.status!==200 || upstream.redirected){
-            if(upstream instanceof Response && upstream.body)void upstream.body.cancel().catch(()=>{});
-            fail();
-          }
-          const rpc=await boundedJson(upstream,65536,ctl.signal);
-          const value=rpc?.result?.structuredContent?.result;
-          if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !isObject(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
-          return narrowResult(action,value.data,approved.origin);
-        };
+        const call=action=>callNativeRead({approval:approved,transport,action,signal:ctl.signal,now,uuid});
         // Check the actual WordPress environment before any identity result.
         const discovery=await call('connector.discover');
         await current();

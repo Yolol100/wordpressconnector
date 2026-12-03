@@ -5,8 +5,7 @@ import { resolve4 as dnsResolve4 } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { canonicalSiteOrigin, READ_ACTIONS, AccessDenied } from './site-policy.mjs';
-import { boundedJson } from './site-read-broker.mjs';
-const PATH='/wp-json/webactueel-wordpress-connector/v1/mcp';
+import { boundedJson, callNativeRead, validateApproval, NATIVE_MCP_PATH } from './site-read-broker.mjs';
 const fail=()=>{throw new AccessDenied('Private site transport unavailable');};
 export function isPublicIPv4(ip){
   if(typeof ip!=='string'||isIP(ip)!==4)return false;
@@ -15,7 +14,7 @@ export function isPublicIPv4(ip){
 }
 export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsResolve4,request=httpsRequest,now=Date.now}){
   if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof getCredential!=='function')fail();
-  const target=new URL(origin+PATH);
+  const target=new URL(origin+NATIVE_MCP_PATH);
   return {async fetch(incoming,{approvalExpiresAt}={}){
     const controller=new AbortController();
     let rejectCancelled;
@@ -69,4 +68,66 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
     }catch{throw new AccessDenied('Private site transport unavailable');}
     finally{clearTimeout(timer);if(incoming instanceof Request)incoming.signal.removeEventListener('abort',stop);}
   }};
+}
+
+/**
+ * Private enrollment verifier. loadConsent is a separately authenticated
+ * administrator-consent provider; loadCredential is its challenge-bound
+ * private vault lookup. Neither can be derived from public request fields.
+ * This module deliberately does not create a consent, token, or public route.
+ */
+export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dnsResolve4,request=httpsRequest,now=Date.now,uuid=()=>crypto.randomUUID()}={}) {
+  if(typeof loadConsent!=='function'||typeof loadCredential!=='function'||typeof resolve4!=='function'||
+      typeof request!=='function'||typeof now!=='function'||typeof uuid!=='function')fail();
+  const keys=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
+  const exact=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
+  return async (input,signal)=>{
+    if(!signal||typeof signal.throwIfAborted!=='function'||!exact(input,keys)||
+        typeof input.challenge_sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.challenge_sha256)||
+        !Number.isSafeInteger(input.expires_at)||!Number.isSafeInteger(input.expires_at*1000))fail();
+    // Snapshot the coordinator's identity. No token, consent or mutable
+    // caller object can change the binding across asynchronous requests.
+    const binding=Object.freeze(Object.fromEntries(keys.map(k=>[k,input[k]])));
+    const approval=validateApproval({site_id:binding.site_id,tenant_id:binding.tenant_id,
+      subject:binding.subject,origin:binding.origin,expires_at:binding.expires_at*1000},now());
+    let consentId,approvedAt;
+    const current=async()=>{
+      signal.throwIfAborted();
+      const before=now();
+      validateApproval(approval,before);
+      if(approval.expires_at-before>300000)fail();
+      const consent=await loadConsent(binding,signal);
+      signal.throwIfAborted();
+      const time=now();
+      validateApproval(approval,time);
+      if(time<before||!exact(consent,[...keys,'consent_id','administrator_approved','approved_at','revoked_at','scope'])||
+          !keys.every(k=>consent[k]===binding[k])||consent.administrator_approved!==true||
+          consent.revoked_at!==null||consent.scope!=='wpconnector:read'||
+          typeof consent.consent_id!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(consent.consent_id)||
+          !Number.isSafeInteger(consent.approved_at)||consent.approved_at<approval.expires_at-300000||
+          consent.approved_at>time||
+          (consentId!==undefined&&(consent.consent_id!==consentId||consent.approved_at!==approvedAt)))fail();
+      consentId=consent.consent_id;approvedAt=consent.approved_at;
+      return consentId;
+    };
+    await current();
+    const transport=createPinnedSiteTransport({origin:approval.origin,resolve4,request,now,
+      getCredential:async()=>{
+        const id=await current();
+        const credential=await loadCredential(binding,id,signal);
+        // Revocation or a different consent while the vault was loading
+        // prevents the HTTPS adapter from ever using that credential.
+        await current();
+        return credential;
+      }});
+    await callNativeRead({approval,transport,action:'connector.discover',signal,now,uuid});
+    await current();
+    await callNativeRead({approval,transport,action:'site.identity.inspect',signal,now,uuid});
+    await current();
+    // The canonical native reader verified actual origin, staging
+    // environment, request correlation and authenticated identity response.
+    // No WordPress fields, token, consent ID or raw challenge leave this layer.
+    return Object.freeze({...binding,administrator_approved:true,origin_verified:true,
+      read_verified:true,environment:'staging',scope:'wpconnector:read',verified_at:Math.floor(now()/1000)});
+  };
 }

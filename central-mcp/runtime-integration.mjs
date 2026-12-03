@@ -7,6 +7,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { STAGING } from './staging-config.mjs';
 import { createSiteReadBroker } from './src/site-read-broker.mjs';
 import { createSitePairing } from './src/pairing-challenge.mjs';
+import { createSiteOwnerVerifier } from './src/pinned-site-transport.mjs';
+import { EventEmitter } from 'node:events';
 const staging = process.argv.includes('--staging');
 // This flag only injects a synthetic private binding into local Miniflare.
 const withBroker = process.argv.includes('--broker');
@@ -154,21 +156,46 @@ try{
   assert.deepEqual(toolData(await list()),{sites:[]});pass('site grant without enrolled identity is denied');
   await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
   assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('real local D1 membership and tenant isolation');
-  // Exercise real Miniflare D1 atomic pairing transitions, with synthetic
-  // independent owner proof only. No public tool, no actual WordPress grant.
+  // Real D1 + actual private owner verifier + synthetic native HTTPS.
+  // No public tool, provider call, real credential or real WordPress grant.
   const pairingActor={verified:true,tenantId:TENANT,subject:SUBJECT,scopes:['sites:read']};
-  let pairingClock=1000;
-  const pairing=createSitePairing({db,now:()=>pairingClock,verifyOwner:async binding=>({...binding,
-    administrator_approved:true,origin_verified:true,read_verified:true,
-    environment:'staging',scope:'wpconnector:read',verified_at:pairingClock})});
-  const pendingSite=await pairing.reserve(pairingActor,{origin:'https://pairing.example.com'});
+  const pairingClock=1000,pairingOrigin='https://pairing.example.com',pairingPath=pairingOrigin+'/wp-json/webactueel-wordpress-connector/v1/mcp';
+  const fixturePairingToken='synthetic-pairing-token-not-real';
+  let pairingConsent=null;const pairingCalls=[];
+  const verifyOwner=createSiteOwnerVerifier({now:()=>pairingClock*1000,
+    loadConsent:async()=>pairingConsent,resolve4:async()=>['93.184.216.34'],
+    loadCredential:async(_binding,consentId)=>{
+      assert.equal(consentId,'fixture-owner-consent');
+      return {audience:pairingPath,scope:'wpconnector:read',expires_at:pairingClock*1000+60000,token:fixturePairingToken};
+    },
+    request:(url,options,callback)=>{
+      assert.equal(url.href,pairingPath);assert.equal(options.rejectUnauthorized,true);
+      assert.equal(options.servername,'pairing.example.com');assert.equal(options.headers.authorization,'Bearer '+fixturePairingToken);
+      options.lookup(url.hostname,{},(error,address,family)=>{assert.ifError(error);assert.equal(address,'93.184.216.34');assert.equal(family,4);});
+      const req=new EventEmitter();req.destroy=()=>{};req.end=body=>{
+        const rpc=JSON.parse(body),args=rpc.params.arguments;pairingCalls.push(args.action);
+        assert.equal(args.dry_run,true);assert.equal(args.confirm,false);assert.deepEqual(args.payload,{});
+        const data=args.action==='connector.discover'
+          ?{wordpress:{environment_type:'staging',site_url:pairingOrigin},builders:fixtureBuilders}
+          :{fields:{WPLANG:'nl_NL',blogname:'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
+        const res=new EventEmitter();res.statusCode=200;res.headers={'content-type':'application/json'};res.destroy=()=>{};
+        queueMicrotask(()=>{callback(res);res.emit('data',Buffer.from(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result:{isError:false,structuredContent:{result:{version:1,ok:true,action:args.action,request_id:args.request_id,dry_run:true,data}}}})));res.emit('end');});
+      };return req;
+    }});
+  const pairing=createSitePairing({db,now:()=>pairingClock,verifyOwner});
+  const pendingSite=await pairing.reserve(pairingActor,{origin:pairingOrigin});
   assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);
   const storedChallenge=await db.prepare('SELECT secret_hash,consumed_at FROM central_pairing_challenges WHERE site_id=?').bind(pendingSite.site_id).first();
   assert.equal(storedChallenge.secret_hash,createHash('sha256').update(pendingSite.secret).digest('hex'));
   assert.equal(storedChallenge.consumed_at,null);pass('real D1 pending pairing invisible; digest only');
   const pairInput={site_id:pendingSite.site_id,origin:pendingSite.origin,secret:pendingSite.secret};
   await assert.rejects(pairing.complete(pairingActor,{...pairInput,secret:'0'.repeat(64)}));
+  await assert.rejects(pairing.complete(pairingActor,pairInput));assert.deepEqual(pairingCalls,[]);
+  pairingConsent={site_id:pendingSite.site_id,tenant_id:TENANT,subject:SUBJECT,origin:pairingOrigin,
+    challenge_sha256:storedChallenge.secret_hash,expires_at:pendingSite.expires_at,consent_id:'fixture-owner-consent',
+    administrator_approved:true,approved_at:pairingClock*1000,revoked_at:null,scope:'wpconnector:read'};
   const pairedSite=await pairing.complete(pairingActor,pairInput);
+  assert.deepEqual(pairingCalls,['connector.discover','site.identity.inspect']);pass('private owner verifier requires consent and two authenticated native reads');
   assert.deepEqual(pairedSite,{site_id:pendingSite.site_id,site_url:pendingSite.origin,access:'read'});
   assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id).sort(),['fixture-site',pendingSite.site_id].sort());
   const pairedGrant=await db.prepare('SELECT read_granted,write_granted FROM central_site_grants WHERE site_id=?').bind(pendingSite.site_id).first();
