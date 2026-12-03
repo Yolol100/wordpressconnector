@@ -62,6 +62,17 @@ jobs:
           npm run build
           npm run build:auth
 
+      - name: Run complete central contracts and legacy runtime modes
+        working-directory: central-mcp
+        run: |
+          set -euo pipefail
+          npm test
+          npm run test:runtime
+          npm run test:runtime -- --staging
+          npm run test:runtime -- --broker
+          npm run test:runtime -- --staging --broker
+          npm run test:enrollment-runtime
+
       - name: Check out exact public Hostinger gateway candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
