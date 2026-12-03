@@ -1,0 +1,113 @@
+name: Isolated central hosting integration 1514
+
+on:
+  pull_request:
+    branches: [draft/central-hosting-resource-policy]
+    paths:
+      - 'central-mcp/**'
+      - '.github/workflows/central-mcp-foundation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-mcp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  central-mcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+
+      - name: Verify exact source and isolated workflow-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 84d94f1d6d85d757608db780f570f3d98493f275
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/central-mcp-foundation.yml
+          git diff --exit-code HEAD^ HEAD -- central-mcp
+
+      - name: Set up the tested Node.js version
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+
+      - name: Require a complete central MCP source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in central-mcp/package.json central-mcp/package-lock.json \
+            central-mcp/auth/package.json central-mcp/auth/package-lock.json \
+            central-mcp/src/worker.mjs central-mcp/auth/src/worker.mjs \
+            central-mcp/auth/src/consent-form.mjs central-mcp/schema.sql \
+            central-mcp/runtime-integration.mjs; do
+            if ! test -s "$file"; then
+              echo "::error::Required central MCP source missing: $file"
+              exit 1
+            fi
+          done
+
+      - name: Install and verify both pinned dependency trees
+        working-directory: central-mcp
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix auth --no-audit --no-fund
+          npm run verify
+
+      - name: Exercise isolated default and staging OAuth/MCP runtime
+        working-directory: central-mcp
+        run: |
+          npm run test:runtime
+          npm run test:runtime -- --staging
+          npm run test:runtime -- --broker
+          npm run test:runtime -- --staging --broker
+          npm run test:runtime -- --staging --hosting
+          npm run test:runtime -- --staging --broker --hosting
+          npm run test:enrollment-runtime
+
+      - name: Verify staging deployment packages without uploads or provisioning
+        working-directory: central-mcp
+        env:
+          CENTRAL_STAGING_D1_ID: '20000000-1111-4222-8333-444444444444'
+          CENTRAL_STAGING_KV_ID: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+          CENTRAL_STAGING_GITHUB_CLIENT_ID: 'FixtureStagingClient'
+          CENTRAL_STAGING_GITHUB_USER_ID: '123456789'
+        run: |
+          ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
+          (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
+          (cd auth && CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED=true ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
+
+      - name: Verify SQLite tenant foreign-key isolation
+        run: |
+          python3 -I -B - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          connection = sqlite3.connect(":memory:")
+          connection.executescript(Path("central-mcp/schema.sql").read_text())
+          assert connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
+          connection.execute(
+              "INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,?)",
+              ("fixture-site","fixture-tenant","https://example.com","Fixture","active",1),
+          )
+          connection.execute(
+              "INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,?)",
+              ("fixture-site","fixture-tenant","fixture-admin",1),
+          )
+          try:
+              connection.execute(
+                  "INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,?)",
+                  ("fixture-site","other-tenant","other-user",1),
+              )
+          except sqlite3.IntegrityError:
+              print("Cross-tenant foreign key guard PASS")
+          else:
+              raise AssertionError("Cross-tenant grant accepted")
+          assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+          PY
