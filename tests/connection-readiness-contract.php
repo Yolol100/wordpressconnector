@@ -77,42 +77,29 @@ namespace {
         && ($management['wordpress_file_modifications_allowed'] ?? null) === true,
         'Private readiness must report exact capability/flag indicators without claiming successful writes.');
 
-    $autoUpdate = $management['connector_auto_update'] ?? array();
-    $assert(array_key_exists('native_opt_in_recorded', $autoUpdate)
-        && $autoUpdate['native_opt_in_recorded'] === false
-        && $autoUpdate['effective_auto_update_verified'] === false
-        && $autoUpdate['background_execution_verified'] === false
-        && $autoUpdate['wp_cron_spawn_disabled'] === false
-        && $autoUpdate['automatic_updater_disabled_constant'] === false,
-        'Native self-update preference defaults to not selected; runtime is not verified.');
+    $expectedAutoUpdate = array(
+        'native_opt_in_recorded' => false,
+        'wp_cron_spawn_disabled' => false,
+        'automatic_updater_disabled_constant' => false,
+        'background_execution_verified' => false,
+    );
+    $assert(($management['connector_auto_update'] ?? null) === $expectedAutoUpdate,
+        'Default native preference is not selected; background execution is unverified.');
     foreach (array(
-        array(array('unrelated/unrelated.php'), false),
-        array(array('WordPressConnector/wordpressconnector.php'), false),
-        array(array(3 => 'wordpressconnector/wordpressconnector.php', 7 => 'other/other.php'), true),
-        array(array('wordpressconnector/wordpressconnector.php', 42), null),
-        array(array('', 'wordpressconnector/wordpressconnector.php'), null),
-        array('wordpressconnector/wordpressconnector.php', null),
-        array(false, null),
-        array(null, null),
-    ) as $scenario) {
+        'unrelated' => array(array('hello.php', 'unrelated/unrelated.php'), false),
+        'case mismatch' => array(array('WordPressConnector/wordpressconnector.php'), false),
+        'exact sparse selection' => array(array(3 => 'wordpressconnector/wordpressconnector.php', 7 => 'other/other.php'), true),
+        'invalid value after selection' => array(array('wordpressconnector/wordpressconnector.php', 42), null),
+        'empty value before selection' => array(array('', 'wordpressconnector/wordpressconnector.php'), null),
+        'string instead of array' => array('wordpressconnector/wordpressconnector.php', null),
+        'false instead of array' => array(false, null),
+        'null instead of array' => array(null, null),
+    ) as $label => $scenario) {
         $GLOBALS['setup_readiness']['auto_update_plugins'] = $scenario[0];
-        $autoUpdate = $adapter->inspect()['management']['connector_auto_update'];
-        $assert(array_key_exists('native_opt_in_recorded', $autoUpdate)
-            && $autoUpdate['native_opt_in_recorded'] === $scenario[1]
-            && $autoUpdate['effective_auto_update_verified'] === false
-            && $autoUpdate['background_execution_verified'] === false,
-            'Native preference must be exact, type-safe and never imply execution proof.');
+        $expectedAutoUpdate['native_opt_in_recorded'] = $scenario[1];
+        $assert($adapter->inspect()['management']['connector_auto_update'] === $expectedAutoUpdate,
+            'Invalid native auto-update readiness: ' . $label);
     }
-    $GLOBALS['setup_readiness']['auto_update_plugins'] = array('wordpressconnector/wordpressconnector.php');
-    define('DISABLE_WP_CRON', true);
-    define('AUTOMATIC_UPDATER_DISABLED', true);
-    $autoUpdate = $adapter->inspect()['management']['connector_auto_update'];
-    $assert($autoUpdate['native_opt_in_recorded'] === true
-        && $autoUpdate['wp_cron_spawn_disabled'] === true
-        && $autoUpdate['automatic_updater_disabled_constant'] === true
-        && $autoUpdate['effective_auto_update_verified'] === false
-        && $autoUpdate['background_execution_verified'] === false,
-        'An opt-in and disabling constants must be reported independently.');
     $GLOBALS['setup_readiness']['auto_update_plugins'] = array();
 
     $GLOBALS['setup_readiness']['permissions']['install_plugins'] = false;
@@ -162,6 +149,18 @@ namespace {
         $assert($expected->getMessage() === 'Connection readiness does not accept parameters.',
             'Setup read must reject injected payloads.');
     }
+
+    // Constants cannot be reset within this process; test them last.
+    $GLOBALS['setup_readiness']['auto_update_plugins'] = array('wordpressconnector/wordpressconnector.php');
+    $expectedAutoUpdate['native_opt_in_recorded'] = true;
+    define('DISABLE_WP_CRON', true);
+    $expectedAutoUpdate['wp_cron_spawn_disabled'] = true;
+    $assert($adapter->inspect()['management']['connector_auto_update'] === $expectedAutoUpdate,
+        'Disabling built-in cron spawning must not imply that the updater is disabled.');
+    define('AUTOMATIC_UPDATER_DISABLED', true);
+    $expectedAutoUpdate['automatic_updater_disabled_constant'] = true;
+    $assert($adapter->inspect()['management']['connector_auto_update'] === $expectedAutoUpdate,
+        'Disabling the updater must preserve the recorded opt-in and unverified execution state.');
 
     $assert($GLOBALS['setup_readiness']['writes'] === 0
         && $GLOBALS['setup_readiness']['outbound'] === 0,
