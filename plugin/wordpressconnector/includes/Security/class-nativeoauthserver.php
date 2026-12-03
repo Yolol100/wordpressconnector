@@ -524,7 +524,7 @@ final class NativeOAuthServer {
 		if ( null === $params ) {
 			wp_die( 'Invalid authorization request.', 'OAuth request rejected', array( 'response' => 400 ) );
 		}
-		$setup  = self::central_setup_request( $params['client_id'], $params['redirect_uri'] );
+		$setup = self::central_setup_request( $params['client_id'], $params['redirect_uri'] );
 		if ( ! $setup && ! self::is_enabled() ) {
 			wp_die( 'OAuth authorization is disabled.', 'OAuth unavailable', array( 'response' => 404 ) );
 		}
@@ -1198,7 +1198,7 @@ final class NativeOAuthServer {
 		} elseif ( 'disable' === $decision ) {
 			$disabled = self::central_only_profile() ? 'central-disabled' : '0';
 			update_option( self::OPT_ENABLED, $disabled, false );
-			if ( $disabled !== get_option( self::OPT_ENABLED, null ) ) {
+			if ( get_option( self::OPT_ENABLED, null ) !== $disabled ) {
 				wp_die( 'Unable to revoke native OAuth approval.', 'OAuth unavailable', array( 'response' => 503 ) );
 			}
 			update_option( self::OPT_REVISION, self::revision() + 1, false );

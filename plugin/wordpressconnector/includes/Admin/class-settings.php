@@ -54,9 +54,10 @@ final class Settings {
 	/** Begin enrollment after Core completes an ordinary activation redirect. */
 	public function start_central_after_activation(): void {
 		global $pagenow;
-		$activated = isset( $_GET['activate'] ) && is_string( $_GET['activate'] ) ? sanitize_text_field( wp_unslash( $_GET['activate'] ) ) : '';
+		// The short-lived, per-admin activation record is the trigger; no
+		// untrusted activation query parameter is needed for navigation.
 		if ( ! self::single_connection_profile() || 'plugins.php' !== $pagenow || 'GET' !== self::request_method()
-			|| 'true' !== $activated || wp_doing_ajax() || is_network_admin() || ! current_user_can( 'manage_options' ) ) {
+			|| wp_doing_ajax() || is_network_admin() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		$url = NativeOAuthServer::take_central_activation();
