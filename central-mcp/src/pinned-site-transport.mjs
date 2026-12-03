@@ -1,17 +1,41 @@
 // Node-only adapter. Not a Cloudflare Worker polyfill: a verified private
 // egress runtime must provide this transport, with the exact owner-approved
-// site token. No public listener, proxy, automatic refresh or fallback.
+// site token. No public listener, proxy or fallback.
 import { resolve4 as dnsResolve4 } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { canonicalSiteOrigin, READ_ACTIONS, AccessDenied } from './site-policy.mjs';
 import { boundedJson, callNativeRead, validateApproval, NATIVE_MCP_PATH } from './site-read-broker.mjs';
+import {WP_CLIENT,WP_CALLBACK,WP_NAMESPACE,WP_TOKEN,PKCE,tokenPair} from './wordpress-oauth-contract.mjs';
 const fail=()=>{throw new AccessDenied('Private site transport unavailable');};
 export function isPublicIPv4(ip){
   if(typeof ip!=='string'||isIP(ip)!==4)return false;
   const [a,b,c]=ip.split('.').map(Number);
   return a>0&&a<224&&a!==10&&a!==127&&!(a===100&&b>=64&&b<=127)&&!(a===169&&b===254)&&!(a===172&&b>=16&&b<=31)&&!(a===192&&(b===168||b===0||(b===88&&c===99)))&&!(a===198&&(b===18||b===19||(b===51&&c===100)))&&!(a===203&&b===0&&c===113);
 }
+// All native OAuth and MCP POSTs share this DNS-pinned TLS adapter.
+// No redirects, proxy, generic URL or caller-controlled header forwarding.
+async function pinnedJsonPost(target,{request,pinned,signal,body,headers,limit=65536}){
+  signal.throwIfAborted();
+  return await new Promise((resolve,reject)=>{
+    const req=request(target,{method:'POST',agent:false,family:4,autoSelectFamily:false,
+      servername:target.hostname,rejectUnauthorized:true,signal,
+      lookup(host,opts,cb){
+        if(host!==target.hostname)return cb(new Error('lookup refused'));
+        return opts.all?cb(null,[{address:pinned,family:4}]):cb(null,pinned,4);
+      },headers:{...headers,'content-length':Buffer.byteLength(body),'cache-control':'no-store'}},res=>{
+        if(res.statusCode!==200||!/^application\/json(?:\s*;|$)/i.test(res.headers['content-type']??'')||res.headers['content-encoding']){
+          res.destroy();reject(new AccessDenied());return;
+        }
+        let size=0;const chunks=[];
+        res.on('data',chunk=>{size+=chunk.length;if(size>limit){res.destroy();req.destroy();reject(new AccessDenied());return;}chunks.push(chunk);});
+        res.on('error',reject);res.on('aborted',()=>reject(new AccessDenied()));
+        res.on('end',()=>{if(signal.aborted){reject(new AccessDenied());return;}resolve(new Response(Buffer.concat(chunks),{headers:{'content-type':'application/json','cache-control':'no-store'}}));});
+      });
+    req.on('error',reject);req.end(body);
+  });
+}
+
 export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsResolve4,request=httpsRequest,now=Date.now}){
   if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof getCredential!=='function')fail();
   const target=new URL(origin+NATIVE_MCP_PATH);
@@ -45,7 +69,7 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
         const ips=await resolve4(target.hostname);
         if(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4))fail();
         checkApproval();
-        const credential=await getCredential();
+        const credential=await getCredential(controller.signal);
         if(!credential||credential.audience!==target.href||credential.scope!=='wpconnector:read'||!Number.isSafeInteger(credential.expires_at)||credential.expires_at<=now()||credential.expires_at>now()+3600000||typeof credential.token!=='string'||!/^[A-Za-z0-9._~+\/-]{20,4096}={0,2}$/.test(credential.token))fail();
         checkApproval();
         const pinned=ips[0];
@@ -54,15 +78,9 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
         // approved host; only the address lookup is replaced. No proxy/redirect.
         checkApproval();
         if(credential.expires_at<=now())fail();
-        return await new Promise((resolve,reject)=>{
-          const req=request(target,{method:'POST',agent:false,family:4,autoSelectFamily:false,servername:target.hostname,rejectUnauthorized:true,signal:controller.signal,lookup(host,opts,cb){if(host!==target.hostname)return cb(new Error('lookup refused'));return opts.all?cb(null,[{address:pinned,family:4}]):cb(null,pinned,4);},headers:{authorization:'Bearer '+credential.token,'content-type':'application/json',accept:'application/json','content-length':Buffer.byteLength(body),'cache-control':'no-store','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'}},res=>{
-            if(res.statusCode!==200||!/^application\/json(?:\s*;|$)/i.test(res.headers['content-type']??'')||res.headers['content-encoding']){res.destroy();reject(new AccessDenied());return;}
-            let n=0;const chunks=[];
-            res.on('data',chunk=>{n+=chunk.length;if(n>65536){res.destroy();req.destroy();reject(new AccessDenied());return;}chunks.push(chunk);});
-            res.on('error',reject);res.on('aborted',()=>reject(new AccessDenied()));res.on('end',()=>resolve(new Response(Buffer.concat(chunks),{headers:{'content-type':'application/json','cache-control':'no-store'}})));
-          });
-          req.on('error',reject);req.end(body);
-        });
+        return await pinnedJsonPost(target,{request,pinned,signal:controller.signal,body,headers:{
+          authorization:'Bearer '+credential.token,'content-type':'application/json',accept:'application/json',
+          'mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'}});
       };
       return await Promise.race([run(),deadline,cancelled]);
     }catch{throw new AccessDenied('Private site transport unavailable');}
@@ -130,4 +148,58 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
     return Object.freeze({...binding,administrator_approved:true,origin_verified:true,
       read_verified:true,environment:'staging',scope:'wpconnector:read',verified_at:Math.floor(now()/1000)});
   };
+}
+
+/** Native OAuth token lifecycle for the same trusted pinned HTTPS egress. */
+export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=httpsRequest,now=Date.now}={}){
+  if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof resolve4!=='function'||typeof request!=='function'||typeof now!=='function')fail();
+  const resource=origin+WP_NAMESPACE+'/mcp';
+  const validToken=t=>typeof t==='string'&&WP_TOKEN.test(t);
+  async function post(endpoint,fields,outer){
+    if(!outer||typeof outer.throwIfAborted!=='function')fail();
+    outer.throwIfAborted();
+    const ctl=new AbortController();
+    let timer,rejectAbort;
+    const cancelled=new Promise((_,reject)=>{rejectAbort=reject;});
+    const onAbort=()=>{ctl.abort();rejectAbort(new AccessDenied());};
+    outer.addEventListener('abort',onAbort,{once:true});
+    const started=now();
+    try{
+      outer.throwIfAborted();
+      const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new AccessDenied());},3000);});
+      const run=async()=>{
+        const target=new URL(origin+WP_NAMESPACE+endpoint);
+        const ips=await resolve4(target.hostname);
+        ctl.signal.throwIfAborted();
+        if(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4))fail();
+        const body=new URLSearchParams({client_id:WP_CLIENT,resource,...fields}).toString();
+        const response=await pinnedJsonPost(target,{request,pinned:ips[0],signal:ctl.signal,body,limit:8192,
+          headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'}});
+        const data=await boundedJson(response,8192,ctl.signal);
+        ctl.signal.throwIfAborted();
+        if(endpoint==='/oauth/revoke'){
+          if(data===null||typeof data!=='object'||Object.keys(data).length!==0)fail();
+          return true;
+        }
+        const pair=tokenPair(data,started);
+        if(pair.expires_at<=now())fail();
+        return pair;
+      };
+      return await Promise.race([run(),deadline,cancelled]);
+    }catch{fail();}finally{clearTimeout(timer);outer.removeEventListener('abort',onAbort);}
+  }
+  return Object.freeze({
+    exchange(code,verifier,signal){
+      if(!validToken(code)||typeof verifier!=='string'||!PKCE.test(verifier))fail();
+      return post('/oauth/token',{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:WP_CALLBACK},signal);
+    },
+    refresh(refreshToken,signal){
+      if(!validToken(refreshToken))fail();
+      return post('/oauth/token',{grant_type:'refresh_token',refresh_token:refreshToken},signal);
+    },
+    revoke(token,signal){
+      if(!validToken(token))fail();
+      return post('/oauth/revoke',{token,token_type_hint:'refresh_token'},signal);
+    },
+  });
 }
