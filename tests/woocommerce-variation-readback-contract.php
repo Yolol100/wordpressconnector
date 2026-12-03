@@ -10,6 +10,7 @@ set_error_handler(static function ($severity, $message): void {
 // Minimal WooCommerce provider double for the actual production adapter.
 // The repository's separate MySQL/WordPress matrix provides full runtime proof.
 class WooCommerce {}
+function sanitize_key($value): string { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $value)); }
 class WC_Product {}
 class WC_Product_Simple extends WC_Product
 {
