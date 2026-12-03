@@ -175,7 +175,6 @@ final class ConnectionReadinessAdapter {
 			'native_opt_in_recorded'              => $selected,
 			'wp_cron_spawn_disabled'              => defined( 'DISABLE_WP_CRON' ) && (bool) DISABLE_WP_CRON,
 			'automatic_updater_disabled_constant' => defined( 'AUTOMATIC_UPDATER_DISABLED' ) && (bool) AUTOMATIC_UPDATER_DISABLED,
-			'effective_auto_update_verified'      => false,
 			'background_execution_verified'       => false,
 		);
 	}
