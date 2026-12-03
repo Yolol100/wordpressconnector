@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "ok": true,
+    "request_id": "andrewbaeten-update-preview-20261203-b4e7",
+    "action": "connector.update.apply",
+    "dry_run": true,
+    "completed_at_gmt": "2026-12-03T12:37:48+00:00",
+    "public_repository_mode": true,
+    "full_result_persisted": false,
+    "update_plan_verified": true,
+    "from_version": "1.16.3",
+    "to_version": "1.20.10",
+    "before_fingerprint": "267a0dd06d335d2b556261533abd2f473713109ed121931530a9108769bd96d7",
+    "rollback_supported": false,
+    "readback_verified": null
+}
