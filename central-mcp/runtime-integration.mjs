@@ -6,6 +6,7 @@ import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { createHash, randomBytes } from 'node:crypto';
 import { STAGING } from './staging-config.mjs';
 import { createSiteReadBroker } from './src/site-read-broker.mjs';
+import { createSitePairing } from './src/pairing-challenge.mjs';
 const staging = process.argv.includes('--staging');
 // This flag only injects a synthetic private binding into local Miniflare.
 const withBroker = process.argv.includes('--broker');
@@ -153,6 +154,28 @@ try{
   assert.deepEqual(toolData(await list()),{sites:[]});pass('site grant without enrolled identity is denied');
   await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
   assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('real local D1 membership and tenant isolation');
+  // Exercise real Miniflare D1 atomic pairing transitions, with synthetic
+  // independent owner proof only. No public tool, no actual WordPress grant.
+  const pairingActor={verified:true,tenantId:TENANT,subject:SUBJECT,scopes:['sites:read']};
+  let pairingClock=1000;
+  const pairing=createSitePairing({db,now:()=>pairingClock,verifyOwner:async binding=>({...binding,
+    administrator_approved:true,origin_verified:true,read_verified:true,
+    environment:'staging',scope:'wpconnector:read',verified_at:pairingClock})});
+  const pendingSite=await pairing.reserve(pairingActor,{origin:'https://pairing.example.com'});
+  assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);
+  const storedChallenge=await db.prepare('SELECT secret_hash,consumed_at FROM central_pairing_challenges WHERE site_id=?').bind(pendingSite.site_id).first();
+  assert.equal(storedChallenge.secret_hash,createHash('sha256').update(pendingSite.secret).digest('hex'));
+  assert.equal(storedChallenge.consumed_at,null);pass('real D1 pending pairing invisible; digest only');
+  const pairInput={site_id:pendingSite.site_id,origin:pendingSite.origin,secret:pendingSite.secret};
+  await assert.rejects(pairing.complete(pairingActor,{...pairInput,secret:'0'.repeat(64)}));
+  const pairedSite=await pairing.complete(pairingActor,pairInput);
+  assert.deepEqual(pairedSite,{site_id:pendingSite.site_id,site_url:pendingSite.origin,access:'read'});
+  assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id).sort(),['fixture-site',pendingSite.site_id].sort());
+  const pairedGrant=await db.prepare('SELECT read_granted,write_granted FROM central_site_grants WHERE site_id=?').bind(pendingSite.site_id).first();
+  assert.deepEqual(pairedGrant,{read_granted:1,write_granted:0});
+  await assert.rejects(pairing.complete(pairingActor,pairInput));pass('real D1 atomic read-only pairing and replay denial');
+  await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(pendingSite.site_id).run();
+  assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('paired grant revocation hides site');
   const plan=await rpc(accessToken,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'fixture-site',action:'site.identity.inspect'}});
   assert.equal(toolData(plan).executed,false);assert.equal(toolData(plan).plan.dry_run,true);pass('read plan does not dispatch');
   const other=await rpc(accessToken,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'other-site',action:'site.identity.inspect'}});
