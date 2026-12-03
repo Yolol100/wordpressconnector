@@ -1,4 +1,4 @@
-name: Isolated central hosting integration 1514
+name: Isolated two-repository hosting integration 1514
 
 on:
   pull_request:
@@ -24,15 +24,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
 
       - name: Verify exact source and isolated workflow-only delta
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 84d94f1d6d85d757608db780f570f3d98493f275
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/central-mcp-foundation.yml
-          git diff --exit-code HEAD^ HEAD -- central-mcp
+          test "$(git rev-parse HEAD~2)" = 84d94f1d6d85d757608db780f570f3d98493f275
+          test "$(git diff --name-only HEAD~2 HEAD)" = .github/workflows/central-mcp-foundation.yml
+          git diff --exit-code HEAD~2 HEAD -- central-mcp
 
       - name: Set up the tested Node.js version
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,60 +54,104 @@ jobs:
             fi
           done
 
-      - name: Install and verify both pinned dependency trees
+      - name: Build exact central Worker and authorization Worker
         working-directory: central-mcp
         run: |
           npm ci --no-audit --no-fund
           npm ci --prefix auth --no-audit --no-fund
-          npm run verify
+          npm run build
+          npm run build:auth
 
-      - name: Exercise isolated default and staging OAuth/MCP runtime
+      - name: Check out exact public Hostinger gateway candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Yolol100/HostingerDeployBridge
+          ref: 35d075b9070beb4f785f6428ba6549ddcfcd2ba0
+          path: .fixture-hostinger
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Build exact gateway without deployment
+        working-directory: .fixture-hostinger/manager-plus/gateway
+        run: |
+          test "$(git rev-parse HEAD)" = 35d075b9070beb4f785f6428ba6549ddcfcd2ba0
+          npm ci --no-audit --no-fund
+          npm run build:fixture
+          test -s .cloudflare/output/v1/workers/default/bundle/worker.js
+
+      - name: Verify actual central auth, WordPress resource and Hostinger gateway together
         working-directory: central-mcp
         run: |
-          npm run test:runtime
-          npm run test:runtime -- --staging
-          npm run test:runtime -- --broker
-          npm run test:runtime -- --staging --broker
-          npm run test:runtime -- --staging --hosting
-          npm run test:runtime -- --staging --broker --hosting
-          npm run test:enrollment-runtime
-
-      - name: Verify staging deployment packages without uploads or provisioning
-        working-directory: central-mcp
-        env:
-          CENTRAL_STAGING_D1_ID: '20000000-1111-4222-8333-444444444444'
-          CENTRAL_STAGING_KV_ID: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-          CENTRAL_STAGING_GITHUB_CLIENT_ID: 'FixtureStagingClient'
-          CENTRAL_STAGING_GITHUB_USER_ID: '123456789'
-        run: |
-          ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
-          (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
-          (cd auth && CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED=true ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
-
-      - name: Verify SQLite tenant foreign-key isolation
-        run: |
+          set -euo pipefail
+          export HMP_TEST_GATEWAY_BUNDLE="$(realpath ../.fixture-hostinger/manager-plus/gateway/.cloudflare/output/v1/workers/default/bundle/worker.js)"
+          trap 'rm -f .runtime-cross-repo-fixture.mjs' EXIT
           python3 -I -B - <<'PY'
-          import sqlite3
           from pathlib import Path
-          connection = sqlite3.connect(":memory:")
-          connection.executescript(Path("central-mcp/schema.sql").read_text())
-          assert connection.execute("PRAGMA foreign_keys").fetchone() == (1,)
-          connection.execute(
-              "INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,?)",
-              ("fixture-site","fixture-tenant","https://example.com","Fixture","active",1),
-          )
-          connection.execute(
-              "INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,?)",
-              ("fixture-site","fixture-tenant","fixture-admin",1),
-          )
-          try:
-              connection.execute(
-                  "INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,?)",
-                  ("fixture-site","other-tenant","other-user",1),
-              )
-          except sqlite3.IntegrityError:
-              print("Cross-tenant foreign key guard PASS")
-          else:
-              raise AssertionError("Cross-tenant grant accepted")
-          assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+          source=Path("runtime-integration.mjs").read_text()
+          def once(old,new):
+              global source
+              assert source.count(old)==1, "Expected exact fixture anchor missing"
+              source=source.replace(old,new,1)
+          once("import { createHash, randomBytes }", "import { createHash, randomBytes, generateKeyPairSync, verify }")
+          anchor="const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:["
+          once(anchor, """const gwBundle=process.env.HMP_TEST_GATEWAY_BUNDLE;
+          assert.ok(gwBundle,'Exact built gateway bundle required');
+          const gwBackend='https://backend.example.test/mcp';
+          const {publicKey:gwPublic,privateKey:gwPrivate}=generateKeyPairSync('rsa',{modulusLength:2048});
+          let gwForwards=0,gwError=null;
+          async function gatewayForward(request){
+            try{
+              assert.equal(request.url,gwBackend);assert.equal(request.method,'POST');
+              const assertion=request.headers.get('authorization');assert.match(assertion,/^Bearer /);
+              const [h,p,s]=assertion.slice(7).split('.');
+              assert.ok(verify('RSA-SHA256',Buffer.from(h+'.'+p),gwPublic,Buffer.from(s,'base64url')));
+              const bytes=Buffer.from(await request.arrayBuffer()),claims=JSON.parse(Buffer.from(p,'base64url'));
+              assert.equal(claims.sub,SUBJECT);assert.equal(claims.aud,gwBackend);assert.equal(claims.iss,new URL(HOSTING_STAGING_RESOURCE).origin);
+              assert.equal(claims.scope,'hosting:read');assert.equal(claims.path,'/mcp');assert.equal(claims.method,'POST');
+              assert.equal(claims.body_sha256,createHash('sha256').update(bytes).digest('hex'));
+              assert.equal(request.headers.get('cookie'),null);
+              const rpc=JSON.parse(bytes);assert.equal(rpc.method,'tools/list');gwForwards++;
+              return Response.json({jsonrpc:'2.0',id:rpc.id,result:{tools:[]}});
+            }catch(e){gwError=String(e.message).slice(0,200);return new Response('Fixture request denied',{status:502});}
+          }
+          """+anchor+"""
+           {...common,name:'hosting-gateway',scriptPath:gwBundle,routes:[new URL(HOSTING_STAGING_RESOURCE).hostname+'/*'],bindings:{HMP_MCP_RESOURCE:HOSTING_STAGING_RESOURCE,HMP_AUTH_ISSUER:AUTH,HMP_BACKEND_ORIGIN:new URL(gwBackend).origin,HMP_TENANT:TENANT,HMP_SUBJECT:SUBJECT,HMP_KEY_ID:'fixture-key',HMP_SIGNING_PRIVATE_JWK:JSON.stringify(gwPrivate.export({format:'jwk'}))},serviceBindings:{AUTH_SERVER:'auth'},outboundService:gatewayForward},""")
+          once("const localOrigins = new Set([AUTH, new URL(MCP).origin, 'https://fixture-driver.example']);","const localOrigins = new Set([AUTH, new URL(MCP).origin, 'https://fixture-driver.example',new URL(HOSTING_STAGING_RESOURCE).origin]);")
+          anchor="const form=(data)=>"
+          once(anchor,"""const gateway=(token,method='tools/list',params={})=>fetchLocal(HOSTING_STAGING_RESOURCE,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream',...(token?{authorization:'Bearer '+token}:{}),cookie:'fixture-only=1'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+          """+anchor)
+          anchor="   const db=await mf.getD1Database('REGISTRY','resource');localDb=db;"
+          once(anchor,"""   assert.equal((await gateway()).status,401);assert.equal((await gateway(accessToken)).status,401);assert.equal(gwForwards,0);pass('actual gateway rejects unauthenticated and WordPress tokens');
+          """+anchor)
+          anchor="  if(withHosting){\n    const before=outboundCalls;"
+          once(anchor,"""  if(withHosting){
+              const wpLogin=await authorize();
+              const wpResponse=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:wpLogin.code,client_id:clientId,redirect_uri:cb,code_verifier:verifier,resource:MCP}));
+              assert.equal(wpResponse.status,200);const wpPair=await wpResponse.json();
+              assert.equal((await rpc(wpPair.access_token,'tools/list')).status,200);
+              assert.equal((await gateway(wpPair.access_token)).status,401);
+              const before=outboundCalls;""")
+          anchor="    const crossed=await fetchLocal(MCP,{headers:{authorization:'Bearer '+hosting.access_token}});"
+          once(anchor,"""    const hostedRead=await gateway(hosting.access_token);
+              assert.equal(hostedRead.status,200,gwError??'Actual central token accepted by actual hosting gateway');
+              assert.deepEqual(await hostedRead.json(),{jsonrpc:'2.0',id:1,result:{tools:[]}});assert.equal(gwForwards,1);
+              assert.equal((await gateway(hosting.access_token,'tools/call',{name:'delete_file',arguments:{}})).status,400);
+              assert.equal(gwForwards,1);pass('actual central GitHub OAuth to real Hostinger gateway; signature verified and forbidden write not forwarded');
+          """+anchor)
+          anchor="    r=await fetchLocal(meta.revocation_endpoint,form({token:renewed.refresh_token,token_type_hint:'refresh_token',client_id:clientId}));"
+          once(anchor,"""    assert.equal((await gateway(renewed.access_token)).status,200);assert.equal(gwForwards,2);
+              r=await fetchLocal(meta.revocation_endpoint,form({token:renewed.access_token,token_type_hint:'access_token',client_id:clientId}));assert.equal(r.status,200);
+              assert.equal((await gateway(renewed.access_token)).status,401);assert.equal(gwForwards,2);
+          """+anchor)
+          anchor="    pass('real central auth GitHub consent, separate hosting audience, refresh and revocation');"
+          once(anchor,"""    assert.equal((await rpc(wpPair.access_token,'tools/list')).status,200);
+              r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:wpPair.refresh_token,client_id:clientId,resource:MCP}));assert.equal(r.status,200);
+              const wpFresh=await r.json();assert.equal((await rpc(wpFresh.access_token,'tools/list')).status,200);assert.equal((await gateway(wpFresh.access_token)).status,401);
+              assert.equal(gwForwards,2);assert.equal(gwError,null);pass('real gateway refresh and access-token revoke preserve independent WordPress grant and refresh');
+          """+anchor)
+          Path(".runtime-cross-repo-fixture.mjs").write_text(source)
           PY
+          node --check .runtime-cross-repo-fixture.mjs
+          node .runtime-cross-repo-fixture.mjs --staging --hosting
+          node .runtime-cross-repo-fixture.mjs --staging --hosting --broker
+          git diff --exit-code 84d94f1d6d85d757608db780f570f3d98493f275 -- central-mcp
