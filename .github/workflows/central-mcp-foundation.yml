@@ -83,8 +83,15 @@ jobs:
         working-directory: central-mcp
         run: |
           set -euo pipefail
-          export HMP_TEST_GATEWAY_BUNDLE="$(realpath ../.fixture-hostinger/manager-plus/gateway/.cloudflare/output/v1/workers/default/bundle/worker.js)"
-          trap 'rm -f .runtime-cross-repo-fixture.mjs' EXIT
+          # workerd modules must stay inside the local runtime's filesystem root.
+          source_bundle="../.fixture-hostinger/manager-plus/gateway/.cloudflare/output/v1/workers/default/bundle"
+          test -s "$source_bundle/worker.js"
+          test -z "$(find "$source_bundle" -type l -print -quit)"
+          local_bundle="$(mktemp -d .fixture-hosting-bundle.XXXXXX)"
+          trap 'rm -f .runtime-cross-repo-fixture.mjs; rm -rf -- "$local_bundle"' EXIT
+          cp -a "$source_bundle/." "$local_bundle/"
+          diff -qr "$source_bundle" "$local_bundle"
+          export HMP_TEST_GATEWAY_BUNDLE="$local_bundle/worker.js"
           python3 -I -B - <<'PY'
           from pathlib import Path
           source=Path("runtime-integration.mjs").read_text()
