@@ -1,9 +1,9 @@
-import { AccessDenied, assertReadPrincipal, listVisibleSites } from './site-policy.mjs';
+import { AccessDenied, assertReadPrincipal, listVisibleSites, authorizeSiteRead } from './site-policy.mjs';
 
 const SELECT_SITES = `
 SELECT s.id, s.tenant_id, s.canonical_origin, s.label,
        s.status, s.origin_verified, s.revoked_at,
-       g.subject, g.read_granted, g.write_granted, g.revoked_at AS grant_revoked_at
+       g.subject, g.read_granted, g.revoked_at AS grant_revoked_at
 FROM central_sites AS s
 JOIN central_site_grants AS g
   ON s.id = g.site_id AND s.tenant_id = g.tenant_id
@@ -51,9 +51,21 @@ export async function loadAuthorizedSites(db, actor) {
     grants: {
       [row.subject]: {
         read: row.read_granted === 1,
-        write: row.write_granted === 1,
         revokedAt: row.grant_revoked_at,
       },
     },
   })));
+}
+
+// Both planning and execution use the same current registry selection.
+// Dispatch and disclosure retain their separate revocation checks.
+export async function loadAuthorizedSiteRead(db, actor, siteId, action) {
+  const sites = await loadAuthorizedSites(db, actor);
+  const selected = sites.filter(site => site.site_id === siteId).map(site => ({
+    id: site.site_id, tenantId: actor.tenantId, origin: site.site_url,
+    status: 'active', originVerified: true,
+    grants: {[actor.subject]: {read: true}},
+  }));
+  const plan = authorizeSiteRead(actor, selected, siteId, action);
+  return {plan, origin: selected[0].origin};
 }

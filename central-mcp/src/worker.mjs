@@ -3,8 +3,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler, getMcpAuthContext } from 'agents/mcp/server';
 import { env as bindings, WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
-import { AccessDenied, authorizeSiteRead, READ_ACTIONS } from './site-policy.mjs';
-import { loadAuthorizedSites } from './registry.mjs';
+import { AccessDenied, READ_ACTIONS } from './site-policy.mjs';
+import { loadAuthorizedSites, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 
@@ -61,21 +61,7 @@ function createServer() {
   }, async ({site_id, action}, context) => {
     try {
       const actor = requestActor(context);
-      const sites = await loadAuthorizedSites(bindings.REGISTRY, actor);
-      const chosen = sites.find(site => site.site_id === site_id);
-      if (!chosen) throw new AccessDenied();
-      // Re-check the site on every call. Future dispatch must perform
-      // the same check again with the current registry and WordPress rights.
-      const selected = [{
-        id: chosen.site_id,
-        tenantId: actor.tenantId,
-        origin: chosen.site_url,
-        label: chosen.label,
-        status: 'active',
-        originVerified: true,
-        grants: {[actor.subject]: {read: true}},
-      }];
-      const plan = authorizeSiteRead(actor, selected, site_id, action);
+      const {plan} = await loadAuthorizedSiteRead(bindings.REGISTRY, actor, site_id, action);
       return toolResponse({plan, executed: false});
     } catch {
       return toolFailure();

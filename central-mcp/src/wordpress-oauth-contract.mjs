@@ -16,7 +16,7 @@ export const PKCE=/^[A-Za-z0-9._~-]{43,128}$/;
 export const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 export const exact=(x,keys)=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 export const fail=()=>{throw new AccessDenied('Site connection unavailable');};
-export const BINDING_KEYS=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
+const BINDING_KEYS=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
 export const digestHex=async(value,cryptoProvider=globalThis.crypto)=>Array.from(new Uint8Array(await cryptoProvider.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('');
 export const randomHex=(cryptoProvider=globalThis.crypto)=>Array.from(cryptoProvider.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
 export async function challenge(verifier,cryptoProvider=globalThis.crypto){

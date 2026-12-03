@@ -80,15 +80,11 @@ function nativeFixture({mutate=x=>x,after=()=>{},status=()=>200}={}){
 function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFailure=false}={}){
   const sql=dbFixture(t,schema+sessionSchema),vaultSql=dbFixture(t),db=sqlAdapter(sql);
   if(member)sql.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active','fixture')").run(subject,STAGING.tenant,subject);
-  let time=1800000000000,authValid=true,centralCalls=0,reserveCalls=0,completeCalls=0;
+  let authValid=true,centralCalls=0,reserveCalls=0,completeCalls=0;
   const revocations=[],claims={audience:STAGING.resource,userId:subject,props:{userId:subject,tenantId:STAGING.tenant},scope:['sites:read'],clientId,...centralClaims};
   const validate=async token=>authValid&&token===centralToken?claims:null;
   const broker=createManagedSiteBroker({registry:db,vaultDb:vaultSql,key:Buffer.from(fixtureKey,'hex'),origin,
-    resolve4:async()=>['93.184.216.34'],request:mock.request,now:()=>time});
-  // The real enrollment coordinator uses wall clock. Use the actual local
-  // clock consistently in this end-to-end fixture, with an adjustable offset
-  // only for subsequent vault expiration/refresh tests.
-  time=Date.now();
+    resolve4:async()=>['93.184.216.34'],request:mock.request});
   const privateEnv={SITE_ENROLLMENT_ENABLED:'1',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,REGISTRY:db,SITE_READ_BROKER:broker,
     AUTH_SERVER:{validateToken:async(resource,token)=>resource===STAGING.resource?validate(token):null}};
   const enrollment=createPrivateEnrollment(privateEnv);
@@ -98,7 +94,7 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
     SITE_ENROLLMENT:{reserve:async(...a)=>{reserveCalls++;return enrollment.reserve(...a);},
       complete:async(...a)=>{completeCalls++;if(completeFailure)throw new Error('fixture failure');return enrollment.complete(...a);}}};
   let centralVerifierHash;
-  const create=()=>createEnrollmentController({env,now:()=>time,exchangeCentral:async fields=>{
+  const create=()=>createEnrollmentController({env,exchangeCentral:async fields=>{
     centralCalls++;assert.equal(fields.client_id,clientId);assert.equal(fields.redirect_uri,CENTRAL_CALLBACK);
     assert.equal(fields.resource,STAGING.resource);assert.equal(fields.grant_type,'authorization_code');
     assert.equal(await challenge(fields.code_verifier),centralVerifierHash);
@@ -130,7 +126,7 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
     return {url:WP_CALLBACK+'?'+new URLSearchParams({state,code:nativeCode,iss:origin}),state,cookie,first,wordpressTarget:target};
   }
   const visible=()=>loadAuthorizedSites(db,actor);
-  return {sql,vaultSql,db,broker,mock,env,create,browser,start,central,visible,revocations,setTime:v=>time=v,now:()=>time,
+  return {sql,vaultSql,db,broker,mock,env,create,browser,start,central,visible,revocations,
     denyCentral:()=>authValid=false,counts:()=>({centralCalls,reserveCalls,completeCalls})};
 }
 test('browser flow, encrypted real SQLite state, actual registry and private broker composition',async t=>{

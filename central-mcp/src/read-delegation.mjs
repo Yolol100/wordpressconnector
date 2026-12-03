@@ -1,5 +1,6 @@
-import { AccessDenied, authorizeSiteRead } from './site-policy.mjs';
-import { loadAuthorizedSites } from './registry.mjs';
+import { AccessDenied } from './site-policy.mjs';
+import { loadAuthorizedSites, loadAuthorizedSiteRead } from './registry.mjs';
+import { boundedJson } from './site-read-broker.mjs';
 
 const ENDPOINT = 'https://site-read-broker.internal/v1/read';
 const MAX_BYTES = 65536;
@@ -44,16 +45,9 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
     }, 5000);
   });
   const run = async () => {
-    const sites = await loadAuthorizedSites(db, actor);
-    const selected = sites.filter(site => site.site_id === siteId).map(site => ({
-      id: site.site_id, tenantId: actor.tenantId, origin: site.site_url,
-      status: 'active', originVerified: true,
-      grants: {[actor.subject]: {read: true}},
-    }));
-    const plan = authorizeSiteRead(actor, selected, siteId, action);
+    const {plan, origin} = await loadAuthorizedSiteRead(db, actor, siteId, action);
     const envelope = {
-      tenant_id: actor.tenantId, subject: actor.subject,
-      origin: selected[0].origin, ...plan,
+      tenant_id: actor.tenantId, subject: actor.subject, origin, ...plan,
     };
     controller.signal.throwIfAborted();
     const response = await broker.fetch(new Request(ENDPOINT, {
@@ -71,32 +65,9 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
       if (response instanceof Response && response.body) void response.body.cancel().catch(() => {});
       throw new AccessDenied('Site read delegation failed');
     }
-    const reader = response.body.getReader();
-    const chunks = [];
-    let size = 0;
-    const abort = () => { void reader.cancel().catch(() => {}); };
-    controller.signal.addEventListener('abort', abort, {once: true});
-    try {
-      while (true) {
-        const {done, value} = await reader.read();
-        controller.signal.throwIfAborted();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_BYTES) throw new AccessDenied('Site response too large');
-        chunks.push(value);
-      }
-    } finally {
-      controller.signal.removeEventListener('abort', abort);
-      void reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    const data = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    const data = await boundedJson(response, MAX_BYTES, controller.signal);
     const expected = ['action', 'ok', 'origin', 'result', 'site_id', 'subject', 'tenant_id'];
-    if (!data || typeof data !== 'object' || Array.isArray(data) ||
-        Object.keys(data).sort().join(',') !== expected.join(',') ||
+    if (!exact(data, expected) ||
         data.ok !== true || data.site_id !== siteId || data.action !== action ||
         data.tenant_id !== actor.tenantId || data.subject !== actor.subject ||
         data.origin !== envelope.origin || !validDelegatedResult(action, data.result)) {

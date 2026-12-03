@@ -17,7 +17,6 @@ export class SiteNotFound extends Error {
 
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 const SCOPE_READ = 'sites:read';
-const SCOPE_WRITE = 'sites:write';
 export const READ_ACTIONS = Object.freeze([
   // These are the exact empty-payload native WordPress OAuth read probes.
   // connector.setup.inspect remains admin-only.
@@ -126,28 +125,4 @@ export function authorizeSiteRead(actor, sites, siteId, action, payload = {}) {
     dry_run: true,
     confirm: false,
   });
-}
-
-export function authorizeSiteMutation(actor, sites, siteId, action, intent) {
-  const identity = assertReadPrincipal(actor);
-  const matches = Array.isArray(sites) ? sites.filter(site => site?.id === siteId) : [];
-  if (matches.length !== 1) {
-    throw new SiteNotFound();
-  }
-  const grant = siteGrant(identity, matches[0]);
-  if (!grant) {
-    throw new SiteNotFound();
-  }
-  if (!hasScope(identity, SCOPE_WRITE) || grant.write !== true ||
-      matches[0].writeEnabled !== true ||
-      !isRecord(intent) || intent.confirm !== true ||
-      typeof intent.request_id !== 'string' || !ID.test(intent.request_id) ||
-      typeof intent.expected_fingerprint !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(intent.expected_fingerprint) ||
-      typeof action !== 'string' || action.length > 100) {
-    throw new AccessDenied('Explicit site-scoped write approval required');
-  }
-  // The central service has no write transport in this first phase.
-  // Never infer a site write from an OAuth grant alone.
-  throw new AccessDenied('Central write transport is not enabled');
 }
