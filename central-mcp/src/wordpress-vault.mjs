@@ -3,7 +3,7 @@
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {STAGING} from '../staging-config.mjs';
 import {canonicalSiteOrigin} from './site-policy.mjs';
-import {bindingOf,sameBinding,exact,WP_TOKEN,WP_SCOPE,WP_NAMESPACE,ID,fail} from './wordpress-oauth-contract.mjs';
+import {bindingOf,sameBinding,exact,WP_TOKEN,WP_SCOPE,NATIVE_MCP_PATH,ID,fail} from './wordpress-oauth-contract.mjs';
 
 const GRANT_TTL=2592000000;
 const VALID=['exchanging','ready','refreshing','blocked','revoked'];
@@ -85,7 +85,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
   function credential(r){
     if(r.status!=='ready'||r.value.grant_expires_at<=now())fail();
     const pair=assertPair(r.value.pair,now());
-    return Object.freeze({audience:origin+WP_NAMESPACE+'/mcp',scope:WP_SCOPE,token:pair.access_token,expires_at:pair.expires_at});
+    return Object.freeze({audience:origin+NATIVE_MCP_PATH,scope:WP_SCOPE,token:pair.access_token,expires_at:pair.expires_at});
   }
   return Object.freeze({
     // Called only after the browser state, central principal and WP callback

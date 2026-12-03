@@ -5,6 +5,7 @@
 import { AccessDenied, assertReadPrincipal, canonicalSiteOrigin } from './site-policy.mjs';
 import { STAGING } from '../staging-config.mjs';
 import { boundedJson, OWNER_PROOF_INGRESS } from './site-read-broker.mjs';
+import { exact, record, digestHex } from './wordpress-oauth-contract.mjs';
 
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 const HEX = /^[a-f0-9]{64}$/;
@@ -23,12 +24,7 @@ const CHALLENGE = `s.id=? AND s.tenant_id=? AND s.canonical_origin=?
   AND c.tenant_id=s.tenant_id AND c.subject=? AND c.secret_hash=?
   AND c.consumed_at IS NULL AND c.expires_at>? AND ${PENDING} AND ${MEMBERSHIP}`;
 const fail = () => { throw new AccessDenied('Site pairing unavailable'); };
-const isRecord = x => x !== null && typeof x === 'object' && !Array.isArray(x);
-const exact = (x, keys) => isRecord(x) && Object.keys(x).length === keys.length &&
-  keys.every(k => Object.hasOwn(x,k));
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-const digest = async (secret, cryptoProvider) => hex(new Uint8Array(await cryptoProvider.subtle.digest(
-  'SHA-256', new TextEncoder().encode(secret))));
 const random = (size, cryptoProvider) => hex(cryptoProvider.getRandomValues(new Uint8Array(size)));
 
 function rows(result) {
@@ -103,7 +99,7 @@ export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.
       const origin = canonicalSiteOrigin(input.origin);
       const siteId = 'site-' + random(16,cryptoProvider);
       const secret = random(32,cryptoProvider);
-      const hash = await digest(secret,cryptoProvider);
+      const hash = await digestHex(secret,cryptoProvider);
       const time = clock();
       const expiry = time + TTL;
       const [created, challenge] = await batch([
@@ -139,7 +135,7 @@ export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.
       const siteId = input.site_id;
       const origin = canonicalSiteOrigin(input.origin);
       if (origin !== input.origin) fail();
-      const hash = await digest(input.secret,cryptoProvider);
+      const hash = await digestHex(input.secret,cryptoProvider);
       const started = clock();
       const query = `SELECT s.id AS site_id,c.expires_at FROM central_sites AS s
         JOIN central_pairing_challenges AS c ON c.site_id=s.id WHERE ${CHALLENGE}`;
@@ -202,8 +198,8 @@ export function createPrivateEnrollment(env) {
     if(typeof token!=='string'||token.length<20||token.length>4096||/[\s\x00-\x1f\x7f]/.test(token))fail();
     let validated;
     try { validated=await env.AUTH_SERVER.validateToken(STAGING.resource,token); } catch { fail(); }
-    if(!isRecord(validated)||validated.audience!==STAGING.resource||
-        !isRecord(validated.props)||validated.props.tenantId!==STAGING.tenant||
+    if(!record(validated)||validated.audience!==STAGING.resource||
+        !record(validated.props)||validated.props.tenantId!==STAGING.tenant||
         typeof validated.props.userId!=='string'||!/^[1-9][0-9]{2,19}$/.test(validated.props.userId)||
         validated.userId!==validated.props.userId||!Array.isArray(validated.scope)||
         !validated.scope.includes('sites:read')||typeof validated.clientId!=='string'||

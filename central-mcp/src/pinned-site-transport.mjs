@@ -5,8 +5,8 @@ import { resolve4 as dnsResolve4 } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { canonicalSiteOrigin, READ_ACTIONS, AccessDenied } from './site-policy.mjs';
-import { boundedJson, callNativeRead, validateApproval, NATIVE_MCP_PATH } from './site-read-broker.mjs';
-import {WP_CLIENT,WP_CALLBACK,WP_NAMESPACE,WP_TOKEN,PKCE,tokenPair} from './wordpress-oauth-contract.mjs';
+import { boundedJson, callNativeRead, validateApproval, nativeReadBody } from './site-read-broker.mjs';
+import {WP_CLIENT,WP_CALLBACK,WP_NAMESPACE,NATIVE_MCP_PATH,WP_TOKEN,PKCE,tokenPair,exact} from './wordpress-oauth-contract.mjs';
 const fail=()=>{throw new AccessDenied('Private site transport unavailable');};
 export function isPublicIPv4(ip){
   if(typeof ip!=='string'||isIP(ip)!==4)return false;
@@ -73,7 +73,7 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
         if(!credential||credential.audience!==target.href||credential.scope!=='wpconnector:read'||!Number.isSafeInteger(credential.expires_at)||credential.expires_at<=now()||credential.expires_at>now()+3600000||typeof credential.token!=='string'||!/^[A-Za-z0-9._~+\/-]{20,4096}={0,2}$/.test(credential.token))fail();
         checkApproval();
         const pinned=ips[0];
-        const body=JSON.stringify({jsonrpc:'2.0',id:rpc.id,method:'tools/call',params:{name:'wordpress_connector_execute',arguments:{action:args.action,payload:{},dry_run:true,confirm:false,request_id:rpc.id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}}});
+        const body=nativeReadBody(args.action,rpc.id);
         // HTTPS hostname/SNI and certificate verification remain against the
         // approved host; only the address lookup is replaced. No proxy/redirect.
         checkApproval();
@@ -98,7 +98,6 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
   if(typeof loadConsent!=='function'||typeof loadCredential!=='function'||typeof resolve4!=='function'||
       typeof request!=='function'||typeof now!=='function'||typeof uuid!=='function')fail();
   const keys=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
-  const exact=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
   return async (input,signal)=>{
     if(!signal||typeof signal.throwIfAborted!=='function'||!exact(input,keys)||
         typeof input.challenge_sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.challenge_sha256)||
@@ -153,7 +152,7 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
 /** Native OAuth token lifecycle for the same trusted pinned HTTPS egress. */
 export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=httpsRequest,now=Date.now}={}){
   if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof resolve4!=='function'||typeof request!=='function'||typeof now!=='function')fail();
-  const resource=origin+WP_NAMESPACE+'/mcp';
+  const resource=origin+NATIVE_MCP_PATH;
   const validToken=t=>typeof t==='string'&&WP_TOKEN.test(t);
   async function post(endpoint,fields,outer){
     if(!outer||typeof outer.throwIfAborted!=='function')fail();

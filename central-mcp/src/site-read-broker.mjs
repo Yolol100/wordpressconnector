@@ -1,14 +1,14 @@
 import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.mjs';
 import { loadAuthorizedSites } from './registry.mjs';
+import { exact, record, NATIVE_MCP_PATH } from './wordpress-oauth-contract.mjs';
 
-const INGRESS = 'https://site-read-broker.internal/v1/read';
+export const READ_INGRESS = 'https://site-read-broker.internal/v1/read';
 export const OWNER_PROOF_INGRESS = 'https://site-read-broker.internal/v1/pairing/verify';
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
-export const NATIVE_MCP_PATH = '/wp-json/webactueel-wordpress-connector/v1/mcp';
+export const IDENTITY_FIELDS = Object.freeze(['WPLANG','blogdescription','blogname','timezone_string']);
+export const BUILDER_FIELDS = Object.freeze(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities']);
 const FIELDS = ['action','confirm','dry_run','origin','payload','site_id','subject','tenant_id'];
 const APPROVAL = ['expires_at','origin','site_id','subject','tenant_id'];
-const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
-const exact = (x, keys) => isObject(x) && Object.keys(x).length===keys.length && keys.every(k=>Object.hasOwn(x,k));
 const fail = () => { throw new AccessDenied('Private site read unavailable'); };
 const json = (data, status=200) => new Response(JSON.stringify(data), {status, headers:{'content-type':'application/json','cache-control':'no-store'}});
 
@@ -45,30 +45,34 @@ function validateEnvelope(value, approval) {
 }
 
 function narrowResult(action, data, origin) {
-  if(!isObject(data)) fail();
+  if(!record(data)) fail();
   if(action==='site.identity.inspect') {
-    const keys=['WPLANG','blogdescription','blogname','timezone_string'];
+    const keys=IDENTITY_FIELDS;
     if(!exact(data.fields,keys) || !keys.every(k=>typeof data.fields[k]==='string' && data.fields[k].length<=1024) || typeof data.fingerprint!=='string' || !/^[a-f0-9]{64}$/.test(data.fingerprint)) fail();
     return {fields:Object.fromEntries(keys.map(k=>[k,data.fields[k]])),fingerprint:data.fingerprint};
   }
   // Return only fixed capability booleans; no plugin inventory, paths, raw options or secrets.
-  if(!isObject(data.wordpress) || !isObject(data.builders) || data.wordpress.environment_type!=='staging' ||
+  if(!record(data.wordpress) || !record(data.builders) || data.wordpress.environment_type!=='staging' ||
      typeof data.wordpress.site_url!=='string' || canonicalSiteOrigin(data.wordpress.site_url)!==origin) fail();
-  const keys=['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'];
+  const keys=BUILDER_FIELDS;
   if(!keys.every(k=>typeof data.builders[k]==='boolean')) fail();
   return {environment:'staging',builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
 }
 
-// Canonical native read envelope for the existing granted-site broker and
-// private owner verifier. Callers must independently establish current consent.
+// Rebuild the same fixed read envelope at both transport boundaries.
+export function nativeReadBody(action,id) {
+  const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
+  return JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params});
+}
+
+// Callers must independently establish current consent.
 export async function callNativeRead({approval,transport,action,signal,now=Date.now,uuid=()=>crypto.randomUUID()}) {
   if(!signal || !transport || typeof transport.fetch!=='function' || !READ_ACTIONS.includes(action)) fail();
   signal.throwIfAborted();
   const approved=validateApproval(approval,now());
   const id=uuid();
   if(typeof id!=='string' || !/^[0-9a-f-]{36}$/.test(id)) fail();
-  const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
-  const upstream=await transport.fetch(new Request(approved.origin+NATIVE_MCP_PATH,{method:'POST',redirect:'manual',signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params})}),{approvalExpiresAt:approved.expires_at});
+  const upstream=await transport.fetch(new Request(approved.origin+NATIVE_MCP_PATH,{method:'POST',redirect:'manual',signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:nativeReadBody(action,id)}),{approvalExpiresAt:approved.expires_at});
   if(signal.aborted || !(upstream instanceof Response) || upstream.status!==200 || upstream.redirected){
     if(upstream instanceof Response && upstream.body)void upstream.body.cancel().catch(()=>{});
     fail();
@@ -77,7 +81,7 @@ export async function callNativeRead({approval,transport,action,signal,now=Date.
   signal.throwIfAborted();
   validateApproval(approved,now());
   const value=rpc?.result?.structuredContent?.result;
-  if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !isObject(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
+  if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !record(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
   return narrowResult(action,value.data,approved.origin);
 }
 
@@ -95,7 +99,7 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
     const cancelled=new Promise((_,reject)=>{rejectCancelled=reject;});
     const onAbort=()=>{ctl.abort();rejectCancelled(new AccessDenied('Site read cancelled'));};
     try {
-      if(!(request instanceof Request) || request.url!==INGRESS || request.method!=='POST' || request.headers.has('authorization') || request.headers.has('cookie') || !transport || typeof transport.fetch!=='function') fail();
+      if(!(request instanceof Request) || request.url!==READ_INGRESS || request.method!=='POST' || request.headers.has('authorization') || request.headers.has('cookie') || !transport || typeof transport.fetch!=='function') fail();
       request.signal.addEventListener('abort',onAbort,{once:true});
       if(request.signal.aborted) fail();
       const approved=validateApproval(approval,now());
@@ -159,7 +163,7 @@ export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now}={}) {
         const binding=Object.freeze({...input});
         const proof=await verifyOwner(binding,ctl.signal);
         ctl.signal.throwIfAborted();
-        if(!isObject(proof)||!exact(proof,[...Object.keys(binding),'administrator_approved','origin_verified',
+        if(!record(proof)||!exact(proof,[...Object.keys(binding),'administrator_approved','origin_verified',
             'read_verified','environment','scope','verified_at'])||
             !Object.keys(binding).every(k=>proof[k]===binding[k])||
             proof.administrator_approved!==true||proof.origin_verified!==true||proof.read_verified!==true||

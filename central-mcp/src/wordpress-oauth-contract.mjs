@@ -6,6 +6,7 @@ export const WP_CLIENT='webactueel-central-mcp-staging';
 export const WP_CALLBACK=STAGING.issuer+'/wordpress/callback';
 export const WP_SCOPE='wpconnector:read';
 export const WP_NAMESPACE='/wp-json/webactueel-wordpress-connector/v1';
+export const NATIVE_MCP_PATH=WP_NAMESPACE+'/mcp';
 export const CENTRAL_CALLBACK=STAGING.issuer+'/wordpress/central-callback';
 export const PREPARE_INGRESS='https://site-read-broker.internal/v1/pairing/prepare';
 export const ABORT_INGRESS='https://site-read-broker.internal/v1/pairing/abort';
@@ -44,6 +45,6 @@ export async function wordpressAuthorizeUrl(origin,state,verifier){
   const u=new URL(origin+'/wp-admin/admin-post.php');
   u.search=new URLSearchParams({action:'wpconnector_oauth_authorize',client_id:WP_CLIENT,redirect_uri:WP_CALLBACK,
     response_type:'code',state,code_challenge:await challenge(verifier),code_challenge_method:'S256',
-    resource:origin+WP_NAMESPACE+'/mcp',scope:WP_SCOPE}).toString();
+    resource:origin+NATIVE_MCP_PATH,scope:WP_SCOPE}).toString();
   return u.href;
 }

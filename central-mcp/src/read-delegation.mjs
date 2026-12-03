@@ -1,15 +1,10 @@
 import { AccessDenied } from './site-policy.mjs';
 import { loadAuthorizedSites, loadAuthorizedSiteRead } from './registry.mjs';
-import { boundedJson } from './site-read-broker.mjs';
+import { boundedJson, READ_INGRESS, IDENTITY_FIELDS, BUILDER_FIELDS } from './site-read-broker.mjs';
+import { exact } from './wordpress-oauth-contract.mjs';
 
-const ENDPOINT = 'https://site-read-broker.internal/v1/read';
 const MAX_BYTES = 65536;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
-
-const IDENTITY_FIELDS = ['WPLANG', 'blogdescription', 'blogname', 'timezone_string'];
-const BUILDER_FIELDS = ['gutenberg', 'elementor', 'elementor_pro', 'woocommerce', 'acf', 'yoast', 'wordpress_abilities'];
-const exact = (value, keys) => value !== null && typeof value === 'object' &&
-  !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
 
 // A private broker is necessary but does not relax the central disclosure contract.
 function validDelegatedResult(action, result) {
@@ -50,7 +45,7 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
       tenant_id: actor.tenantId, subject: actor.subject, origin, ...plan,
     };
     controller.signal.throwIfAborted();
-    const response = await broker.fetch(new Request(ENDPOINT, {
+    const response = await broker.fetch(new Request(READ_INGRESS, {
       method: 'POST', redirect: 'manual', signal: controller.signal,
       headers: {'content-type': 'application/json', accept: 'application/json'},
       body: JSON.stringify(envelope),

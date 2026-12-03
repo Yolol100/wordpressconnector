@@ -1,10 +1,9 @@
 // Private in-process broker composition. Hosting/ingress is a separate gate.
 import {createPinnedSiteOAuth,createPinnedSiteTransport,createSiteOwnerVerifier} from './pinned-site-transport.mjs';
-import {createSiteReadBroker,createPrivateOwnerProofHandler,boundedJson,OWNER_PROOF_INGRESS,validateApproval} from './site-read-broker.mjs';
+import {createSiteReadBroker,createPrivateOwnerProofHandler,boundedJson,READ_INGRESS,OWNER_PROOF_INGRESS,validateApproval} from './site-read-broker.mjs';
 import {createWordPressVault} from './wordpress-vault.mjs';
 import {loadAuthorizedSites} from './registry.mjs';
 import {bindingOf,exact,fail,PREPARE_INGRESS,ABORT_INGRESS,WP_TOKEN,PKCE} from './wordpress-oauth-contract.mjs';
-const READ_INGRESS='https://site-read-broker.internal/v1/read';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,request,now=Date.now}={}){
   if(!registry||typeof registry.prepare!=='function')fail();
