@@ -9,7 +9,6 @@ declare( strict_types = 1 );
 namespace Webactueel\WordPressConnector\Adapters;
 
 use RuntimeException;
-use Throwable;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 
 /**

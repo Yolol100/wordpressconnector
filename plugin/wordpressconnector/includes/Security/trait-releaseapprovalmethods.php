@@ -9,9 +9,6 @@ declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Security;
 
-use Throwable;
-use Webactueel\WordPressConnector\Adapters\ConnectorUpdateAdapter;
-
 /**
  * Canonical implementations with native legacy method aliases in the host.
  */

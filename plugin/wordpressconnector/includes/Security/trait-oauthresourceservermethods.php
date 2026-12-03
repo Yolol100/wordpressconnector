@@ -65,6 +65,50 @@ trait OAuthResourceServerMethods {
 	}
 
 	/**
+	 * Serve the exact RFC 9728 resource metadata target on HTTPS GET.
+	 * Accept origin-form and the matching absolute-form request target;
+	 * never normalize an unexpected authority, fragment or query into a match.
+	 */
+	public function serve_well_known(): void {
+		$url = self::wellKnownUrl();
+		if ( '' === $url || ! isset( $_SERVER['REQUEST_URI'] ) || ! is_string( $_SERVER['REQUEST_URI'] ) ) {
+			return;
+		}
+		$path  = wp_parse_url( $url, PHP_URL_PATH );
+		$query = wp_parse_url( $url, PHP_URL_QUERY );
+		if ( ! is_string( $path ) || ( null !== $query && ! is_string( $query ) ) ) {
+			return;
+		}
+		$target = $path . ( null !== $query ? '?' . $query : '' );
+		$uri    = filter_var(
+			wp_unslash( $_SERVER['REQUEST_URI'] ),
+			FILTER_VALIDATE_REGEXP,
+			array( 'options' => array( 'regexp' => '~\A(?:' . preg_quote( $target, '~' ) . '|' . preg_quote( $url, '~' ) . ')\z~' ) )
+		);
+		if ( false === $uri || $_SERVER['REQUEST_URI'] !== $uri ) {
+			return;
+		}
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+			? filter_var( wp_unslash( $_SERVER['REQUEST_METHOD'] ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/\AGET\z/' ) ) )
+			: false;
+		if ( 'GET' !== $method || $_SERVER['REQUEST_METHOD'] !== $method ) {
+			status_header( 405 );
+			header( 'Allow: GET', true );
+			exit;
+		}
+		$metadata = self::metadata();
+		if ( ! is_ssl() || array() === $metadata ) {
+			status_header( 404 );
+			exit;
+		}
+		nocache_headers();
+		header( 'Content-Type: application/json; charset=utf-8', true );
+		status_header( 200 );
+		echo wp_json_encode( $metadata, JSON_UNESCAPED_SLASHES );
+		exit;
+	}
+
+	/**
 	 * Public discovery contains only an issuer URI. No usernames or secrets.
 	 *
 	 * @return \WP_REST_Response|\WP_Error

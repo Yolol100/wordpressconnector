@@ -13,7 +13,6 @@ use RuntimeException;
 use Throwable;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
-use Webactueel\WordPressConnector\Support\Json;
 use Webactueel\WordPressConnector\Support\Input;
 
 /**

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AccessDenied, SiteNotFound, canonicalSiteOrigin,
-  listVisibleSites, authorizeSiteRead, authorizeSiteMutation,
+  listVisibleSites, authorizeSiteRead,
 } from '../src/site-policy.mjs';
 
 const actor = Object.freeze({ verified: true, tenantId: 'team-webactueel', subject: 'user-admin', scopes: ['sites:read'] });
@@ -71,15 +71,14 @@ test('rejects ambiguous duplicate site ids rather than selecting the first recor
   assert.throws(() => authorizeSiteRead(actor, [good, {...good}], good.id, 'site.identity.inspect'), SiteNotFound);
 });
 
-test('write route always fails closed even with forged authorization', () => {
+test('the active read policy rejects writes even with a write scope and grant', () => {
   const writeActor = {...actor, scopes: ['sites:read', 'sites:write']};
   const siteWithWrite = {...good, writeEnabled: true, grants: {'user-admin': {read: true, write: true}}};
   const intent = {confirm: true, request_id: 'request-20261122', expected_fingerprint: 'a'.repeat(64)};
-  assert.throws(() => authorizeSiteMutation(actor, [siteWithWrite], siteWithWrite.id, 'post.update', intent), AccessDenied);
-  assert.throws(() => authorizeSiteMutation(writeActor, [good], good.id, 'post.update', intent), AccessDenied);
-  assert.throws(() => authorizeSiteMutation(writeActor, [siteWithWrite], siteWithWrite.id, 'post.update', intent),
-    {name: 'AccessDenied', message: 'Central write transport is not enabled'});
-  assert.throws(() => authorizeSiteMutation(writeActor, [siteWithWrite], siteWithWrite.id, 'post.update', {...intent, confirm: false}), AccessDenied);
+  assert.throws(() => authorizeSiteRead(actor, [siteWithWrite], siteWithWrite.id, 'post.update'), AccessDenied);
+  assert.throws(() => authorizeSiteRead(writeActor, [good], good.id, 'post.update'), AccessDenied);
+  assert.throws(() => authorizeSiteRead(writeActor, [siteWithWrite], siteWithWrite.id, 'post.update', intent), AccessDenied);
+  assert.throws(() => authorizeSiteRead(writeActor, [siteWithWrite], siteWithWrite.id, 'site.identity.inspect', intent), AccessDenied);
 });
 
 test('rejects non-root and ambiguous inputs before URL normalization', () => {

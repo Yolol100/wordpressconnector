@@ -97,20 +97,8 @@ trait AcfAdapterActions {
 		$this->assert_group_applies_to_post( $group_key, $post_id );
 		$group_id = $this->group_id( $group_key );
 
-		$normalized       = $this->normalize_requested_text_fields( $requested );
-		$existing_fields  = $this->group_fields( $group_key );
-		$existing_by_key  = array();
-		$existing_by_name = array();
-		$next_menu_order  = 0;
-		foreach ( $existing_fields as $field ) {
-			if ( ! empty( $field['key'] ) ) {
-				$existing_by_key[ (string) $field['key'] ] = $field;
-			}
-			if ( ! empty( $field['name'] ) ) {
-				$existing_by_name[ (string) $field['name'] ] = $field;
-			}
-			$next_menu_order = max( $next_menu_order, ( (int) ( $field['menu_order'] ?? -1 ) ) + 1 );
-		}
+		$normalized = $this->normalize_requested_text_fields( $requested );
+		list( $existing_by_key, $existing_by_name, $next_menu_order ) = $this->group_field_index( $group_key );
 
 		$before       = array();
 		$would_create = array();
@@ -166,12 +154,7 @@ trait AcfAdapterActions {
 			'group_key'            => $group_key,
 			'before'               => $before,
 			'requested'            => $normalized,
-			'would_create'         => array_map(
-				static function ( array $field ): string {
-					return $field['key'];
-				},
-				$would_create
-			),
+			'would_create'         => array_column( $would_create, 'key' ),
 			'_current_fingerprint' => Fingerprint::make( $state ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
@@ -221,12 +204,7 @@ trait AcfAdapterActions {
 			$after[ $definition['key'] ] = is_array( $readback ) ? $this->field_summary( $readback ) : null;
 		}
 		$result['after']   = $after;
-		$result['created'] = array_map(
-			static function ( array $field ): string {
-				return $field['key'];
-			},
-			$created
-		);
+		$result['created'] = array_column( $created, 'key' );
 		if ( $created ) {
 			$result['_rollback'] = array(
 				'action'  => 'acf.schema.remove_text_fields',
@@ -259,8 +237,9 @@ trait AcfAdapterActions {
 			throw new RuntimeException( 'acf.schema.remove_text_fields requires a valid post_id, group_key and 1-12 field definitions.' );
 		}
 		$this->assert_group_applies_to_post( $group_key, $post_id );
-		$group_id   = $this->group_id( $group_key );
-		$normalized = $this->normalize_requested_text_fields( $requested );
+		$group_id      = $this->group_id( $group_key );
+		$rollback_mode = $context['rollback_mode'] ?? false;
+		$normalized    = $this->normalize_requested_text_fields( $requested, true === $rollback_mode );
 
 		$before = array();
 		foreach ( $normalized as $definition ) {

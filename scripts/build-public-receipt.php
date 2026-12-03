@@ -7,6 +7,19 @@ if ($argc < 4) {
     exit(2);
 }
 
+// Keep the existing display byte limit without cutting a UTF-8 code point.
+// The decoded JSON input is valid UTF-8.
+function wpconnector_receipt_clip_utf8(string $value, int $maxBytes): string
+{
+    if (strlen($value) <= $maxBytes) {
+        return $value;
+    }
+    while ($maxBytes > 0 && (ord($value[$maxBytes]) & 0xc0) === 0x80) {
+        --$maxBytes;
+    }
+    return substr($value, 0, $maxBytes);
+}
+
 $requestPath = $argv[1];
 $resultPath = $argv[2];
 $receiptPath = $argv[3];
@@ -56,7 +69,7 @@ $safePublicValue = static function ($value, int $depth = 0) use (&$safePublicVal
         return '[truncated]';
     }
     if (is_string($value)) {
-        return strlen($value) > 800 ? substr($value, 0, 800) . '…' : $value;
+        return strlen($value) > 800 ? wpconnector_receipt_clip_utf8($value, 800) . '…' : $value;
     }
     if (is_int($value) || is_float($value) || is_bool($value) || null === $value) {
         return $value;
@@ -178,7 +191,7 @@ $summarizeAcfGroups = static function (array $groups): array {
         }
         $entry = array(
             'key' => substr((string) ($group['key'] ?? ''), 0, 100),
-            'title' => substr((string) ($group['title'] ?? ''), 0, 160),
+            'title' => wpconnector_receipt_clip_utf8((string) ($group['title'] ?? ''), 160),
             'fields' => array(),
         );
         $fields = isset($group['fields']) && is_array($group['fields']) ? $group['fields'] : array();
@@ -189,7 +202,7 @@ $summarizeAcfGroups = static function (array $groups): array {
             $entry['fields'][] = array(
                 'key' => substr((string) ($field['key'] ?? ''), 0, 100),
                 'name' => substr((string) ($field['name'] ?? ''), 0, 100),
-                'label' => substr((string) ($field['label'] ?? ''), 0, 160),
+                'label' => wpconnector_receipt_clip_utf8((string) ($field['label'] ?? ''), 160),
                 'type' => substr((string) ($field['type'] ?? ''), 0, 40),
                 'required' => ! empty($field['required']),
             );
@@ -204,7 +217,7 @@ $summarizePost = static function (array $post, bool $includeExcerpt = false) use
         'id' => isset($post['id']) ? (int) $post['id'] : 0,
         'type' => substr((string) ($post['type'] ?? ''), 0, 80),
         'status' => substr((string) ($post['status'] ?? ''), 0, 40),
-        'title' => substr((string) ($post['title'] ?? ''), 0, 240),
+        'title' => wpconnector_receipt_clip_utf8((string) ($post['title'] ?? ''), 240),
         'slug' => substr((string) ($post['slug'] ?? ''), 0, 240),
         'permalink' => substr((string) ($post['permalink'] ?? ''), 0, 500),
     );
