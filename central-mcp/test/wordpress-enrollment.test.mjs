@@ -153,6 +153,26 @@ test('browser flow, encrypted real SQLite state, actual registry and private bro
   f.sql.exec("UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP");
   await assert.rejects(executeDelegatedRead(f.db,f.broker,actor,sites[0].site_id,'site.identity.inspect'));assert.equal(f.mock.calls.length,before);
 });
+test('managed broker verifies an approved site outside the first hundred registry rows',async t=>{
+  const f=fixture(t),c=await f.create(),pending=await f.central(c);
+  assert.equal((await f.browser(c,pending.url)).status,200);
+  const [site]=await f.visible();
+  const insert=f.sql.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)");
+  const grant=f.sql.prepare("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)");
+  for(let i=0;i<105;i++){
+    const id='a-site-'+String(i).padStart(3,'0');
+    insert.run(id,STAGING.tenant,'https://'+id+'.example.com');grant.run(id,STAGING.tenant,subject);
+  }
+  const listed=await f.visible();
+  assert.equal(listed.length,100);assert.ok(!listed.some(x=>x.site_id===site.site_id));
+  const read=await executeDelegatedRead(f.db,f.broker,actor,site.site_id,'site.identity.inspect');
+  assert.equal(read.executed,true);assert.equal(read.result.fields.blogname,'Fixture');
+  const before=f.mock.calls.length;
+  f.sql.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').run(site.site_id);
+  await assert.rejects(executeDelegatedRead(f.db,f.broker,actor,site.site_id,'site.identity.inspect'));
+  assert.equal(f.mock.calls.length,before);
+  assert.equal((await f.visible()).length,100);
+});
 test('start refuses arbitrary origins, duplicate query and missing configuration',async t=>{
   const f=fixture(t),c=await f.create();
   for(const u of [STAGING.issuer+'/wordpress/connect?origin=https://evil.example.com',STAGING.issuer+'/wordpress/connect?origin='+origin+'&origin='+origin,

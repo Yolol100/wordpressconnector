@@ -1,4 +1,4 @@
-import { AccessDenied, assertReadPrincipal, listVisibleSites, authorizeSiteRead } from './site-policy.mjs';
+import { AccessDenied, SiteNotFound, READ_ACTIONS, assertReadPrincipal, isIdentifier, listVisibleSites, authorizeSiteRead } from './site-policy.mjs';
 
 const SELECT_SITES = `
 SELECT s.id, s.tenant_id, s.canonical_origin, s.label,
@@ -15,17 +15,22 @@ WHERE s.tenant_id = ? AND g.subject = ?
     WHERE l.provider = 'github' AND l.provider_subject = g.subject
       AND l.tenant_id = s.tenant_id AND l.subject = g.subject
       AND l.status = 'active' AND l.approved_at IS NOT NULL AND l.revoked_at IS NULL
-  )
-ORDER BY s.id
-LIMIT 100`;
+  )`;
 
-export async function loadAuthorizedSites(db, actor) {
+// A listing is bounded independently of a particular site's authorization.
+// Exact reads use the same predicates and bind the requested site ID.
+const LIST_SITES = SELECT_SITES + '\nORDER BY s.id\nLIMIT 100';
+const SELECT_SITE = SELECT_SITES + '\nAND s.id = ?\nLIMIT 2';
+
+async function queryAuthorizedSites(db, actor, siteId) {
   assertReadPrincipal(actor);
   if (!db || typeof db.prepare !== 'function') {
     throw new AccessDenied('Site registry is unavailable');
   }
-  const result = await db.prepare(SELECT_SITES).bind(actor.tenantId, actor.subject).all();
-  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > 100) {
+  const targeted = siteId !== undefined;
+  const params = targeted ? [actor.tenantId, actor.subject, siteId] : [actor.tenantId, actor.subject];
+  const result = await db.prepare(targeted ? SELECT_SITE : LIST_SITES).bind(...params).all();
+  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > (targeted ? 1 : 100)) {
     throw new AccessDenied('Site registry returned an invalid response');
   }
   // SQL primary keys and LIMIT already guarantee this on a healthy D1
@@ -35,7 +40,7 @@ export async function loadAuthorizedSites(db, actor) {
   for (const row of result.results) {
     if (!row || typeof row !== 'object' || Array.isArray(row) ||
         typeof row.id !== 'string' || typeof row.tenant_id !== 'string' ||
-        typeof row.subject !== 'string' || seen.has(row.id)) {
+        typeof row.subject !== 'string' || seen.has(row.id) || (targeted && row.id !== siteId)) {
       throw new AccessDenied('Site registry returned an invalid response');
     }
     seen.add(row.id);
@@ -57,15 +62,26 @@ export async function loadAuthorizedSites(db, actor) {
   })));
 }
 
+export async function loadAuthorizedSites(db, actor) {
+  return queryAuthorizedSites(db, actor);
+}
+
+export async function loadAuthorizedSite(db, actor, siteId) {
+  if (!isIdentifier(siteId)) throw new AccessDenied('Invalid site identifier');
+  const [site] = await queryAuthorizedSites(db, actor, siteId);
+  if (!site) throw new SiteNotFound();
+  return site;
+}
+
 // Both planning and execution use the same current registry selection.
 // Dispatch and disclosure retain their separate revocation checks.
 export async function loadAuthorizedSiteRead(db, actor, siteId, action) {
-  const sites = await loadAuthorizedSites(db, actor);
-  const selected = sites.filter(site => site.site_id === siteId).map(site => ({
+  if (!READ_ACTIONS.includes(action)) throw new AccessDenied('Unsupported read action');
+  const site = await loadAuthorizedSite(db, actor, siteId);
+  const plan = authorizeSiteRead(actor, [{
     id: site.site_id, tenantId: actor.tenantId, origin: site.site_url,
     status: 'active', originVerified: true,
     grants: {[actor.subject]: {read: true}},
-  }));
-  const plan = authorizeSiteRead(actor, selected, siteId, action);
-  return {plan, origin: selected[0].origin};
+  }], siteId, action);
+  return {plan, origin: site.site_url};
 }

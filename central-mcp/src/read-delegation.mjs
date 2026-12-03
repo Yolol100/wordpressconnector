@@ -1,5 +1,5 @@
 import { AccessDenied } from './site-policy.mjs';
-import { loadAuthorizedSites, loadAuthorizedSiteRead } from './registry.mjs';
+import { loadAuthorizedSite, loadAuthorizedSiteRead } from './registry.mjs';
 import { boundedJson, READ_INGRESS, IDENTITY_FIELDS, BUILDER_FIELDS } from './site-read-broker.mjs';
 import { exact } from './wordpress-oauth-contract.mjs';
 
@@ -70,9 +70,9 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
     }
     // A revocation during the broker call must prevent disclosure to the caller.
     controller.signal.throwIfAborted();
-    const current = (await loadAuthorizedSites(db, actor)).filter(site => site.site_id === siteId);
+    const current = await loadAuthorizedSite(db, actor, siteId);
     controller.signal.throwIfAborted();
-    if (current.length !== 1 || current[0].site_url !== envelope.origin) {
+    if (current.site_url !== envelope.origin) {
       throw new AccessDenied('Site grant no longer valid');
     }
     return {site_id: siteId, action, executed: true, result: data.result};

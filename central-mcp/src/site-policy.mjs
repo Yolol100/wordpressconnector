@@ -32,7 +32,7 @@ function hasScope(actor, scope) {
   return Array.isArray(actor.scopes) && actor.scopes.includes(scope);
 }
 
-function isIdentifier(value) {
+export function isIdentifier(value) {
   return typeof value === 'string' && ID.test(value);
 }
 

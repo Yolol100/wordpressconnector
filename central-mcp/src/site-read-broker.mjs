@@ -1,5 +1,5 @@
 import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.mjs';
-import { loadAuthorizedSites } from './registry.mjs';
+import { loadAuthorizedSite } from './registry.mjs';
 import { exact, record, NATIVE_MCP_PATH, WP_SCOPE } from './wordpress-oauth-contract.mjs';
 
 export const READ_INGRESS = 'https://site-read-broker.internal/v1/read';
@@ -88,8 +88,8 @@ export async function callNativeRead({approval,transport,action,signal,now=Date.
 }
 
 async function checkGrant(db, actor, approval) {
-  const sites=(await loadAuthorizedSites(db,actor)).filter(x=>x.site_id===approval.site_id);
-  if(sites.length!==1 || sites[0].site_url!==approval.origin) fail();
+  const site=await loadAuthorizedSite(db,actor,approval.site_id);
+  if(site.site_url!==approval.origin) fail();
 }
 
 // Private ingress only. The transport is a separately verified single-site credential

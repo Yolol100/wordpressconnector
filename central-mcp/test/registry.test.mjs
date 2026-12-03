@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
-import {loadAuthorizedSites} from '../src/registry.mjs';
+import {loadAuthorizedSites,loadAuthorizedSite,loadAuthorizedSiteRead} from '../src/registry.mjs';
+import {executeDelegatedRead} from '../src/read-delegation.mjs';
 import {AccessDenied} from '../src/site-policy.mjs';
 
 const actor = {verified: true, tenantId: 'team-webactueel', subject: '12345678', scopes: ['sites:read']};
@@ -184,4 +185,53 @@ test('rejects invalid string identities before database access', async () => {
     {...actor, subject:actor.subject+' '.repeat(100)},
   ]) await assert.rejects(loadAuthorizedSites(db, identity), AccessDenied);
   assert.equal(queries, 0);
+});
+
+test('specific granted site remains readable beyond the bounded listing',async t=>{
+  const sqlite=new DatabaseSync(':memory:');t.after(()=>sqlite.close());
+  sqlite.exec(readFileSync(new URL('../schema.sql',import.meta.url),'utf8'));
+  sqlite.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active',CURRENT_TIMESTAMP)").run(actor.subject,actor.tenantId,actor.subject);
+  const insert=sqlite.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)");
+  const grant=sqlite.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)');
+  for(let i=0;i<105;i++){
+    const id='site-'+String(i).padStart(3,'0');
+    insert.run(id,actor.tenantId,'https://'+id+'.example.com');grant.run(id,actor.tenantId,actor.subject);
+  }
+  const calls=[];
+  const db={prepare(query){return {bind(...args){return {async all(){
+    const results=sqlite.prepare(query).all(...args);calls.push({args,rows:results.length});return {success:true,results};
+  }};}};}};
+  assert.equal((await loadAuthorizedSites(db,actor)).length,100);
+  const siteId='site-104',origin='https://site-104.example.com';
+  const {plan,origin:actualOrigin}=await loadAuthorizedSiteRead(db,actor,siteId,'site.identity.inspect');
+  assert.equal(actualOrigin,origin);assert.equal(plan.site_id,siteId);assert.equal(plan.dry_run,true);assert.equal(plan.confirm,false);
+  const broker={async fetch(req){
+    const input=await req.json();assert.equal(input.site_id,siteId);assert.equal(input.origin,origin);
+    return Response.json({ok:true,site_id:siteId,tenant_id:actor.tenantId,subject:actor.subject,origin,action:input.action,
+      result:{fields:{WPLANG:'',blogname:'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)}});
+  }};
+  assert.equal((await executeDelegatedRead(db,broker,actor,siteId,'site.identity.inspect')).executed,true);
+  assert.ok(calls.slice(1).every(c=>c.rows===1&&c.args.length===3&&c.args[2]===siteId));
+  sqlite.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').run(siteId);
+  await assert.rejects(executeDelegatedRead(db,broker,actor,siteId,'site.identity.inspect'),AccessDenied);
+});
+
+test('exact site lookup rejects malformed, wrong-target and duplicate responses',async()=>{
+  for(const response of [
+    {success:false,results:[row]},
+    {results:[{...row,id:'wrong-site'}]},
+    {results:[row,row]},
+    {results:[row,{...row,id:'other-site'}]},
+    {results:[{...row,id:[row.id]}]},
+  ]){
+    const db={prepare(query){assert.match(query,/AND s\.id = \?/);assert.match(query,/LIMIT 2/);return {bind(...params){
+      assert.deepEqual(params,[actor.tenantId,actor.subject,row.id]);
+      return {async all(){return response;}};
+    }};}};
+    await assert.rejects(loadAuthorizedSite(db,actor,row.id),AccessDenied);
+  }
+  const db={prepare(){assert.fail('invalid site or action queried registry');}};
+  for(const id of [null,undefined,[],{},'https://example.com','../wrong','x'.repeat(81)])
+    await assert.rejects(loadAuthorizedSite(db,actor,id),AccessDenied);
+  await assert.rejects(loadAuthorizedSiteRead(db,actor,row.id,'post.update'),AccessDenied);
 });

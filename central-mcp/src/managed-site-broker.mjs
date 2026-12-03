@@ -2,7 +2,7 @@
 import {createPinnedSiteOAuth,createPinnedSiteTransport,createSiteOwnerVerifier} from './pinned-site-transport.mjs';
 import {createSiteReadBroker,createPrivateOwnerProofHandler,boundedJson,READ_INGRESS,OWNER_PROOF_INGRESS,validateApproval} from './site-read-broker.mjs';
 import {createWordPressVault} from './wordpress-vault.mjs';
-import {loadAuthorizedSites} from './registry.mjs';
+import {loadAuthorizedSite} from './registry.mjs';
 import {bindingOf,exact,fail,PREPARE_INGRESS,ABORT_INGRESS,WP_TOKEN,PKCE} from './wordpress-oauth-contract.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,request,now=Date.now}={}){
@@ -23,9 +23,9 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
   };
   const assertGrant=async(a,signal)=>{
     signal.throwIfAborted();validateApproval(a,now());
-    const sites=await loadAuthorizedSites(registry,{verified:true,tenantId:a.tenant_id,subject:a.subject,scopes:['sites:read']});
+    const site=await loadAuthorizedSite(registry,{verified:true,tenantId:a.tenant_id,subject:a.subject,scopes:['sites:read']},a.site_id);
     signal.throwIfAborted();validateApproval(a,now());
-    if(sites.filter(s=>s.site_id===a.site_id&&s.site_url===a.origin).length!==1)fail();
+    if(site.site_url!==a.origin)fail();
   };
   const oauth=createPinnedSiteOAuth({origin,resolve4,request,now});
   const vault=createWordPressVault({db:vaultDb,key,origin,oauth,assertPending,now});
