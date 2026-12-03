@@ -238,7 +238,8 @@ trait AcfAdapterActions {
 		}
 		$this->assert_group_applies_to_post( $group_key, $post_id );
 		$group_id   = $this->group_id( $group_key );
-		$normalized = $this->normalize_requested_text_fields( $requested, true === ( $context['rollback_mode'] ?? false ) );
+		$rollback_mode = $context['rollback_mode'] ?? false;
+		$normalized    = $this->normalize_requested_text_fields( $requested, true === $rollback_mode );
 
 		$before = array();
 		foreach ( $normalized as $definition ) {
