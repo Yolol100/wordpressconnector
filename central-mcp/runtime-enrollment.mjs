@@ -5,7 +5,7 @@ import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,createDecipheriv} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
 import {STAGING} from './staging-config.mjs';
@@ -182,6 +182,16 @@ try{
   assert.equal(calls.length,0);pass('actual central token exchange and private named RPC reservation');
   const sessionRow=await db.prepare('SELECT * FROM central_enrollment_sessions').first();
   assert.equal(sessionRow.phase,'wordpress');assert.ok(!JSON.stringify(sessionRow).includes(central.searchParams.get('code')));
+  // Independently decrypt only the disposable fixture's browser session.
+  // Verify the actual central provider rejects its temporary access token
+  // after enrollment, rather than treating a best-effort revoke call as proof.
+  const encrypted=Buffer.from(sessionRow.encrypted,'base64');
+  const decipher=createDecipheriv('aes-256-gcm',Buffer.from(key,'hex'),Buffer.from(sessionRow.iv,'hex'));
+  decipher.setAAD(Buffer.from(JSON.stringify(['webactueel-enrollment-v1',sessionRow.state_hash,sessionRow.browser_hash,sessionRow.phase,sessionRow.expires_at])));
+  decipher.setAuthTag(encrypted.subarray(-16));
+  const plain=Buffer.concat([decipher.update(encrypted.subarray(0,-16)),decipher.final()]);
+  const {tokens:{access:enrollmentToken}}=JSON.parse(plain.toString('utf8'));plain.fill(0);
+  assert.deepEqual(toolData(await rpc(enrollmentToken,'wordpress_sites_list',{})),{sites:[]});
   const beforeCookie=new Map(cookies);
   const callback=WP_CALLBACK+'?'+new URLSearchParams({state:target.searchParams.get('state'),iss:origin,code:wpCode});
   const done=await browser(callback);
@@ -192,6 +202,9 @@ try{
   assert.equal((await db.prepare('SELECT write_granted AS w FROM central_site_grants').first()).w,0);
   const row=vaultDb.prepare('SELECT * FROM wpconnector_vault').get();assert.equal(row.status,'ready');assert.ok(!Buffer.from(row.encrypted).includes(Buffer.from(wpRefresh)));
   pass('actual Worker callback -> native token fixture -> encrypted vault -> proof -> D1 activation');
+  const revokedBrowser=await fetchLocal(MCP,{headers:{authorization:'Bearer '+enrollmentToken}});
+  assert.equal(revokedBrowser.status,401,'temporary enrollment access token must be revoked by the actual provider');
+  pass('temporary browser access token revoked by actual central provider');
   cookies.clear();for(const [k,v] of beforeCookie)cookies.set(k,v);
   assert.equal((await browser(callback)).status,403);assert.equal(calls.length,3);pass('callback replay does not issue another token or grant');
   cookies.clear();const verifier=nonce(),state=nonce();
