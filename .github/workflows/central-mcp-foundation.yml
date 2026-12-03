@@ -30,9 +30,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse 84d94f1d6d85d757608db780f570f3d98493f275)" = 84d94f1d6d85d757608db780f570f3d98493f275
-          test "$(git diff --name-only 84d94f1d6d85d757608db780f570f3d98493f275 HEAD)" = .github/workflows/central-mcp-foundation.yml
-          git diff --exit-code 84d94f1d6d85d757608db780f570f3d98493f275 HEAD -- central-mcp
+          test "$(git rev-parse fb9a4d3269411c11cc5e61b1651d2b8ba1676158)" = fb9a4d3269411c11cc5e61b1651d2b8ba1676158
+          test "$(git diff --name-only fb9a4d3269411c11cc5e61b1651d2b8ba1676158 HEAD)" = .github/workflows/central-mcp-foundation.yml
+          git diff --exit-code fb9a4d3269411c11cc5e61b1651d2b8ba1676158 HEAD -- central-mcp
 
       - name: Set up the tested Node.js version
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -161,4 +161,4 @@ jobs:
           node --check .runtime-cross-repo-fixture.mjs
           node .runtime-cross-repo-fixture.mjs --staging --hosting
           node .runtime-cross-repo-fixture.mjs --staging --hosting --broker
-          git diff --exit-code 84d94f1d6d85d757608db780f570f3d98493f275 -- central-mcp
+          git diff --exit-code fb9a4d3269411c11cc5e61b1651d2b8ba1676158 -- central-mcp
