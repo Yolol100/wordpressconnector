@@ -153,7 +153,7 @@ try{
   const discovery=result(await rpc(accessToken,'server/discover',{}));assert.ok(discovery.supportedVersions.includes('2026-07-28'));pass('actual auth-to-resource RPC and modern MCP discovery');
   const listed=result(await rpc(accessToken,'tools/list'));assert.deepEqual(listed.tools.map(t=>t.name).sort(),withBroker?['wordpress_site_read_execute','wordpress_site_read_plan','wordpress_sites_list']:['wordpress_site_read_plan','wordpress_sites_list']);pass('exact read-only MCP tools for current binding');
   for(const tool of listed.tools){assert.equal(tool.annotations?.readOnlyHint,true,tool.name);assert.equal(tool.annotations?.destructiveHint,false,tool.name);assert.equal(tool.annotations?.idempotentHint,true,tool.name);assert.equal(tool.annotations?.openWorldHint,false,tool.name);}pass('explicit read-only tool safety annotations');
-  const list=()=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:{}});
+  const list=(cursor)=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:cursor===undefined?{}:{cursor}});
   assert.deepEqual(toolData(await list()),{sites:[]});pass('no membership yields empty site list');
   await db.batch([
     db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,1)").bind('fixture-site',TENANT,'https://example.com','Fixture','active'),
@@ -253,7 +253,24 @@ try{
     assert.ok(badAction.payload?.error||badAction.payload?.result?.isError===true);
     assert.equal(brokerCalls,3);assert.equal(nativeCalls,4);pass('mutations do not reach broker');
   }
+  // Real D1 keyset pages through the existing authenticated tool.
+  const pageIds=Array.from({length:105},(_,i)=>'page-site-'+String(i).padStart(3,'0'));
+  for(let offset=0;offset<pageIds.length;offset+=25){
+    await db.batch(pageIds.slice(offset,offset+25).flatMap(id=>[
+      db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,1)").bind(id,TENANT,'https://'+id+'.example.com','Fixture','active'),
+      db.prepare("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,1)").bind(id,TENANT,SUBJECT),
+    ]));
+  }
+  const page1=toolData(await list());
+  assert.deepEqual(page1.sites.map(s=>s.site_id),['fixture-site',...pageIds.slice(0,99)]);
+  assert.equal(page1.next_cursor,pageIds[98]);
+  await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(pageIds[99]).run();
+  const page2=toolData(await list(page1.next_cursor));
+  assert.deepEqual(page2.sites.map(s=>s.site_id),pageIds.slice(100));assert.equal(Object.hasOwn(page2,'next_cursor'),false);
+  assert.deepEqual(toolData(await list(pageIds[104])),{sites:[]});
+  pass('authenticated D1 pagination over 100 sites with live grant revocation');
   await db.prepare("UPDATE central_identity_links SET revoked_at=CURRENT_TIMESTAMP WHERE tenant_id=?").bind(TENANT).run();
+  assert.deepEqual(toolData(await list(page1.next_cursor)),{sites:[]});pass('old page cursor cannot restore revoked membership');
   assert.deepEqual(toolData(await list()),{sites:[]});pass('membership revocation effective immediately');
   await assert.rejects(async()=>await enrollment.reserve(accessToken,{origin:'https://another-pairing.example.com'}));
   pass('private enrollment cannot reserve with revoked membership');

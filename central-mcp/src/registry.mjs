@@ -21,31 +21,40 @@ WHERE s.tenant_id = ? AND g.subject = ?
 // Exact reads use the same predicates and bind the requested site ID.
 const LIST_SITES = SELECT_SITES + '\nORDER BY s.id\nLIMIT 100';
 const SELECT_SITE = SELECT_SITES + '\nAND s.id = ?\nLIMIT 2';
+const PAGE_SITES = SELECT_SITES + '\nAND s.id COLLATE BINARY > ?\nORDER BY s.id COLLATE BINARY\nLIMIT 101';
 
-async function queryAuthorizedSites(db, actor, siteId) {
+async function queryAuthorizedSites(db, actor, siteId, after) {
   assertReadPrincipal(actor);
   if (!db || typeof db.prepare !== 'function') {
     throw new AccessDenied('Site registry is unavailable');
   }
   const targeted = siteId !== undefined;
-  const params = targeted ? [actor.tenantId, actor.subject, siteId] : [actor.tenantId, actor.subject];
-  const result = await db.prepare(targeted ? SELECT_SITE : LIST_SITES).bind(...params).all();
-  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > (targeted ? 1 : 100)) {
+  const paged = after !== undefined;
+  const params = [actor.tenantId, actor.subject];
+  if (targeted) params.push(siteId);
+  else if (paged) params.push(after);
+  const result = await db.prepare(targeted ? SELECT_SITE : paged ? PAGE_SITES : LIST_SITES).bind(...params).all();
+  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > (targeted ? 1 : paged ? 101 : 100)) {
     throw new AccessDenied('Site registry returned an invalid response');
   }
   // SQL primary keys and LIMIT already guarantee this on a healthy D1
   // database. Do not select the first row or coerce a subject into a grant
   // key when a malformed adapter response violates those guarantees.
   const seen = new Set();
+  let previous = after;
   for (const row of result.results) {
     if (!row || typeof row !== 'object' || Array.isArray(row) ||
         typeof row.id !== 'string' || typeof row.tenant_id !== 'string' ||
         typeof row.subject !== 'string' || seen.has(row.id) || (targeted && row.id !== siteId)) {
       throw new AccessDenied('Site registry returned an invalid response');
     }
+    if (paged && (!isIdentifier(row.id) || row.id <= previous)) {
+      throw new AccessDenied('Site registry returned an invalid page');
+    }
+    previous = row.id;
     seen.add(row.id);
   }
-  return listVisibleSites(actor, result.results.map(row => ({
+  const visible = listVisibleSites(actor, result.results.map(row => ({
     id: row.id,
     tenantId: row.tenant_id,
     origin: row.canonical_origin,
@@ -60,6 +69,20 @@ async function queryAuthorizedSites(db, actor, siteId) {
       },
     },
   })));
+  // Never emit a cursor derived from an ineligible or malformed row.
+  if (paged && visible.length !== result.results.length) {
+    throw new AccessDenied('Site registry returned an invalid page');
+  }
+  return visible;
+}
+
+export async function loadAuthorizedSitesPage(db, actor, cursor) {
+  if (cursor !== undefined && !isIdentifier(cursor)) throw new AccessDenied('Invalid site cursor');
+  const sites = await queryAuthorizedSites(db, actor, undefined, cursor ?? '');
+  // One lookahead row detects the next page without returning it.
+  const page = {sites: sites.slice(0, 100)};
+  if (sites.length > 100) page.next_cursor = page.sites[99].site_id;
+  return page;
 }
 
 export async function loadAuthorizedSites(db, actor) {

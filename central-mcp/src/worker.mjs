@@ -3,8 +3,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler, getMcpAuthContext } from 'agents/mcp/server';
 import { env as bindings, WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
-import { AccessDenied, READ_ACTIONS } from './site-policy.mjs';
-import { loadAuthorizedSites, loadAuthorizedSiteRead } from './registry.mjs';
+import { AccessDenied, READ_ACTIONS, isIdentifier } from './site-policy.mjs';
+import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 
@@ -39,13 +39,15 @@ function createServer() {
   const server = new McpServer({name: 'Webactueel Central WordPress', version: '0.1.0'});
 
   server.registerTool('wordpress_sites_list', {
-    description: 'List the WordPress websites explicitly approved for the signed-in user. No access is granted by installation alone.',
+    description: 'List up to 100 WordPress websites explicitly approved for the signed-in user. If next_cursor is returned, pass it as cursor to get the next page. No access is granted by installation alone.',
     annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-    inputSchema: {},
-  }, async (_args, context) => {
+    inputSchema: {
+      cursor: z.string().refine(isIdentifier).optional().describe('Next cursor from the preceding page; omit for the first page.'),
+    },
+  }, async ({cursor}, context) => {
     try {
-      const sites = await loadAuthorizedSites(bindings.REGISTRY, requestActor(context));
-      return toolResponse({sites});
+      const page = await loadAuthorizedSitesPage(bindings.REGISTRY, requestActor(context), cursor);
+      return toolResponse(page);
     } catch {
       return toolFailure();
     }
