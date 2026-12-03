@@ -18,7 +18,8 @@ if (strpos($normalizedStore,'add_option(self::LOCK_KEY')!==false || strpos($norm
     throw new RuntimeException('WordPress option upsert is unsafe for an atomic claim.');
 }
 
-$claimSource = file_get_contents($root . '/plugin/wordpressconnector/includes/Security/ReleaseApproval.php');
+$claimSource = file_get_contents($root . '/plugin/wordpressconnector/includes/Security/class-releaseapproval.php');
+if (! is_string($claimSource)) { throw new RuntimeException('Missing canonical shared claim implementation.'); }
 $normalizedClaim = preg_replace('/\s+/', '', $claimSource);
 foreach (array('$wpdb->insert(', 'maybe_serialize($value)', "wp_cache_delete('notoptions','options')", 'suppress_errors($previous)') as $needle) {
     if (strpos($normalizedClaim, $needle) === false) throw new RuntimeException('Shared atomic claim guard missing: ' . $needle);
