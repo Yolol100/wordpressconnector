@@ -235,6 +235,19 @@ final class NativeOAuthServer {
 	}
 
 	/**
+	 * Offer the fixed central setup link only to an administrator of the
+	 * explicitly approved staging origin. Activation alone grants nothing.
+	 *
+	 * @return string Empty when central enrollment is unavailable.
+	 */
+	public static function central_connection_url(): string {
+		if ( ! self::central_client_enabled() || ! current_user_can( 'manage_options' ) ) {
+			return '';
+		}
+		return 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/connect?origin=' . rawurlencode( self::issuer() );
+	}
+
+	/**
 	 * Resolve only the pre-registered clients; never fetch caller-selected URLs.
 	 *
 	 * @param string $client_id Exact OAuth client identifier.

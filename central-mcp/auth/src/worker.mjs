@@ -9,6 +9,8 @@ import {
   READ_SCOPE,
 } from './github-identity.mjs';
 import {readConsentForm} from './consent-form.mjs';
+import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
+import {boundedJson} from '../../src/site-read-broker.mjs';
 
 const provider = new OAuthAuthorizationServer({
   issuer: workerBindings.ISSUER,
@@ -114,6 +116,26 @@ export default class AuthServer extends WorkerEntrypoint {
       const path = new URL(request.url).pathname;
       if (path === '/authorize') return await consent(request, this.env);
       if (path === '/callback') return await finishGithub(request, this.env);
+      if (enrollmentPaths.includes(path)) {
+        // Do not make a generic HTTP bridge to the private enrollment RPC.
+        // Only this same-issuer browser flow can invoke the named binding.
+        if(this.env.SITE_ENROLLMENT_ENABLED!=='1')return new Response(null,{status:404,headers:{'cache-control':'no-store'}});
+        const env=this.env;
+        const tokenForm=fields=>new Request(env.ISSUER+'/oauth/token',{method:'POST',
+          headers:{'content-type':'application/x-www-form-urlencoded','cache-control':'no-store'},body:new URLSearchParams(fields)});
+        const controller=await createEnrollmentController({env,
+          exchangeCentral:async fields=>{
+            const result=await provider.fetch(tokenForm(fields),env,this.ctx);
+            if(result.status!==200||result.redirected)throw new Error('Central token exchange failed');
+            return boundedJson(result,16384);
+          },
+          validateCentral:token=>provider.validateToken(env.MCP_SERVER_URL,token,env),
+          revokeCentral:async(token,hint)=>{
+            const result=await provider.fetch(tokenForm({token,token_type_hint:hint,client_id:env.SITE_ENROLLMENT_CLIENT_ID}),env,this.ctx);
+            if(result.status!==200)throw new Error('Central temporary token revocation failed');
+          }});
+        return await controller.fetch(request);
+      }
       return await provider.fetch(request, this.env, this.ctx);
     } catch (error) {
       if (error instanceof AuthorizationError) {

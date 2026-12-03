@@ -349,6 +349,11 @@ final class Settings {
 		);
 		echo '</form>';
 		if ( $enabled ) {
+			$central_connection = NativeOAuthServer::central_connection_url();
+			if ( '' !== $central_connection ) {
+				echo '<p>' . esc_html__( 'Connect this approved staging site to the existing Webactueel Management app. Sign in centrally and approve read-only WordPress access.', 'wordpressconnector' ) . '</p>';
+				echo '<p><a class="button button-primary" rel="noreferrer" href="' . esc_url( $central_connection ) . '">' . esc_html__( 'Connect Webactueel Management', 'wordpressconnector' ) . '</a></p>';
+			}
 			echo '<p><strong>' . esc_html__( 'Authorization server', 'wordpressconnector' ) . ':</strong> <code>' . esc_html( NativeOAuthServer::discovery_url() ) . '</code></p>';
 			echo '<p>' . esc_html__( 'Tokens expire after 15 minutes and rotate on refresh. Disable OAuth here to immediately revoke all previously issued connections. Live ChatGPT consent must be tested separately.', 'wordpressconnector' ) . '</p>';
 			echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Custom ChatGPT callback (advanced)', 'wordpressconnector' ) . '</summary>';

@@ -48,10 +48,10 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       decipher.setAAD(aad(id,r.revision,r.status));decipher.setAuthTag(r.tag);
       const plain=Buffer.concat([decipher.update(r.encrypted),decipher.final()]);
       const v=JSON.parse(plain.toString('utf8'));plain.fill(0);
-      if(!exact(v,['binding','consent_id','approved_at','grant_expires_at','pair'])||v.binding.site_id!==id||
+      if(!exact(v,['binding','consent_id','approved_at','grant_expires_at','pair','remote_revoked'])||v.binding.site_id!==id||
           typeof v.consent_id!=='string'||!/^consent-[a-f0-9]{32}$/.test(v.consent_id)||
           !Number.isSafeInteger(v.approved_at)||!Number.isSafeInteger(v.grant_expires_at)||
-          v.grant_expires_at!==v.approved_at+GRANT_TTL)fail();
+          v.grant_expires_at!==v.approved_at+GRANT_TTL||typeof v.remote_revoked!=='boolean'||(v.remote_revoked&&(r.status!=='revoked'||v.pair!==null)))fail();
       v.binding=bindingOf(v.binding,origin,now(),true);
       return {id,rev:r.revision,status:r.status,value:v};
     }catch{fail();}
@@ -97,15 +97,16 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       const previous=row(binding.site_id);
       const approvedAt=now();
       const value={binding,consent_id:'consent-'+randomBytes(16).toString('hex'),approved_at:approvedAt,
-        grant_expires_at:approvedAt+GRANT_TTL,pair:null};
+        grant_expires_at:approvedAt+GRANT_TTL,pair:null,remote_revoked:false};
       // Only a confirmed locally cleared revocation permits a new challenge.
       let claimed;
       if(previous){
-        if(previous.status!=='revoked'||previous.value.pair!==null||sameBinding(previous.value.binding,binding))fail();
+        if(previous.status!=='revoked'||previous.value.remote_revoked!==true||previous.value.pair!==null||sameBinding(previous.value.binding,binding))fail();
         claimed=change(previous,'exchanging',value);
       }else claimed=insert(binding,value);
       let pair;
       try{
+        checkSignal(signal);bindingOf(binding,origin,now());
         pair=assertPair(await oauth.exchange(code,verifier,signal),now());
         checkSignal(signal);bindingOf(binding,origin,now());
         await assertPending(binding,signal);checkSignal(signal);
@@ -116,7 +117,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
         // Never retry blindly; block the local record and revoke a known pair.
         let blocked=null;
         try{blocked=change(claimed,'blocked',{...value,pair:pair??null});}catch{}
-        if(pair&&await revokeRemote(pair)&&blocked){try{change(blocked,'revoked',{...value,pair:null});}catch{}}
+        if(pair&&await revokeRemote(pair)&&blocked){try{change(blocked,'revoked',{...value,pair:null,remote_revoked:true});}catch{}}
         fail();
       }
     },
@@ -168,14 +169,14 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       }catch{
         let blocked=null;
         try{blocked=change(claimed,'blocked',{...r.value,pair:next??r.value.pair});}catch{}
-        if(await revokeRemote(next??r.value.pair)&&blocked){try{change(blocked,'revoked',{...r.value,pair:null});}catch{}}
+        if(await revokeRemote(next??r.value.pair)&&blocked){try{change(blocked,'revoked',{...r.value,pair:null,remote_revoked:true});}catch{}}
         fail();
       }
     },
     async revoke(binding){
       // Exact private binding only. Local denial precedes any network call.
       const r=requireBinding(binding,{expired:true,status:VALID});
-      if(r.status==='revoked'&&r.value.pair===null)return true;
+      if(r.status==='revoked'&&r.value.pair===null)return r.value.remote_revoked===true;
       const stopped=r.status==='revoked'?r:change(r,'revoked');
       if(!stopped.value.pair){
         // An exchange may be in flight; a late token pair must be revoked
@@ -183,7 +184,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
         return false;
       }
       if(!await revokeRemote(stopped.value.pair))return false;
-      change(stopped,'revoked',{...stopped.value,pair:null});
+      change(stopped,'revoked',{...stopped.value,pair:null,remote_revoked:true});
       return true;
     },
   });
