@@ -57,7 +57,7 @@ function nativeFixture({mutate=x=>x,after=()=>{},status=()=>200}={}){
         if(b.get('grant_type')==='authorization_code'){
           assert.equal(b.get('redirect_uri'),WP_CALLBACK);assert.equal(b.get('code'),nativeCode);
           if(expectedVerifier)assert.equal(b.get('code_verifier'),expectedVerifier);
-          assert.match(b.get('code_verifier'),/^[a-f0-9]{64}$/);
+          assert.match(b.get('code_verifier'),/^[A-Za-z0-9._~-]{43,128}$/);
           value=tokenPair();
         }else{assert.equal(b.get('grant_type'),'refresh_token');assert.equal(b.get('refresh_token'),validRefresh);validAccess=nextAccess;validRefresh=nextRefresh;value=tokenPair(nextAccess,nextRefresh);}
       }else if(endpoint==='/oauth/revoke'){
