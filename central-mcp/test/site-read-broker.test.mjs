@@ -21,7 +21,9 @@ function nativeMock({change=x=>x,status=200,after=()=>{}}={}){
   const calls=[];
   const request=(url,options,callback)=>{
     assert.equal(url.href,target); assert.equal(options.servername,'fixture.example.com');assert.equal(options.rejectUnauthorized,true);assert.equal(options.agent,false);
-    assert.equal(options.headers.authorization,'Bearer '+credential.token);assert.equal(options.headers['mcp-protocol-version'],'2026-07-28');
+    assert.equal(options.headers.authorization,'Bearer '+credential.token);assert.equal(options.headers.cookie,undefined);
+    assert.equal(options.headers['content-type'],'application/json');assert.equal(options.headers.accept,'application/json');
+    assert.equal(options.headers['mcp-protocol-version'],'2026-07-28');assert.equal(options.headers['mcp-method'],'tools/call');assert.equal(options.headers['mcp-name'],'wordpress_connector_execute');
     options.lookup(url.hostname,{},(e,ip,family)=>{assert.ifError(e);assert.equal(ip,'93.184.216.34');assert.equal(family,4);});
     const req=new EventEmitter();req.destroy=()=>{};req.end=body=>{
       const rpc=JSON.parse(body);const args=rpc.params.arguments;calls.push(args.action);

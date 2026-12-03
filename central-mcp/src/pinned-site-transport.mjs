@@ -5,8 +5,8 @@ import { resolve4 as dnsResolve4 } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { canonicalSiteOrigin, READ_ACTIONS, AccessDenied } from './site-policy.mjs';
-import { boundedJson, callNativeRead, validateApproval, nativeReadBody } from './site-read-broker.mjs';
-import {WP_CLIENT,WP_CALLBACK,WP_NAMESPACE,NATIVE_MCP_PATH,WP_TOKEN,PKCE,tokenPair,exact} from './wordpress-oauth-contract.mjs';
+import { boundedJson, callNativeRead, validateApproval, nativeReadBody, NATIVE_READ_HEADERS } from './site-read-broker.mjs';
+import {WP_CLIENT,WP_CALLBACK,WP_NAMESPACE,NATIVE_MCP_PATH,WP_TOKEN,PKCE,tokenPair,exact,WP_SCOPE} from './wordpress-oauth-contract.mjs';
 const fail=()=>{throw new AccessDenied('Private site transport unavailable');};
 export function isPublicIPv4(ip){
   if(typeof ip!=='string'||isIP(ip)!==4)return false;
@@ -70,7 +70,7 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
         if(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4))fail();
         checkApproval();
         const credential=await getCredential(controller.signal);
-        if(!credential||credential.audience!==target.href||credential.scope!=='wpconnector:read'||!Number.isSafeInteger(credential.expires_at)||credential.expires_at<=now()||credential.expires_at>now()+3600000||typeof credential.token!=='string'||!/^[A-Za-z0-9._~+\/-]{20,4096}={0,2}$/.test(credential.token))fail();
+        if(!credential||credential.audience!==target.href||credential.scope!==WP_SCOPE||!Number.isSafeInteger(credential.expires_at)||credential.expires_at<=now()||credential.expires_at>now()+3600000||typeof credential.token!=='string'||!/^[A-Za-z0-9._~+\/-]{20,4096}={0,2}$/.test(credential.token))fail();
         checkApproval();
         const pinned=ips[0];
         const body=nativeReadBody(args.action,rpc.id);
@@ -79,8 +79,7 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
         checkApproval();
         if(credential.expires_at<=now())fail();
         return await pinnedJsonPost(target,{request,pinned,signal:controller.signal,body,headers:{
-          authorization:'Bearer '+credential.token,'content-type':'application/json',accept:'application/json',
-          'mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'}});
+          authorization:'Bearer '+credential.token,...NATIVE_READ_HEADERS}});
       };
       return await Promise.race([run(),deadline,cancelled]);
     }catch{throw new AccessDenied('Private site transport unavailable');}
@@ -119,7 +118,7 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
       validateApproval(approval,time);
       if(time<before||!exact(consent,[...keys,'consent_id','administrator_approved','approved_at','revoked_at','scope'])||
           !keys.every(k=>consent[k]===binding[k])||consent.administrator_approved!==true||
-          consent.revoked_at!==null||consent.scope!=='wpconnector:read'||
+          consent.revoked_at!==null||consent.scope!==WP_SCOPE||
           typeof consent.consent_id!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(consent.consent_id)||
           !Number.isSafeInteger(consent.approved_at)||consent.approved_at<approval.expires_at-300000||
           consent.approved_at>time||
@@ -145,7 +144,7 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
     // environment, request correlation and authenticated identity response.
     // No WordPress fields, token, consent ID or raw challenge leave this layer.
     return Object.freeze({...binding,administrator_approved:true,origin_verified:true,
-      read_verified:true,environment:'staging',scope:'wpconnector:read',verified_at:Math.floor(now()/1000)});
+      read_verified:true,environment:'staging',scope:WP_SCOPE,verified_at:Math.floor(now()/1000)});
   };
 }
 

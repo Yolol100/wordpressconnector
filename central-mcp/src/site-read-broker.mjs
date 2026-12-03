@@ -1,6 +1,6 @@
 import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.mjs';
 import { loadAuthorizedSites } from './registry.mjs';
-import { exact, record, NATIVE_MCP_PATH } from './wordpress-oauth-contract.mjs';
+import { exact, record, NATIVE_MCP_PATH, WP_SCOPE } from './wordpress-oauth-contract.mjs';
 
 export const READ_INGRESS = 'https://site-read-broker.internal/v1/read';
 export const OWNER_PROOF_INGRESS = 'https://site-read-broker.internal/v1/pairing/verify';
@@ -59,6 +59,8 @@ function narrowResult(action, data, origin) {
   return {environment:'staging',builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
 }
 
+export const NATIVE_READ_HEADERS=Object.freeze({'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'});
+
 // Rebuild the same fixed read envelope at both transport boundaries.
 export function nativeReadBody(action,id) {
   const params={name:'wordpress_connector_execute',arguments:{action,payload:{},dry_run:true,confirm:false,request_id:id},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientInfo':{name:'webactueel-private-read-broker',version:'0.1.0'},'io.modelcontextprotocol/clientCapabilities':{}}};
@@ -72,7 +74,7 @@ export async function callNativeRead({approval,transport,action,signal,now=Date.
   const approved=validateApproval(approval,now());
   const id=uuid();
   if(typeof id!=='string' || !/^[0-9a-f-]{36}$/.test(id)) fail();
-  const upstream=await transport.fetch(new Request(approved.origin+NATIVE_MCP_PATH,{method:'POST',redirect:'manual',signal,headers:{'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'},body:nativeReadBody(action,id)}),{approvalExpiresAt:approved.expires_at});
+  const upstream=await transport.fetch(new Request(approved.origin+NATIVE_MCP_PATH,{method:'POST',redirect:'manual',signal,headers:NATIVE_READ_HEADERS,body:nativeReadBody(action,id)}),{approvalExpiresAt:approved.expires_at});
   if(signal.aborted || !(upstream instanceof Response) || upstream.status!==200 || upstream.redirected){
     if(upstream instanceof Response && upstream.body)void upstream.body.cancel().catch(()=>{});
     fail();
@@ -167,7 +169,7 @@ export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now}={}) {
             'read_verified','environment','scope','verified_at'])||
             !Object.keys(binding).every(k=>proof[k]===binding[k])||
             proof.administrator_approved!==true||proof.origin_verified!==true||proof.read_verified!==true||
-            proof.environment!=='staging'||proof.scope!=='wpconnector:read'||
+            proof.environment!=='staging'||proof.scope!==WP_SCOPE||
             !Number.isSafeInteger(proof.verified_at)||proof.verified_at<Math.floor(time/1000)||
             proof.verified_at>Math.floor(now()/1000)||now()>=input.expires_at*1000)fail();
         return json(proof);
