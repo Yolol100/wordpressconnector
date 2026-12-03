@@ -14,6 +14,7 @@ import {createEnrollmentSessionStore} from '../auth/src/enrollment-session.mjs';
 import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE,challenge} from '../src/wordpress-oauth-contract.mjs';
 import {loadAuthorizedSites} from '../src/registry.mjs';
 import {executeDelegatedRead} from '../src/read-delegation.mjs';
+import {READ_INGRESS} from '../src/site-read-broker.mjs';
 
 const origin='https://fixture.example.com', subject='123456789';
 const clientId='fixture-central-browser-client';
@@ -153,6 +154,62 @@ test('browser flow, encrypted real SQLite state, actual registry and private bro
   f.sql.exec("UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP");
   await assert.rejects(executeDelegatedRead(f.db,f.broker,actor,sites[0].site_id,'site.identity.inspect'));assert.equal(f.mock.calls.length,before);
 });
+test('managed read deadline bounds the initial stalled request stream',{timeout:2000},async t=>{
+  const f=fixture(t),ctl=new AbortController();
+  let cancelled=false;
+  const stream=new ReadableStream({pull(){return new Promise(()=>{});},cancel(){cancelled=true;}});
+  const req=new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},body:stream,duplex:'half',signal:ctl.signal});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const pending=f.broker.fetch(req);
+  try{
+    await new Promise(r=>setImmediate(r));
+    t.mock.timers.tick(4000);
+    const result=await Promise.race([pending,new Promise(r=>setImmediate(()=>r(null)))]);
+    assert.equal(result?.status,403);
+    assert.equal(cancelled,true);
+    assert.deepEqual(f.mock.calls,[]);
+  }finally{ctl.abort();await pending;}
+});
+
+for(const stop of ['deadline','caller cancellation']){
+  test('managed read '+stop+' bounds the stalled final grant lookup',{timeout:2000},async t=>{
+    const f=fixture(t),c=await f.create(),p=await f.central(c);
+    assert.equal((await f.browser(c,p.url)).status,200);
+    const [site]=await f.visible();
+    let reads=0,release;
+    const prepare=f.db.prepare.bind(f.db);
+    f.db.prepare=query=>{
+      const stmt=prepare(query);
+      return {bind(...args){
+        const bound=stmt.bind(...args);
+        return {...bound,async all(){
+          const result=await bound.all();
+          if(++reads===5)await new Promise(r=>release=r);
+          return result;
+        }};
+      }};
+    };
+    const ctl=new AbortController();
+    t.mock.timers.enable({apis:['setTimeout']});
+    const req=new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},signal:ctl.signal,
+      body:JSON.stringify({site_id:site.site_id,tenant_id:actor.tenantId,subject,origin,action:'connector.discover',payload:{},dry_run:true,confirm:false})});
+    const pending=f.broker.fetch(req);
+    try{
+      for(let i=0;i<50&&!release;i++)await new Promise(r=>setImmediate(r));
+      assert.equal(typeof release,'function','final grant lookup reached after native response');
+      assert.deepEqual(f.mock.calls,['/oauth/token','/mcp','/mcp','/mcp']);
+      if(stop==='deadline')t.mock.timers.tick(4000);else ctl.abort();
+      const result=await Promise.race([pending,new Promise(r=>setImmediate(()=>r(null)))]);
+      assert.equal(result?.status,403);
+      release();
+      await new Promise(r=>setImmediate(r));
+      assert.deepEqual(await result.json(),{ok:false,error:'Site connection unavailable'});
+      assert.equal(reads,5);
+      assert.deepEqual(f.mock.calls,['/oauth/token','/mcp','/mcp','/mcp']);
+    }finally{ctl.abort();release?.();await pending;}
+  });
+}
+
 test('managed broker verifies an approved site outside the first hundred registry rows',async t=>{
   const f=fixture(t),c=await f.create(),pending=await f.central(c);
   assert.equal((await f.browser(c,pending.url)).status,200);

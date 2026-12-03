@@ -36,17 +36,32 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
       if(!(req instanceof Request)||req.method!=='POST'||req.headers.has('authorization')||req.headers.has('cookie')||req.signal.aborted)fail();
       if(req.url===OWNER_PROOF_INGRESS)return await verifier.fetch(req);
       if(req.url===READ_INGRESS){
-        const input=await boundedJson(req,2048,req.signal);
-        const approval=vault.approval(input);
-        const broker=createSiteReadBroker({db:registry,approval,now,transport:createPinnedSiteTransport({
-          origin,resolve4,request,now,getCredential:signal=>vault.activeCredential(approval,signal,assertGrant)})});
-        const response=await broker.fetch(new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:req.signal}));
-        req.signal.throwIfAborted();
-        if(response.status===200){
-          // A private vault revoke during native I/O must not return data.
-          vault.approval(input);await assertGrant(approval,req.signal);vault.approval(input);
-        }
-        return response;
+        // Bound the entire read, including ingress and final grant checks.
+        // Cancellation does not assume the registry honours abort signals.
+        const ctl=new AbortController();let timer,rejectCancelled;
+        const cancelled=new Promise((_,reject)=>{rejectCancelled=reject;});
+        const stop=()=>{ctl.abort();rejectCancelled(new Error('Site read cancelled'));};
+        req.signal.addEventListener('abort',stop,{once:true});
+        try{
+          req.signal.throwIfAborted();
+          const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new Error('Site read timeout'));},4000);});
+          const run=async()=>{
+            const input=await boundedJson(req,2048,ctl.signal);
+            ctl.signal.throwIfAborted();
+            const approval=vault.approval(input);
+            const broker=createSiteReadBroker({db:registry,approval,now,transport:createPinnedSiteTransport({
+              origin,resolve4,request,now,getCredential:signal=>vault.activeCredential(approval,signal,assertGrant)})});
+            const response=await broker.fetch(new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:ctl.signal}));
+            ctl.signal.throwIfAborted();
+            if(response.status===200){
+              // A private vault revoke during native I/O must not return data.
+              vault.approval(input);await assertGrant(approval,ctl.signal);vault.approval(input);
+            }
+            ctl.signal.throwIfAborted();
+            return response;
+          };
+          return await Promise.race([run(),deadline,cancelled]);
+        }finally{clearTimeout(timer);req.signal.removeEventListener('abort',stop);ctl.abort();}
       }
       if(req.url===PREPARE_INGRESS){
         const input=await boundedJson(req,4096,req.signal);
