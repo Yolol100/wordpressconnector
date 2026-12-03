@@ -375,8 +375,59 @@ try {
     $import = static function (string $file) use ($run, $mysql, $mysqlEnv): void {
         $run(array_merge($mysql, array(DB_NAME)), 'database_restore', $file, null, $mysqlEnv);
     };
+    // Compare the entire logical database independently of dump serialization.
+    // MySQL's dump text may differ after import even when schema and rows match.
+    // Capture every table's full DDL (including counters) and every typed value
+    // with an explicit NULL marker and byte-encoded values, in stable order.
+    $query = static function (string $sql) use ($run, $mysql, $mysqlEnv, $identity): string {
+        $run(array_merge($mysql, array('--batch', '--raw', '--skip-column-names', '--execute=' . $sql, DB_NAME)),
+            'database_state_query', null, $identity, $mysqlEnv);
+        $data = file_get_contents($identity);
+        if (! is_string($data)) {
+            throw new RuntimeException('Cannot read independent database state query.');
+        }
+        return $data;
+    };
+    $databaseState = static function () use ($query): array {
+        // This fixture contains only ordinary WordPress tables. Refuse an
+        // unsupported object instead of silently omitting it from the proof.
+        if ("0\n" !== $query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE<>'BASE TABLE'")
+            || "0\n" !== $query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()")
+            || "0\n" !== $query("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()")
+            || "0\n" !== $query("SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()")) {
+            throw new RuntimeException('Unexpected non-table database object in disposable fixture.');
+        }
+        $tables = explode("\n", rtrim($query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME"), "\n"));
+        if (count($tables) < 1 || count($tables) > 100) {
+            throw new RuntimeException('Unexpected disposable table count.');
+        }
+        $state = array('database' => hash('sha256', $query('SHOW CREATE DATABASE ' . DB_NAME)), 'tables' => array());
+        foreach ($tables as $table) {
+            if (! preg_match('/^[A-Za-z0-9_]+$/D', $table)) {
+                throw new RuntimeException('Unexpected table identifier.');
+            }
+            $columns = explode("\n", rtrim($query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='" . $table . "' ORDER BY ORDINAL_POSITION"), "\n"));
+            if (count($columns) < 1 || count($columns) > 100) {
+                throw new RuntimeException('Unexpected disposable column count.');
+            }
+            $expressions = array();
+            foreach ($columns as $column) {
+                if (! preg_match('/^[A-Za-z0-9_]+$/D', $column)) {
+                    throw new RuntimeException('Unexpected column identifier.');
+                }
+                $expressions[] = "IF(\x60" . $column . "\x60 IS NULL,'N',CONCAT('V',HEX(CAST(\x60" . $column . "\x60 AS BINARY))))";
+            }
+            $ddl = $query('SHOW CREATE TABLE ' . "\x60" . $table . "\x60");
+            $rows = $query('SELECT ' . implode(',', $expressions) . ' FROM ' . "\x60" . $table . "\x60"
+                . ' ORDER BY ' . implode(',', range(1, count($columns))));
+            $state['tables'][$table] = array('ddl' => hash('sha256', $ddl),
+                'rows' => substr_count($rows, "\n"), 'data' => hash('sha256', $rows));
+        }
+        return $state;
+    };
     // Independent full SQL snapshot before changing opt-in or plugin files.
     $export($dump);
+    $beforeDatabase = $databaseState();
     $snapshotReady = true;
     $dumpHash = hash_file('sha256', $dump);
     if (! is_string($dumpHash)) {
@@ -604,9 +655,30 @@ try {
             }
             $import($dump);
             $export($recoveredDump);
-            if ($dumpHash !== hash_file('sha256', $recoveredDump)) {
-                throw new RuntimeException('Independent database re-export differs from original SQL snapshot.');
+            $afterDatabase = $databaseState();
+            if ($beforeDatabase !== $afterDatabase) {
+                // Emit only bounded fixture table names and mismatch categories,
+                // never SQL, row contents, option values or database credentials.
+                $differences = array();
+                foreach (array_unique(array_merge(array_keys($beforeDatabase['tables']), array_keys($afterDatabase['tables']))) as $table) {
+                    $beforeTable = $beforeDatabase['tables'][$table] ?? array();
+                    $afterTable = $afterDatabase['tables'][$table] ?? array();
+                    if ($beforeTable !== $afterTable) {
+                        $parts = array();
+                        foreach (array('ddl', 'rows', 'data') as $field) {
+                            if (($beforeTable[$field] ?? null) !== ($afterTable[$field] ?? null)) {
+                                $parts[] = $field;
+                            }
+                        }
+                        $differences[] = $table . ':' . implode(',', $parts);
+                    }
+                }
+                throw new RuntimeException('Independent database schema or row fingerprint mismatch: ' . implode(';', $differences));
             }
+            $dumpBytesEqual = $dumpHash === hash_file('sha256', $recoveredDump);
+            echo 'Independent database state: ' . count($beforeDatabase['tables'])
+                . ' tables; exact schema, row count and value fingerprints; SQL re-export bytes '
+                . ($dumpBytesEqual ? 'identical' : 'different') . ".\n";
             wp_cache_flush();
             if ($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'blogdescription')) !== $descriptionBefore
                 || ! is_plugin_active($nativeFile)) {
@@ -615,7 +687,7 @@ try {
             $run(array('wp', '--path=' . ABSPATH, '--skip-themes', '--quiet', 'eval',
                 'if (!defined("WPCONNECTOR_VERSION") || WPCONNECTOR_VERSION !== ' . var_export(WPCONNECTOR_VERSION, true)
                 . ' || !is_plugin_active("wordpressconnector/wordpressconnector.php")) { throw new RuntimeException("Restored plugin bootstrap failed."); }'), 'restored_bootstrap');
-            echo "Independent recovery: exact original plugin file hashes, full SQL re-export hash, real database row and fresh WordPress bootstrap OK.\n";
+            echo "Independent recovery: exact original plugin file hashes, full database schema and row hashes, real database row and fresh WordPress bootstrap OK.\n";
         }
     } finally {
         foreach (array($dump, $recoveredDump, $router, $log, $identity, $work . '/fatal.zip', $work . '/healthy.zip') as $artifact) {
