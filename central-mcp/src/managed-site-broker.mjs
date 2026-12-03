@@ -5,6 +5,16 @@ import {createWordPressVault} from './wordpress-vault.mjs';
 import {loadAuthorizedSite} from './registry.mjs';
 import {bindingOf,exact,fail,PREPARE_INGRESS,ABORT_INGRESS,WP_TOKEN,PKCE} from './wordpress-oauth-contract.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
+// Bound pairing ingress independently of the caller; keep vault lifecycle semantics unchanged.
+async function pairingInput(req,limit){
+  const ctl=new AbortController(),stop=()=>ctl.abort();
+  req.signal.addEventListener('abort',stop,{once:true});
+  const timer=setTimeout(stop,4000);
+  try{
+    if(req.signal.aborted)stop();
+    return await boundedJson(req,limit,ctl.signal);
+  }finally{clearTimeout(timer);req.signal.removeEventListener('abort',stop);}
+}
 export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,request,now=Date.now}={}){
   if(!registry||typeof registry.prepare!=='function')fail();
   const assertPending=async(b,signal)=>{
@@ -64,14 +74,14 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
         }finally{clearTimeout(timer);req.signal.removeEventListener('abort',stop);ctl.abort();}
       }
       if(req.url===PREPARE_INGRESS){
-        const input=await boundedJson(req,4096,req.signal);
+        const input=await pairingInput(req,4096);
         if(!exact(input,['binding','code','verifier'])||typeof input.code!=='string'||!WP_TOKEN.test(input.code)||
           typeof input.verifier!=='string'||!PKCE.test(input.verifier))fail();
         await vault.prepare(input.binding,input.code,input.verifier,req.signal);
         return json({ok:true});
       }
       if(req.url===ABORT_INGRESS){
-        const input=await boundedJson(req,2048,req.signal);
+        const input=await pairingInput(req,2048);
         if(!exact(input,['binding']))fail();
         const revoked=await vault.revoke(input.binding);
         return json({ok:revoked},revoked?200:503);

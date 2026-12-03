@@ -11,7 +11,7 @@ import {createPinnedSiteOAuth} from '../src/pinned-site-transport.mjs';
 import {createWordPressVault} from '../src/wordpress-vault.mjs';
 import {createEnrollmentController} from '../auth/src/wordpress-enrollment.mjs';
 import {createEnrollmentSessionStore} from '../auth/src/enrollment-session.mjs';
-import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE,challenge} from '../src/wordpress-oauth-contract.mjs';
+import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE,PREPARE_INGRESS,ABORT_INGRESS,challenge} from '../src/wordpress-oauth-contract.mjs';
 import {loadAuthorizedSites} from '../src/registry.mjs';
 import {executeDelegatedRead} from '../src/read-delegation.mjs';
 import {READ_INGRESS} from '../src/site-read-broker.mjs';
@@ -154,6 +154,29 @@ test('browser flow, encrypted real SQLite state, actual registry and private bro
   f.sql.exec("UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP");
   await assert.rejects(executeDelegatedRead(f.db,f.broker,actor,sites[0].site_id,'site.identity.inspect'));assert.equal(f.mock.calls.length,before);
 });
+for(const [name,url] of [['prepare',PREPARE_INGRESS],['abort',ABORT_INGRESS]]){
+  for(const stop of ['deadline','caller cancellation']){
+    test('managed pairing '+name+' '+stop+' bounds stalled ingress',{timeout:2000},async t=>{
+      const f=fixture(t),ctl=new AbortController();
+      let cancelled=false;
+      const stream=new ReadableStream({pull(){return new Promise(()=>{});},cancel(){cancelled=true;}});
+      const req=new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:stream,duplex:'half',signal:ctl.signal});
+      t.mock.timers.enable({apis:['setTimeout']});
+      const pending=f.broker.fetch(req);
+      try{
+        await new Promise(r=>setImmediate(r));
+        if(stop==='deadline')t.mock.timers.tick(4000);else ctl.abort();
+        const result=await Promise.race([pending,new Promise(r=>setImmediate(()=>r(null)))]);
+        assert.equal(result?.status,403);
+        assert.equal(cancelled,true);
+        assert.deepEqual(await result.json(),{ok:false,error:'Site connection unavailable'});
+        assert.deepEqual(f.mock.calls,[]);
+        assert.equal(f.vaultSql.prepare('SELECT COUNT(*) AS n FROM wpconnector_vault').get().n,0);
+      }finally{ctl.abort();await pending;}
+    });
+  }
+}
+
 test('managed read deadline bounds the initial stalled request stream',{timeout:2000},async t=>{
   const f=fixture(t),ctl=new AbortController();
   let cancelled=false;
