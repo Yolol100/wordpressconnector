@@ -91,6 +91,10 @@ Plugin::boot();
 register_activation_hook(
 	WPCONNECTOR_FILE,
 	static function ( $network_wide = false ): void {
+		if ( \Webactueel\WordPressConnector\Security\NativeOAuthServer::central_only_profile() ) {
+			\Webactueel\WordPressConnector\Security\NativeOAuthServer::queue_central_activation( (bool) $network_wide );
+			return;
+		}
 		\Webactueel\WordPressConnector\Security\SitePairing::approveOnActivation( (bool) $network_wide );
 	}
 );

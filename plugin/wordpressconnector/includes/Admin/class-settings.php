@@ -38,11 +38,69 @@ final class Settings {
 		if ( ! is_admin() ) {
 			return; }
 		add_action( 'admin_menu', array( $this, 'registerPage' ) );
+		add_action( 'admin_init', array( $this, 'start_central_after_activation' ) );
 		add_action( 'admin_notices', array( $this, 'unpairedNotice' ) );
 		add_action( 'admin_post_wpconnector_site_pairing', array( $this, 'saveSitePairing' ) );
 		add_action( 'admin_post_wpconnector_create_application_password', array( $this, 'createApplicationPassword' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueueConnectionDoctor' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_interface' ) );
+	}
+
+	/** The legacy admin contracts are preserved for already connected sites. */
+	private static function single_connection_profile(): bool {
+		return class_exists( NativeOAuthServer::class ) && NativeOAuthServer::central_only_profile();
+	}
+
+	/** Begin enrollment after Core completes an ordinary activation redirect. */
+	public function start_central_after_activation(): void {
+		global $pagenow;
+		$activated = isset( $_GET['activate'] ) && is_string( $_GET['activate'] ) ? sanitize_text_field( wp_unslash( $_GET['activate'] ) ) : '';
+		if ( ! self::single_connection_profile() || 'plugins.php' !== $pagenow || 'GET' !== self::request_method()
+			|| 'true' !== $activated || wp_doing_ajax() || is_network_admin() || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$url = NativeOAuthServer::take_central_activation();
+		if ( '' === $url ) {
+			return;
+		}
+		$host  = wp_parse_url( $url, PHP_URL_HOST );
+		$allow = static function ( array $hosts ) use ( $host ): array {
+			$hosts[] = $host;
+			return $hosts;
+		};
+		add_filter( 'allowed_redirect_hosts', $allow );
+		$redirected = wp_safe_redirect( $url, 302, 'WordPress Connector' );
+		remove_filter( 'allowed_redirect_hosts', $allow );
+		if ( $redirected ) {
+			exit;
+		}
+	}
+
+	/** One central connection, with no alternate credential setup controls. */
+	private function render_single_connection(): void {
+		$url = NativeOAuthServer::central_connection_url();
+		echo '<div class="wrap"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
+		echo '<h2>' . esc_html__( 'ChatGPT connection', 'wordpressconnector' ) . '</h2>';
+		echo '<p>' . esc_html__( 'Use the existing Webactueel Management connection in ChatGPT. No separate MCP address, API key or GitHub setup is needed for this installation.', 'wordpressconnector' ) . '</p>';
+		if ( NativeOAuthServer::is_enabled() ) {
+			echo '<p><strong>' . esc_html__( 'Local authorization enabled. Ask ChatGPT to read this website to verify the complete connection.', 'wordpressconnector' ) . '</strong></p>';
+		} elseif ( '' === $url ) {
+			echo '<p><strong>' . esc_html__( 'Connection unavailable: the approved central site configuration is missing or invalid.', 'wordpressconnector' ) . '</strong></p>';
+		} else {
+			echo '<p>' . esc_html__( 'Complete the one-time authorization for this website. The current staging connection grants read-only access.', 'wordpressconnector' ) . '</p>';
+		}
+		if ( '' !== $url ) {
+			echo '<p><a class="button button-primary" rel="noreferrer" href="' . esc_url( $url ) . '">' . esc_html__( 'Connect ChatGPT', 'wordpressconnector' ) . '</a></p>';
+		}
+		if ( NativeOAuthServer::has_prior_approval() ) {
+			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+			wp_nonce_field( 'wpconnector_native_oauth_mode' );
+			echo '<input type="hidden" name="action" value="wpconnector_native_oauth_mode" />';
+			echo '<input type="hidden" name="native_oauth_decision" value="disable" />';
+			submit_button( __( 'Revoke local ChatGPT access', 'wordpressconnector' ), 'secondary' );
+			echo '</form>';
+		}
+		echo '</div>';
 	}
 
 	/**
@@ -66,7 +124,7 @@ final class Settings {
 	 * @param string $hook Current admin screen.
 	 */
 	public function enqueue_admin_interface( string $hook ): void {
-		if ( 'settings_page_' . self::PAGE !== $hook || ! current_user_can( 'manage_options' ) ) {
+		if ( 'settings_page_' . self::PAGE !== $hook || ! current_user_can( 'manage_options' ) || self::single_connection_profile() ) {
 			return;
 		}
 		wp_enqueue_style(

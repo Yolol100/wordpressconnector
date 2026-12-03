@@ -151,7 +151,10 @@ function wp_remote_retrieve_response_code( array $response ): int { return $resp
 function wp_remote_retrieve_body( array $response ): string { return $response['body']; }
 function get_userdata( int $user_id ) { return 123 === $user_id ? (object) array( 'ID' => $user_id ) : false; }
 function user_can( int $user_id, string $permission ): bool { return 123 === $user_id && $GLOBALS['user_allowed'] && ( 'manage_options' === $permission || ( 'edit_plugins' === $permission && $GLOBALS['file_edit_allowed'] ) ); }
-function current_user_can( string $permission ): bool { return user_can( 123, $permission ); }
+function current_user_can( string $permission ): bool { return 'activate_plugins' === $permission ? $GLOBALS['user_allowed'] : user_can( 123, $permission ); }
+function is_admin(): bool { return true; }
+function is_network_admin(): bool { return false; }
+function wp_next_scheduled( string $hook ): bool { return true; }
 function wp_set_current_user( int $id ): void { $GLOBALS['current_user'] = $id; }
 function __return_true(): bool { return true; }
 function register_rest_route( string $namespace, string $route, array $args ): void {
@@ -169,6 +172,7 @@ function wp_die( string $message, string $title = '', array $args = array() ): v
 }
 function wp_json_encode( $value, int $flags = 0 ): string { return (string) json_encode( $value, $flags ); }
 
+require dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/Security/SitePairing.php';
 require dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/Security/class-nativeoauthserver.php';
 require dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/Security/OAuthResourceServer.php';
 
@@ -670,6 +674,43 @@ $central['redirect_uri'] = 'https://webactueel-central-auth-staging.andrew-baete
 must( null === internal( 'authorization_params', array( $central ) ), 'Central client disabled by default even on staging' );
 must( '' === NativeOAuthServer::central_connection_url(), 'No setup link before explicit staging pin' );
 define( 'WPCONNECTOR_CENTRAL_STAGING_ORIGIN', 'https://example.invalid' );
+// Fresh centrally prepared installations use one route and no local grant
+// until the nonce-protected WordPress consent step actually approves it.
+$legacy_options = $GLOBALS['options'];
+$GLOBALS['options'] = array();
+must( NativeOAuthServer::central_only_profile(), 'Fresh pinned site selects single central route' );
+must( ! NativeOAuthServer::is_enabled(), 'Fresh central profile does not silently authorize tokens' );
+must( '' !== NativeOAuthServer::central_connection_url(), 'Fresh pinned site needs no separate OAuth settings toggle' );
+NativeOAuthServer::queue_central_activation( true );
+must( '' === NativeOAuthServer::take_central_activation(), 'Network activation does not start central pairing' );
+$GLOBALS['user_allowed'] = false;
+NativeOAuthServer::queue_central_activation( false );
+must( '' === NativeOAuthServer::take_central_activation(), 'Non-admin activation cannot start pairing' );
+$GLOBALS['user_allowed'] = true;
+NativeOAuthServer::queue_central_activation( false );
+must( NativeOAuthServer::central_connection_url() === NativeOAuthServer::take_central_activation(), 'Ordinary fresh activation queues exactly the existing central connection' );
+must( '' === NativeOAuthServer::take_central_activation(), 'Activation navigation consumed once' );
+must( array() === $GLOBALS['options'], 'Activation did not create an approval or token epoch' );
+must( null === internal( 'authorization_params', array( $central ) ), 'Token-mode parsing still rejects unapproved central client' );
+must( $central === internal( 'authorization_params', array( $central, true ) ), 'Initial consent accepts only the pinned central request' );
+must( null === internal( 'authorization_params', array( $params, true ) ), 'Standalone client cannot enroll on a fresh central installation' );
+$bad_setup = array_merge( $central, array( 'scope' => 'wpconnector:read wpconnector:files' ) );
+must( null === internal( 'authorization_params', array( $bad_setup, true ) ), 'Fresh setup never grants file scope' );
+must( 404 === $server->token( token_request( array() ) )->get_status(), 'Token endpoint disabled before central consent' );
+$GLOBALS['options']['wpconnector_github_oidc_site_pairing_v1'] = array( 'prior' => true );
+must( ! NativeOAuthServer::central_only_profile(), 'A stored legacy connection is not silently hidden or migrated' );
+unset( $GLOBALS['options']['wpconnector_github_oidc_site_pairing_v1'] );
+internal( 'initialize_mode', array( 'central' ) ); // Simulates the already authenticated and nonce-checked consent POST.
+must( NativeOAuthServer::is_enabled(), 'Explicit central consent establishes the existing native OAuth epoch' );
+must( 'central' === get_option( 'wpconnector_native_oauth_enabled' )['mode'], 'Central profile is recorded locally' );
+must( ! NativeOAuthServer::staging_files_enabled(), 'Central-only native mode exposes no standalone file scope' );
+must( null === internal( 'authorization_params', array( $params, true ) ), 'No alternate ChatGPT OAuth enrollment after central consent' );
+must( $central === internal( 'authorization_params', array( $central ) ), 'Existing token lifecycle accepts central client after consent' );
+$GLOBALS['environment'] = 'production';
+must( NativeOAuthServer::central_only_profile() && ! NativeOAuthServer::is_enabled() && '' === NativeOAuthServer::central_connection_url(), 'A moved central profile fails closed rather than falling back to legacy setup' );
+$GLOBALS['environment'] = 'staging';
+$GLOBALS['options'] = $legacy_options;
+must( ! NativeOAuthServer::central_only_profile(), 'Existing standalone grants retain their prior profile' );
 must( internal( 'authorization_params', array( $central ) ) === $central, 'Owner-pinned staging client accepted' );
 must( 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/connect?origin=https%3A%2F%2Fexample.invalid' === NativeOAuthServer::central_connection_url(),
     'Administrator sees only the fixed existing central enrollment link' );
