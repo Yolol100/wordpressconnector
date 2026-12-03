@@ -25,6 +25,7 @@ final class OAuthResourceServer {
 		self_update_configured as selfUpdateConfigured;
 		well_known_url as wellKnownUrl;
 		register_routes as registerRoutes;
+		serve_well_known as serveWellKnown;
 		resource_metadata as resourceMetadata;
 		challenge_header as challengeHeader;
 		can_self_update as canSelfUpdate;
@@ -160,41 +161,6 @@ final class OAuthResourceServer {
 	public function register(): void {
 		add_action( 'rest_api_init', array( $this, 'registerRoutes' ) );
 		add_action( 'init', array( $this, 'serveWellKnown' ), 1 );
-	}
-
-	/**
-	 * Serve the exact RFC 9728 URL early, without an activation-only rewrite.
-	 * WordPress must receive the .well-known request from the web server.
-	 */
-	public function serveWellKnown(): void {
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw request URI is used only in strict canonical path/query comparisons, never output or interpreted as code.
-		$uri = $_SERVER['REQUEST_URI'] ?? '';
-		if ( ! is_string( $uri ) || '' === $uri ) {
-			return;
-		}
-		$url = self::wellKnownUrl();
-		if ( '' === $url
-			|| wp_parse_url( $uri, PHP_URL_PATH ) !== wp_parse_url( $url, PHP_URL_PATH )
-			|| wp_parse_url( $uri, PHP_URL_QUERY ) !== wp_parse_url( $url, PHP_URL_QUERY ) ) {
-			return;
-		}
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact HTTP method literal (GET) comparison; unexpected values are rejected.
-		$method = $_SERVER['REQUEST_METHOD'] ?? '';
-		if ( 'GET' !== $method ) {
-			status_header( 405 );
-			header( 'Allow: GET', true );
-			exit;
-		}
-		$metadata = self::metadata();
-		if ( ! is_ssl() || array() === $metadata ) {
-			status_header( 404 );
-			exit;
-		}
-		nocache_headers();
-		header( 'Content-Type: application/json; charset=utf-8', true );
-		status_header( 200 );
-		echo wp_json_encode( $metadata, JSON_UNESCAPED_SLASHES );
-		exit;
 	}
 
 	/**

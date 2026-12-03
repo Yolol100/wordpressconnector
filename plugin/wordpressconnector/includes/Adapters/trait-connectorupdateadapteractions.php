@@ -10,9 +10,6 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector\Adapters;
 
 use RuntimeException;
-use Webactueel\WordPressConnector\Runtime\Registry;
-use Webactueel\WordPressConnector\Security\ReleaseApproval;
-use Webactueel\WordPressConnector\Support\Fingerprint;
 
 /**
  * Canonical implementations with native legacy method aliases in the host.

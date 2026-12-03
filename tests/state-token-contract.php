@@ -112,6 +112,7 @@ $serviceAliases = array(
         'isConfigured' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::is_configured',
         'selfUpdateConfigured' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::self_update_configured',
         'wellKnownUrl' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::well_known_url',
+        'serveWellKnown' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::serve_well_known',
         'registerRoutes' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::register_routes',
         'resourceMetadata' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::resource_metadata',
         'challengeHeader' => 'Webactueel\WordPressConnector\Security\OAuthResourceServerMethods::challenge_header',

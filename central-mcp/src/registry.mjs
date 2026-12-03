@@ -1,9 +1,9 @@
-import { AccessDenied, assertReadPrincipal, listVisibleSites } from './site-policy.mjs';
+import { AccessDenied, SiteNotFound, READ_ACTIONS, assertReadPrincipal, isIdentifier, listVisibleSites, authorizeSiteRead } from './site-policy.mjs';
 
 const SELECT_SITES = `
 SELECT s.id, s.tenant_id, s.canonical_origin, s.label,
        s.status, s.origin_verified, s.revoked_at,
-       g.subject, g.read_granted, g.write_granted, g.revoked_at AS grant_revoked_at
+       g.subject, g.read_granted, g.revoked_at AS grant_revoked_at
 FROM central_sites AS s
 JOIN central_site_grants AS g
   ON s.id = g.site_id AND s.tenant_id = g.tenant_id
@@ -15,32 +15,46 @@ WHERE s.tenant_id = ? AND g.subject = ?
     WHERE l.provider = 'github' AND l.provider_subject = g.subject
       AND l.tenant_id = s.tenant_id AND l.subject = g.subject
       AND l.status = 'active' AND l.approved_at IS NOT NULL AND l.revoked_at IS NULL
-  )
-ORDER BY s.id
-LIMIT 100`;
+  )`;
 
-export async function loadAuthorizedSites(db, actor) {
+// A listing is bounded independently of a particular site's authorization.
+// Exact reads use the same predicates and bind the requested site ID.
+const LIST_SITES = SELECT_SITES + '\nORDER BY s.id\nLIMIT 100';
+const SELECT_SITE = SELECT_SITES + '\nAND s.id = ?\nLIMIT 2';
+const PAGE_SITES = SELECT_SITES + '\nAND s.id COLLATE BINARY > ?\nORDER BY s.id COLLATE BINARY\nLIMIT 101';
+
+async function queryAuthorizedSites(db, actor, siteId, after) {
   assertReadPrincipal(actor);
   if (!db || typeof db.prepare !== 'function') {
     throw new AccessDenied('Site registry is unavailable');
   }
-  const result = await db.prepare(SELECT_SITES).bind(actor.tenantId, actor.subject).all();
-  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > 100) {
+  const targeted = siteId !== undefined;
+  const paged = after !== undefined;
+  const params = [actor.tenantId, actor.subject];
+  if (targeted) params.push(siteId);
+  else if (paged) params.push(after);
+  const result = await db.prepare(targeted ? SELECT_SITE : paged ? PAGE_SITES : LIST_SITES).bind(...params).all();
+  if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > (targeted ? 1 : paged ? 101 : 100)) {
     throw new AccessDenied('Site registry returned an invalid response');
   }
   // SQL primary keys and LIMIT already guarantee this on a healthy D1
   // database. Do not select the first row or coerce a subject into a grant
   // key when a malformed adapter response violates those guarantees.
   const seen = new Set();
+  let previous = after;
   for (const row of result.results) {
     if (!row || typeof row !== 'object' || Array.isArray(row) ||
         typeof row.id !== 'string' || typeof row.tenant_id !== 'string' ||
-        typeof row.subject !== 'string' || seen.has(row.id)) {
+        typeof row.subject !== 'string' || seen.has(row.id) || (targeted && row.id !== siteId)) {
       throw new AccessDenied('Site registry returned an invalid response');
     }
+    if (paged && (!isIdentifier(row.id) || row.id <= previous)) {
+      throw new AccessDenied('Site registry returned an invalid page');
+    }
+    previous = row.id;
     seen.add(row.id);
   }
-  return listVisibleSites(actor, result.results.map(row => ({
+  const visible = listVisibleSites(actor, result.results.map(row => ({
     id: row.id,
     tenantId: row.tenant_id,
     origin: row.canonical_origin,
@@ -51,9 +65,46 @@ export async function loadAuthorizedSites(db, actor) {
     grants: {
       [row.subject]: {
         read: row.read_granted === 1,
-        write: row.write_granted === 1,
         revokedAt: row.grant_revoked_at,
       },
     },
   })));
+  // Never emit a cursor derived from an ineligible or malformed row.
+  if (paged && visible.length !== result.results.length) {
+    throw new AccessDenied('Site registry returned an invalid page');
+  }
+  return visible;
+}
+
+export async function loadAuthorizedSitesPage(db, actor, cursor) {
+  if (cursor !== undefined && !isIdentifier(cursor)) throw new AccessDenied('Invalid site cursor');
+  const sites = await queryAuthorizedSites(db, actor, undefined, cursor ?? '');
+  // One lookahead row detects the next page without returning it.
+  const page = {sites: sites.slice(0, 100)};
+  if (sites.length > 100) page.next_cursor = page.sites[99].site_id;
+  return page;
+}
+
+export async function loadAuthorizedSites(db, actor) {
+  return queryAuthorizedSites(db, actor);
+}
+
+export async function loadAuthorizedSite(db, actor, siteId) {
+  if (!isIdentifier(siteId)) throw new AccessDenied('Invalid site identifier');
+  const [site] = await queryAuthorizedSites(db, actor, siteId);
+  if (!site) throw new SiteNotFound();
+  return site;
+}
+
+// Both planning and execution use the same current registry selection.
+// Dispatch and disclosure retain their separate revocation checks.
+export async function loadAuthorizedSiteRead(db, actor, siteId, action) {
+  if (!READ_ACTIONS.includes(action)) throw new AccessDenied('Unsupported read action');
+  const site = await loadAuthorizedSite(db, actor, siteId);
+  const plan = authorizeSiteRead(actor, [{
+    id: site.site_id, tenantId: actor.tenantId, origin: site.site_url,
+    status: 'active', originVerified: true,
+    grants: {[actor.subject]: {read: true}},
+  }], siteId, action);
+  return {plan, origin: site.site_url};
 }

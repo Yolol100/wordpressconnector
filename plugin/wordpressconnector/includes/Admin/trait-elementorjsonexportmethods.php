@@ -9,8 +9,6 @@ declare( strict_types = 1 );
 
 namespace Webactueel\WordPressConnector\Admin;
 
-use RuntimeException;
-use Throwable;
 use Webactueel\WordPressConnector\Support\Input;
 /**
  * Canonical implementations with native legacy method aliases in the host.
