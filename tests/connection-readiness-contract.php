@@ -22,7 +22,7 @@ namespace {
         'paired' => false, 'plugins' => array(), 'network' => array(),
         'writes' => 0, 'outbound' => 0,
         'permissions' => array('manage_options' => true, 'install_plugins' => true, 'update_plugins' => true),
-        'file_mod_allowed' => true,
+        'file_mod_allowed' => true, 'auto_update_plugins' => array(),
     );
 
     function rest_url(string $path): string { return $GLOBALS['setup_readiness']['url'] . $path; }
@@ -32,11 +32,13 @@ namespace {
         return 'active_plugins' === $name ? $GLOBALS['setup_readiness']['plugins'] : $default;
     }
     function get_site_option(string $name, $default = false) {
+        if ('auto_update_plugins' === $name) return $GLOBALS['setup_readiness']['auto_update_plugins'];
         return 'active_sitewide_plugins' === $name ? $GLOBALS['setup_readiness']['network'] : $default;
     }
     function current_user_can(string $capability): bool { return ! empty($GLOBALS['setup_readiness']['permissions'][$capability]); }
     function wp_is_file_mod_allowed(string $context): bool { return $GLOBALS['setup_readiness']['file_mod_allowed']; }
     function update_option(): void { ++$GLOBALS['setup_readiness']['writes']; throw new RuntimeException('Unexpected write'); }
+    function update_site_option(): void { ++$GLOBALS['setup_readiness']['writes']; throw new RuntimeException('Unexpected site-option write'); }
     function wp_remote_get(): void { ++$GLOBALS['setup_readiness']['outbound']; throw new RuntimeException('Unexpected external request'); }
 
     $assert = static function (bool $condition, string $message): void {
@@ -74,6 +76,44 @@ namespace {
         && ($management['server_policy_gates']['system_updates'] ?? null) === true
         && ($management['wordpress_file_modifications_allowed'] ?? null) === true,
         'Private readiness must report exact capability/flag indicators without claiming successful writes.');
+
+    $autoUpdate = $management['connector_auto_update'] ?? array();
+    $assert(array_key_exists('native_opt_in_recorded', $autoUpdate)
+        && $autoUpdate['native_opt_in_recorded'] === false
+        && $autoUpdate['effective_auto_update_verified'] === false
+        && $autoUpdate['background_execution_verified'] === false
+        && $autoUpdate['wp_cron_spawn_disabled'] === false
+        && $autoUpdate['automatic_updater_disabled_constant'] === false,
+        'Native self-update preference defaults to not selected; runtime is not verified.');
+    foreach (array(
+        array(array('unrelated/unrelated.php'), false),
+        array(array('WordPressConnector/wordpressconnector.php'), false),
+        array(array(3 => 'wordpressconnector/wordpressconnector.php', 7 => 'other/other.php'), true),
+        array(array('wordpressconnector/wordpressconnector.php', 42), null),
+        array(array('', 'wordpressconnector/wordpressconnector.php'), null),
+        array('wordpressconnector/wordpressconnector.php', null),
+        array(false, null),
+        array(null, null),
+    ) as $scenario) {
+        $GLOBALS['setup_readiness']['auto_update_plugins'] = $scenario[0];
+        $autoUpdate = $adapter->inspect()['management']['connector_auto_update'];
+        $assert(array_key_exists('native_opt_in_recorded', $autoUpdate)
+            && $autoUpdate['native_opt_in_recorded'] === $scenario[1]
+            && $autoUpdate['effective_auto_update_verified'] === false
+            && $autoUpdate['background_execution_verified'] === false,
+            'Native preference must be exact, type-safe and never imply execution proof.');
+    }
+    $GLOBALS['setup_readiness']['auto_update_plugins'] = array('wordpressconnector/wordpressconnector.php');
+    define('DISABLE_WP_CRON', true);
+    define('AUTOMATIC_UPDATER_DISABLED', true);
+    $autoUpdate = $adapter->inspect()['management']['connector_auto_update'];
+    $assert($autoUpdate['native_opt_in_recorded'] === true
+        && $autoUpdate['wp_cron_spawn_disabled'] === true
+        && $autoUpdate['automatic_updater_disabled_constant'] === true
+        && $autoUpdate['effective_auto_update_verified'] === false
+        && $autoUpdate['background_execution_verified'] === false,
+        'An opt-in and disabling constants must be reported independently.');
+    $GLOBALS['setup_readiness']['auto_update_plugins'] = array();
 
     $GLOBALS['setup_readiness']['permissions']['install_plugins'] = false;
     $GLOBALS['setup_readiness']['file_mod_allowed'] = false;
