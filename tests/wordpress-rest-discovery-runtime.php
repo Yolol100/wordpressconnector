@@ -488,6 +488,18 @@ try {
     // Independent full SQL snapshot before changing opt-in or plugin files.
     $export($dump);
     $beforeDatabase = $databaseState();
+    $optionsTable = $wpdb->options;
+    if (! preg_match('/^[A-Za-z0-9_]+$/D', $optionsTable)) {
+        throw new RuntimeException('Unexpected fixture options table.');
+    }
+    $criticalRows = static function () use ($query, $optionsTable): string {
+        return $query("SELECT option_name,HEX(CAST(option_value AS BINARY)) FROM " . "\x60" . $optionsTable . "\x60"
+            . " WHERE option_name IN ('active_plugins','blogdescription') ORDER BY option_name");
+    };
+    $beforeCriticalRows = $criticalRows();
+    if (2 !== substr_count($beforeCriticalRows, "\n")) {
+        throw new RuntimeException('Expected exactly two original critical option rows.');
+    }
     $snapshotReady = true;
     $dumpHash = hash_file('sha256', $dump);
     if (! is_string($dumpHash)) {
@@ -788,14 +800,20 @@ try {
             echo 'Independent database state: ' . count($beforeDatabase['tables'])
                 . ' tables; equivalent DDL, exact effective column encodings, next-ID counters, row count and value fingerprints; raw DDL differences='
                 . $rawDdlDifferences . '; SQL re-export bytes ' . ($dumpBytesEqual ? 'identical' : 'different') . ".\n";
-            wp_cache_flush();
-            if ($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'blogdescription')) !== $descriptionBefore
-                || ! is_plugin_active($nativeFile)) {
-                throw new RuntimeException('Restored database or activation readback failed.');
+            // The updater process predates the restored database and may hold
+            // pre-import option/object/connection state. Independently verify
+            // the two critical stored rows against their original exact bytes,
+            // then load WordPress in a NEW process using the restored files.
+            if ($beforeCriticalRows !== $criticalRows()) {
+                throw new RuntimeException('Restored critical option row bytes differ from the original database.');
             }
+            wp_cache_flush();
             $run(array('wp', '--path=' . ABSPATH, '--skip-themes', '--quiet', 'eval',
-                'if (!defined("WPCONNECTOR_VERSION") || WPCONNECTOR_VERSION !== ' . var_export(WPCONNECTOR_VERSION, true)
-                . ' || !is_plugin_active("wordpressconnector/wordpressconnector.php")) { throw new RuntimeException("Restored plugin bootstrap failed."); }'), 'restored_bootstrap');
+                'require_once ABSPATH . "wp-admin/includes/plugin.php";'
+                . ' if (!defined("WPCONNECTOR_VERSION") || WPCONNECTOR_VERSION !== ' . var_export(WPCONNECTOR_VERSION, true)
+                . ' || !is_plugin_active("wordpressconnector/wordpressconnector.php")) { throw new RuntimeException("Restored plugin bootstrap failed."); }'
+                . ' if (!isset(rest_get_server()->get_routes()["/webactueel-wordpress-connector/v1/presence"])) { throw new RuntimeException("Restored REST registration failed."); }'),
+                'restored_bootstrap');
             echo "Independent recovery: exact original plugin file hashes, full database schema and row hashes, real database row and fresh WordPress bootstrap OK.\n";
         }
     } finally {
