@@ -140,9 +140,43 @@ final class ConnectionReadinessAdapter {
 			),
 			'wordpress_file_modifications_allowed' => function_exists( 'wp_is_file_mod_allowed' )
 				? (bool) wp_is_file_mod_allowed( 'plugin_update' ) : null,
+			'connector_auto_update'                => $this->connector_auto_update_readiness(),
 			'wordpress_file_editor_disabled'       => defined( 'DISALLOW_FILE_EDIT' ) && (bool) DISALLOW_FILE_EDIT,
 			'permission_check_only'                => true,
 			'site_write_verified'                  => false,
+		);
+	}
+
+	/**
+	 * Inspect only the native WordPress per-plugin preference and static flags.
+	 * No cron execution, remote request or effective hosting-policy claim.
+	 *
+	 * @return array<string, bool|null>
+	 */
+	private function connector_auto_update_readiness(): array {
+		$selected = null;
+		if ( function_exists( 'get_site_option' ) ) {
+			$plugins = get_site_option( 'auto_update_plugins', array() );
+			if ( is_array( $plugins ) ) {
+				$selected = false;
+				foreach ( $plugins as $plugin ) {
+					if ( ! is_string( $plugin ) || '' === $plugin ) {
+						$selected = null;
+						break;
+					}
+					if ( 'wordpressconnector/wordpressconnector.php' === $plugin ) {
+						$selected = true;
+					}
+				}
+			}
+		}
+
+		return array(
+			'native_opt_in_recorded'              => $selected,
+			'wp_cron_spawn_disabled'              => defined( 'DISABLE_WP_CRON' ) && (bool) DISABLE_WP_CRON,
+			'automatic_updater_disabled_constant' => defined( 'AUTOMATIC_UPDATER_DISABLED' ) && (bool) AUTOMATIC_UPDATER_DISABLED,
+			'effective_auto_update_verified'      => false,
+			'background_execution_verified'       => false,
 		);
 	}
 
