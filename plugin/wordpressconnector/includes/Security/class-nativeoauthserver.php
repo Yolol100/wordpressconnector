@@ -14,7 +14,7 @@ final class NativeOAuthServer {
 	private const NAMESPACE        = 'webactueel-wordpress-connector/v1';
 	private const CLIENT_ID        = 'https://chatgpt.com/oauth/client.json';
 	private const REDIRECT         = 'https://chatgpt.com/connector_platform_oauth_redirect';
-	private const CENTRAL_CLIENT  = 'webactueel-central-mcp-staging';
+	private const CENTRAL_CLIENT   = 'webactueel-central-mcp-staging';
 	private const CENTRAL_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
 	private const OPT_ENABLED      = 'wpconnector_native_oauth_enabled';
 	private const OPT_REVISION     = 'wpconnector_native_oauth_revision';
