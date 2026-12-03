@@ -17,8 +17,12 @@ $GLOBALS['menu_location_data'] = array('primary' => 101);
 $GLOBALS['menu_fixture'] = (object) array('term_id' => 101, 'name' => 'Primary', 'slug' => 'primary');
 function wp_get_nav_menu_object($id) {
     $GLOBALS['menu_lookups'][] = $id;
-    if (101 === $id || 'Primary' === $id) {
+    // Core falls back to a slug or name when the requested numeric term is missing.
+    if (101 === $id || 'Primary' === $id || 999 === $id) {
         return $GLOBALS['menu_fixture'];
+    }
+    if (998 === $id) {
+        return (object) array('term_id' => '998junk');
     }
     return false;
 }
@@ -43,6 +47,9 @@ function set_theme_mod($name, $value): bool {
         throw new RuntimeException('Unexpected theme mod target.');
     }
     ++$GLOBALS['menu_location_writes'];
+    if (!empty($GLOBALS['menu_location_drop_write'])) {
+        return false;
+    }
     $GLOBALS['menu_location_data'] = $value;
     return true;
 }
@@ -431,6 +438,60 @@ try {
 }
 if ($GLOBALS['menu_location_writes'] !== 2) {
     throw new RuntimeException('Unknown menu location changed theme state.');
+}
+// Exact numeric IDs must never select a different menu through Core's fallback.
+// Both previews and writes must fail before reading items or changing state.
+foreach (array(999, '000999', 998, 997) as $missingId) {
+    foreach (array('menuGet', 'menuUpdate', 'menuDelete', 'menuItemUpsert', 'menuLocationSet') as $method) {
+        foreach (array(true, false) as $dryRun) {
+            $state = array($GLOBALS['menu_updates'], $GLOBALS['menu_deletes'],
+                $GLOBALS['menu_item_reads'], $GLOBALS['menu_item_meta_reads'],
+                $GLOBALS['menu_item_writes'], $GLOBALS['menu_location_writes'],
+                $GLOBALS['menu_location_data']);
+            try {
+                if ('menuGet' === $method) {
+                    $adapter->$method(array('id' => $missingId));
+                } elseif ('menuItemUpsert' === $method || 'menuLocationSet' === $method) {
+                    $adapter->$method(array('menu_id' => $missingId, 'location' => 'primary'), array('dry_run' => $dryRun));
+                } else {
+                    $adapter->$method(array('id' => $missingId, 'name' => 'Wrong menu'), array('dry_run' => $dryRun));
+                }
+                throw new RuntimeException('Missing or mismatched menu ID accepted: '.$method);
+            } catch (RuntimeException $error) {
+                if ('Menu not found.' !== $error->getMessage()) {
+                    throw $error;
+                }
+            }
+            if ($state !== array($GLOBALS['menu_updates'], $GLOBALS['menu_deletes'],
+                $GLOBALS['menu_item_reads'], $GLOBALS['menu_item_meta_reads'],
+                $GLOBALS['menu_item_writes'], $GLOBALS['menu_location_writes'],
+                $GLOBALS['menu_location_data'])) {
+                throw new RuntimeException('Missing menu ID changed state: '.$method);
+            }
+        }
+    }
+}
+// A provider may return false when the requested value was already present.
+// A failed write must not return a successful mutation or a rollback snapshot.
+$GLOBALS['menu_location_drop_write'] = true;
+try {
+    $same = $adapter->menuLocationSet(array('location' => 'primary', 'menu_id' => 0), array('dry_run' => false));
+    if (0 !== ($same['menu_id'] ?? null)) {
+        throw new RuntimeException('Unchanged menu location was rejected.');
+    }
+    try {
+        $adapter->menuLocationSet(array('location' => 'primary', 'menu_id' => 101), array('dry_run' => false));
+        throw new RuntimeException('Unpersisted menu location reported success.');
+    } catch (RuntimeException $error) {
+        if ('WordPress menu location readback failed.' !== $error->getMessage()) {
+            throw $error;
+        }
+    }
+    if (0 !== $GLOBALS['menu_location_data']['primary']) {
+        throw new RuntimeException('Failed provider write changed fixture state.');
+    }
+} finally {
+    unset($GLOBALS['menu_location_drop_write']);
 }
 $providerCases = array(
     array('menuCreate', array('name' => 'New'), 'create', 'WordPress menu creation failed.', array(new WP_Error(), false, 0, -1, '404')),

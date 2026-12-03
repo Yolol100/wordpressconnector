@@ -362,6 +362,26 @@ final class CoreAdapter {
 	}
 
 	/**
+	 * Resolve a numeric menu target without accepting Core's slug/name fallback.
+	 *
+	 * @param int $menu_id Exact requested menu ID.
+	 * @return object Validated WordPress menu.
+	 * @throws \RuntimeException If the requested menu cannot be resolved exactly.
+	 */
+	private function require_exact_menu( int $menu_id ): object {
+		$menu = wp_get_nav_menu_object( $menu_id );
+		try {
+			$resolved_id = Input::positive_id( is_object( $menu ) ? ( $menu->term_id ?? null ) : null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Menu not found.' );
+		}
+		if ( $menu_id !== $resolved_id ) {
+			throw new RuntimeException( 'Menu not found.' );
+		}
+		return $menu;
+	}
+
+	/**
 	 * Resolve a comment using its exact positive ID; never cast untrusted
 	 * content into the ID of a different comment.
 	 *
