@@ -255,3 +255,332 @@ if ($installedHash !== hash_file('sha256', WP_PLUGIN_DIR . '/' . $nativeFile) ||
     throw new RuntimeException('Download-only runtime changed the installed Connector.');
 }
 echo "Native Core download runtime OK: canonical, corrupt stream, mismatched source; no installation.\n";
+
+
+// The download-only assertions above run on the complete compatibility matrix.
+// Exercise Core's current automatic-updater and fatal rollback implementation
+// only on the latest pinned WordPress runtime (including its actual HTTP scrape).
+if ('7.1.5' !== get_bloginfo('version')) {
+    return;
+}
+if ('wordpress' !== DB_NAME || '127.0.0.1:3306' !== DB_HOST
+    || realpath(WP_PLUGIN_DIR) !== realpath(ABSPATH . 'wp-content/plugins')
+    || realpath(WP_PLUGIN_DIR . '/wordpressconnector') !== WP_PLUGIN_DIR . '/wordpressconnector'
+    || 'direct' !== get_filesystem_method() || ! function_exists('proc_open')
+    || ! function_exists('curl_init')) {
+    throw new RuntimeException('Automatic installation test requires the exact disposable CI filesystem and database.');
+}
+global $wpdb;
+if ('wordpress' !== $wpdb->get_var('SELECT DATABASE()')) {
+    throw new RuntimeException('Unexpected database for isolated recovery test.');
+}
+
+$pluginRoot = WP_PLUGIN_DIR . '/wordpressconnector';
+$readTree = static function () use ($pluginRoot): array {
+    $files = array();
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($pluginRoot, FilesystemIterator::SKIP_DOTS));
+    foreach ($iterator as $entry) {
+        if ($entry->isLink() || ! $entry->isFile()) {
+            throw new RuntimeException('Unexpected nonregular fixture entry.');
+        }
+        $relative = substr($entry->getPathname(), strlen($pluginRoot) + 1);
+        if (! preg_match('#^[A-Za-z0-9._/-]+$#D', $relative)) {
+            throw new RuntimeException('Unexpected fixture file path.');
+        }
+        $body = file_get_contents($entry->getPathname());
+        if (! is_string($body)) {
+            throw new RuntimeException('Cannot read disposable plugin tree.');
+        }
+        $files[$relative] = $body;
+    }
+    ksort($files);
+    return $files;
+};
+$baseline = $readTree();
+$manifest = static function (array $files): array {
+    return array_map(static function ($bytes) { return hash('sha256', $bytes); }, $files);
+};
+$baselineManifest = $manifest($baseline);
+$descriptionBefore = get_option('blogdescription');
+$work = $runtimeRoot . '/connector-native-recovery-' . bin2hex(random_bytes(8));
+if (! mkdir($work, 0700)) {
+    throw new RuntimeException('Cannot allocate isolated recovery artifacts.');
+}
+$dump = $work . '/baseline.sql';
+$recoveredDump = $work . '/recovered.sql';
+$router = $work . '/router.php';
+$log = $work . '/process.log';
+$server = null;
+$snapshotReady = false;
+$restoreNeeded = false;
+$httpMock = null;
+$cronContext = static function () { return true; };
+$blockRemote = static function () { return new WP_Error('fixture_external_http_blocked'); };
+$run = static function (array $command, string $label) use ($log): void {
+    $process = proc_open($command, array(0 => array('file', '/dev/null', 'r'), 1 => array('file', $log, 'a'), 2 => array('file', $log, 'a')), $pipes);
+    if (! is_resource($process) || 0 !== proc_close($process)) {
+        throw new RuntimeException('Isolated subprocess failed: ' . $label);
+    }
+};
+$wp = array('wp', '--path=' . ABSPATH, '--skip-plugins', '--skip-themes', '--quiet');
+$export = static function (string $file) use ($run, $wp): void {
+    $run(array_merge($wp, array('db', 'export', $file, '--skip-comments', '--skip-dump-date', '--order-by-primary', '--skip-extended-insert', '--no-tablespaces')), 'database_export');
+    clearstatcache(true, $file);
+    if (! is_file($file) || filesize($file) < 1) {
+        throw new RuntimeException('Database snapshot was not created.');
+    }
+};
+try {
+    // Independent full SQL snapshot before changing the opt-in or any plugin file.
+    $export($dump);
+    $snapshotReady = true;
+    $dumpHash = hash_file('sha256', $dump);
+    if (! is_string($dumpHash)) {
+        throw new RuntimeException('Cannot hash database snapshot.');
+    }
+    $restoreNeeded = true;
+    // Real loopback on a fresh PHP process, using the existing disposable site.
+    $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    if (false === $socket) {
+        throw new RuntimeException('Cannot allocate local scrape socket.');
+    }
+    $address = stream_socket_get_name($socket, false);
+    fclose($socket);
+    if (! is_string($address) || ! preg_match('#^127\.0\.0\.1:[0-9]+$#D', $address)) {
+        throw new RuntimeException('Unexpected loopback address.');
+    }
+    $routerBody = "<?php\nif (!defined('DISABLE_WP_CRON')) define('DISABLE_WP_CRON', true);\n"
+        . "if (!defined('WP_HTTP_BLOCK_EXTERNAL')) define('WP_HTTP_BLOCK_EXTERNAL', true);\nrequire "
+        . var_export(ABSPATH . 'index.php', true) . ";\n";
+    if (strlen($routerBody) !== file_put_contents($router, $routerBody)) {
+        throw new RuntimeException('Cannot create disposable loopback router.');
+    }
+    $server = proc_open(array(PHP_BINARY, '-S', $address, '-t', ABSPATH, $router),
+        array(0 => array('file', '/dev/null', 'r'), 1 => array('file', $log, 'a'), 2 => array('file', $log, 'a')), $pipes);
+    if (! is_resource($server)) {
+        throw new RuntimeException('Cannot launch local WordPress HTTP process.');
+    }
+    $ready = false;
+    for ($i = 0; $i < 50; ++$i) {
+        $probe = @stream_socket_client('tcp://' . $address, $errno, $errstr, 0.1);
+        if (is_resource($probe)) {
+            fclose($probe);
+            $ready = true;
+            break;
+        }
+        usleep(100000);
+    }
+    if (! $ready || ! proc_get_status($server)['running']) {
+        throw new RuntimeException('Local WordPress HTTP process not ready.');
+    }
+
+    require_once ABSPATH . 'wp-admin/includes/class-wp-automatic-updater.php';
+    // Simulate only the cron invocation context; keep Core opt-in and policy checks.
+    add_filter('wp_doing_cron', $cronContext);
+    add_filter('pre_http_request', $blockRemote, 100, 0);
+    $auto = new WP_Automatic_Updater();
+    $offer = (object) array('plugin' => $nativeFile, 'slug' => 'wordpressconnector',
+        'new_version' => $nextVersion, 'package' => $packageUrl, 'requires_php' => '7.4');
+    update_site_option('auto_update_plugins', array());
+    if ($auto->should_update('plugin', $offer, WP_PLUGIN_DIR)) {
+        throw new RuntimeException('Core ignored native opt-out.');
+    }
+    update_site_option('auto_update_plugins', array($nativeFile));
+    if (! $auto->should_update('plugin', $offer, WP_PLUGIN_DIR)) {
+        throw new RuntimeException('Core did not honor native opt-in in the disposable runtime.');
+    }
+    // Both full ZIPs are explicitly synthetic future versions, never published releases.
+    // The failed version throws only during Core's authenticated local scrape.
+    foreach (array('fatal', 'healthy') as $scenario) {
+        $candidate = $baseline;
+        $body = str_replace('Version: ' . WPCONNECTOR_VERSION, 'Version: ' . $nextVersion, $candidate['wordpressconnector.php'], $headerCount);
+        $body = str_replace("define( 'WPCONNECTOR_VERSION', '" . WPCONNECTOR_VERSION . "' );",
+            "define( 'WPCONNECTOR_VERSION', '" . $nextVersion . "' );", $body, $constantCount);
+        if (1 !== $headerCount || 1 !== $constantCount) {
+            throw new RuntimeException('Synthetic version replacement not exact.');
+        }
+        $body .= "\nif (defined('WP_SANDBOX_SCRAPING') && WP_SANDBOX_SCRAPING) {\n"
+            . ('fatal' === $scenario
+                ? "    throw new \\RuntimeException('Connector isolated CI fatal fixture');\n"
+                : "    add_action('wp_loaded', static function () { echo 'CONNECTOR_CI_BOOT:' . WPCONNECTOR_VERSION; });\n")
+            . "}\n";
+        $candidate['wordpressconnector.php'] = $body;
+        $zipPath = $work . '/' . $scenario . '.zip';
+        $archive = new ZipArchive();
+        if (true !== $archive->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE)) {
+            throw new RuntimeException('Cannot build full synthetic update ZIP.');
+        }
+        $entries = array();
+        foreach ($candidate as $relative => $bytes) {
+            if (! $archive->addFromString('wordpressconnector/' . $relative, $bytes)) {
+                throw new RuntimeException('Cannot add synthetic package file.');
+            }
+            $entries[] = array('path' => 'plugin/wordpressconnector/' . $relative, 'mode' => '100644', 'type' => 'blob',
+                'sha' => sha1('blob ' . strlen($bytes) . "\0" . $bytes));
+        }
+        if (! $archive->close()) {
+            throw new RuntimeException('Cannot close synthetic package.');
+        }
+        $wire = file_get_contents($zipPath);
+        if (! is_string($wire) || '' === $wire) {
+            throw new RuntimeException('Cannot read synthetic package.');
+        }
+        $digest = hash('sha256', $wire);
+        $checksum = $digest . "  wordpressconnector.zip\n";
+        $release = array('tag_name' => 'v' . $nextVersion, 'draft' => false, 'prerelease' => false, 'target_commitish' => $commit,
+            'assets' => array(
+                array('name' => 'wordpressconnector.zip', 'browser_download_url' => $packageUrl, 'digest' => 'sha256:' . $digest),
+                array('name' => 'wordpressconnector.zip.sha256', 'browser_download_url' => $checksumUrl, 'digest' => 'sha256:' . hash('sha256', $checksum)),
+                array('name' => 'wordpressconnector.spdx.json', 'browser_download_url' => $assetRoot . 'wordpressconnector.spdx.json'),
+            ));
+        $responses = array(
+            $repoApi . '/releases/latest' => wp_json_encode($release), $checksumUrl => $checksum,
+            $repoApi . '/compare/' . $commit . '...main?per_page=1' => wp_json_encode(array('status' => 'ahead', 'merge_base_commit' => array('sha' => $commit))),
+            $repoApi . '/git/commits/' . $commit => wp_json_encode(array('tree' => array('sha' => $tree))),
+            $repoApi . '/git/trees/' . $tree . '?recursive=1' => wp_json_encode(array('truncated' => false, 'tree' => $entries)),
+        );
+        $scrape = null;
+        $downloadCount = 0;
+        $httpMock = static function ($pre, $args, $url) use ($responses, $packageUrl, $wire, $address, $nextVersion, &$scrape, &$downloadCount) {
+            if (false !== $pre) {
+                return $pre;
+            }
+            $filename = null;
+            if ($url === $packageUrl) {
+                $filename = $args['filename'] ?? null;
+                if (true !== ($args['stream'] ?? null) || true !== ($args['sslverify'] ?? null)
+                    || 20971521 !== ($args['limit_response_size'] ?? null)
+                    || ! is_string($filename) || ! is_file($filename) || is_link($filename)
+                    || strlen($wire) !== file_put_contents($filename, $wire)) {
+                    return new WP_Error('fixture_stream_contract');
+                }
+                clearstatcache(true, $filename);
+                ++$downloadCount;
+                $responseBody = '';
+            } elseif (array_key_exists($url, $responses)) {
+                $responseBody = $responses[$url];
+            } else {
+                $parts = wp_parse_url($url);
+                if (($parts['scheme'] ?? '') !== 'http' || ($parts['host'] ?? '') !== 'wordpress.test'
+                    || '/' !== ($parts['path'] ?? '') || ! isset($parts['query'])) {
+                    return $pre; // The later deny-all filter blocks unrelated requests.
+                }
+                parse_str($parts['query'], $query);
+                $key = $query['wp_scrape_key'] ?? '';
+                $nonce = $query['wp_scrape_nonce'] ?? '';
+                if (! is_string($key) || ! preg_match('/^[a-f0-9]{32}$/D', $key)
+                    || ! is_string($nonce) || ! ctype_digit($nonce) || count($query) !== 2) {
+                    return new WP_Error('fixture_scrape_arguments');
+                }
+                $curl = curl_init('http://' . $address . '/?' . http_build_query($query));
+                curl_setopt_array($curl, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
+                    CURLOPT_PROXY => '', CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 20,
+                    CURLOPT_HTTPHEADER => array('Host: wordpress.test')));
+                $responseBody = curl_exec($curl);
+                curl_close($curl);
+                if (! is_string($responseBody)) {
+                    return new WP_Error('fixture_loopback_transport');
+                }
+                $start = '###### wp_scraping_result_start:' . $key . ' ######';
+                $end = '###### wp_scraping_result_end:' . $key . ' ######';
+                $a = strpos($responseBody, $start);
+                $b = false === $a ? false : strpos($responseBody, $end, $a + strlen($start));
+                if (false === $a || false === $b) {
+                    return new WP_Error('fixture_scrape_markers_missing');
+                }
+                $decoded = json_decode(trim(substr($responseBody, $a + strlen($start), $b - $a - strlen($start))), true);
+                $scrape = array('healthy' => true === $decoded && false !== strpos($responseBody, 'CONNECTOR_CI_BOOT:' . $nextVersion),
+                    'fatal' => is_array($decoded) && isset($decoded['type'])
+                        && false !== strpos((string) ($decoded['message'] ?? ''), 'Connector isolated CI fatal fixture'));
+            }
+            return array('response' => array('code' => 200, 'message' => 'OK'), 'headers' => array(),
+                'body' => $responseBody, 'cookies' => array(), 'filename' => $filename);
+        };
+        // Block unrelated network calls without overriding a completed mock response.
+        remove_filter('pre_http_request', $blockRemote, 100);
+        $denyUnmatched = static function ($pre) { return false === $pre ? new WP_Error('fixture_external_http_blocked') : $pre; };
+        add_filter('pre_http_request', $denyUnmatched, 100, 1);
+        add_filter('pre_http_request', $httpMock, 10, 3);
+        try {
+            set_site_transient('update_plugins', (object) array('last_checked' => time(),
+                'checked' => array($nativeFile => WPCONNECTOR_VERSION), 'response' => array($nativeFile => $offer)));
+            $result = $auto->update('plugin', clone $offer);
+        } finally {
+            remove_filter('pre_http_request', $httpMock, 10);
+            remove_filter('pre_http_request', $denyUnmatched, 100);
+            add_filter('pre_http_request', $blockRemote, 100, 0);
+            $httpMock = null;
+        }
+        if (1 !== $downloadCount || ! is_array($scrape) || ! is_plugin_active($nativeFile)
+            || get_option('blogdescription') !== $descriptionBefore || file_exists(ABSPATH . '.maintenance')) {
+            throw new RuntimeException('Automatic update did not preserve activation/data or complete the real loopback: ' . $scenario);
+        }
+        if ('fatal' === $scenario) {
+            if (! is_wp_error($result) || ! in_array('plugin_update_fatal_error_rollback_successful', $result->get_error_codes(), true)
+                || ! $scrape['fatal'] || $baselineManifest !== $manifest($readTree())) {
+                throw new RuntimeException('Core did not restore the full plugin tree after a real fatal bootstrap.');
+            }
+            echo "Native automatic update: real fatal PHP loopback, Core rollback, all original file hashes and activation OK.\n";
+        } else {
+            if (true !== $result || ! $scrape['healthy'] || $manifest($candidate) !== $manifest($readTree())) {
+                throw new RuntimeException('Core did not install and independently bootstrap the full verified candidate.');
+            }
+            echo "Native automatic update: actual installation, full file hashes, independent HTTP bootstrap and preserved data OK.\n";
+        }
+    }
+    $changedDescription = 'connector-ci-recovery-' . bin2hex(random_bytes(8));
+    update_option('blogdescription', $changedDescription);
+    if ($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'blogdescription')) !== $changedDescription) {
+        throw new RuntimeException('Recovery test did not create an actual database difference.');
+    }
+} finally {
+    remove_filter('wp_doing_cron', $cronContext);
+    remove_filter('pre_http_request', $blockRemote, 100);
+    if (null !== $httpMock) {
+        remove_filter('pre_http_request', $httpMock, 10);
+    }
+    if (is_resource($server)) {
+        proc_terminate($server);
+        proc_close($server);
+    }
+    try {
+        if ($restoreNeeded) {
+            // Recover from the independently captured original files, not Core's temporary backup.
+            foreach ($baseline as $relative => $bytes) {
+                $target = $pluginRoot . '/' . $relative;
+                if (! wp_mkdir_p(dirname($target)) || is_link($target) || strlen($bytes) !== file_put_contents($target, $bytes)) {
+                    throw new RuntimeException('Independent plugin file recovery failed.');
+                }
+            }
+            if ($baselineManifest !== $manifest($readTree())) {
+                throw new RuntimeException('Independent file tree recovery hash mismatch.');
+            }
+            if (! $snapshotReady || hash_file('sha256', $dump) !== $dumpHash) {
+                throw new RuntimeException('Independent SQL backup integrity mismatch.');
+            }
+            $run(array_merge($wp, array('db', 'import', $dump)), 'database_restore');
+            $export($recoveredDump);
+            if ($dumpHash !== hash_file('sha256', $recoveredDump)) {
+                throw new RuntimeException('Independent database re-export differs from original SQL snapshot.');
+            }
+            wp_cache_flush();
+            if ($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'blogdescription')) !== $descriptionBefore
+                || ! is_plugin_active($nativeFile)) {
+                throw new RuntimeException('Restored database or activation readback failed.');
+            }
+            $run(array('wp', '--path=' . ABSPATH, '--skip-themes', '--quiet', 'eval',
+                'if (!defined("WPCONNECTOR_VERSION") || WPCONNECTOR_VERSION !== ' . var_export(WPCONNECTOR_VERSION, true)
+                . ' || !is_plugin_active("wordpressconnector/wordpressconnector.php")) { throw new RuntimeException("Restored plugin bootstrap failed."); }'), 'restored_bootstrap');
+            echo "Independent recovery: exact original plugin file hashes, full SQL re-export hash, real database row and fresh WordPress bootstrap OK.\n";
+        }
+    } finally {
+        foreach (array($dump, $recoveredDump, $router, $log, $work . '/fatal.zip', $work . '/healthy.zip') as $artifact) {
+            if (is_file($artifact) && ! unlink($artifact)) {
+                throw new RuntimeException('Isolated recovery artifact cleanup failed.');
+            }
+        }
+        if (! rmdir($work)) {
+            throw new RuntimeException('Isolated recovery directory cleanup failed.');
+        }
+    }
+}
