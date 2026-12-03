@@ -279,6 +279,58 @@ test('unknown in-flight exchange cannot falsely report confirmed remote revocati
   assert.equal(await f.vault.revoke(binding),false);assert.equal(await f.vault.revoke(binding),false);
   release();await assert.rejects(first);assert.throws(()=>f.vault.approval(binding));
 });
+test('late known token pair after local revoke is reconciled without reactivating the old grant',async t=>{
+  let release,exchanges=0;
+  const revoked=[];
+  const f=vaultFixture(t,{exchange:async()=>{
+    if(++exchanges===1){await new Promise(r=>release=r);return resultPair(1000000);}
+    return resultPair(1000000,nextAccess,nextRefresh);
+  },revoke:async token=>{revoked.push(token);return true;}});
+  const rejected=assert.rejects(f.vault.prepare(binding,nativeCode,'v'.repeat(64),signal()));
+  while(!release)await new Promise(r=>setImmediate(r));
+  assert.equal(await f.vault.revoke(binding),false);
+  assert.throws(()=>f.vault.approval(binding));
+  release();await rejected;
+  assert.deepEqual(revoked,[refresh]);
+  // Reconstruct the vault to ensure acknowledgement is durable.
+  const restored=f.create();
+  assert.equal(await restored.revoke(binding),true);
+  assert.deepEqual(revoked,[refresh]);
+  assert.throws(()=>restored.approval(binding));
+  await assert.rejects(restored.prepare(binding,nativeCode,'v'.repeat(64),signal()));
+  assert.equal(exchanges,1);
+  const fresh={...binding,challenge_sha256:'e'.repeat(64)};
+  await restored.prepare(fresh,nativeCode,'v'.repeat(64),signal());
+  assert.equal(exchanges,2);
+  const consent=await restored.loadConsent(fresh,signal());
+  assert.equal((await restored.loadCredential(fresh,consent.consent_id,signal())).token,nextAccess);
+  await assert.rejects(restored.loadConsent(binding,signal()));
+});
+test('failed revocation of a late pair stays denied and preserves encrypted retry evidence',async t=>{
+  let release,allowRevoke=false,exchanges=0;
+  const revoked=[];
+  const f=vaultFixture(t,{exchange:async()=>{
+    exchanges++;await new Promise(r=>release=r);return resultPair(1000000);
+  },revoke:async token=>{revoked.push(token);return allowRevoke;}});
+  const rejected=assert.rejects(f.vault.prepare(binding,nativeCode,'v'.repeat(64),signal()));
+  while(!release)await new Promise(r=>setImmediate(r));
+  assert.equal(await f.vault.revoke(binding),false);
+  release();await rejected;
+  assert.deepEqual(revoked,[refresh]);
+  const restored=f.create();
+  assert.throws(()=>restored.approval(binding));
+  await assert.rejects(restored.loadConsent(binding,signal()));
+  await assert.rejects(restored.prepare({...binding,challenge_sha256:'e'.repeat(64)},nativeCode,'v'.repeat(64),signal()));
+  assert.equal(exchanges,1);
+  assert.equal(f.sql.prepare('SELECT status FROM wpconnector_vault').get().status,'revoked');
+  assert.ok(!JSON.stringify(f.sql.prepare('SELECT * FROM wpconnector_vault').get()).includes(refresh));
+  allowRevoke=true;
+  assert.equal(await restored.revoke(binding),true);
+  assert.deepEqual(revoked,[refresh,refresh]);
+  assert.equal(await restored.revoke(binding),true);
+  assert.deepEqual(revoked,[refresh,refresh]);
+  assert.throws(()=>restored.approval(binding));
+});
 test('pinned native OAuth refuses mixed DNS, redirects, malformed responses and scope escalation',async()=>{
   const mock=nativeFixture();const opts={origin,now:()=>1000000,resolve4:async()=>['93.184.216.34'],request:mock.request};
   for(const resolve4 of [async()=>['93.184.216.34','127.0.0.1'],async()=>['10.0.0.2'],async()=>[]]){

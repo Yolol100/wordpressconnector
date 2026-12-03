@@ -115,9 +115,23 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       }catch{
         // A code exchange may have succeeded before a crash or revocation.
         // Never retry blindly; block the local record and revoke a known pair.
-        let blocked=null;
-        try{blocked=change(claimed,'blocked',{...value,pair:pair??null});}catch{}
-        if(pair&&await revokeRemote(pair)&&blocked){try{change(blocked,'revoked',{...value,pair:null,remote_revoked:true});}catch{}}
+        let stopped=null;
+        try{stopped=change(claimed,'blocked',{...value,pair:pair??null});}catch{
+          // Revocation can win while a code exchange is in flight. Keep
+          // the late pair encrypted and denied until remote revoke succeeds.
+          // Never alter a newer enrollment or an uncertain exchange.
+          if(pair){
+            try{
+              const current=row(claimed.id);
+              if(current?.status==='revoked'&&current.rev===claimed.rev+1&&
+                  sameBinding(current.value.binding,binding)&&current.value.consent_id===value.consent_id&&
+                  current.value.pair===null&&!current.value.remote_revoked){
+                stopped=change(current,'revoked',{...current.value,pair});
+              }
+            }catch{}
+          }
+        }
+        if(pair&&await revokeRemote(pair)&&stopped){try{change(stopped,'revoked',{...stopped.value,pair:null,remote_revoked:true});}catch{}}
         fail();
       }
     },
