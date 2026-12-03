@@ -13,17 +13,22 @@ import {readConsentForm} from './consent-form.mjs';
 import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
 import {STAGING} from '../../staging-config.mjs';
+import {hostingResourcePolicy} from './hosting-resource-policy.mjs';
+
+const hostingPolicy=hostingResourcePolicy(workerBindings);
 
 const provider = new OAuthAuthorizationServer({
   issuer: workerBindings.ISSUER,
-  resources: [workerBindings.MCP_SERVER_URL],
-  scopesSupported: [READ_SCOPE, 'offline_access'],
+  ...hostingPolicy.options,
   clientIdMetadataDocumentEnabled: true,
   clientRegistrationEndpoint: '/oauth/register',
   // Browser enrollment is temporary, not another persistent MCP client.
   // Limit only the exact separately registered staging client, including
   // direct token exchanges; all existing app grants retain their defaults.
   tokenExchangeCallback({env,clientId,subjectClientId,grantType,scope,requestedScope,resource}){
+    if(hostingPolicy.enabled&&(!hostingPolicy.accept({resource,scope})||!hostingPolicy.accept({resource,scope:requestedScope}))){
+      throw new OAuthError('invalid_scope',{description:'Resource scope unavailable'});
+    }
     const dedicated=env?.SITE_ENROLLMENT_CLIENT_ID;
     if(typeof dedicated!=='string'||!dedicated||(clientId!==dedicated&&subjectClientId!==dedicated))return;
     if(env.SITE_ENROLLMENT_ENABLED!=='1'||env.DEPLOYMENT_MODE!=='staging'||
@@ -55,7 +60,7 @@ function consentPage(details, authRequest, handle) {
     '<p>Client: <strong>', name, '</strong></p>',
     '<p>Access is returned to: <strong>', host, '</strong></p>',
     '<p>Requested permissions: <strong>', scopes, '</strong></p>',
-    '<p>This signs you in with GitHub. It does not approve any WordPress website.</p>',
+    '<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>',
     '<form method="post" action="/authorize">',
     '<input type="hidden" name="handle" value="', escapeHtml(handle), '">',
     '<button type="submit" name="decision" value="approve">Approve and sign in with GitHub</button>',
@@ -68,6 +73,7 @@ async function consent(request, env) {
   const oauth = provider.getOAuthApi(env);
   if (request.method === 'GET') {
     const authRequest = await oauth.parseAuthRequest(request);
+    if(!hostingPolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
     const details = await oauth.describeConsent(authRequest);
     const begun = await oauth.beginConsent(authRequest);
     const headers = new Headers(begun.headers);
@@ -85,6 +91,7 @@ async function consent(request, env) {
     return new Response(null, {status: 302, headers: denied.headers});
   }
   const approved = await oauth.approveConsent(request, handle);
+  if(!hostingPolicy.accept(approved.request))return new Response('Resource scope unavailable',{status:400});
   const verifier = newPkceVerifier();
   const pending = await oauth.beginUpstream(approved.request, {
     data: {verifier},
@@ -100,6 +107,10 @@ async function finishGithub(request, env) {
   const oauth = provider.getOAuthApi(env);
   const pending = await oauth.finishUpstream(request);
   const original = pending.request;
+  if(!hostingPolicy.accept(original)){
+    pending.headers.set('Location', authorizationErrorRedirect(original, 'access_denied'));
+    return new Response(null, {status:302,headers:pending.headers});
+  }
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
   if (url.searchParams.has('error') || !code) {
@@ -166,6 +177,9 @@ export default class AuthServer extends WorkerEntrypoint {
 
   async validateToken(resource, token) {
     await loadLoginConfig(this.env);
-    return provider.validateToken(resource, token, this.env);
+    if(!hostingPolicy.options.resources.includes(resource))return null;
+    const claims=await provider.validateToken(resource, token, this.env);
+    if(!claims||claims.audience!==resource||!hostingPolicy.accept({resource,scope:claims.scope}))return null;
+    return claims;
   }
 }

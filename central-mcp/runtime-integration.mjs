@@ -5,10 +5,13 @@ import { readFile } from 'node:fs/promises';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { createHash, randomBytes } from 'node:crypto';
 import { STAGING } from './staging-config.mjs';
+import {HOSTING_STAGING_RESOURCE} from './auth/src/hosting-resource-policy.mjs';
 import { createSiteReadBroker, createPrivateOwnerProofHandler, OWNER_PROOF_INGRESS } from './src/site-read-broker.mjs';
 import { createSiteOwnerVerifier } from './src/pinned-site-transport.mjs';
 import { EventEmitter } from 'node:events';
 const staging = process.argv.includes('--staging');
+const withHosting=process.argv.includes('--hosting');
+if(withHosting&&!staging)throw new Error('Hosting fixture requires staging');
 // This flag only injects a synthetic private binding into local Miniflare.
 const withBroker = process.argv.includes('--broker');
 const AUTH=staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev';
@@ -70,7 +73,7 @@ async function fixtureBroker(request){
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
 {...common,name:'driver',script:`export default { async fetch(req,env){if(new URL(req.url).pathname==='/__fixture_enrollment'){if(req.method!=='POST')return new Response(null,{status:405});try{const auth=req.headers.get('authorization')||'';const body=await req.json();if(!auth.startsWith('Bearer ')||!['reserve','complete'].includes(body.operation))return new Response(null,{status:400});const token=auth.slice(7);const result=body.operation==='reserve'?await env.ENROLLMENT.reserve(token,body.input):await env.ENROLLMENT.complete(token,body.input);return Response.json(result);}catch{return new Response(null,{status:403});}}const url=${JSON.stringify(MCP)}; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource',ENROLLMENT:{name:'resource',entrypoint:'SiteEnrollment'}},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
 {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(staging&&withBroker?{SITE_ENROLLMENT_ENABLED:'1'}:{})},serviceBindings:{AUTH_SERVER:'auth',...(withBroker?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
-{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01'},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
+{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',...(withHosting?{HMP_ENABLE_HOSTING_RESOURCE:'true',HMP_HOSTING_RESOURCE:HOSTING_STAGING_RESOURCE}:{})},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
   outboundCalls++;
   if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
     const body=new URLSearchParams(await req.text());
@@ -100,9 +103,9 @@ async function browser(url,init={}){const headers=new Headers(init.headers);if(c
 const digest=x=>createHash('sha256').update(x).digest('base64url');
 const nonce=()=>randomBytes(32).toString('base64url');
 let clientId,verifier,authCode,accessToken,refreshToken;
-async function authorize(decision='approve',checkInvalid=false){
+async function authorize(decision='approve',checkInvalid=false,resource=MCP,scope='sites:read offline_access'){
   cookies.clear();verifier=nonce();const state=nonce();
-  const params=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope:'sites:read offline_access',state,code_challenge:digest(verifier),code_challenge_method:'S256',resource:MCP});
+  const params=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope,state,code_challenge:digest(verifier),code_challenge_method:'S256',resource});
   const page=await browser(AUTH+'/authorize?'+params);
   assert.equal(page.status,200,'consent page');
   const html=await page.text();const handle=html.match(/name="handle" value="([^"]+)"/)?.[1];assert.ok(handle,'consent handle');
@@ -278,5 +281,23 @@ try{
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:refreshToken,client_id:clientId,resource:MCP}));assert.equal(r.status,200);const refreshed=await r.json();assert.ok(refreshed.access_token);accessToken=refreshed.access_token;pass('refresh token');
   assert.deepEqual(toolData(await list()),{sites:[]});pass('refreshed token cannot restore revoked membership');
   r=await fetchLocal(meta.revocation_endpoint,form({token:accessToken,token_type_hint:'access_token',client_id:clientId}));assert.equal(r.status,200);r=await fetchLocal(MCP,{headers:{authorization:'Bearer '+accessToken}});assert.equal(r.status,401);pass('revoked access token denied');
+  if(withHosting){
+    const before=outboundCalls;
+    const wrong=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope:'sites:read hosting:read',state:nonce(),code_challenge:digest(nonce()),code_challenge_method:'S256',resource:HOSTING_STAGING_RESOURCE});
+    assert.equal((await browser(AUTH+'/authorize?'+wrong)).status,400);
+    assert.equal(outboundCalls,before);
+    const login=await authorize('approve',false,HOSTING_STAGING_RESOURCE,'hosting:read offline_access');
+    assert.equal(login.error,null);assert.ok(login.code);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:login.code,client_id:clientId,redirect_uri:cb,code_verifier:verifier,resource:HOSTING_STAGING_RESOURCE}));
+    assert.equal(r.status,200);const hosting=await r.json();assert.equal(hosting.scope,'hosting:read offline_access');assert.equal(hosting.resource,HOSTING_STAGING_RESOURCE);
+    const crossed=await fetchLocal(MCP,{headers:{authorization:'Bearer '+hosting.access_token}});
+    assert.equal(crossed.status,401);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:hosting.refresh_token,client_id:clientId,resource:MCP}));assert.equal(r.status,400);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:hosting.refresh_token,client_id:clientId,resource:HOSTING_STAGING_RESOURCE}));
+    assert.equal(r.status,200);const renewed=await r.json();assert.equal(renewed.resource,HOSTING_STAGING_RESOURCE);assert.equal(renewed.scope,'hosting:read offline_access');
+    r=await fetchLocal(meta.revocation_endpoint,form({token:renewed.refresh_token,token_type_hint:'refresh_token',client_id:clientId}));assert.equal(r.status,200);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:renewed.refresh_token,client_id:clientId,resource:HOSTING_STAGING_RESOURCE}));assert.equal(r.status,400);
+    pass('real central auth GitHub consent, separate hosting audience, refresh and revocation');
+  }
   assert.deepEqual(denied,[]);pass('no unexpected outbound requests');console.log('INTEGRATION PASS');
 }catch(e){console.error('INTEGRATION FAIL',e.message);process.exitCode=1;}finally{await mf.dispose();}
