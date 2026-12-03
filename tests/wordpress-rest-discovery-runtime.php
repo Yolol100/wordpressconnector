@@ -435,10 +435,54 @@ try {
                 }
                 $normalizedOptions = preg_replace('/ AUTO_INCREMENT=[0-9]+(?= |$)/', '', $normalizedOptions);
             }
+            // The import may make inherited column character sets explicit
+            // in SHOW CREATE TABLE. Only canonicalize that redundant spelling
+            // after reading the actual effective character set and collation
+            // independently for EVERY column. Keep all other DDL significant.
+            if (! preg_match('/\bDEFAULT CHARSET=([A-Za-z0-9_]+)\b/', $normalizedOptions, $charsetMatch)) {
+                throw new RuntimeException('Unexpected table default character set.');
+            }
+            $defaultCharset = $charsetMatch[1];
+            $columnMetadata = $query("SELECT COLUMN_NAME,COALESCE(CHARACTER_SET_NAME,'-'),COALESCE(COLLATION_NAME,'-')"
+                . " FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='" . $table . "' ORDER BY ORDINAL_POSITION");
+            $effective = array();
+            foreach (explode("\n", rtrim($columnMetadata, "\n")) as $metadataLine) {
+                $fields = explode("\t", $metadataLine);
+                if (3 !== count($fields) || ! in_array($fields[0], $columns, true)
+                    || ! preg_match('/^[A-Za-z0-9_-]+$/D', $fields[1]) || ! preg_match('/^[A-Za-z0-9_-]+$/D', $fields[2])) {
+                    throw new RuntimeException('Unexpected effective column charset metadata.');
+                }
+                $effective[$fields[0]] = array($fields[1], $fields[2]);
+            }
+            if (array_keys($effective) !== $columns) {
+                throw new RuntimeException('Effective charset metadata does not cover every column.');
+            }
+            $normalizedLines = explode("\n", $ddlParts[0]);
+            foreach ($normalizedLines as &$line) {
+                if (! preg_match('/^  \x60([A-Za-z0-9_]+)\x60 /', $line, $columnMatch)) {
+                    continue;
+                }
+                $encoding = $effective[$columnMatch[1]] ?? array();
+                if ($defaultCharset === ($encoding[0] ?? null) && '-' !== ($encoding[1] ?? '-')) {
+                    $redundant = ' CHARACTER SET ' . $defaultCharset . ' COLLATE ' . $encoding[1];
+                    $line = str_replace($redundant, ' COLLATE ' . $encoding[1], $line);
+                }
+            }
+            unset($line);
             $state['tables'][$table] = array('ddl' => hash('sha256', $ddl), 'ddl_text' => $ddl,
-                'schema' => hash('sha256', $ddlParts[0] . "\n) ENGINE=" . $normalizedOptions),
+                'schema' => hash('sha256', implode("\n", $normalizedLines) . "\n) ENGINE=" . $normalizedOptions),
+                'column_encoding' => hash('sha256', $columnMetadata),
                 'counter' => $counter, 'rows' => substr_count($rows, "\n"), 'data' => hash('sha256', $rows));
         }
+        return $state;
+    };
+    $semanticDatabase = static function (array $state): array {
+        foreach ($state['tables'] as &$tableState) {
+            // The exact raw DDL is retained for reporting and diagnosis.
+            // Effective schema, encoding, counters, rows and values are the gate.
+            unset($tableState['ddl'], $tableState['ddl_text']);
+        }
+        unset($tableState);
         return $state;
     };
     // Independent full SQL snapshot before changing opt-in or plugin files.
@@ -681,6 +725,7 @@ try {
                 foreach ($beforeDatabase['tables'] as $table => $beforeTable) {
                     $afterTable = $afterDatabase['tables'][$table];
                     if ($beforeTable['schema'] === $afterTable['schema']
+                        && $beforeTable['column_encoding'] === $afterTable['column_encoding']
                         && $beforeTable['rows'] === $afterTable['rows']
                         && $beforeTable['data'] === $afterTable['data']
                         && null !== $beforeTable['counter'] && null !== $afterTable['counter']
@@ -695,16 +740,19 @@ try {
             }
             $export($recoveredDump);
             echo 'Independent database restore: reconciled ' . $reconciledCounters . " original next-ID counters.\n";
-            if ($beforeDatabase !== $afterDatabase) {
+            if ($semanticDatabase($beforeDatabase) !== $semanticDatabase($afterDatabase)) {
                 // Emit only bounded fixture table names and mismatch categories,
                 // never SQL, row contents, option values or database credentials.
                 $differences = array();
                 foreach (array_unique(array_merge(array_keys($beforeDatabase['tables']), array_keys($afterDatabase['tables']))) as $table) {
                     $beforeTable = $beforeDatabase['tables'][$table] ?? array();
                     $afterTable = $afterDatabase['tables'][$table] ?? array();
-                    if ($beforeTable !== $afterTable) {
+                    $beforeLogical = $beforeTable;
+                    $afterLogical = $afterTable;
+                    unset($beforeLogical['ddl'], $beforeLogical['ddl_text'], $afterLogical['ddl'], $afterLogical['ddl_text']);
+                    if ($beforeLogical !== $afterLogical) {
                         $parts = array();
-                        foreach (array('ddl', 'schema', 'counter', 'rows', 'data') as $field) {
+                        foreach (array('schema', 'column_encoding', 'counter', 'rows', 'data') as $field) {
                             if (($beforeTable[$field] ?? null) !== ($afterTable[$field] ?? null)) {
                                 $parts[] = $field;
                             }
@@ -731,9 +779,15 @@ try {
                 throw new RuntimeException('Independent database schema or row fingerprint mismatch: ' . implode(';', $differences));
             }
             $dumpBytesEqual = $dumpHash === hash_file('sha256', $recoveredDump);
+            $rawDdlDifferences = 0;
+            foreach ($beforeDatabase['tables'] as $table => $beforeTable) {
+                if ($beforeTable['ddl'] !== $afterDatabase['tables'][$table]['ddl']) {
+                    ++$rawDdlDifferences;
+                }
+            }
             echo 'Independent database state: ' . count($beforeDatabase['tables'])
-                . ' tables; exact schema, row count and value fingerprints; SQL re-export bytes '
-                . ($dumpBytesEqual ? 'identical' : 'different') . ".\n";
+                . ' tables; equivalent DDL, exact effective column encodings, next-ID counters, row count and value fingerprints; raw DDL differences='
+                . $rawDdlDifferences . '; SQL re-export bytes ' . ($dumpBytesEqual ? 'identical' : 'different') . ".\n";
             wp_cache_flush();
             if ($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", 'blogdescription')) !== $descriptionBefore
                 || ! is_plugin_active($nativeFile)) {
