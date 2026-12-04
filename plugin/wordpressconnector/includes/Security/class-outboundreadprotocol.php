@@ -9,23 +9,51 @@ declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Security;
 
+/**
+ * Encodes and validates the fixed, site-originated read messages.
+ */
 final class OutboundReadProtocol {
 	public const AUDIENCE = 'https://webactueel-central-mcp-staging.andrew-baeten.workers.dev';
-	public const ACTION = 'site.identity.inspect';
-	private const DOMAIN = 'webactueel/wordpress-outbound-read/v1';
+	public const ACTION   = 'site.identity.inspect';
+	private const DOMAIN  = 'webactueel/wordpress-outbound-read/v1';
 
+	/**
+	 * Encode the Sodium signature in canonical URL-safe form.
+	 *
+	 * @param string $bytes Raw signature bytes.
+	 * @return string
+	 */
 	private static function encode( string $bytes ): string {
-		return rtrim( strtr( base64_encode( $bytes ), '+/', '-_' ), '=' );
+		return sodium_bin2base64( $bytes, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 	}
 
+	/**
+	 * Check for an exact set of object keys.
+	 *
+	 * @param array $value Incoming fields.
+	 * @param array $keys  Required keys.
+	 * @return bool
+	 */
 	private static function exact( array $value, array $keys ): bool {
 		return count( $value ) === count( $keys ) && ! array_diff( $keys, array_keys( $value ) );
 	}
 
+	/**
+	 * Check a fixed-length lowercase nonce or identifier.
+	 *
+	 * @param mixed $value Value to validate.
+	 * @return bool
+	 */
 	private static function hex( $value ): bool {
 		return is_string( $value ) && 1 === preg_match( '/^[a-f0-9]{32}$/D', $value );
 	}
 
+	/**
+	 * Require the trusted app audience and canonical site grant data.
+	 *
+	 * @param array $scope Enrollment site and grant.
+	 * @return bool
+	 */
 	private static function scope_valid( array $scope ): bool {
 		return self::exact( $scope, array( 'aud', 'site', 'grant' ) ) &&
 			self::AUDIENCE === $scope['aud'] && self::hex( $scope['grant'] ) &&
@@ -34,6 +62,13 @@ final class OutboundReadProtocol {
 			0 === preg_match( '/\.(?:local|internal|localhost|test|invalid)$/D', $scope['site'] );
 	}
 
+	/**
+	 * Bind signed bytes to a message purpose.
+	 *
+	 * @param string $kind Message purpose.
+	 * @param string $body Exact JSON bytes.
+	 * @return string
+	 */
 	private static function frame( string $kind, string $body ): string {
 		return self::DOMAIN . "\n" . $kind . "\n" . $body;
 	}
@@ -41,13 +76,26 @@ final class OutboundReadProtocol {
 	/**
 	 * Validate a job for a previously authenticated, locally active site grant.
 	 * The caller still owns atomic lease consumption and the live grant check.
+	 *
+	 * @param array  $scope Enrollment site and grant.
+	 * @param string $nonce Original poll nonce.
+	 * @param string $body Exact job bytes.
+	 * @param string $proof Detached proof.
+	 * @param string $key Pinned public key bytes.
+	 * @param int    $now Current UNIX seconds.
+	 * @return array|null
 	 */
 	public static function verify_job( array $scope, string $nonce, string $body, string $proof, string $key, int $now ): ?array {
 		if ( ! self::scope_valid( $scope ) || ! self::hex( $nonce ) || strlen( $body ) > 1024 ||
-			strlen( $key ) !== 32 || strlen( $proof ) !== 86 || ! function_exists( 'sodium_crypto_sign_verify_detached' ) ) {
+			strlen( $key ) !== 32 || 1 !== preg_match( '/^[a-zA-Z0-9_-]{86}$/D', $proof ) ||
+			! function_exists( 'sodium_crypto_sign_verify_detached' ) || ! function_exists( 'sodium_base642bin' ) || ! function_exists( 'sodium_bin2base64' ) ) {
 			return null;
 		}
-		$signature = base64_decode( strtr( $proof, '-_', '+/' ), true );
+		try {
+			$signature = sodium_base642bin( $proof, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+		} catch ( \SodiumException $e ) {
+			return null;
+		}
 		if ( ! is_string( $signature ) || strlen( $signature ) !== 64 || self::encode( $signature ) !== $proof ||
 			! sodium_crypto_sign_verify_detached( $signature, self::frame( 'job', $body ), $key ) ) {
 			return null;
@@ -64,9 +112,16 @@ final class OutboundReadProtocol {
 
 	/**
 	 * Construct a signed poll or bounded identity result, never an HTTP call.
+	 *
+	 * @param array  $scope Enrollment site and grant.
+	 * @param string $kind Exact message type.
+	 * @param array  $data Message fields.
+	 * @param string $key Secret signing key bytes.
+	 * @param int    $now Current UNIX seconds.
+	 * @return array|null
 	 */
 	public static function sign_site_message( array $scope, string $kind, array $data, string $key, int $now ): ?array {
-		if ( ! self::scope_valid( $scope ) || strlen( $key ) !== 64 || ! function_exists( 'sodium_crypto_sign_detached' ) ) {
+		if ( ! self::scope_valid( $scope ) || strlen( $key ) !== 64 || ! function_exists( 'sodium_crypto_sign_detached' ) || ! function_exists( 'sodium_bin2base64' ) ) {
 			return null;
 		}
 		if ( 'poll' === $kind ) {
@@ -83,13 +138,22 @@ final class OutboundReadProtocol {
 			! self::identity_valid( $data['identity'] ) ) ) {
 			return null;
 		}
-		$body = json_encode( $scope + $data + array( 'ts' => $now ), JSON_UNESCAPED_SLASHES );
+		$body = wp_json_encode( $scope + $data + array( 'ts' => $now ), JSON_UNESCAPED_SLASHES );
 		if ( ! is_string( $body ) || strlen( $body ) > ( 'poll' === $kind ? 1024 : 12288 ) ) {
 			return null;
 		}
-		return array( 'body' => $body, 'signature' => self::encode( sodium_crypto_sign_detached( self::frame( $kind, $body ), $key ) ) );
+		return array(
+			'body'      => $body,
+			'signature' => self::encode( sodium_crypto_sign_detached( self::frame( $kind, $body ), $key ) ),
+		);
 	}
 
+	/**
+	 * Validate the existing bounded identity projection.
+	 *
+	 * @param mixed $identity Returned identity.
+	 * @return bool
+	 */
 	private static function identity_valid( $identity ): bool {
 		if ( ! is_array( $identity ) || ! self::exact( $identity, array( 'fields', 'fingerprint' ) ) ||
 			! is_string( $identity['fingerprint'] ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $identity['fingerprint'] ) ||

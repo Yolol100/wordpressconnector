@@ -9,6 +9,12 @@ declare(strict_types=1);
 
 use Webactueel\WordPressConnector\Security\OutboundReadProtocol as Protocol;
 
+if ( ! function_exists( 'wp_json_encode' ) ) {
+	function wp_json_encode( $value, $flags = 0 ) {
+		return json_encode( $value, $flags );
+	}
+}
+
 require_once __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundreadprotocol.php';
 
 function assert_outbound_read( bool $condition, string $message ): void {

@@ -257,3 +257,17 @@ fixed HTTPS app URL, reject redirects and never accept a caller-supplied URL.
 Measure the hosting timer and use a queued status if the existing tool's
 synchronous timeout cannot accommodate the measured polling interval.
 No changes to live deployment settings are necessary to review this draft.
+
+The draft D1 mailbox consumes the same `central_sites`, `central_site_grants`
+and `central_identity_links` conditions as the current read registry. Missing
+or revoked enrollment denies queueing, leasing, submission and delivery.
+Retirement is irreversible for the old binding and removes pending jobs and
+receipts; reapproval requires a newly provisioned binding. Job data is limited
+to the site-identity projection, encrypted with a dedicated nonextractable
+AES-256-GCM key, and logically deleted after one authorized delivery. Logical
+deletion is not a guarantee of physical deletion from backups; do not deploy
+until retention is reviewed. A bounded cleanup call is provided but not
+scheduled. No HTTP or MCP endpoint consumes the queue in this draft; provide
+rate limiting and a payment-free, measured timer before any activation.
+Run the isolated, synthetic Cloudflare D1 runtime tests with
+`npm run test:outbound-runtime`. No Cloudflare account is accessed.
