@@ -3,6 +3,7 @@
 // The authenticated owner provisions a bounded, revocable standing grant
 // separately. Every ordinary call has automatic state/backup/readback checks.
 import {AccessDenied,canonicalSiteOrigin,isIdentifier} from './site-policy.mjs';
+import {acquireDraftTitleLock,releaseDraftTitleLock} from './draft-title-lock.mjs';
 
 export const DIRECT_DRAFT_TITLE_SCOPE='sites:draft-title:direct';
 const ID=/^[A-Za-z0-9_-]{12,80}$/;
@@ -78,7 +79,7 @@ export function createDirectDraftTitleBroker({registry,titleKey,resolveSite,now=
       (tenant_id,subject,site_id,origin,post_id,request_id,grant_id,title_mac,state,started_at)
       SELECT ?,?,?,?,?,?,?,?,'claimed',? WHERE ${grantExists} ON CONFLICT DO NOTHING`,
       [...target,id.request_id,grantId,mac,claimedAt,...grantArgs(claimedAt)]);
-    let dispatched=false;
+    let dispatched=false,locked=false;
     const ctl=new AbortController();
     let timer;
     const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new AccessDenied());},4500);});
@@ -91,6 +92,9 @@ export function createDirectDraftTitleBroker({registry,titleKey,resolveSite,now=
       return r;
     };
     try{
+      await requireGrant();
+      await acquireDraftTitleLock(registry,id,'direct',claimedAt);
+      locked=true;
       await requireGrant();
       const site=await run(()=>resolveSite(id,grantId,ctl.signal));
       if(typeof site?.prepareDraftTitle!=='function'||typeof site?.applyDraftTitle!=='function'||
@@ -113,12 +117,16 @@ export function createDirectDraftTitleBroker({registry,titleKey,resolveSite,now=
       await write(`UPDATE central_direct_draft_title_requests SET state='verified',finished_at=?
         WHERE ${matchRequest} AND state='claimed' AND snapshot=? AND recovery_id=? AND ${grantExists}`,
         [finished,...key,p.snapshot,p.recovery_id,...grantArgs(finished)]);
+      await releaseDraftTitleLock(registry,id,'direct',claimedAt);
       return Object.freeze({...id,state:'verified'});
     }catch{
       // A failure to persist the terminal status leaves the claim locked.
       // An uncertain mutation blocks this object until independent recovery.
       try{await write(`UPDATE central_direct_draft_title_requests SET state=?,finished_at=?
         WHERE ${matchRequest} AND state='claimed'`,[dispatched?'unverified':'denied',time(),...key]);}catch{}
+      if(locked&&!dispatched){
+        try{await releaseDraftTitleLock(registry,id,'direct',claimedAt);}catch{}
+      }
       if(dispatched)unverified();
       denied();
     }finally{clearTimeout(timer);ctl.abort();}

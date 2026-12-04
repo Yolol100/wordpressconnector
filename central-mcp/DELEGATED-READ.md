@@ -159,6 +159,16 @@ rechecks the current exact grant, applies the narrow change and independently
 reads the persisted result. The local port must enforce current native
 WordPress permission and locked snapshot/status and persist compensation
 before mutation; it must never publish or modify unrelated fields.
+Both manual and direct title migrations now define the same shared
+canonical-origin/post lock. Each broker acquires it before native dispatch,
+including when different registry records refer to the same origin. Only a
+verified write or a confirmed pre-dispatch failure releases its exact claim.
+A lost reply, revoked grant after dispatch or wrong readback retains the
+shared lock for independent reconciliation. No expiry or automatic stealing
+is permitted. If an earlier candidate schema was used, reconcile all prior
+in-flight and uncertain requests before enabling this new lock; these
+migrations do not infer historical outcomes. A lost lock-acquisition receipt
+may also require independent reconciliation.
 Concurrent or repeated requests cannot dispatch again. A lost reply, revoked
 grant after dispatch or wrong readback retains an unverified object claim
 and recovery reference. No blind retry or destructive automatic rollback is

@@ -97,8 +97,8 @@ function createServer() {
 
   if (draftTitleAvailable(bindings)) {
     server.registerTool('wordpress_draft_title_preview', {
-      description: 'Preview a title change for one already approved unpublished WordPress post.',
-      annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+      description: 'Prepare a title change for one already approved unpublished WordPress post. Reserves an expiring intent; does not modify WordPress.',
+      annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
       inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
         request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
     }, async (input, context) => {

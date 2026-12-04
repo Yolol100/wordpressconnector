@@ -1,6 +1,7 @@
 // Private RPC composition: no fetch handler, user token, URL input into transport,
 // generic action dispatch, or approval-minting RPC. Disabled in shipped config.
 import {AccessDenied, canonicalSiteOrigin, isIdentifier} from './site-policy.mjs';
+import {acquireDraftTitleLock,releaseDraftTitleLock} from './draft-title-lock.mjs';
 
 const HEX = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9_-]{12,80}$/;
@@ -86,14 +87,25 @@ export function createDraftTitleBroker({registry, origin, titleKey, site, now=Da
     // Claim once, before dispatch, with the same approval, grant and snapshot in the SQL predicate.
     // Unknown write outcomes are deliberately not retryable.
     const claim=time();
-    await write(`UPDATE central_draft_title_intents SET consumed_at=?
-      WHERE ${match} ${fresh} AND snapshot=? AND ${grant}`,[claim,...bound,claim,claim,approved.snapshot,...auth]);
-    await requireGrant();
-    if(!Number.isSafeInteger(approved.expires_at) || time()>=approved.expires_at) deny();
-    await siteResult(a=>site.applyDraftTitle(a),Object.freeze({...identity,title,snapshot:approved.snapshot}),[]);
-    const read=await siteResult(a=>site.readDraftTitle(a),identity,['title']);
-    await requireGrant();
-    if(read.title!==title) deny();
+    await acquireDraftTitleLock(registry,identity,'manual',claim);
+    let dispatched=false;
+    try{
+      await write(`UPDATE central_draft_title_intents SET consumed_at=?
+        WHERE ${match} ${fresh} AND snapshot=? AND ${grant}`,[claim,...bound,claim,claim,approved.snapshot,...auth]);
+      await requireGrant();
+      if(!Number.isSafeInteger(approved.expires_at) || time()>=approved.expires_at) deny();
+      dispatched=true;
+      await siteResult(a=>site.applyDraftTitle(a),Object.freeze({...identity,title,snapshot:approved.snapshot}),[]);
+      const read=await siteResult(a=>site.readDraftTitle(a),identity,['title']);
+      await requireGrant();
+      if(read.title!==title) deny();
+    }catch(error){
+      // No native write was dispatched: only our exact claim may be released.
+      // Otherwise preserve exclusion across both lanes, even on timeout.
+      if(!dispatched)await releaseDraftTitleLock(registry,identity,'manual',claim);
+      throw error;
+    }
+    await releaseDraftTitleLock(registry,identity,'manual',claim);
     return {...identity,state:'verified'};
   }});
 }

@@ -39,3 +39,18 @@ CREATE TABLE IF NOT EXISTS central_direct_draft_title_requests (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_direct_draft_title_inflight
   ON central_direct_draft_title_requests(site_id,post_id) WHERE state IN ('claimed','unverified');
+
+-- Shared object exclusion across manual/direct routes and duplicate site records.
+-- A lost reply after dispatch retains this claim for independent reconciliation.
+CREATE TABLE IF NOT EXISTS central_draft_title_locks (
+  origin TEXT NOT NULL,
+  post_id INTEGER NOT NULL CHECK(post_id > 0),
+  tenant_id TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  lane TEXT NOT NULL CHECK(lane IN ('manual','direct')),
+  claimed_at INTEGER NOT NULL CHECK(claimed_at > 0),
+  PRIMARY KEY(origin, post_id),
+  FOREIGN KEY(site_id, tenant_id) REFERENCES central_sites(id, tenant_id)
+);

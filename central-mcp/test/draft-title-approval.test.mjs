@@ -126,10 +126,14 @@ test('stale draft state, status changes and wrong readback are not verified; no 
   const f=await setup(t);await f.preview();await f.approve();f.changeStatus('publish');
   await assert.rejects(f.apply());assert.equal(f.title(),'Original draft');
   await assert.rejects(f.apply());assert.equal(f.calls.filter(c=>c==='apply').length,1);
-  // A different intent must independently preview and obtain approval.
+  // A possibly dispatched write locks the object, even under a new intent.
   f.changeStatus('draft');const next={...f.intent,request_id:'request-second01'};
-  await f.preview(next);await f.approve(next);const read=f.site.readDraftTitle;
-  f.site.readDraftTitle=async i=>({...await read(i),title:'wrong readback'});
-  await assert.rejects(f.apply(next));await assert.rejects(f.apply(next));
-  assert.equal(f.calls.filter(c=>c==='apply').length,2);
+  await f.preview(next);await f.approve(next);await assert.rejects(f.apply(next));
+  assert.equal(f.calls.filter(c=>c==='apply').length,1);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM central_draft_title_locks').get().n,1);
+  // Independent fixture: verify wrong readback without clearing an unknown claim.
+  const g=await setup(t);await g.preview();await g.approve();const read=g.site.readDraftTitle;
+  g.site.readDraftTitle=async i=>({...await read(i),title:'wrong readback'});
+  await assert.rejects(g.apply());await assert.rejects(g.apply());
+  assert.equal(g.calls.filter(c=>c==='apply').length,1);
 });
