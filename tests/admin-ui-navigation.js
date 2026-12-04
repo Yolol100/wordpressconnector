@@ -12,21 +12,29 @@ const panels = Object.fromEntries(names.map((name) => [
     {
         hidden: false,
         attrs: {},
-        setAttribute(k, v) { this.attrs[k] = v; }
+        setAttribute(k, v) { this.attrs[k] = v; },
+        focus() { focusLast = 'wpconnector-' + name; }
     }
 ]));
 const mount = { id: 'wpconnector-admin-tabs' };
-const doc = { getElementById(id) { return id === mount.id ? mount : panels[id] || null; } };
 const listeners = {};
+const doc = {
+    getElementById(id) { return id === mount.id ? mount : panels[id] || null; },
+    addEventListener(name, callback) { listeners['document:' + name] = callback; },
+    removeEventListener(name) { delete listeners['document:' + name]; }
+};
 let active;
 let tree;
 let focusLast = '';
 let nav;
+let refIndex = 0;
+const refs = [];
 const win = {
     document: doc,
     location: { hash: '#wpconnector-chatgpt' },
     history: {
-        replaceState(_state, _title, newHash) { win.location.hash = newHash; }
+        replaceState(_state, _title, newHash) { win.location.hash = newHash; },
+        pushState(_state, _title, newHash) { win.location.hash = newHash; }
     },
     addEventListener(name, callback) { listeners[name] = callback; },
     removeEventListener(name) { delete listeners[name]; },
@@ -47,11 +55,16 @@ const element = {
         }
         return [active, (next) => {
             active = next;
+            refIndex = 0;
             tree = nav();
             attachRefs(tree);
         }];
     },
-    useRef() { return { current: {} }; },
+    useRef(initial) {
+        const index = refIndex++;
+        if (!refs[index]) { refs[index] = { current: initial }; }
+        return refs[index];
+    },
     useEffect(callback) { callback(); },
     createRoot(node) {
         assert.equal(node, mount);
@@ -94,6 +107,28 @@ listeners.hashchange();
 assert.equal(active, 'github');
 assert.equal(panels['wpconnector-github'].hidden, false);
 assert.equal(panels['wpconnector-overview'].hidden, true);
+
+// Back/forward uses the same panel contract. An overview CTA focuses the
+// newly visible panel instead of leaving keyboard focus on a hidden link.
+win.location.hash = '#wpconnector-overview';
+listeners.popstate();
+assert.equal(active, 'overview');
+assert.equal(panels['wpconnector-overview'].hidden, false);
+let linkPrevented = false;
+const link = {
+    getAttribute() { return '#wpconnector-chatgpt'; },
+    target: '',
+    hasAttribute() { return false; }
+};
+listeners['document:click']({
+    target: { closest() { return link; } },
+    button: 0,
+    preventDefault() { linkPrevented = true; }
+});
+assert.equal(linkPrevented, true);
+assert.equal(active, 'chatgpt');
+assert.equal(focusLast, 'wpconnector-chatgpt');
+assert.equal(panels['wpconnector-chatgpt'].hidden, false);
 
 // Without React the server-side fallback must remain fully readable.
 const fallbackPanels = Object.fromEntries(names.map((name) => [

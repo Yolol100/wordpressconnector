@@ -270,11 +270,11 @@ trait SettingsMethods {
 		);
 
 		echo '<div class="wrap wpconnector-admin">';
-		echo '<header class="wpconnector-header"><div>';
+		echo '<header class="wpconnector-header"><div class="wpconnector-brand"><span class="wpconnector-brand-mark" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><div>';
 		echo '<p class="wpconnector-eyebrow">' . esc_html__( 'Connections and site access', 'wordpressconnector' ) . '</p>';
-		echo '<h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
+		echo '<div class="wpconnector-title-row"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1><span class="wpconnector-version">' . esc_html( WPCONNECTOR_VERSION ) . '</span></div>';
 		echo '<p>' . esc_html__( 'Manage ChatGPT and GitHub access without leaving your WordPress dashboard.', 'wordpressconnector' ) . '</p>';
-		echo '</div><a class="button button-primary" href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT', 'wordpressconnector' ) . '</a></header>';
+		echo '</div></div><a class="button button-primary" href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT', 'wordpressconnector' ) . '</a></header>';
 
 		if ( $legacy ) {
 			echo '<div class="notice notice-warning inline"><p><strong>' . esc_html__( 'Legacy Elementor JSON Bridge detected.', 'wordpressconnector' ) . '</strong> ';

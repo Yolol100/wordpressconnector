@@ -79,8 +79,12 @@ final class Settings {
 	/** One central connection, with no alternate credential setup controls. */
 	private function render_single_connection(): void {
 		$url = NativeOAuthServer::central_connection_url();
-		echo '<div class="wrap"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
-		echo '<h2>' . esc_html__( 'ChatGPT connection', 'wordpressconnector' ) . '</h2>';
+		echo '<div class="wrap wpconnector-admin wpconnector-single">';
+		echo '<header class="wpconnector-header"><div class="wpconnector-brand"><span class="wpconnector-brand-mark" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><div>';
+		echo '<p class="wpconnector-eyebrow">' . esc_html__( 'Connections and site access', 'wordpressconnector' ) . '</p>';
+		echo '<div class="wpconnector-title-row"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1><span class="wpconnector-version">' . esc_html( WPCONNECTOR_VERSION ) . '</span></div>';
+		echo '<p>' . esc_html__( 'Manage authorized access to this WordPress website.', 'wordpressconnector' ) . '</p></div></div></header>';
+		echo '<div class="wpconnector-card"><h2>' . esc_html__( 'ChatGPT connection', 'wordpressconnector' ) . '</h2>';
 		echo '<p>' . esc_html__( 'Use the existing Webactueel Management connection in ChatGPT. No separate MCP address, API key or GitHub setup is needed for this installation.', 'wordpressconnector' ) . '</p>';
 		if ( NativeOAuthServer::is_enabled() ) {
 			echo '<p><strong>' . esc_html__( 'Local authorization enabled. Ask ChatGPT to read this website to verify the complete connection.', 'wordpressconnector' ) . '</strong></p>';
@@ -100,7 +104,7 @@ final class Settings {
 			submit_button( __( 'Revoke local ChatGPT access', 'wordpressconnector' ), 'secondary' );
 			echo '</form>';
 		}
-		echo '</div>';
+		echo '</div></div>';
 	}
 
 	/**
@@ -124,7 +128,7 @@ final class Settings {
 	 * @param string $hook Current admin screen.
 	 */
 	public function enqueue_admin_interface( string $hook ): void {
-		if ( 'settings_page_' . self::PAGE !== $hook || ! current_user_can( 'manage_options' ) || self::single_connection_profile() ) {
+		if ( 'settings_page_' . self::PAGE !== $hook || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		wp_enqueue_style(
@@ -133,6 +137,10 @@ final class Settings {
 			array( 'wp-components' ),
 			WPCONNECTOR_VERSION
 		);
+		if ( self::single_connection_profile() ) {
+			// Share the visual system without exposing alternate connection controls.
+			return;
+		}
 		wp_enqueue_script(
 			'wpconnector-admin-ui',
 			plugins_url( 'assets/admin-ui.js', WPCONNECTOR_FILE ),
@@ -180,8 +188,8 @@ final class Settings {
 		echo '<p class="description">' . esc_html__( 'Settings shown here are local WordPress status, not proof of a remote ChatGPT or GitHub login.', 'wordpressconnector' ) . '</p>';
 		echo '<div class="wpconnector-summary-grid">';
 
-		echo '<div class="wpconnector-summary-card"><h3>' . esc_html__( 'ChatGPT OAuth', 'wordpressconnector' ) . '</h3>';
-		echo '<p class="wpconnector-state">' . esc_html( $oauth ? __( 'Enabled', 'wordpressconnector' ) : __( 'Disabled', 'wordpressconnector' ) ) . '</p>';
+		echo '<div class="wpconnector-summary-card"><span class="wpconnector-card-icon" aria-hidden="true"><span class="dashicons dashicons-format-chat"></span></span><h3>' . esc_html__( 'ChatGPT OAuth', 'wordpressconnector' ) . '</h3>';
+		echo '<p><span class="wpconnector-status ' . esc_attr( $oauth ? 'is-recorded' : 'is-attention' ) . '">' . esc_html( $oauth ? __( 'Enabled locally', 'wordpressconnector' ) : __( 'Disabled', 'wordpressconnector' ) ) . '</span></p>';
 		if ( NativeOAuthServer::staging_files_enabled() && ( current_user_can( 'edit_plugins' ) || current_user_can( 'edit_themes' ) ) ) {
 			echo '<p>' . esc_html__( 'Read-only by default. Staging file edits require separate OAuth consent; an active ChatGPT grant is not yet verified.', 'wordpressconnector' ) . '</p>';
 		} elseif ( NativeOAuthServer::staging_files_enabled() ) {
@@ -191,12 +199,12 @@ final class Settings {
 		}
 		echo '<a href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT connection', 'wordpressconnector' ) . '</a></div>';
 
-		echo '<div class="wpconnector-summary-card"><h3>' . esc_html__( 'GitHub Actions', 'wordpressconnector' ) . '</h3>';
-		echo '<p class="wpconnector-state">' . esc_html( $paired ? __( 'Site authorization recorded', 'wordpressconnector' ) : __( 'Not connected', 'wordpressconnector' ) ) . '</p>';
+		echo '<div class="wpconnector-summary-card"><span class="wpconnector-card-icon" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><h3>' . esc_html__( 'GitHub Actions', 'wordpressconnector' ) . '</h3>';
+		echo '<p><span class="wpconnector-status ' . esc_attr( $paired ? 'is-recorded' : 'is-attention' ) . '">' . esc_html( $paired ? __( 'Site authorization recorded', 'wordpressconnector' ) : __( 'Not connected', 'wordpressconnector' ) ) . '</span></p>';
 		echo '<p>' . esc_html__( 'Remote workflow access still requires an independent check.', 'wordpressconnector' ) . '</p>';
 		echo '<a href="#wpconnector-github">' . esc_html__( 'Manage GitHub access', 'wordpressconnector' ) . '</a></div>';
 
-		echo '<div class="wpconnector-summary-card"><h3>' . esc_html__( 'Site readiness', 'wordpressconnector' ) . '</h3>';
+		echo '<div class="wpconnector-summary-card"><span class="wpconnector-card-icon" aria-hidden="true"><span class="dashicons dashicons-shield"></span></span><h3>' . esc_html__( 'Site readiness', 'wordpressconnector' ) . '</h3>';
 		echo '<p class="wpconnector-state">' . esc_html( sprintf( '%1$d / %2$d', $ready, $total ) ) . '</p>';
 		echo '<p>' . esc_html__( 'Basic requirements checked within this WordPress request.', 'wordpressconnector' ) . '</p>';
 		echo '<a href="#wpconnector-advanced">' . esc_html__( 'View technical checks', 'wordpressconnector' ) . '</a></div>';
@@ -320,7 +328,7 @@ final class Settings {
 		echo '<div class="wpconnector-connection-doctor">';
 		echo '<p><label for="wpconnector-mcp-address"><strong>' . esc_html__( 'Your WordPress MCP endpoint', 'wordpressconnector' ) . '</strong></label></p>';
 		echo '<input id="wpconnector-mcp-address" class="regular-text" readonly="readonly" type="url" value="' . esc_attr( rest_url( 'webactueel-wordpress-connector/v1/mcp' ) ) . '" />';
-		echo '<p><button type="button" class="button button-secondary" id="wpconnector-copy-mcp">' . esc_html__( 'Copy endpoint', 'wordpressconnector' ) . '</button> ';
+		echo '<p class="wpconnector-doctor-actions"><button type="button" class="button button-secondary" id="wpconnector-copy-mcp">' . esc_html__( 'Copy endpoint', 'wordpressconnector' ) . '</button> ';
 		echo '<button type="button" class="button button-secondary" id="wpconnector-test-mcp">' . esc_html__( 'Test MCP connection from this WordPress browser', 'wordpressconnector' ) . '</button></p>';
 		echo '<p role="status" aria-live="polite" id="wpconnector-mcp-doctor-result"></p>';
 		echo '<p><small>' . esc_html__( 'This test only uses your current signed-in WordPress session. It does NOT connect ChatGPT, authorize OAuth, test public access from ChatGPT, or make changes.', 'wordpressconnector' ) . '</small></p>';

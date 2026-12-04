@@ -102,4 +102,11 @@ foreach (array('role: \'tablist\'', "'aria-controls'", 'ArrowRight', 'ArrowLeft'
 }
 $check(strpos($js, 'Authorization') === false && strpos($js, 'localStorage') === false && strpos($js, 'wp.apiFetch') === false, 'Admin nav never handles credentials or mutations.');
 $check(strpos($css, '.wpconnector-panel[hidden]') !== false && strpos($css, '.wpconnector-admin ') !== false, 'Scoped styles and hidden panel enforcement.');
+foreach (array('wpconnector-brand-mark', 'wpconnector-version', 'wpconnector-status', 'wpconnector-doctor-actions', 'wpconnector-single') as $needle) {
+    $check(strpos($settings, $needle) !== false, 'Shared native workspace markup: ' . $needle);
+}
+$check(strpos($js, 'popstate') !== false && strpos($js, 'pushState') !== false && strpos($js, 'pendingPanelFocus') !== false,
+    'History navigation and cross-link focus remain explicit.');
+$check(strpos($css, 'forced-colors: active') !== false && strpos($css, 'min-height: 44px') !== false,
+    'Native focus/touch layout contract.');
 echo "WordPress-native admin UI contract PASS: scoped React, safe forms, accessible tabs and no secrets.\n";
