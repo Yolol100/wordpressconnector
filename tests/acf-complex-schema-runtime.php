@@ -29,6 +29,7 @@ $GLOBALS['acf_test_groups'] = array(
 $GLOBALS['acf_test_fields'] = array();
 $GLOBALS['acf_test_next_id'] = 1000;
 $GLOBALS['acf_test_fail_key'] = '';
+$GLOBALS['acf_value_calls'] = array();
 
 function get_post($id)
 {
@@ -44,11 +45,18 @@ function current_user_can($capability, ...$args): bool
 }
 function get_fields($target, $format = false): array
 {
+    $GLOBALS['acf_value_calls'][] = array('get_fields', $target);
     return array();
 }
 function update_field($key, $value, $target): bool
 {
+    $GLOBALS['acf_value_calls'][] = array('update_field', $target);
     return empty($GLOBALS['acf_test_update_failure']);
+}
+function delete_field($key, $target): bool
+{
+    $GLOBALS['acf_value_calls'][] = array('delete_field', $target);
+    return true;
 }
 function esc_html($value): string
 {
@@ -56,6 +64,7 @@ function esc_html($value): string
 }
 function get_field($key, $target, $format = false)
 {
+    $GLOBALS['acf_value_calls'][] = array('get_field', $target);
     return null;
 }
 function wp_json_encode($value): string
@@ -197,6 +206,7 @@ function acf_delete_field_group($id = 0): bool
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/Json.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/Input.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Security/Policy.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/class-registry.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/class-acfadapter.php';
@@ -735,4 +745,56 @@ try {
 }
 echo "ACF field index order, collision, dry-run and rollback contract OK\n";
 
+// Never allow the provider to select an implicit current post or a coerced ID.
+$invalid = array(
+    array('post_id' => true), array('post_id' => false), array('post_id' => 0),
+    array('post_id' => -1), array('post_id' => 4470.5), array('post_id' => '4470junk'),
+    array('post_id' => '4.47e3'), array('post_id' => ' 4470'), array('post_id' => null),
+    array('post_id' => array(4470)), array('post_id' => '999999999999999999999999'),
+    array('target' => 0), array('target' => -1), array('target' => '0'),
+    array('target' => '4.47e3'), array('target' => ''), array('target' => '   '),
+    array('target' => false, 'post_id' => 4470), array('target' => null, 'post_id' => 4470),
+);
+foreach ($invalid as $identity) {
+    foreach (array('get', 'update', 'delete') as $method) {
+        foreach (array(true, false) as $dry) {
+            $payload = $identity + array('fields' => 'update' === $method ? array('field_fixture' => 'value') : array('field_fixture'));
+            $beforeCalls = $GLOBALS['acf_value_calls'];
+            try {
+                $adapter->$method($payload, array('dry_run' => $dry));
+                throw new RuntimeException('Invalid ACF identity reached the provider.');
+            } catch (RuntimeException $error) {
+                if (!in_array($error->getMessage(), array('Identifier must be a positive integer.', 'ACF target must be an explicit nonempty identifier.'), true)) {
+                    throw $error;
+                }
+            }
+            if ($beforeCalls !== $GLOBALS['acf_value_calls']) {
+                throw new RuntimeException('Invalid ACF target caused a provider call.');
+            }
+        }
+    }
+}
+foreach (array(
+    array(array('post_id' => 4470), 4470), array(array('post_id' => '0004470'), 4470),
+    array(array('target' => '0004470'), '0004470'), array(array('target' => 4470), 4470),
+    array(array('target' => 'user_2'), 'user_2'), array(array('target' => 'category_3'), 'category_3'),
+    array(array('target' => 'event_4'), 'event_4'), array(array('target' => 'option'), 'option'),
+    array(array('target' => 'options', 'post_id' => 4470), 'options')
+) as list($identity, $expected)) {
+    foreach (array('get', 'update', 'delete') as $method) {
+        $payload = $identity + array('fields' => 'update' === $method ? array('field_fixture' => 'value') : array('field_fixture'));
+        $beforeCount = count($GLOBALS['acf_value_calls']);
+        $result = $adapter->$method($payload, array('dry_run' => false));
+        $calls = array_slice($GLOBALS['acf_value_calls'], $beforeCount);
+        if ($expected !== ($result['target'] ?? null) || !$calls) {
+            throw new RuntimeException('Explicit ACF target compatibility changed.');
+        }
+        foreach ($calls as $call) {
+            if ($expected !== $call[1]) {
+                throw new RuntimeException('ACF provider received a different target.');
+            }
+        }
+    }
+}
+echo "ACF exact target and named target compatibility contract OK\n";
 echo "complex ACF schema runtime contract OK\n";

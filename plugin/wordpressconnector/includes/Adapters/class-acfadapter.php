@@ -14,6 +14,7 @@ use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
+use Webactueel\WordPressConnector\Support\Input;
 
 require_once __DIR__ . '/../Support/class-chainedfailure.php';
 
@@ -1593,12 +1594,19 @@ final class AcfAdapter {
 	private function target( array $payload ) {
 		if ( array_key_exists( 'target', $payload ) ) {
 			$target = $payload['target'];
-			if ( is_int( $target ) || is_string( $target ) ) {
+			if ( is_int( $target ) || ( is_string( $target ) && is_numeric( $target ) ) ) {
+				// Do not let ambiguous numeric targets select another post.
+				Input::positive_id( $target );
 				return $target;
 			}
+			if ( is_string( $target ) && '' !== trim( $target ) ) {
+				// Preserve ACF's named user, taxonomy and options targets.
+				return $target;
+			}
+			throw new RuntimeException( 'ACF target must be an explicit nonempty identifier.' );
 		}
-		if ( isset( $payload['post_id'] ) ) {
-			return (int) $payload['post_id'];
+		if ( array_key_exists( 'post_id', $payload ) ) {
+			return Input::positive_id( $payload['post_id'] );
 		}
 		throw new RuntimeException( 'ACF target is required. Use payload.target or payload.post_id.' );
 	}
