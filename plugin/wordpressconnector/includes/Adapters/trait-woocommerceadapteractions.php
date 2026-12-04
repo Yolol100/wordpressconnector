@@ -250,6 +250,8 @@ trait WooCommerceAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 *
+	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function product_update( array $payload, array $context ): array {
 		$product = $this->product( $payload );
