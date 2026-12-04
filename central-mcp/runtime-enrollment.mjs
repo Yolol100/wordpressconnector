@@ -8,17 +8,24 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,createDecipheriv} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
-import {STAGING} from './staging-config.mjs';
+import {finishEnrollmentFixture} from './enrollment-result.mjs';
+import {STAGING,CONFIGURATION_PATH} from './staging-config.mjs';
 import {createManagedSiteBroker} from './src/managed-site-broker.mjs';
+import {createVPCWordPressPost} from './src/private-vpc-wordpress.mjs';
+import {createPrivateVPCWordPressEndpoint} from './src/private-vpc-wordpress-node.mjs';
 import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
 
 const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUBJECT='123456789';
 const origin='https://pairing.example.com',appCallback='https://client.example/callback';
 const loginSecret='fixture-secret-not-real-0123456789',upstreamToken='fixture-github-token-not-real-0123456789';
 const key='ab'.repeat(32),wpCode='C'.repeat(43),wpAccess='A'.repeat(43),wpRefresh='R'.repeat(43);
+const vpcMode=process.argv.includes('--vpc-egress');
+const durableMode=process.argv.includes('--durable-broker');
+const relayKey='12'.repeat(32);
 const root=await mkdtemp(join(tmpdir(),'central-enrollment-runtime-'));
 const vaultDb=new DatabaseSync(':memory:');
 let mf,broker,expectedGithub,expectedWp;
+let verified=false;
 const calls=[],unexpected=[];
 const common={modules:true,compatibilityDate:'2026-11-22',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public']};
 const pass=s=>console.log('PASS '+s);
@@ -60,20 +67,30 @@ const nativeRequest=(url,options,callback)=>{
     queueMicrotask(()=>{callback(res);res.emit('data',Buffer.from(JSON.stringify(result)));res.emit('end');});
   };return req;
 };
+const relayBinding=createPrivateVPCWordPressEndpoint({origin,key:relayKey,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
+async function fixtureVPC(req){
+  const result=await relayBinding.fetch(new globalThis.Request(req.url,{method:req.method,
+    headers:new globalThis.Headers(req.headers),body:await req.text(),redirect:'manual'}));
+  return new Response(await result.text(),{status:result.status,headers:new Headers(result.headers)});
+}
 async function options(browserClient){
   const enabled=Boolean(browserClient);
+  const durable=enabled&&durableMode;
+  const brokerService=durable?{name:'resource',entrypoint:'ManagedSiteRead'}:fixtureBroker;
   return convertV4MiniflareOptions({host:'127.0.0.1',port:0,kvPersist:join(root,'kv'),d1Persist:join(root,'d1'),workers:[
     {...common,name:'driver',script:`export default {async fetch(req,env){const url=${JSON.stringify(MCP)};const headers=new Headers(req.headers);headers.set('host',new URL(url).host);return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
     {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
-      bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{})},
-      serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
+      bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{}),
+        ...(durable?{SITE_PRIVATE_VPC_ENABLED:'1',SITE_ENROLLMENT_ORIGIN:origin,SITE_PRIVATE_VAULT_KEY:key,SITE_PRIVATE_EGRESS_KEY:relayKey}:{})},
+      serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:brokerService}:{}),...(durable?{SITE_PRIVATE_EGRESS:fixtureVPC}:{})},
+      ...(durable?{durableObjects:{SITE_PRIVATE_VAULT:{className:'PrivateSiteReadVault',useSQLite:true}}}:{}),d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
     {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
       bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
         ...(enabled?{SITE_ENROLLMENT_ENABLED:'1',SITE_ENROLLMENT_ORIGIN:origin,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{})},
       kvNamespaces:{OAUTH_KV:'enrollment-kv'},d1Databases:{SITE_ENROLLMENT_SESSIONS:'enrollment-db'},
       secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'enrollment-store',secret_name:'fixture-login'},
         ...(enabled?{SITE_ENROLLMENT_KEY:{store_id:'enrollment-store',secret_name:'fixture-session-key'}}:{})},
-      ...(enabled?{serviceBindings:{SITE_ENROLLMENT:{name:'resource',entrypoint:'SiteEnrollment'},SITE_READ_BROKER:fixtureBroker}}:{}),
+      ...(enabled?{serviceBindings:{SITE_ENROLLMENT:{name:'resource',entrypoint:'SiteEnrollment'},SITE_READ_BROKER:brokerService}}:{}),
       outboundService:async req=>{
         if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
           const body=new URLSearchParams(await req.text());assert.equal(body.get('client_secret'),loginSecret);
@@ -136,7 +153,9 @@ try{
   // KV is persisted only under this disposable fixture directory.
   mf=new Miniflare(await options());await secret('GITHUB_CLIENT_SECRET',loginSecret);
   assert.equal((await fetchLocal(AUTH+'/wordpress/connect?origin='+origin)).status,404);
-  pass('default auth Worker exposes no enrollment');
+  const blocked=await fetchLocal(AUTH+CONFIGURATION_PATH);
+  assert.equal(blocked.status,503);assert.doesNotMatch(await blocked.text(),/<form/);
+  pass('default auth Worker exposes only an unavailable configuration notice, no enrollment');
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
   const appClient=await register(appCallback,'Fixture existing MCP client',['authorization_code','refresh_token']);
   // Miniflare version/option adapters may discard ephemeral KV state across
@@ -165,7 +184,12 @@ try{
     await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
   }
   await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
-  broker=createManagedSiteBroker({registry:db,vaultDb,key:Buffer.from(key,'hex'),origin,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
+  const resolve4=async()=>['93.184.216.34'];
+  const nativePost=vpcMode?createVPCWordPressPost({origin,key:relayKey,binding:relayBinding}):undefined;
+  if(!durableMode)broker=createManagedSiteBroker({registry:db,vaultDb,key:Buffer.from(key,'hex'),origin,
+    resolve4:vpcMode?async()=>assert.fail('Node DNS used on the Worker side'):resolve4,
+    request:vpcMode?()=>assert.fail('Node HTTPS used on the Worker side'):nativeRequest,nativePost});
+  if(vpcMode||durableMode)pass('private VPC transport fixture enabled; no public fallback');
   // Probe the same dedicated browser client directly against the real provider.
   // An abandoned enrollment must not leave a normal long-lived app grant.
   const probeVerifier=nonce();
@@ -187,7 +211,11 @@ try{
   assert.equal(broadExchange.status,400);
   assert.equal((await broadExchange.json()).error,'invalid_grant');
   cookies.clear();pass('dedicated browser client rejects expanded scopes');
-  const start=await browser(AUTH+'/wordpress/connect?'+new URLSearchParams({origin}));
+  const page=await browser(AUTH+CONFIGURATION_PATH);
+  assert.equal(page.status,200);assert.match(await page.text(),/name="origin"/);
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  const start=await browser(AUTH+CONFIGURATION_PATH,{...form({origin}),
+    headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,'sec-fetch-site':'same-origin'}});
   assert.equal(start.status,302);assert.match(start.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Lax/);
   const centralURL=new URL(start.headers.get('location'));assert.equal(centralURL.searchParams.get('redirect_uri'),CENTRAL_CALLBACK);
   assert.equal(centralURL.searchParams.get('client_id'),browserClient);pass('plugin link starts encrypted one-use session on existing auth Worker');
@@ -221,7 +249,7 @@ try{
   assert.deepEqual(calls,['token','connector.discover','site.identity.inspect']);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM central_enrollment_sessions').first()).n,0);
   assert.equal((await db.prepare('SELECT write_granted AS w FROM central_site_grants').first()).w,0);
-  const row=vaultDb.prepare('SELECT * FROM wpconnector_vault').get();assert.equal(row.status,'ready');assert.ok(!Buffer.from(row.encrypted).includes(Buffer.from(wpRefresh)));
+  if(!durableMode){const row=vaultDb.prepare('SELECT * FROM wpconnector_vault').get();assert.equal(row.status,'ready');assert.ok(!Buffer.from(row.encrypted).includes(Buffer.from(wpRefresh)));}
   pass('actual Worker callback -> native token fixture -> encrypted vault -> proof -> D1 activation');
   const revokedBrowser=await fetchLocal(MCP,{headers:{authorization:'Bearer '+enrollmentToken}});
   assert.equal(revokedBrowser.status,401,'temporary enrollment access token must be revoked by the actual provider');
@@ -236,6 +264,8 @@ try{
   const appToken=appPair.access_token;assert.ok(appToken);assert.ok(appPair.refresh_token);
   assert.equal(appPair.expires_in,3600,'existing app lifetime unchanged');
   pass('independent existing app OAuth grant and refresh capability unchanged');
+  assert.deepEqual(toolData(await rpc(appToken,'wordpress_site_configuration',{})),
+    {configuration_url:AUTH+CONFIGURATION_PATH,access:'read-only',status:'requires-browser-admin-consent'});
   const sites=toolData(await rpc(appToken,'wordpress_sites_list',{})).sites;assert.equal(sites.length,1);assert.equal(sites[0].site_url,origin);assert.equal(sites[0].access,'read');
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');
@@ -246,6 +276,17 @@ try{
   assert.equal((await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'})).isError,true);
   assert.equal(calls.length,previous);pass('registry revocation prevents subsequent native access');
   assert.deepEqual(unexpected,[]);pass('no unexpected external requests');
-  console.log('ENROLLMENT_RUNTIME_PASS');
-}catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message,e.stack?.split('\n').slice(1,4).join('\n'));process.exitCode=1;}
-finally{if(mf)await mf.dispose();vaultDb.close();await rm(root,{recursive:true,force:true,maxRetries:3});console.log('ENROLLMENT_FIXTURE_REMOVED');}
+  verified=true;
+}catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message,e.stack?.split('\n').slice(1,4).join('\n'));}
+
+process.exitCode=await finishEnrollmentFixture({
+  verified,
+  steps:[
+    ['miniflare',async()=>{if(mf)await mf.dispose();}],
+    ['vault',()=>vaultDb.close()],
+    ['directory',()=>rm(root,{recursive:true,force:true,maxRetries:3})],
+  ],
+  incomingExit:()=>process.exitCode,
+  info:console.log,
+  error:console.error,
+});

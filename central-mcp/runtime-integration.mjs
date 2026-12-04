@@ -154,7 +154,16 @@ try{
   const db=await mf.getD1Database('REGISTRY','resource');localDb=db;
   const sql=await readFile('schema.sql','utf8');await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
   const discovery=result(await rpc(accessToken,'server/discover',{}));assert.ok(discovery.supportedVersions.includes('2026-07-28'));pass('actual auth-to-resource RPC and modern MCP discovery');
-  const listed=result(await rpc(accessToken,'tools/list'));assert.deepEqual(listed.tools.map(t=>t.name).sort(),withBroker?['wordpress_site_read_execute','wordpress_site_read_plan','wordpress_sites_list']:['wordpress_site_read_plan','wordpress_sites_list']);pass('exact read-only MCP tools for current binding');
+  const listed=result(await rpc(accessToken,'tools/list'));
+  const expected=['wordpress_site_read_plan','wordpress_sites_list'];
+  if(withBroker)expected.push('wordpress_site_read_execute');
+  if(staging&&withBroker)expected.push('wordpress_site_configuration');
+  assert.deepEqual(listed.tools.map(t=>t.name).sort(),expected.sort());pass('exact read-only MCP tools for current binding');
+  if(staging&&withBroker){
+    assert.deepEqual(toolData(await rpc(accessToken,'tools/call',{name:'wordpress_site_configuration',arguments:{}})),
+      {configuration_url:AUTH+'/wordpress/configure',access:'read-only',status:'requires-browser-admin-consent'});
+    pass('same app exposes only the fixed staging configuration link');
+  }
   for(const tool of listed.tools){assert.equal(tool.annotations?.readOnlyHint,true,tool.name);assert.equal(tool.annotations?.destructiveHint,false,tool.name);assert.equal(tool.annotations?.idempotentHint,true,tool.name);assert.equal(tool.annotations?.openWorldHint,false,tool.name);}pass('explicit read-only tool safety annotations');
   const list=(cursor)=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:cursor===undefined?{}:{cursor}});
   assert.deepEqual(toolData(await list()),{sites:[]});pass('no membership yields empty site list');

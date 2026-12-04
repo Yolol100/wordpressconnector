@@ -23,6 +23,7 @@ final class NativeOAuthServer {
 	private const STORE_PREFIX     = 'wpconnector_native_oauth_';
 	private const SCOPE            = 'wpconnector:read';
 	private const FILES_SCOPE      = 'wpconnector:files';
+	private const DRAFT_TITLE_SCOPE = 'wpconnector:draft-title';
 	private const CODE_TTL         = 300;
 	private const ACCESS_TTL       = 900;
 	private const REFRESH_TTL      = 2592000;
@@ -94,6 +95,51 @@ final class NativeOAuthServer {
 			|| ( self::SCOPE . ' ' . self::FILES_SCOPE === $scope && self::staging_files_enabled() );
 	}
 
+	/**
+	 * Return the exact, expiring owner-configured staging target. This flag
+	 * alone never issues a token. The administrator must consent separately.
+	 *
+	 * @return array|null Current private target binding.
+	 */
+	public static function central_draft_title_binding(): ?array {
+		if ( ! self::central_client_enabled() || ! self::central_only_profile()
+			|| ! defined( 'WPCONNECTOR_CENTRAL_DRAFT_TITLE_GRANT' ) ) {
+			return null;
+		}
+		$grant = constant( 'WPCONNECTOR_CENTRAL_DRAFT_TITLE_GRANT' );
+		$now   = time();
+		if ( ! is_array( $grant ) || 3 !== count( $grant )
+			|| ! is_int( $grant['post_id'] ?? null ) || $grant['post_id'] <= 0
+			|| ! is_string( $grant['epoch'] ?? null ) || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $grant['epoch'] )
+			|| ! is_int( $grant['expires_at'] ?? null ) || $grant['expires_at'] <= $now
+			|| $grant['expires_at'] > $now + self::REFRESH_TTL ) {
+			return null;
+		}
+		return array(
+			'post_id'    => $grant['post_id'],
+			'epoch'      => $grant['epoch'],
+			'expires_at' => $grant['expires_at'],
+		);
+	}
+
+	/**
+	 * Recheck the actual draft and account for every grant use.
+	 *
+	 * @param int   $user_id Verified WordPress administrator.
+	 * @param array $binding Current exact target binding.
+	 * @return bool Whether the exact unpublished post is editable.
+	 */
+	private static function draft_title_target_allowed( int $user_id, array $binding ): bool {
+		$id = $binding['post_id'];
+		if ( ! user_can( $user_id, 'manage_options' ) || ! user_can( $user_id, 'edit_post', $id ) ) {
+			return false;
+		}
+		$post = get_post( $id );
+		return $post instanceof \WP_Post && (int) $post->ID === $id
+			&& 'post' === $post->post_type && 'draft' === $post->post_status
+			&& '' === (string) $post->post_password;
+	}
+
 	/** Issuer. */
 	public static function issuer(): string {
 		return rtrim( home_url( '/' ), '/' );
@@ -116,8 +162,20 @@ final class NativeOAuthServer {
 			'revocation_endpoint_auth_methods_supported' => array( 'none' ),
 			'client_id_metadata_document_supported'      => true,
 			'authorization_response_iss_parameter_supported' => true,
-			'scopes_supported'                           => self::staging_files_enabled() ? array( self::SCOPE, self::FILES_SCOPE ) : array( self::SCOPE ),
+			'scopes_supported'                           => self::supported_scopes(),
 		);
+	}
+
+	/** Return the currently configured OAuth scope catalog, not a token grant. */
+	private static function supported_scopes(): array {
+		$scopes = array( self::SCOPE );
+		if ( self::staging_files_enabled() ) {
+			$scopes[] = self::FILES_SCOPE;
+		}
+		if ( null !== self::central_draft_title_binding() ) {
+			$scopes[] = self::DRAFT_TITLE_SCOPE;
+		}
+		return $scopes;
 	}
 
 	/** Discovery path. */
@@ -325,15 +383,22 @@ final class NativeOAuthServer {
 	}
 
 	/**
-	 * The central client is strictly read-only, independently of file scopes
-	 * approved for the original ChatGPT client.
+	 * The central client remains read-only by default. Its distinct draft
+	 * scope requires an exact owner-configured staging target; file scope
+	 * never applies to this client.
 	 *
 	 * @param string $client_id Exact OAuth client identifier.
 	 * @param string $scope Canonical requested or granted scope.
 	 */
 	private static function client_scope_allowed( string $client_id, string $scope ): bool {
-		return self::client_allowed( $client_id )
-			&& ( self::CENTRAL_CLIENT === $client_id ? self::SCOPE === $scope : self::scope_allowed( $scope ) );
+		if ( ! self::client_allowed( $client_id ) ) {
+			return false;
+		}
+		if ( self::CENTRAL_CLIENT !== $client_id ) {
+			return self::scope_allowed( $scope );
+		}
+		return self::SCOPE === $scope
+			|| ( self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $scope && null !== self::central_draft_title_binding() );
 	}
 
 	/**
@@ -432,6 +497,8 @@ final class NativeOAuthServer {
 			$data['scope'] = self::SCOPE;
 		} elseif ( self::FILES_SCOPE . ' ' . self::SCOPE === $data['scope'] ) {
 			$data['scope'] = self::SCOPE . ' ' . self::FILES_SCOPE;
+		} elseif ( self::DRAFT_TITLE_SCOPE . ' ' . self::SCOPE === $data['scope'] ) {
+			$data['scope'] = self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE;
 		}
 		if ( $setup ? self::SCOPE !== $data['scope'] : ! self::client_scope_allowed( $data['client_id'], $data['scope'] ) ) {
 			return null;
@@ -445,6 +512,10 @@ final class NativeOAuthServer {
 	 * @param array $params params.
 	 */
 	private static function consent_nonce( array $params ): string {
+		// A new target or grant epoch invalidates an old displayed consent.
+		if ( self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === ( $params['scope'] ?? '' ) ) {
+			$params['draft_binding'] = self::central_draft_title_binding();
+		}
 		return 'wpconnector_native_oauth_consent_' . hash( 'sha256', wp_json_encode( $params ) );
 	}
 
@@ -492,10 +563,12 @@ final class NativeOAuthServer {
 	 * @param string $requested_scope Canonical OAuth request scope.
 	 * @param string $decision        Submitted consent action.
 	 * @param bool   $files_permitted Whether WordPress permits file editing.
+	 * @param bool   $draft_permitted Whether the exact central draft is editable.
 	 * @return string|null Scope to grant, or null to deny.
 	 */
-	private static function consent_scope( string $requested_scope, string $decision, bool $files_permitted ): ?string {
-		if ( ! self::scope_allowed( $requested_scope ) ) {
+	private static function consent_scope( string $requested_scope, string $decision, bool $files_permitted, bool $draft_permitted = false ): ?string {
+		$draft_scope = self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $requested_scope;
+		if ( ! self::scope_allowed( $requested_scope ) && ! ( $draft_scope && null !== self::central_draft_title_binding() ) ) {
 			return null;
 		}
 		if ( 'approve' === $decision ) {
@@ -503,6 +576,9 @@ final class NativeOAuthServer {
 		}
 		if ( 'approve_files' === $decision && self::SCOPE . ' ' . self::FILES_SCOPE === $requested_scope
 			&& $files_permitted && self::staging_files_enabled() ) {
+			return $requested_scope;
+		}
+		if ( 'approve_draft_title' === $decision && $draft_scope && $draft_permitted ) {
 			return $requested_scope;
 		}
 		return null;
@@ -545,12 +621,16 @@ final class NativeOAuthServer {
 		$files_requested = self::SCOPE . ' ' . self::FILES_SCOPE === $params['scope'];
 		$files_permitted = $files_requested && self::staging_files_enabled()
 			&& ( current_user_can( 'edit_plugins' ) || current_user_can( 'edit_themes' ) );
+		$draft_requested = self::CENTRAL_CLIENT === $params['client_id']
+			&& self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $params['scope'];
+		$draft_binding   = $draft_requested ? self::central_draft_title_binding() : null;
+		$draft_permitted = null !== $draft_binding && self::draft_title_target_allowed( get_current_user_id(), $draft_binding );
 		if ( 'POST' === $method ) {
 			check_admin_referer( self::consent_nonce( $params ) );
 			$decision = isset( $_POST['wpconnector_oauth_decision'] ) && is_string( $_POST['wpconnector_oauth_decision'] )
 				? sanitize_text_field( wp_unslash( $_POST['wpconnector_oauth_decision'] ) ) : '';
 
-			$granted_scope = self::consent_scope( $params['scope'], $decision, $files_permitted );
+			$granted_scope = self::consent_scope( $params['scope'], $decision, $files_permitted, $draft_permitted );
 			if ( null === $granted_scope ) {
 				self::send_callback( $params, array( 'error' => 'access_denied' ) );
 			}
@@ -562,18 +642,21 @@ final class NativeOAuthServer {
 			if ( ! self::client_scope_allowed( $params['client_id'], $granted_scope ) ) {
 				self::send_callback( $params, array( 'error' => 'access_denied' ) );
 			}
-			$code = self::issue(
-				'code',
-				array(
-					'user_id'        => get_current_user_id(),
-					'client_id'      => $params['client_id'],
-					'redirect_uri'   => $params['redirect_uri'],
-					'code_challenge' => $params['code_challenge'],
-					'resource'       => $params['resource'],
-					'scope'          => $granted_scope,
-				),
-				self::CODE_TTL
+			$owner = array(
+				'user_id'        => get_current_user_id(),
+				'client_id'      => $params['client_id'],
+				'redirect_uri'   => $params['redirect_uri'],
+				'code_challenge' => $params['code_challenge'],
+				'resource'       => $params['resource'],
+				'scope'          => $granted_scope,
 			);
+			if ( self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $granted_scope ) {
+				if ( ! $draft_permitted || $draft_binding !== self::central_draft_title_binding() ) {
+					self::send_callback( $params, array( 'error' => 'access_denied' ) );
+				}
+				$owner['draft_binding'] = $draft_binding;
+			}
+			$code = self::issue( 'code', $owner, self::CODE_TTL );
 			if ( null === $code ) {
 				wp_die( 'Unable to issue authorization code.', 'OAuth unavailable', array( 'response' => 503 ) );
 			}
@@ -584,7 +667,10 @@ final class NativeOAuthServer {
 		header( 'X-Frame-Options: DENY', true );
 		$is_central = self::CENTRAL_CLIENT === $params['client_id'];
 		$html       = '<h1>' . ( $is_central ? esc_html__( 'Connect Webactueel Management to this staging site', 'wordpressconnector' ) : esc_html__( 'Connect ChatGPT to this WordPress site', 'wordpressconnector' ) ) . '</h1>';
-		if ( $is_central ) {
+		if ( $draft_requested && $draft_permitted ) {
+			/* translators: %d: exact unpublished post ID. */
+			$html .= '<p>' . esc_html( sprintf( __( 'Allow the registered Webactueel staging server to read and change only the title of existing draft post ID %d. No publishing, other posts, files or updates. The grant expires or can be revoked.', 'wordpressconnector' ), $draft_binding['post_id'] ) ) . '</p>';
+		} elseif ( $is_central ) {
 			$html .= '<p>' . esc_html__( 'Authorize the registered Webactueel staging server to inspect this exact site. This connection cannot edit files or content, install updates or authorize another site.', 'wordpressconnector' ) . '</p>';
 		} elseif ( $files_requested && $files_permitted ) {
 			$html .= '<p>' . esc_html__( 'Optional staging file editing is available for this administrator. It is limited to existing CSS, TXT and Markdown files and still requires explicit confirmation, SHA-256 checks and rollback.', 'wordpressconnector' ) . '</p>';
@@ -603,6 +689,9 @@ final class NativeOAuthServer {
 		$html .= '<p><button type="submit" name="wpconnector_oauth_decision" value="approve">' . esc_html__( 'Allow read-only access', 'wordpressconnector' ) . '</button> ';
 		if ( $files_permitted ) {
 			$html .= '<button type="submit" name="wpconnector_oauth_decision" value="approve_files">' . esc_html__( 'Allow staging file edits', 'wordpressconnector' ) . '</button> ';
+		}
+		if ( $draft_permitted ) {
+			$html .= '<button type="submit" name="wpconnector_oauth_decision" value="approve_draft_title">' . esc_html__( 'Allow this draft title only', 'wordpressconnector' ) . '</button> ';
 		}
 		$html .= '<button type="submit" name="wpconnector_oauth_decision" value="deny">' . esc_html__( 'Deny', 'wordpressconnector' ) . '</button></p></form>';
 		wp_die(
@@ -776,7 +865,7 @@ final class NativeOAuthServer {
 		if ( null === $data || ! self::account_valid( $data ) || ! self::grant_active( $data ) ) {
 			return null;
 		}
-		return array(
+		$claims = array(
 			'active'     => true,
 			'iss'        => self::issuer(),
 			'sub'        => 'wp:' . (string) $data['user_id'],
@@ -788,6 +877,11 @@ final class NativeOAuthServer {
 			'iat'        => $data['issued_at'],
 			'token_type' => 'Bearer',
 		);
+		if ( isset( $data['draft_binding'] ) ) {
+			$claims['draft_post_id'] = $data['draft_binding']['post_id'];
+			$claims['draft_epoch']   = $data['draft_binding']['epoch'];
+		}
+		return $claims;
 	}
 
 	/**
@@ -807,6 +901,7 @@ final class NativeOAuthServer {
 			&& ( $grant['client_id'] ?? '' ) === $owner['client_id']
 			&& ( $grant['resource'] ?? '' ) === OAuthResourceServer::resource()
 			&& ( $grant['scope'] ?? '' ) === ( $owner['scope'] ?? '' )
+			&& ( $grant['draft_binding'] ?? null ) === ( $owner['draft_binding'] ?? null )
 			&& is_string( $owner['scope'] ?? null )
 			&& self::client_scope_allowed( $owner['client_id'], $owner['scope'] );
 	}
@@ -843,9 +938,27 @@ final class NativeOAuthServer {
 			&& ( $data['resource'] ?? '' ) === OAuthResourceServer::resource()
 			&& is_string( $data['scope'] ?? null )
 			&& self::client_scope_allowed( $data['client_id'], $data['scope'] )
-			&& ( self::SCOPE === $data['scope'] || user_can( $id, 'edit_plugins' ) || user_can( $id, 'edit_themes' ) )
+			&& self::account_scope_valid( $id, $data )
 			&& (bool) get_userdata( $id )
 			&& user_can( $id, 'manage_options' );
+	}
+
+	/**
+	 * Enforce the action-specific account and immutable grant binding.
+	 *
+	 * @param int   $id Verified account ID.
+	 * @param array $data Token or authorization code record.
+	 * @return bool Whether the scope is still authorized.
+	 */
+	private static function account_scope_valid( int $id, array $data ): bool {
+		if ( self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $data['scope'] ) {
+			$binding = self::central_draft_title_binding();
+			return self::CENTRAL_CLIENT === $data['client_id'] && null !== $binding
+				&& ( $data['draft_binding'] ?? null ) === $binding
+				&& self::draft_title_target_allowed( $id, $binding );
+		}
+		return ! isset( $data['draft_binding'] )
+			&& ( self::SCOPE === $data['scope'] || user_can( $id, 'edit_plugins' ) || user_can( $id, 'edit_themes' ) );
 	}
 
 	/**
@@ -942,6 +1055,9 @@ final class NativeOAuthServer {
 			'issued_at'           => $now,
 			'expires_at'          => $now + self::ACCESS_TTL,
 		);
+		if ( isset( $owner['draft_binding'] ) ) {
+			$payload['draft_binding'] = $owner['draft_binding'];
+		}
 		$access  = self::issue( 'access', $payload, self::ACCESS_TTL );
 		if ( null === $access ) {
 			return self::token_error( 'server_error', 503 );
@@ -1015,6 +1131,7 @@ final class NativeOAuthServer {
 					'resource'            => OAuthResourceServer::resource(),
 					'scope'               => $data['scope'],
 					'_oauth_installation' => $data['_oauth_installation'],
+					'draft_binding'       => $data['draft_binding'] ?? null,
 				),
 				self::REFRESH_TTL
 			);

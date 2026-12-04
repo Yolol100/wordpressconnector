@@ -1,5 +1,22 @@
 # Private site read delegation (candidate only)
 
+## Experimental draft-title gateway (not deployable)
+
+The draft-title gateway adds two conditional tools, preview and apply, for one existing
+unpublished post. They are absent in all checked-in deployment modes. They require
+an explicit enable flag, a canonical exact origin, a private broker binding, a separately
+issued `sites:draft-title` OAuth scope, and a current registry grant for the exact site.
+An existing read grant, by itself, never permits an update.
+
+The private RPC cannot accept a URL or general WordPress action from a caller.
+An exact receipt and a current registry match are required after dispatch. The private
+broker must independently enforce real owner consent for the exact request, draft
+status, WordPress capabilities and a fresh state token under the native mutation lock.
+It must verify the independently reread title, support a separately approved restore,
+and fail closed without forwarding the central OAuth token or logging draft bodies.
+No issuer changes, broker deployment, release package or production authorization
+are included. A matching local fixture is not a live WordPress or ChatGPT test.
+
 The central MCP gateway may prepare empty-payload read plans for exactly
 `site.identity.inspect` and `connector.discover`. These are the two actions
 permitted by the native WordPress OAuth read boundary in MCP/Controller.php.
@@ -93,3 +110,288 @@ The WordPress administrator settings offer a fixed `Connect ChatGPT` link for th
 ## Single connection installation profile (candidate)
 
 A fresh installation with the existing explicit staging-origin pin and no previous native or GitHub approval now selects the central route only. Ordinary administrator activation queues a short-lived navigation to the existing central connection on the next normal Plugins-screen GET after WordPress Core completes activation; the per-administrator, site-bound activation record is consumed once and no untrusted activation query parameter is used; no native OAuth mode, grant, token, GitHub approval or external request is created by activation. The single settings page and fallback notice offer only Connect ChatGPT, plus local revocation when applicable. The existing WordPress administrator/nonce/PKCE consent POST initializes the native OAuth epoch for the central client, with no separate enable switch. A central-mode approval disables the standalone OAuth client and standalone file scope; it fails closed if the staging pin is no longer valid. Central-profile settings cannot create a new legacy GitHub pairing or direct MCP application password. Existing installations with stored legacy approvals retain their routes and revocation controls until a tested migration, and existing native WordPress authentication is not removed. Local approval is explicitly not proof of central registration. No production authorization, automatic ChatGPT account linking, central write grants, live registry disconnect/re-enrollment or legacy transport retirement is inferred from this profile. The already approved site/account registration, deployed private broker and live acceptance remain prerequisites.
+
+## Single-draft title broker (unbound candidate)
+
+`createDraftTitleBroker` implements the gateway's private `draftTitle` contract. Its opt-in migration records a five-minute preview and an exact title HMAC (a separate non-extractable HMAC-SHA-256 key), never the text. The broker independently checks the pinned origin, authenticated gateway identity tuple and current registry write grant. It does not approve edits: a separate authenticated owner surface must show the exact title and target and approve that exact intent. Before dispatch, one conditional database update consumes the approval and rechecks the site grant, identity, expiry and preview snapshot. Unknown outcomes consume the approval; do not automatically retry or mint another intent. Confirm success only after an independent read returns the exact title for the same unpublished post and the grant remains active. Retain consumed IDs for reconciliation before applying any retention policy.
+
+The injected private site port is intentionally not connected to the general WordPress action endpoint or the existing read credential. Before activation it must use a separately issued native site capability, check the draft predicate and snapshot against the locked WordPress state immediately before the mutation via the canonical Runner, and provide authenticated independent readback, bounded I/O and tested restoration. The deployable private RPC binding, verified owner approval surface, separate OAuth scope issuance, gated grant lifecycle, site write port, restore verification and live acceptance remain unconfigured. The npm tests exercise the broker and gateway with real SQLite predicates and synthetic native site operations; this is not WordPress or Cloudflare deployment evidence.
+
+The private `createDraftTitleApproval` composition now shares the broker's exact title HMAC and validation. It requires a trusted, independently authenticated owner-consent verifier to attest the exact identity, title digest, snapshot, expiry and fresh administrator approval. A conditional SQL update approves only a current pending intent with an unchanged snapshot and current write grant. It neither grants site access nor mints an OAuth token. The verification callback and authenticated owner UI are not implemented by this composition; it must never be registered as an MCP tool or a public approval endpoint. Seven additional tests exercise the real SQLite approval predicate, concurrent and repeated consent, revocation, expiry, exact-title binding, synthetic write/readback and separate restoration. This does not prove a real WordPress write or recovery. The deployment remains disabled pending all native site, credential, owner-consent and actual app acceptance gates.
+
+## Bounded central management (unbound candidate)
+
+See [MANAGEMENT.md](MANAGEMENT.md) for the three exact capability contracts, independent grants, approval authority, unresolved-write interlock and isolated Worker/D1 regression. No new native write scope or production deployment is enabled.
+
+## Direct execution profile (opt-in staging candidate)
+
+Routine changes must not require an extra owner prompt after the owner has
+explicitly granted the particular operation and target. The new
+wordpress_draft_title_direct tool is the first bounded action family. It does
+not expose the generic Runner, filesystem, Elementor or WooCommerce writes.
+The previous separately approved preview/apply tools remain unchanged.
+
+The separate OAuth scope sites:draft-title:direct is disabled by default.
+The auth Worker may advertise and issue it only for the existing, independently
+verified MCP client ID, exact staging issuer/resource and tenant. Code and
+refresh token exchanges require the exact approved client, read scope and
+direct scope; enrollment and other resources may not inherit it. The resource
+Worker needs the separate private SITE_DIRECT_DRAFT_TITLE_BROKER binding and
+SITE_DIRECT_DRAFT_TITLE_ENABLED='1'; neither is configured in deployment.
+OAuth login alone never grants access to a WordPress site or post. ChatGPT's
+own tool approval policies are independent and are not bypassed.
+
+The optional schema-direct-draft-title.sql migration creates standing grants
+and a durable request ledger, but creates no permissions. A trusted private
+owner controller must verify administrator consent, exact tenant/user/site/
+origin/post and native scope before creating a grant. Grants expire within
+30 days; revocation precedes replacement and grant IDs are never reused.
+The original central write grant and read grant remain necessary. This
+first candidate permits repeated title changes only on one explicitly
+authorized existing unpublished post per standing grant. Multiple approved
+sites and objects use separate grants under the same app. The owner-grant
+provisioning UI, native credential and verified WordPress transport are
+not supplied by the fixture or this migration.
+
+One MCP call performs an insert-only request claim, obtains a private
+site port, obtains a durable pre-write recovery reference and state digest,
+rechecks the current exact grant, applies the narrow change and independently
+reads the persisted result. The local port must enforce current native
+WordPress permission and locked snapshot/status and persist compensation
+before mutation; it must never publish or modify unrelated fields.
+Both manual and direct title migrations now define the same shared
+canonical-origin/post lock. Each broker acquires it before native dispatch,
+including when different registry records refer to the same origin. Only a
+verified write or a confirmed pre-dispatch failure releases its exact claim.
+A lost reply, revoked grant after dispatch or wrong readback retains the
+shared lock for independent reconciliation. No expiry or automatic stealing
+is permitted. If an earlier candidate schema was used, reconcile all prior
+in-flight and uncertain requests before enabling this new lock; these
+migrations do not infer historical outcomes. A lost lock-acquisition receipt
+may also require independent reconciliation.
+Concurrent or repeated requests cannot dispatch again. A lost reply, revoked
+grant after dispatch or wrong readback retains an unverified object claim
+and recovery reference. No blind retry or destructive automatic rollback is
+allowed; independent reconciliation must establish the real site state before
+releasing that claim. The ledger stores a keyed title digest, not draft text.
+An explicit restore to the known original title can be a subsequent ordinary
+authorized command after a verified change. Automatic native compensation
+and the private reconciliation/recovery controller remain deployment gates.
+
+Local verification with pinned dependencies, no cloud provisioning:
+    npm test
+    npm run build
+    npm run build:auth
+    node runtime-integration.mjs
+    node runtime-integration.mjs --staging --broker
+    node runtime-enrollment.mjs
+    node runtime-direct-draft-title.mjs
+
+The last script uses actual built OAuth and MCP Workers, genuine named
+private Worker RPC and local D1. It registers synthetic OAuth clients with
+the provider, proves denied scope from a different client, proves read-only
+tokens cannot dispatch, and runs direct edit/restore on two synthetic native
+site ports under a single direct OAuth grant. The independent database
+readbacks validate the synthetic native state and retained recovery record.
+It also checks request replay and revocation after OAuth refresh.
+The fixture grants, fake native tables and fixture HMAC key must never be
+deployed. No actual owner consent, WordPress save, external app invocation,
+public latency or live restore has been demonstrated by this script.
+
+## Cloudflare-compatible private vault storage (unbound candidate)
+
+The existing encrypted WordPress vault can now use the synchronous SQLite
+API of a SQLite-backed Durable Object through createDurableVaultDb. It uses
+the same AES-256-GCM records, exact schema, owner binding, revisions and
+compare-and-swap lifecycle as the Node SQLite vault. Only the four exact
+internal vault statements are accepted. Mutation counts use RETURNING
+rather than billing rowsWritten (which includes index operations), and BLOB
+values are converted without exposing or serializing credential values.
+
+The adapter consumes every SQL cursor before yielding and explicitly waits
+for storage.sync before a code exchange, token rotation or remote revoke.
+After the wait it rechecks the current claim and relevant grant. A deployed
+composition must retain normal Durable Object input/output gates; do not use
+allowUnconfirmed, disable output gates, expose the database or expose a token
+returning RPC. Only a trusted private broker may construct the vault with a
+securely managed independent key. This change does not create that broker,
+provision a namespace, bind a resource, grant permissions, or migrate any
+existing database. SQLite-backed Durable Objects have a free-plan option;
+the account's real plan and usage limits must be verified before provisioning.
+
+Run node runtime-durable-vault.mjs after the pinned npm install. It uses actual
+local workerd Durable Object SQLite storage and synthetic native OAuth calls.
+It checks exact SQL access, encrypted BLOBs, a stale CAS, concurrent code and
+refresh claims, fresh vault construction from the same stored rows, revoked
+registry denial, durable revocation and a revocation during storage sync.
+The fixture contains no deployable WordPress credentials or owner consent.
+The existing Node enrollment suite is retained.
+
+The DNS-pinned TLS egress adapter remains Node-only. The Worker storage
+adapter is NOT a substitute for verified pinned HTTPS transport or native
+WordPress OAuth write support. Do not enable enrollment or management using
+this change alone; no production origin or environment policy is relaxed.
+
+## Native draft-title private Node transport and real WordPress bridge
+
+The exact scoped native port now implements the direct broker's
+prepareDraftTitle/applyDraftTitle/readDraftTitle interface using the
+existing DNS-pinned Node HTTPS helper and MCP 2026-07-28 envelopes.
+It validates the standing central grant binding and separate native
+owner consent (tenant, subject, site, origin, post, grant and consent
+IDs, exact scope, expiration and revocation) before obtaining the
+credential, immediately before HTTPS dispatch and after the response.
+The native request IDs and recovery ID are derived using the exact PHP
+adapter contract. Only an independently verified native receipt is
+returned; no bearer, unrelated post fields or arbitrary action/URL
+crosses the broker boundary. The existing read vault cannot supply this
+scope. The trusted separate consent and credential providers still
+require implementation and accepted deployment; this resolver does
+not create grants or mint credentials.
+
+The existing Node HTTPS pinning must not run in a Cloudflare Worker.
+Cloudflare's node:https client is fetch-backed and does not implement
+custom lookup, servername or rejectUnauthorized options. Its
+resolveOverride option does not provide arbitrary cross-zone IP
+pinning. A local workerd TCP/TLS test also cannot establish deployed
+edge SNI/certificate behavior. Do not weaken the DNS/TLS boundary
+or enable the Worker binding merely because this private adapter
+passes Node tests. A verified equivalent private transport (with no
+unapproved provisioning or costs) remains a deployment gate.
+
+References:
+- https://developers.cloudflare.com/workers/runtime-apis/nodejs/http/
+- https://developers.cloudflare.com/workers/runtime-apis/nodejs/https/
+- https://developers.cloudflare.com/workers/runtime-apis/request/
+- https://github.com/cloudflare/workerd/issues/6903
+
+Local validation:
+- npm test in central-mcp exercises the exact broker/port contract,
+  scoped identity and consent denial, private/mixed DNS, receipt
+  correlation, oversized responses, cancellation and restoration.
+- The real WordPress bridge fixture is a second independent test:
+  create a fresh internal Docker network (no published ports) and a
+  fresh MariaDB 11.4 service at alias db, with the synthetic fixture
+  database/user/password documented in docs/LOCAL-RUNTIME-TESTING.md.
+  Start the PHP 8.3 WordPress container named
+  wpdt-bridge-<10 lowercase hex characters>-wp, mount source read-only
+  at /src, set WPCONNECTOR_DRAFT_FIXTURE=1 and WPCONNECTOR_DRAFT_BRIDGE=1.
+  Copy the distribution and Connector to /tmp/wp as in that runbook,
+  run the PHP fixture install mode, then execute
+  central-mcp/runtime-native-draft-title.mjs on the real Node host with
+  WPCONNECTOR_DRAFT_BRIDGE_CONTAINER set to that container name.
+  Always delete the disposable containers, anonymous volumes and network.
+  The private pipe passes synthetic bearer data only between the local
+  test processes, not logs or repository files. It replaces the network
+  transport, but uses real central SQLite claims, the native WordPress
+  OAuth token exchange, modern MCP REST dispatch, WordPress title saves
+  and independent MariaDB readbacks. It demonstrates modify/restore,
+  protected content and other draft, and revoked central/native consent
+  denial. The pipe, synthetic DNS/consent and fixture origin are not
+  deployable; no edge HTTPS, actual browser owner consent, real site
+  enrollment or connected ChatGPT app invocation is evidenced.
+
+## Browser configuration entry in the existing app (staging candidate)
+
+The existing authorization Worker now serves the fixed
+`/wordpress/configure` path on the exact staging issuer. It displays a
+Dutch, responsive, script-free form for a preapproved HTTPS staging origin.
+The page itself performs no enrollment, registry write or credential
+issuance. If enrollment is disabled it renders an unavailable notice
+without a form (503); production and other issuer origins are not enabled.
+The form permits same-origin POST only, bounds the actual body and
+duration, rejects duplicate or extra fields, and compares the entire
+canonical origin to the existing operator-configured site. The response
+uses no-store, no-referrer, hash-pinned inline CSS and a restrictive CSP.
+No operator origin, secret, credential or callback value is exposed
+in the page. A successful submission enters the same one-use D1 state,
+browser cookie, central PKCE/GitHub and native WordPress administrator
+consent workflow; the existing WordPress admin link remains unchanged.
+A site becomes visible only after the existing proof and activation.
+Only read access may be granted; draft-title/write scopes are separate.
+
+When the existing resource Worker is explicitly enabled for enrollment,
+the same MCP app additionally exposes `wordpress_site_configuration`
+for the authenticated staging read principal. It returns only the fixed
+browser link and required independent administrator consent status.
+It does not approve, enroll, send a token or modify WordPress. The default
+two-tool catalog remains unchanged. No second plugin, OAuth provider,
+MCP server or public private-broker proxy is introduced.
+
+This is an app-side setup link, NOT a documented mechanism for changing
+ChatGPT's own browser-configuration URL metadata. The existing custom
+MCP app must be refreshed/reviewed by an authorized workspace administrator
+after an accepted staging deployment; no claim is made that the ChatGPT
+settings button itself will be repaired by the new URL. See
+https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt.
+
+Run `npm test`, both `npm run build` and `npm run build:auth`, and
+`node runtime-enrollment.mjs`. The last test uses built Workers,
+local D1/KV, the actual central OAuth provider and private named RPC,
+with synthetic GitHub and WordPress upstream endpoints. It verifies
+the disabled page, form entry, independent OAuth grants, read-only
+activation, link discovery via the existing app identity, read and
+revocation. These fixtures do not prove real browser account consent,
+edge transport, actual app metadata editing, deployment, or live site
+registration. All existing enrollment release gates remain in place,
+including protected private transport, exact origin, rate limits,
+separate secrets and site owner approval. No deployment is enabled here.
+
+## Private Cloudflare VPC read-only staging composition
+
+The existing staging app and issuer can now be configured with a named
+`ManagedSiteRead` binding and a private SQLite Durable Object
+`PrivateSiteReadVault`. Only the existing four exact internal broker routes
+can reach the private vault. Central owner consent, D1 grants, OAuth rotation
+and revocation are unchanged. The only native operations the VPC transport
+accepts are the existing two fixed read probes and the read token/revoke
+endpoints. A separate constant-time checked relay key is distinct from the
+vault and enrollment keys and is not forwarded to WordPress. Node on the
+relay independently resolves the configured registrable-domain origin,
+rejects non-public IPv4, pins the chosen TCP address, verifies the exact
+HTTPS hostname/certificate, never follows redirects and bounds I/O. There
+is no public relay route, no arbitrary URL, and no global-fetch fallback.
+
+All new bindings are off by default. To render staging configuration only,
+use explicit refs for the dedicated single-host/single-port Cloudflare
+Workers VPC Service, three independent secret names, GitHub browser PKCE
+client and registered WordPress staging origin. See
+`privateVpcStaging` in `staging-config.mjs` for exact environment keys.
+The staging resource Worker owns the named broker and creates the SQLite
+namespace through its export declaration. The staging auth Worker calls
+that broker and the existing enrollment RPC; the enrollment sessions use
+the approved staging D1, not production. Apply `schema-enrollment.sql` only
+after verifying the exact staging D1 and its recovery snapshot. The
+private broker host's `run-private-wordpress-egress.mjs --listen` binds
+only to 127.0.0.1. Use a same-host named Cloudflare Tunnel and scoped VPC
+Service only if the actual private relay mapping has been verified.
+Do not expose a hostname, LAN listener, broad network or public proxy
+to get around a binding failure. Do not put secret values in Git, CLI
+arguments, console, request logs, or the ChatGPT conversation.
+
+Before traffic: verify billing and access, reserve the exact approved
+private service and native staging site, install a separately authorized
+signed WordPress release that supports the staging client, and prove
+fresh owner consent, TLS, negative authorization checks and restoration.
+Stage-only service bindings must not change the default public app catalog;
+after accepted read deployment refresh the existing app's tools and test
+one real app read, then revoke and verify denial. Restore both Worker
+deployments to the captured versions if the staging rollout fails, disable
+the new binding, revoke any grants minted during the attempt and take the
+private relay offline. Do not delete the encrypted vault or edit production
+DNS. No WordPress write, production OAuth approval, paid resource, or live
+tunnel is authorized by this source change.
+
+`node runtime-enrollment.mjs --durable-broker` uses real local Miniflare
+Workers, PKCE provider, D1, named RPC and SQLite-backed Durable Object
+storing the existing encrypted vault records. It uses synthetic GitHub
+and WordPress endpoints and a synthetic VPC binding. Run also the original
+mode, `--vpc-egress`, the unit suite and both Worker dry runs without
+provisioning. The loopback relay test exercises its actual HTTP listener.
+These tests do not prove a live Cloudflare Tunnel, deployed VPC routing,
+WordPress-side production support, a real ChatGPT owner grant or a write.
+
+Official references:
+- https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/
+- https://developers.cloudflare.com/workers-vpc/api/
+- https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
