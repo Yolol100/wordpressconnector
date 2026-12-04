@@ -1,3 +1,4 @@
+import {readProfile} from '../../src/native-read-profile.mjs';
 // Browser entry point for the existing central read-only enrollment flow.
 // Never accepts an arbitrary outbound origin, credential or permission.
 import {STAGING,CONFIGURATION_PATH} from '../../staging-config.mjs';
@@ -8,13 +9,15 @@ const LIMIT=1024;
 const STYLE=':root{color-scheme:light; font-family:system-ui,sans-serif;color:#15243b;background:#f3f6fb}body{margin:0}main{box-sizing:border-box;max-width:40rem;margin:clamp(1rem,7vw,5rem) auto;padding:clamp(1.25rem,5vw,3rem);background:#fff;border:1px solid #d8e1ee;border-radius:1rem}h1{font-size:1.75rem;line-height:1.2}p,li{line-height:1.6}label{display:block;font-weight:600;margin-top:1.5rem}input,button{box-sizing:border-box;width:100%;font:inherit;padding:.8rem;margin:.6rem 0;border-radius:.45rem}input{border:1px solid #526582}button{border:1px solid #164cb0;background:#164cb0;color:white;font-weight:600;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #072b70;outline-offset:3px}.eyebrow{color:#285291;font-size:.85rem;font-weight:700;letter-spacing:.06em}.notice{padding:1rem;background:#eef3fb;border-radius:.5rem}small{color:#42556f}';
 const b64=bytes=>btoa(String.fromCharCode(...bytes));
 
-export function configurationRequest(request){
+export function configurationRequest(request,profile){
+  const selected=readProfile(profile);
   const url=new URL(request.url);
-  return url.origin===STAGING.issuer&&url.pathname===CONFIGURATION_PATH&&
+  return url.origin===STAGING.issuer&&url.pathname===selected.configure&&
     url.search===''&&!request.headers.has('authorization');
 }
 
-export async function configurationPage(status=200){
+export async function configurationPage(status=200,profile){
+  const selected=readProfile(profile);
   // Constant HTML only. No user input, environment secrets, tokens, state
   // or configured site URL are interpolated into the page.
   const ready=status===200;
@@ -30,14 +33,14 @@ export async function configurationPage(status=200){
   const message=ready
     ? '<p>Verbind een goedgekeurde WordPress-website met je bestaande Webactueel WordPress Connector in ChatGPT.</p>'+
       '<ol><li>Voer het exacte HTTPS-adres van je website in.</li><li>Log in met het toegestane GitHub-account.</li><li>Geef als WordPress-beheerder afzonderlijk toestemming.</li></ol>'+
-      '<form method="post" action="/wordpress/configure" accept-charset="UTF-8">'+
+      '<form method="post" action="'+selected.configure+'" accept-charset="UTF-8">'+
       '<label for="origin">WordPress-website</label>'+
       '<input id="origin" name="origin" type="url" inputmode="url" autocomplete="url" maxlength="253" placeholder="https://voorbeeld.nl" required aria-describedby="site-hint">'+
-      '<small id="site-hint">Gebruik alleen het vooraf door de beheerder goedgekeurde stagingadres.</small>'+
+      '<small id="site-hint">Gebruik alleen het vooraf door de beheerder goedgekeurde adres.</small>'+
       '<button type="submit">Website koppelen</button></form>'+
       '<p class="notice">Deze koppeling geeft uitsluitend leesrechten. Er worden geen berichten gepubliceerd of gewijzigd. Sluit de pagina pas nadat WordPress de koppeling heeft bevestigd.</p>'
     : '<p class="notice">De websitekoppeling is niet beschikbaar of de aanvraag is geweigerd. Er zijn geen nieuwe rechten verleend door deze pagina.</p>'+
-      '<p>Controleer het goedgekeurde stagingadres en neem zo nodig contact op met de beheerder. Open daarna deze configuratiepagina opnieuw.</p>';
+      '<p>Controleer het goedgekeurde adres en neem zo nodig contact op met de beheerder. Open daarna deze configuratiepagina opnieuw.</p>';
   return new Response('<!doctype html><html lang="nl"><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Webactueel | Website koppelen</title>'+
     '<style>'+STYLE+'</style></head><body><main><p class="eyebrow">WEB ACTUEEL · WORDPRESS CONNECTOR</p>'+
@@ -46,8 +49,8 @@ export async function configurationPage(status=200){
 
 // Same-origin POST only. Body is actually bounded; no duplicate fields,
 // alternative redirect URI, arbitrary URL or CSRF-prone form submission.
-export async function readConfigurationOrigin(request,approvedOrigin){
-  if(!configurationRequest(request)||request.method!=='POST'||
+export async function readConfigurationOrigin(request,approvedOrigin,profile){
+  if(!configurationRequest(request,profile)||request.method!=='POST'||
       request.headers.get('origin')!==STAGING.issuer||
       (request.headers.has('sec-fetch-site')&&request.headers.get('sec-fetch-site')!=='same-origin')||
       (request.headers.get('content-type')??'').split(';',1)[0].trim().toLowerCase()!=='application/x-www-form-urlencoded'||

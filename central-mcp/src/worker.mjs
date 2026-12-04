@@ -1,3 +1,4 @@
+import {readProfile} from './native-read-profile.mjs';
 import { OAuthResourceServer, insufficientScope } from '@cloudflare/workers-oauth-provider';
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler, getMcpAuthContext } from 'agents/mcp/server';
@@ -7,9 +8,10 @@ import { AccessDenied, READ_ACTIONS, isIdentifier } from './site-policy.mjs';
 import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
-import {STAGING,CONFIGURATION_PATH} from '../staging-config.mjs';
+import {STAGING} from '../staging-config.mjs';
 
 const READ_SCOPE = 'sites:read';
+const selected=readProfile(bindings.SITE_ENROLLMENT_PROFILE);
 
 function requestActor(context) {
   // These fields are populated only by a validated OAuth resource-server token.
@@ -77,14 +79,14 @@ function createServer() {
       bindings.AUTH_SERVER_URL===STAGING.issuer&&typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
       typeof bindings.AUTH_SERVER?.validateToken==='function'){
     server.registerTool('wordpress_site_configuration',{
-      description:'Open the existing Webactueel WordPress Connector browser setup for an already approved staging site. Returns a fixed URL; the user must sign in and independently grant WordPress read access in the browser. Does not enroll, approve or modify a site.',
+      description:'Open the existing Webactueel WordPress Connector browser setup for an already approved WordPress site. Returns a fixed URL; the user must sign in and independently grant WordPress read access in the browser. Does not enroll, approve or modify a site.',
       annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
       inputSchema:{},
     },async (_input,context)=>{
       try{
         const actor=requestActor(context);
         if(actor.tenantId!==STAGING.tenant||!/^[1-9][0-9]{2,19}$/.test(actor.subject))return toolFailure();
-        return toolResponse({configuration_url:STAGING.issuer+CONFIGURATION_PATH,access:'read-only',status:'requires-browser-admin-consent'});
+        return toolResponse({configuration_url:STAGING.issuer+selected.configure,access:'read-only',status:'requires-browser-admin-consent'});
       }catch{return toolFailure();}
     });
   }

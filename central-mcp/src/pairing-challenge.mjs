@@ -1,3 +1,4 @@
+import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
 // Private enrollment coordinator. Not an MCP tool or public HTTP endpoint.
 // verifyOwner MUST be supplied by a separately authenticated site-consent and
 // pinned-origin verifier. Never take this dependency or its result from a
@@ -70,7 +71,8 @@ async function ownerProof(verifyOwner, binding) {
 // uses a scalar guarded subquery: no eligible row yields NULL and violates
 // the existing NOT NULL constraint, rolling back the entire batch. Existing
 // grants also fail rather than being overwritten or silently reactivated.
-export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.now()/1000), cryptoProvider = globalThis.crypto} = {}) {
+export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.now()/1000), cryptoProvider = globalThis.crypto, profile} = {}) {
+  const expectedEnvironment=readProfile(profile).environment;
   if (!db || typeof db.prepare !== 'function' || typeof db.batch !== 'function' ||
       typeof verifyOwner !== 'function' || typeof now !== 'function' ||
       !cryptoProvider || typeof cryptoProvider.getRandomValues !== 'function' ||
@@ -156,7 +158,7 @@ export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.
           'read_verified','environment','scope','verified_at']) ||
           !Object.keys(binding).every(k=>proof[k]===binding[k]) ||
           proof.administrator_approved!==true || proof.origin_verified!==true ||
-          proof.read_verified!==true || proof.environment!=='staging' ||
+          proof.read_verified!==true || proof.environment!==expectedEnvironment ||
           proof.scope!=='wpconnector:read' || !Number.isSafeInteger(proof.verified_at) ||
           proof.verified_at<started || proof.verified_at>time ||
           time<started || time-started>5 || time>=pending.expires_at) fail();
@@ -194,6 +196,15 @@ export function createPrivateEnrollment(env) {
       typeof env.AUTH_SERVER?.validateToken!=='function' ||
       typeof env.SITE_READ_BROKER?.fetch!=='function' ||
       typeof env.REGISTRY?.prepare!=='function' || typeof env.REGISTRY?.batch!=='function') fail();
+  const selected=readProfile(env.SITE_ENROLLMENT_PROFILE);
+  const production=selected.id===PRODUCTION_READ;
+  if(production&&(typeof env.SITE_ENROLLMENT_CLIENT_ID!=='string'||!env.SITE_ENROLLMENT_CLIENT_ID||
+      canonicalSiteOrigin(env.SITE_ENROLLMENT_ORIGIN)!==env.SITE_ENROLLMENT_ORIGIN))fail();
+  function profileInput(input,fields){
+    if(!production)return input;
+    if(!exact(input,[...fields,'profile'])||input.profile!==selected.id||input.origin!==env.SITE_ENROLLMENT_ORIGIN)fail();
+    return Object.fromEntries(fields.map(key=>[key,input[key]]));
+  }
   async function authenticate(token) {
     if(typeof token!=='string'||token.length<20||token.length>4096||/[\s\x00-\x1f\x7f]/.test(token))fail();
     let validated;
@@ -203,12 +214,13 @@ export function createPrivateEnrollment(env) {
         typeof validated.props.userId!=='string'||!/^[1-9][0-9]{2,19}$/.test(validated.props.userId)||
         validated.userId!==validated.props.userId||!Array.isArray(validated.scope)||
         !validated.scope.includes('sites:read')||typeof validated.clientId!=='string'||
-        !validated.clientId||validated.clientId.length>2048)fail();
+        !validated.clientId||validated.clientId.length>2048||
+        (production&&validated.clientId!==env.SITE_ENROLLMENT_CLIENT_ID))fail();
     return Object.freeze({actor:Object.freeze({verified:true,tenantId:STAGING.tenant,
       subject:validated.userId,scopes:Object.freeze(['sites:read'])}),clientId:validated.clientId});
   }
   function coordinator(token,initial) {
-    return createSitePairing({db:env.REGISTRY,verifyOwner:async(binding,signal)=>{
+    return createSitePairing({db:env.REGISTRY,profile:selected.id,verifyOwner:async(binding,signal)=>{
       signal.throwIfAborted();
       // No central bearer or raw challenge is passed to the private site broker.
       const response=await env.SITE_READ_BROKER.fetch(new Request(OWNER_PROOF_INGRESS,{
@@ -231,11 +243,11 @@ export function createPrivateEnrollment(env) {
   return Object.freeze({
     async reserve(token,input){
       const identity=await authenticate(token);
-      return coordinator(token,identity).reserve(identity.actor,input);
+      return coordinator(token,identity).reserve(identity.actor,profileInput(input,['origin']));
     },
     async complete(token,input){
       const identity=await authenticate(token);
-      return coordinator(token,identity).complete(identity.actor,input);
+      return coordinator(token,identity).complete(identity.actor,profileInput(input,['site_id','origin','secret']));
     },
   });
 }

@@ -1,10 +1,11 @@
 import {bindings, defineConfig} from 'cf/config';
-import {STAGING, isStagingMode, stagingAuth, stagingRegistry, privateVpcStaging} from '../staging-config.mjs';
+import {STAGING, isStagingMode, stagingAuth, stagingRegistry, privateVpcForExistingApp} from '../staging-config.mjs';
 import {HOSTING_STAGING_RESOURCE} from './src/hosting-resource-policy.mjs';
 
 export default defineConfig(({mode, isPreview}) => {
   const staging = isStagingMode(mode, isPreview);
-  const vpc = privateVpcStaging(process.env,staging);
+  const protectedRegistryId = '23eaa16d-61f1-4c69-bf15-fb189fee6e7d';
+  const vpc = privateVpcForExistingApp(process.env,staging,protectedRegistryId);
   const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
   if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');
   const productionKvId = '9112d5d0c4b34e0ba8e28ae6737506e4';
@@ -39,13 +40,15 @@ export default defineConfig(({mode, isPreview}) => {
     env: {
       ...(vpc?{
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
+        ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile)}:{}),
+        ...(vpc.retired?{SITE_RETIRED_ENROLLMENT_CLIENT_ID:bindings.text(vpc.retired)}:{}),
         SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin),
         SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client),
         SITE_ENROLLMENT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.enrollment}),
         SITE_ENROLLMENT:bindings.worker({worker:STAGING.resourceName,exportName:'SiteEnrollment'}),
         SITE_READ_BROKER:bindings.worker({worker:STAGING.resourceName,exportName:'ManagedSiteRead'}),
-        SITE_ENROLLMENT_SESSIONS:bindings.d1({name:'webactueel-central-mcp-registry-staging',
-          id:stagingRegistry(process.env,'23eaa16d-61f1-4c69-bf15-fb189fee6e7d')}),
+        SITE_ENROLLMENT_SESSIONS:bindings.d1({name:vpc.registryId?'webactueel-wordpress-live-read':'webactueel-central-mcp-registry-staging',
+          id:vpc.registryId??stagingRegistry(process.env,protectedRegistryId)}),
       }:{}),
       OAUTH_KV: bindings.kv({id: selected.kvId}),
       ISSUER: bindings.text(staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev'),

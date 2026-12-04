@@ -1,3 +1,4 @@
+import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {STAGING} from '../staging-config.mjs';
@@ -22,7 +23,9 @@ async function secret(value){
 export class ManagedSiteRead extends WorkerEntrypoint {
   async fetch(req){
     if(!enabled(this.env,req)||typeof this.env.SITE_PRIVATE_VAULT?.getByName!=='function')return unavailable();
-    try{return await this.env.SITE_PRIVATE_VAULT.getByName('private-staging-read-vault-v1').fetch(req);}
+    try{const selected=readProfile(this.env.SITE_ENROLLMENT_PROFILE);
+      const name=selected.id===PRODUCTION_READ?'private-production-read-vault-v1':'private-staging-read-vault-v1';
+      return await this.env.SITE_PRIVATE_VAULT.getByName(name).fetch(req);}
     catch{return unavailable();}
   }
 }
@@ -30,11 +33,11 @@ export class PrivateSiteReadVault extends DurableObject {
   async fetch(req){
     if(!enabled(this.env,req))return unavailable();
     try{
-      const env=this.env,origin=env.SITE_ENROLLMENT_ORIGIN;
+      const env=this.env,origin=env.SITE_ENROLLMENT_ORIGIN,profile=readProfile(env.SITE_ENROLLMENT_PROFILE).id;
       const [key,egressKey]=await Promise.all([secret(env.SITE_PRIVATE_VAULT_KEY),secret(env.SITE_PRIVATE_EGRESS_KEY)]);
       if(key===egressKey||req.signal.aborted)return unavailable();
-      const nativePost=createVPCWordPressPost({binding:env.SITE_PRIVATE_EGRESS,origin,key:egressKey});
-      const broker=createManagedSiteBroker({origin,nativePost,registry:env.REGISTRY,key:Buffer.from(key,'hex'),
+      const nativePost=createVPCWordPressPost({binding:env.SITE_PRIVATE_EGRESS,origin,key:egressKey,profile});
+      const broker=createManagedSiteBroker({origin,nativePost,profile,registry:env.REGISTRY,key:Buffer.from(key,'hex'),
         vaultDb:createDurableVaultDb(this.ctx.storage)});
       return await broker.fetch(req);
     }catch{return unavailable();}

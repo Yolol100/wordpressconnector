@@ -188,3 +188,45 @@ explicit administrator approval are required before trying the original
 ChatGPT app. A mode or origin mismatch denies credentials while it
 persists; revoke the grant before moving or restoring the configuration
 instead of relying on the mismatch for permanent revocation.
+
+## Cloudflare counterpart for the existing app's production reader
+
+On the existing app's Workers, the production-read exception is explicitly
+selected by `CENTRAL_LIVE_WORDPRESS_READ_ENABLED=true`. The app's current
+MCP URL, auth issuer, OAuth KV and GitHub login are not replaced. One
+approved native origin is selected at a time; the production profile is
+mutually exclusive with staging enrollment and the hosting-resource
+extension. This is not a multi-site deployment. No new read or write scope
+is added.
+
+Use the independent `CENTRAL_LIVE_WORDPRESS_*` refs in `staging-config.mjs`.
+They require a distinct D1 registry, a dedicated secret store with three
+different secret refs, a private VPC service, and a distinct temporary
+browser OAuth client. The Durable Object instance, encryption contexts,
+browser cookie, setup URL and both callbacks are separate from staging.
+When switching profiles, supply the known inactive browser client ID
+so it cannot mint a normal grant. Disable and revoke old enrollment
+registrations and tokens before reverting to older code that knows nothing
+about them. The real Node relay must run with
+`WPC_PRIVATE_EGRESS_PROFILE=production-read` and its own exact origin and
+key; neither side accepts an egress request from the other profile. Only
+two native read probes are delegated, and discovery must confirm the
+production environment before identity inspection.
+
+Read-only rollout checkpoints, in order: verify both reviewed commits and an
+approved signed WordPress package; identify a verified backup and restore
+route; provision only approved distinct private refs and verify TLS on the
+authorized host; apply the registry and enrollment schemas to the exact
+dedicated D1 and approve only the known owner; verify release/rollback
+versions; pin the site and get separate WordPress admin consent; refresh
+tools in the existing ChatGPT app and prove the two reads. Revoke the
+registry and native WordPress grants, verify denial, and restore the old
+Worker versions if the canary fails. Do not copy production data into a
+fixture, treat a staging environment label as production, or expose a
+public relay. A persistent egress service must be independently verified
+before any availability claim. This commit deploys nothing.
+
+Run `node runtime-enrollment.mjs --production-read` after building both
+Workers. It uses real local Miniflare Workers, D1 and SQLite Durable Object
+storage, with synthetic GitHub, WordPress and private VPC endpoints. It
+does not authenticate a real WordPress site or call the actual ChatGPT app.

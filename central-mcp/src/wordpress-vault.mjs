@@ -1,3 +1,4 @@
+import {readProfile} from './native-read-profile.mjs';
 // Private vault using an owner-only synchronous SQLite adapter and a
 // separately managed 256-bit key. Never open a public listener.
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
@@ -31,14 +32,15 @@ const assertPair=(p,time)=>{
   return {access_token:p.access_token,refresh_token:p.refresh_token,expires_at:p.expires_at};
 };
 
-export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date.now}={}){
+export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date.now,profile}={}){
   if(!db||typeof db.prepare!=='function'||typeof db.exec!=='function'||!Buffer.isBuffer(key)||key.length!==32||
       canonicalSiteOrigin(origin)!==origin||!oauth||!['exchange','refresh','revoke'].every(k=>typeof oauth[k]==='function')||
       typeof assertPending!=='function'||typeof now!=='function')fail();
   const secret=Buffer.from(key);
   const sync=typeof db.sync==='function'?()=>db.sync():null;
   db.exec(VAULT_SQL.schema);
-  const aad=(id,rev,status)=>Buffer.from(JSON.stringify(['wpconnector-vault-v1',STAGING.tenant,id,rev,status]));
+  const version=readProfile(profile).environment==='production'?'wpconnector-production-vault-v1':'wpconnector-vault-v1';
+  const aad=(id,rev,status)=>Buffer.from(JSON.stringify([version,STAGING.tenant,id,rev,status]));
   function seal(id,rev,status,value){
     const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',secret,iv);
     cipher.setAAD(aad(id,rev,status));
