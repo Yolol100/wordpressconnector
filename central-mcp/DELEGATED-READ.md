@@ -161,3 +161,30 @@ Official references:
 - https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/
 - https://developers.cloudflare.com/workers-vpc/api/
 - https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+
+## Production WordPress reader (WordPress-side candidate only)
+
+This change registers a separate, read-only native WordPress OAuth client
+`webactueel-central-mcp-production-read`. The client uses exactly
+`/wordpress/production-callback` on the existing central issuer, not the
+staging callback, and does not create another ChatGPT app. It requires the
+existing administrator/nonce consent, S256 PKCE, a single-site WordPress
+installation reporting `production`, HTTPS and an explicit
+`WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN` bound to the exact origin,
+native resource and administration endpoint. Existing standalone and
+GitHub approvals are not implicitly migrated. There is no production
+activation redirect, default grant, admin password sharing, write, file,
+update or publication permission. Existing native read bearer execution
+remains limited to the exact discovery and site identity probes.
+
+Do not set the live site's pin yet. This candidate implements only the
+WordPress half. The matching central start and callback paths, distinct
+profile-bound registry grants and vault, real private egress, and end-to-end
+consent and revocation tests must be shipped and verified first. The central
+production-read profile must attest the actual production environment and
+must not share staging credentials, session state, grant identity or an
+egress fallback. A signed WordPress package, a recoverable site backup and
+explicit administrator approval are required before trying the original
+ChatGPT app. A mode or origin mismatch denies credentials while it
+persists; revoke the grant before moving or restoring the configuration
+instead of relying on the mismatch for permanent revocation.
