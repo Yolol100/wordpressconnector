@@ -9,6 +9,8 @@ import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { delegateDraftTitle, draftTitleAvailable } from './draft-title-delegation.mjs';
 
+import { delegateManagement, managementAvailable } from './management-delegation.mjs';
+
 const READ_SCOPE = 'sites:read';
 
 function requestActor(context) {
@@ -116,6 +118,39 @@ function createServer() {
       } catch {
         return {isError:true, content:[{type:'text', text:'Draft update not verified. Do not retry automatically.'}]};
       }
+    });
+  }
+
+  // Disabled in every checked-in deployment. These tools do not issue
+  // scopes, create grants or approve edits; the private broker does not
+  // accept arbitrary WordPress actions.
+  if (managementAvailable(bindings)) {
+    const inputSchema = {
+      site_id: z.string().min(3).max(80),
+      request_id: z.string().min(12).max(80),
+      capability: z.enum(['file_text','elementor_heading','woocommerce_draft_name']),
+      target: z.union([
+        z.strictObject({path:z.string().min(1).max(220)}),
+        z.strictObject({post_id:z.number().int().positive(),element_id:z.string().min(3).max(80)}),
+        z.strictObject({product_id:z.number().int().positive()}),
+      ]),
+      value: z.string().max(16384),
+    };
+    server.registerTool('wordpress_management_preview', {
+      description: 'Prepare an independently authorized staging-only change: one existing CSS/TXT/Markdown file, one existing draft Elementor heading, or one draft simple WooCommerce product name. Returns exact original and proposed values. Does not change WordPress; approval must occur outside MCP.',
+      annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      inputSchema,
+    }, async (input,context)=>{
+      try{return toolResponse(await delegateManagement(bindings,requestActor(context),{...input,mode:'preview'}));}
+      catch{return toolFailure();}
+    });
+    server.registerTool('wordpress_management_apply', {
+      description: 'Apply exactly one separately owner-approved staging change using the identical preview request ID, capability, target and value. Verify via independent readback. Never publishes, runs code, changes payments or retries an uncertain outcome. Restoration requires a fresh preview and owner approval.',
+      annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      inputSchema,
+    },async (input,context)=>{
+      try{return toolResponse(await delegateManagement(bindings,requestActor(context),{...input,mode:'apply'}));}
+      catch{return {isError:true,content:[{type:'text',text:'Management write not verified. Do not retry automatically.'}]};}
     });
   }
 
