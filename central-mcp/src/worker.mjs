@@ -7,6 +7,7 @@ import { AccessDenied, READ_ACTIONS, isIdentifier } from './site-policy.mjs';
 import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
+import { delegateDraftTitle, draftTitleAvailable } from './draft-title-delegation.mjs';
 
 const READ_SCOPE = 'sites:read';
 
@@ -87,6 +88,33 @@ function createServer() {
         return toolResponse(result);
       } catch {
         return toolFailure();
+      }
+    });
+  }
+
+  if (draftTitleAvailable(bindings)) {
+    server.registerTool('wordpress_draft_title_preview', {
+      description: 'Preview a title change for one already approved unpublished WordPress post.',
+      annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+      inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
+        request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
+    }, async (input, context) => {
+      try {
+        return toolResponse(await delegateDraftTitle(bindings, requestActor(context), {...input, mode:'preview'}));
+      } catch {
+        return toolFailure();
+      }
+    });
+    server.registerTool('wordpress_draft_title_apply', {
+      description: 'Apply one independently approved unpublished WordPress post title change. Use the same request ID as the preview. Never publishes. Never retry an unverified result automatically.',
+      annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+      inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
+        request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
+    }, async (input, context) => {
+      try {
+        return toolResponse(await delegateDraftTitle(bindings, requestActor(context), {...input, mode:'apply'}));
+      } catch {
+        return {isError:true, content:[{type:'text', text:'Draft update not verified. Do not retry automatically.'}]};
       }
     });
   }

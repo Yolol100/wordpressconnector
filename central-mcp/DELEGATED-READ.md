@@ -1,5 +1,22 @@
 # Private site read delegation (candidate only)
 
+## Experimental draft-title gateway (not deployable)
+
+The draft-title gateway adds two conditional tools, preview and apply, for one existing
+unpublished post. They are absent in all checked-in deployment modes. They require
+an explicit enable flag, a canonical exact origin, a private broker binding, a separately
+issued `sites:draft-title` OAuth scope, and a current registry grant for the exact site.
+An existing read grant, by itself, never permits an update.
+
+The private RPC cannot accept a URL or general WordPress action from a caller.
+An exact receipt and a current registry match are required after dispatch. The private
+broker must independently enforce real owner consent for the exact request, draft
+status, WordPress capabilities and a fresh state token under the native mutation lock.
+It must verify the independently reread title, support a separately approved restore,
+and fail closed without forwarding the central OAuth token or logging draft bodies.
+No issuer changes, broker deployment, release package or production authorization
+are included. A matching local fixture is not a live WordPress or ChatGPT test.
+
 The central MCP gateway may prepare empty-payload read plans for exactly
 `site.identity.inspect` and `connector.discover`. These are the two actions
 permitted by the native WordPress OAuth read boundary in MCP/Controller.php.
