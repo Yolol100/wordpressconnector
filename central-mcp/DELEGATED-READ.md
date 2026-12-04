@@ -309,3 +309,14 @@ these helpers. Before rollout, implement the administrator's private browser
 handoff and the first site/owner approval step without the private-VPC path.
 Never display or transport a raw challenge through ChatGPT tool output,
 URL parameters, logs or conventional email.
+
+The first-registration candidate is a separate disabled private service
+entrypoint, `OutboundFirstSetup`. It is limited to the exact existing app,
+server-pinned owner identity, pilot origin and independently pinned key pair
+of public keys. Its authenticated prepare step creates a hashed challenge
+without activating a site. On valid administrator-signed site proof it can
+atomically create the first identity link (without overwriting or reviving
+an existing one), site, read-only grant and outbound binding. It cannot
+reactivate an already registered or revoked site. Private browser UI and
+locally issued administrator authorization still must be wired and tested
+before exposing this flow. No production resource binds this entrypoint.

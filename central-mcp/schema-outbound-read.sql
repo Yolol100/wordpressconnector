@@ -107,3 +107,20 @@ CREATE TRIGGER IF NOT EXISTS outbound_identity_cancel_enrollment
  AFTER UPDATE ON central_identity_links
  WHEN NEW.status<>'active' OR NEW.revoked_at IS NOT NULL OR NEW.approved_at IS NOT OLD.approved_at OR NEW.provider_subject IS NOT OLD.provider_subject
  BEGIN DELETE FROM outbound_read_enrollment WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject; END;
+-- @statement
+CREATE TABLE IF NOT EXISTS outbound_first_claims (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=32),
+ tenant_id TEXT NOT NULL, subject TEXT NOT NULL, origin TEXT NOT NULL,
+ site_key TEXT NOT NULL CHECK(length(site_key)=43), server_key TEXT NOT NULL CHECK(length(server_key)=43),
+ challenge_hash TEXT NOT NULL CHECK(length(challenge_hash)=64), expires_at INTEGER NOT NULL,
+ UNIQUE(tenant_id,subject,origin)
+);
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_first_cancel_owner_update
+ AFTER UPDATE ON central_identity_links
+ WHEN NEW.revoked_at IS NOT NULL OR NEW.status<>'active' OR NEW.provider_subject IS NOT OLD.provider_subject
+ BEGIN DELETE FROM outbound_first_claims WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject; END;
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_first_cancel_owner_delete
+ AFTER DELETE ON central_identity_links
+ BEGIN DELETE FROM outbound_first_claims WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject; END;

@@ -9,6 +9,7 @@ import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs'
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { outboundReady, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
+import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
 import {STAGING} from '../staging-config.mjs';
 
 const READ_SCOPE = 'sites:read';
@@ -144,6 +145,13 @@ export class SiteEnrollment extends WorkerEntrypoint {
   async complete(accessToken,input) {
     return createPrivateEnrollment(this.env).complete(accessToken,input);
   }
+}
+
+// Bind separately from a reviewed, private browser controller only.
+export class OutboundFirstSetup extends WorkerEntrypoint {
+  fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
+  async prepare(accessToken) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken); }
+  async complete(accessToken,proof) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,proof); }
 }
 
 const handler = createMcpHandler(createServer, {

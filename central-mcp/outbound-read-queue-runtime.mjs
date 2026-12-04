@@ -6,10 +6,12 @@ import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './src/outbound-read-protocol.
 import { handleOutboundReadHttp,queueTool } from './src/outbound-read-http.mjs';
 import { STAGING } from './staging-config.mjs';
 import { createOutboundEnrollment } from './src/outbound-read-enrollment.mjs';
+import { createOutboundFirstApproval,createPrivateOutboundFirstSetup } from './src/outbound-first-approval.mjs';
+import { loadAuthorizedSites } from './src/registry.mjs';
 
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[{
   name:'outbound-queue-test',modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',
-  d1Databases:{DB:'outbound-queue-fixture'},
+  d1Databases:{DB:'outbound-queue-fixture',FIRST:'outbound-first-fixture'},
 }]}));
 try {
   const db=await mf.getD1Database('DB','outbound-queue-test');
@@ -162,6 +164,38 @@ try {
   await assert.rejects(pair.complete(actor,pilot,await makeProof(c3)));
   assert.equal((await get('SELECT count(*) AS n FROM outbound_read_enrollment')).n,0);
   console.log('PASS: one-time outbound enrollment, key proof, scope, expiry, rotation and revocation.');
+  const firstDb=await mf.getD1Database('FIRST','outbound-queue-test');
+  for(const sql of [...base,...migration])await firstDb.prepare(sql.trim()).run();
+  assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
+  const initial=createOutboundFirstApproval({db:firstDb,tenant:actor.tenantId,ownerSubject:actor.subject,sitePublicKey:pk,serverPublicKey:x,now:()=>t});
+  await assert.rejects(initial.prepare({...actor,subject:'67890'}));
+  await assert.rejects(initial.prepare({...actor,verified:false}));
+  assert.throws(()=>createPrivateOutboundFirstSetup({}));
+  const badEnv={REGISTRY:firstDb,OUTBOUND_FIRST_SETUP_ENABLED:'1',MCP_SERVER_URL:OUTBOUND_AUDIENCE+'/mcp',AUTH_SERVER_URL:STAGING.issuer,
+    OUTBOUND_READ_SITE:pilotOrigin,OUTBOUND_FIRST_TENANT:actor.tenantId,OUTBOUND_FIRST_OWNER:actor.subject,
+    OUTBOUND_FIRST_SITE_PUBLIC_KEY:pk,OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
+    AUTH_SERVER:{validateToken:async(a)=>({audience:a,userId:'67890',scope:['sites:read'],props:{tenantId:actor.tenantId,userId:'67890'}})},
+  };
+  await assert.rejects(createPrivateOutboundFirstSetup(badEnv).prepare('invalid-fixture-token-1234'));
+  const initialChallenge=await initial.prepare(actor);
+  assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
+  await assert.rejects(initial.complete(actor,await makeProof(initialChallenge,httpKey.privateKey)));
+  assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
+  const initialProof=await makeProof(initialChallenge);
+  const ready=await Promise.allSettled(Array.from({length:5},()=>initial.complete(actor,initialProof)));
+  assert.equal(ready.filter(q=>q.status==='fulfilled').length,1);
+  const enrolled=ready.find(q=>q.status==='fulfilled').value;
+  assert.equal(enrolled.access,'read');
+  const listed=await loadAuthorizedSites(firstDb,actor);
+  assert.equal(listed.length,1);
+  assert.equal(listed[0].site_url,pilotOrigin);
+  const rights=await firstDb.prepare('SELECT read_granted,write_granted FROM central_site_grants WHERE site_id=?').bind(enrolled.site_id).first();
+  assert.deepEqual(rights,{read_granted:1,write_granted:0});
+  await assert.rejects(initial.complete(actor,initialProof));
+  await firstDb.prepare("UPDATE central_site_grants SET read_granted=0 WHERE site_id=?").bind(enrolled.site_id).run();
+  assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
+  await assert.rejects(initial.prepare(actor)); // never use initial registration to restore revoked rights
+  console.log('PASS: first approval on empty registry, only pinned owner and site key, atomic read-only enrollment, replay and restoration denied.');
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();
