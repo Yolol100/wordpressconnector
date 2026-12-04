@@ -238,3 +238,22 @@ Run `node runtime-enrollment.mjs --production-read` after building both
 Workers. It uses real local Miniflare Workers, D1 and SQLite Durable Object
 storage, with synthetic GitHub, WordPress and private VPC endpoints. It
 does not authenticate a real WordPress site or call the actual ChatGPT app.
+
+### Site-originated reader: disabled protocol draft
+
+The optional, tunnel-free design has an isolated Ed25519 interoperability
+layer for one existing semantic action, `site.identity.inspect`. It adds
+no tool, public route, job scheduler, grant, deploy flag or credential. It is
+not a fallback to the private VPC profile. Both halves bind each message to
+the exact existing app audience, site, grant, purpose and a bounded timestamp.
+The allowed response matches the existing site-identity projection.
+
+Before activation, integrate issuance and acceptance with independently
+authorized site and ChatGPT grants, use durable atomic claim/revoke checks
+before WordPress execution and before delivery, and protect queued responses
+at rest. Bind enrolled keys to the installation and exact site; provide
+rotation, rollback and revocation. The WordPress HTTP bridge must pin the
+fixed HTTPS app URL, reject redirects and never accept a caller-supplied URL.
+Measure the hosting timer and use a queued status if the existing tool's
+synchronous timeout cannot accommodate the measured polling interval.
+No changes to live deployment settings are necessary to review this draft.

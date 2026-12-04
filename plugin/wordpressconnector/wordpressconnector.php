@@ -34,6 +34,7 @@ $wpconnector_files = array(
 	'includes/Security/GitHubOidc.php',
 	'includes/Security/class-nativeoauthserver.php',
 	'includes/Security/OAuthResourceServer.php',
+	'includes/Security/class-outboundreadprotocol.php',
 	'includes/Security/ReleaseApproval.php',
 	'includes/Runtime/class-request.php',
 	'includes/Runtime/class-result.php',
