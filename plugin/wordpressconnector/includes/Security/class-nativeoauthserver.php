@@ -868,7 +868,7 @@ final class NativeOAuthServer {
 	 * @return bool
 	 */
 	public static function outbound_grant_active( string $grant_id, string $origin ): bool {
-		if ( ! self::is_enabled() || $origin !== self::issuer() ||
+		if ( ! self::is_enabled() || self::issuer() !== $origin ||
 			1 !== preg_match( '/^[a-zA-Z0-9_-]{43}$/D', $grant_id ) ||
 			! self::central_client_enabled( self::PRODUCTION_CLIENT ) ) {
 			return false;

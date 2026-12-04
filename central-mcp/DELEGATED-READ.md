@@ -290,3 +290,22 @@ without transmitting the local native grant in this channel, independent
 revoke and rotation from the approved UI, measured scheduler timing on the
 actual hosting in an acceptable HTTPS context, and original-app live
 acceptance. Do not change the native HTTPS guard to make cron appear ready.
+
+Enrollment candidate (not an HTTP handler): an already authorized central
+owner prepares a five-minute proof for the exact pilot, after independently
+checking the site signing public key in their authenticated WordPress
+administration. Only a hash of the one-time challenge is retained. The
+WordPress signer requires a current administrator and the exact active native
+production read grant and signs the exact app, origin, challenge, expiry and
+independently pinned app signing key. Completion is transactionally one-use;
+it rechecks the same tenant, user, site and registry permission. Changing or
+revoking permission invalidates an unfinished challenge. Rotation requires
+retiring the old binding and enrolling again. No native grant, private key
+or bearer token is returned by the proof.
+
+This is **second-stage enrollment** for a site already present and approved
+in the central registry. The pilot's deployed registry is not populated by
+these helpers. Before rollout, implement the administrator's private browser
+handoff and the first site/owner approval step without the private-VPC path.
+Never display or transport a raw challenge through ChatGPT tool output,
+URL parameters, logs or conventional email.

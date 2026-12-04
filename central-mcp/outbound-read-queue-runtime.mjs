@@ -5,6 +5,7 @@ import { createOutboundReadQueue } from './src/outbound-read-queue.mjs';
 import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './src/outbound-read-protocol.mjs';
 import { handleOutboundReadHttp,queueTool } from './src/outbound-read-http.mjs';
 import { STAGING } from './staging-config.mjs';
+import { createOutboundEnrollment } from './src/outbound-read-enrollment.mjs';
 
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[{
   name:'outbound-queue-test',modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',
@@ -130,6 +131,37 @@ try {
   assert.equal(collect.executed,true);
   assert.deepEqual(collect.result,draft);
   assert.equal((await queueTool(env,actor,pilot,pending.job_id)).executed,false);
+  const pair=createOutboundEnrollment({db,serverPublicKey:x,now:()=>t});
+  await assert.rejects(pair.prepare(actor,site,pk)); // not the approved pilot
+  await assert.rejects(pair.prepare(actor,pilot,pk)); // cannot overwrite an active binding
+  assert.equal(await pair.retire(actor,pilot,pg),true);
+  const c1=await pair.prepare(actor,pilot,pk);
+  const dbChallenge=await get('SELECT challenge_hash FROM outbound_read_enrollment WHERE id=?',c1.id);
+  assert.notEqual(dbChallenge.challenge_hash,c1.challenge);
+  const makeProof=async(c,key=keys.privateKey)=>{
+    const payload=['webactueel/wordpress-outbound-enrollment/v1',c.audience,c.origin,c.id,c.challenge,c.server_public_key,c.expires_at].join('\n');
+    const sig=await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode(payload));
+    return {id:c.id,challenge:c.challenge,signature:Buffer.from(sig).toString('base64url')};
+  };
+  const invalid=await makeProof(c1,httpKey.privateKey);
+  await assert.rejects(pair.complete(actor,pilot,invalid));
+  const proof1=await makeProof(c1);
+  await assert.rejects(pair.complete({...actor,subject:'67890'},pilot,proof1));
+  const outcomes=await Promise.allSettled(Array.from({length:5},()=>pair.complete(actor,pilot,proof1)));
+  assert.equal(outcomes.filter(v=>v.status==='fulfilled').length,1);
+  const fresh=outcomes.find(v=>v.status==='fulfilled').value.binding_id;
+  assert.notEqual(fresh,pg);
+  await assert.rejects(pair.complete(actor,pilot,proof1));
+  assert.equal(await pair.retire(actor,pilot,fresh),true);
+  const c2=await pair.prepare(actor,pilot,pk);
+  t+=301;
+  await assert.rejects(pair.complete(actor,pilot,await makeProof(c2)));
+  const c3=await pair.prepare(actor,pilot,pk);
+  await run('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?',pilot);
+  await run('UPDATE central_site_grants SET read_granted=1 WHERE site_id=?',pilot);
+  await assert.rejects(pair.complete(actor,pilot,await makeProof(c3)));
+  assert.equal((await get('SELECT count(*) AS n FROM outbound_read_enrollment')).n,0);
+  console.log('PASS: one-time outbound enrollment, key proof, scope, expiry, rotation and revocation.');
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();

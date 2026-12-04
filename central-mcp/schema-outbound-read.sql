@@ -81,3 +81,29 @@ CREATE TRIGGER IF NOT EXISTS outbound_identity_retire
    UPDATE outbound_read_bindings SET active=0 WHERE active=1 AND tenant_id=OLD.tenant_id AND subject=OLD.subject
    AND (OLD.approved_at IS NOT NEW.approved_at OR id NOT IN (SELECT id FROM outbound_current_bindings));
  END;
+-- @statement
+CREATE TABLE IF NOT EXISTS outbound_read_enrollment (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=32),
+ tenant_id TEXT NOT NULL, site_id TEXT NOT NULL, subject TEXT NOT NULL,
+ origin TEXT NOT NULL, site_key TEXT NOT NULL CHECK(length(site_key)=43),
+ challenge_hash TEXT NOT NULL CHECK(length(challenge_hash)=64), expires_at INTEGER NOT NULL,
+ UNIQUE(tenant_id,site_id,subject),
+ FOREIGN KEY(site_id,tenant_id) REFERENCES central_sites(id,tenant_id) ON DELETE CASCADE,
+ FOREIGN KEY(site_id,subject) REFERENCES central_site_grants(site_id,subject) ON DELETE CASCADE,
+ FOREIGN KEY(tenant_id,subject) REFERENCES central_identity_links(tenant_id,subject) ON DELETE CASCADE
+);
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_site_cancel_enrollment
+ AFTER UPDATE ON central_sites
+ WHEN NEW.status<>'active' OR NEW.origin_verified<>1 OR NEW.revoked_at IS NOT NULL OR NEW.canonical_origin IS NOT OLD.canonical_origin
+ BEGIN DELETE FROM outbound_read_enrollment WHERE tenant_id=OLD.tenant_id AND site_id=OLD.id; END;
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_grant_cancel_enrollment
+ AFTER UPDATE ON central_site_grants
+ WHEN NEW.read_granted<>1 OR NEW.revoked_at IS NOT NULL OR NEW.granted_at IS NOT OLD.granted_at
+ BEGIN DELETE FROM outbound_read_enrollment WHERE tenant_id=OLD.tenant_id AND site_id=OLD.site_id AND subject=OLD.subject; END;
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_identity_cancel_enrollment
+ AFTER UPDATE ON central_identity_links
+ WHEN NEW.status<>'active' OR NEW.revoked_at IS NOT NULL OR NEW.approved_at IS NOT OLD.approved_at OR NEW.provider_subject IS NOT OLD.provider_subject
+ BEGIN DELETE FROM outbound_read_enrollment WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject; END;
