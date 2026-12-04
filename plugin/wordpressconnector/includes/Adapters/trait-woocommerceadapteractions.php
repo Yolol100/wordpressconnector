@@ -227,10 +227,13 @@ trait WooCommerceAdapterActions {
 		}
 
 		$id = $product->save();
-		if ( ! $id ) {
+		if ( ! is_int( $id ) || $id <= 0 || $id !== $product->get_id() ) {
 			throw new RuntimeException( 'WooCommerce product save failed.' );
 		}
 		$saved = wc_get_product( $id );
+		if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $type !== $saved->get_type() ) {
+			throw new RuntimeException( 'Saved WooCommerce product identity could not be verified.' );
+		}
 		return array(
 			'product'   => $this->product_snapshot( $saved ),
 			'_rollback' => array(
@@ -247,9 +250,15 @@ trait WooCommerceAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 *
+	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function product_update( array $payload, array $context ): array {
 		$product = $this->product( $payload );
+		$id      = Input::positive_id( $payload['id'] ?? null );
+		if ( $id !== $product->get_id() ) {
+			throw new RuntimeException( 'Product not found.' );
+		}
 		$before  = $this->product_snapshot( $product );
 		$working = clone $product;
 		$this->apply_product( $working, $payload );
@@ -264,8 +273,15 @@ trait WooCommerceAdapterActions {
 		}
 
 		$this->apply_product( $product, $payload );
-		$product->save();
-		$result['after']     = $this->product_snapshot( wc_get_product( $product->get_id() ) );
+		$saved_id = $product->save();
+		if ( $id !== $saved_id || $id !== $product->get_id() ) {
+			throw new RuntimeException( 'WooCommerce product save failed.' );
+		}
+		$saved = wc_get_product( $id );
+		if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $before['type'] !== $saved->get_type() ) {
+			throw new RuntimeException( 'Updated WooCommerce product identity could not be verified.' );
+		}
+		$result['after']     = $this->product_snapshot( $saved );
 		$result['_rollback'] = array(
 			'action'  => 'woocommerce.product.update',
 			'payload' => $this->product_rollback_payload( $before ),
