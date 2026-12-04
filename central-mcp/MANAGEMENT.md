@@ -129,3 +129,69 @@ approval, unknown target and duplicate execution in the unit suite.
 It is not the real OAuth issuer, native WordPress runtime or deployed app.
 All fixture data is synthetic and there are no external requests.
 Run the existing default, staging-broker and enrollment regressions too.
+
+## Direct execution with standing target grants
+
+The opt-in wordpress_management_direct tool handles exactly the three existing
+capability families in one request, without a new owner-consent prompt for each
+routine change. The old preview/apply and independently approved recovery
+routes remain available; no existing grant is promoted automatically.
+
+The separate schema-management-direct.sql migration requires schema.sql and
+schema-management.sql first. It creates no permissions. Each direct grant
+requires independently verified owner consent for the exact tenant, subject,
+site, canonical origin, capability, target and current base grant epoch.
+Grants expire within 30 days; renewal or reauthorization must use a new
+unpredictable grant ID and a new base grant epoch, retiring the previous
+grant. Global site/identity revocation must retire associated grants too.
+A CSS direct grant must explicitly cover browser-active content for its exact
+approved existing file. Native WordPress policy remains mandatory.
+
+The new OAuth scopes are sites:files-text:direct,
+sites:elementor-heading:direct and sites:woocommerce-draft-name:direct.
+They are distinct from the original manual scopes. Set the direct management
+feature flag and exact independently verified client pin only after separate
+staging acceptance. Both direct management and direct title modes, when
+enabled, must use the same approved MCP OAuth client. The existing default
+read-only issuer and resource configurations are unchanged. The resource
+needs the separate private SITE_DIRECT_MANAGEMENT_BROKER binding with
+manageDirect, SITE_DIRECT_MANAGEMENT_ENABLED=1, and exact staging endpoints.
+There is no checked-in deployment or automatic enrollment.
+
+The private broker resolves an authorized site only after all current grant
+checks, requires an exact durable native recovery receipt, claims the same
+intent ledger and unresolved-target index as manual management, and persists
+the recovery reference before dispatch. No manual approval is fabricated:
+approved_at remains NULL on direct intents. Concurrent manual/direct claims
+cannot both write the same target. Replay is denied before native preparation
+when a request already exists. A concurrent preparation may leave a harmless
+extra native backup; the native port must support safe bounded backup cleanup.
+A failure after the claim leaves it unresolved until independent operator
+reconciliation. Do not mark an unverified mutation as success or automatically
+retry it. No raw file or content value is stored in the central intent ledger.
+
+The trusted native resolver must select a separately consented and
+authenticated site-bound capability. Its prepare method must persist and
+verify a native recovery snapshot without editing the target; its apply
+method must enforce the same local authorization, grant epoch, direct grant,
+recovery record, exact native target, capability, state token and deadline
+under the site's own mutation lock. Readback must independently observe
+persisted native state. These are deployment gates, not implemented native
+OAuth or recovery endpoints. The native port must not accept arbitrary
+actions or credentials forwarded from the central client. The direct route
+has a 4.5-second broker deadline and a 6-second gateway deadline; timeouts
+retain unresolved claims where a write may have happened. No external
+latency guarantee follows from local timing.
+
+Verification: node --test test/management-direct.test.mjs, npm test,
+npm run build, npm run build:auth, node runtime-management-direct.mjs.
+The new runtime script runs the real built MCP and OAuth Workers, private
+Worker RPC and local D1; all site owner consents and native ports are synthetic.
+It proves one-call change and restoration for all three capability families
+on two fixture sites, separate OAuth scope enforcement, client pinning,
+read-only denial, replay denial and revocation after refresh. The shared
+ledger tests also cover simultaneous manual/direct operations and recovery
+record failure. This is not real WordPress, Elementor or WooCommerce
+provider integration, external ChatGPT approval, or deployed app evidence.
+The native connection, independent full recovery, owner enrollment and
+scope rollout must pass separate acceptance before live enablement.

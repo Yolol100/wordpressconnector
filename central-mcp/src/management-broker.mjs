@@ -180,3 +180,93 @@ export function createManagementApproval(config){
     });
   }});
 }
+
+// Direct mode shares the existing intent ledger and unresolved-target index
+// with manual preview/apply. An old manual grant never authorizes this mode.
+// resolveSite is a private, independently verified native capability resolver,
+// not a generic fetcher. prepare must return a durable recovery reference for
+// the exact current state; apply must recheck native consent, state, recovery,
+// capabilities and the deadline under its own mutation lock.
+const directGrant = `SELECT direct_grant_id,expires_at FROM central_management_direct_grants
+ WHERE tenant_id=? AND subject=? AND site_id=? AND origin=? AND capability=? AND target_key=?
+ AND grant_epoch=? AND approved_at<=? AND expires_at>? AND revoked_at IS NULL
+ AND expires_at<=approved_at+2592000`;
+const directExists='EXISTS ('+directGrant+' AND direct_grant_id=?) AND '+currentGrant;
+const RECOVERY=/^[A-Za-z0-9_-]{12,80}$/;
+export function createDirectManagementBroker({registry,key,resolveSite,now=Date.now}={}){
+  if(typeof registry?.prepare!=='function'||!validKey(key)||typeof resolveSite!=='function'||typeof now!=='function')deny();
+  return Object.freeze({async manageDirect(input){
+    const ctl=new AbortController();let timer;
+    const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new Error('Direct management deadline'));},4500);});
+    try{
+      return await Promise.race([deadline,(async()=>{
+        if(!input||typeof input.origin!=='string')deny();
+        const op=operation(input,input.origin), signal=ctl.signal;
+        let port;
+        const site={preview:(i,s)=>port.preview(i,s),read:(i,s)=>port.read(i,s),apply:(i,s)=>port.apply(i,s)};
+        const p=composition({registry,origin:op.origin,key,site,now});
+        const start=p.time(),epoch=await p.loadGrant(op,signal);
+        const args=t=>[...baseOf(op),epoch,t,t];
+        const g=await p.first(directGrant,args(start),signal);
+        if(typeof g?.direct_grant_id!=='string'||!HEX.test(g.direct_grant_id)||
+           !Number.isSafeInteger(g.expires_at)||g.expires_at<=start)deny();
+        const gid=g.direct_grant_id,until=Math.min(g.expires_at,start+5);
+        const grantArgs=t=>[...args(t),gid,...p.grantArgs(op,epoch,t)];
+        const requireDirect=async()=>{
+          const t=p.time();
+          if(t>=until||(await p.first('SELECT '+directExists+' AS allowed',grantArgs(t),signal))?.allowed!==1)deny();
+        };
+        await p.unresolved(op,signal);await requireDirect();
+        if(await p.first('SELECT 1 AS used FROM central_management_intents WHERE tenant_id=? AND subject=? AND site_id=? AND request_id=?',[op.tenant_id,op.subject,op.site_id,op.request_id],signal))deny();
+        port=await resolveSite(Object.freeze({...idOf(op),target:op.target,grant_epoch:epoch,direct_grant_id:gid}),signal);
+        signal.throwIfAborted();
+        if(!['prepare','read','apply'].every(k=>typeof port?.[k]==='function'))deny();
+        // Native prepare verifies and persists a recovery snapshot before
+        // returning. It must not mutate the target. Claiming the shared
+        // ledger afterwards atomically excludes both manual and direct writes.
+        const prepareInput=Object.freeze({...idOf(op),target:op.target,value:op.value,grant_epoch:epoch,direct_grant_id:gid,expires_at:until});
+        const ready=p.receipt(op,await port.prepare(prepareInput,signal),['snapshot','value','recovery_id']);
+        signal.throwIfAborted();
+        if(typeof ready.snapshot!=='string'||!HEX.test(ready.snapshot)||
+           typeof ready.recovery_id!=='string'||!RECOVERY.test(ready.recovery_id)||
+           checkValue(op.capability,ready.value)===op.value)deny();
+        const bound=await p.boundOf(op,epoch),beforeMac=await mac(key,op,epoch,'before',ready.value);
+        await requireDirect();
+        const claim=p.time();
+        // approved_at stays NULL: standing consent is not a fabricated manual
+        // approval. A consumed direct intent can never enter manual apply.
+        await p.write(`INSERT INTO central_management_intents
+          (tenant_id,subject,site_id,origin,request_id,capability,target_key,grant_epoch,value_mac,before_mac,snapshot,expires_at,consumed_at)
+          SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${directExists} ON CONFLICT DO NOTHING`,
+          [...bound,beforeMac,ready.snapshot,until,claim,...grantArgs(claim)],signal);
+        // If this insert or any later operation fails, retain the shared
+        // unresolved claim. Never dispatch without a durable recovery record.
+        const intentKey=[op.tenant_id,op.subject,op.site_id,op.request_id];
+        const storedAt=p.time();
+        await p.write(`INSERT INTO central_management_direct_recovery
+          (tenant_id,subject,site_id,request_id,direct_grant_id,recovery_id,created_at)
+          SELECT ?,?,?,?,?,?,? WHERE ${directExists} ON CONFLICT DO NOTHING`,
+          [...intentKey,gid,ready.recovery_id,storedAt,...grantArgs(storedAt)],signal);
+        await requireDirect();
+        const beforeSha=op.capability==='file_text'?hex(await crypto.subtle.digest('SHA-256',enc.encode(ready.value))):undefined;
+        const plan=nativePlan(op,{snapshot:ready.snapshot,before_sha256:beforeSha});
+        await requireDirect();signal.throwIfAborted();
+        const result=p.receipt(op,await port.apply(Object.freeze({...prepareInput,snapshot:ready.snapshot,
+          recovery_id:ready.recovery_id,native_request:plan.apply}),signal),['state']);
+        signal.throwIfAborted();if(result.state!=='applied')deny();
+        const read=await p.readState(op,signal);
+        await requireDirect();
+        const end=p.time();
+        if(read.value!==op.value||read.snapshot===ready.snapshot||end<claim||end>=until)deny();
+        await p.write(`UPDATE central_management_intents SET verified_at=? WHERE ${match}
+          AND consumed_at=? AND approved_at IS NULL AND verified_at IS NULL AND snapshot=? AND expires_at=?
+          AND ${directExists} AND EXISTS (SELECT 1 FROM central_management_direct_recovery
+            WHERE tenant_id=? AND subject=? AND site_id=? AND request_id=? AND direct_grant_id=? AND recovery_id=?)`,
+          [end,...bound,claim,ready.snapshot,until,...grantArgs(end),...intentKey,gid,ready.recovery_id],signal);
+        await requireDirect();
+        return {...idOf(op),state:'verified',value:read.value};
+      })()]);
+    }catch{throw new Error('Direct management unavailable or unverified; reconcile before retrying');}
+    finally{clearTimeout(timer);ctl.abort();}
+  }});
+}

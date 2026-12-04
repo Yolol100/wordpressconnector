@@ -7,6 +7,7 @@ export const CAPABILITIES=Object.freeze({
   'elementor_heading':Object.freeze({scope:'sites:elementor-heading',nativeScope:'wpconnector:central-elementor-heading'}),
   'woocommerce_draft_name':Object.freeze({scope:'sites:woocommerce-draft-name',nativeScope:'wpconnector:central-woocommerce-draft-name'}),
 });
+export const DIRECT_MANAGEMENT_SCOPES=Object.freeze(Object.fromEntries(Object.entries(CAPABILITIES).map(([name,cap])=>[name,cap.scope+':direct'])));
 export const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k));
 export const deny=()=>{throw new AccessDenied('Management operation unavailable');};

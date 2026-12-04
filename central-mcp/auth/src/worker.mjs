@@ -64,6 +64,7 @@ function consentPage(details, authRequest, handle) {
     '<p>Access is returned to: <strong>', host, '</strong></p>',
     '<p>Requested permissions: <strong>', scopes, '</strong></p>',
     '<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>',
+    ...(authRequest.scope.some(scope=>['sites:files-text:direct','sites:elementor-heading:direct','sites:woocommerce-draft-name:direct'].includes(scope))?['<p>Direct management requires separate revocable standing website-owner grants for the specific approved files, draft headings or draft product names. No arbitrary code or publication access.</p>']:[]),
     ...(authRequest.scope.includes('sites:draft-title:direct')?['<p>Direct draft-title editing requires a separate, revocable website-owner grant for each approved post. It never publishes or grants other write access.</p>']:[]),
     '<form method="post" action="/authorize">',
     '<input type="hidden" name="handle" value="', escapeHtml(handle), '">',

@@ -1,32 +1,42 @@
-// Default-off, exact staging audience and explicitly pinned OAuth client.
+// Default-off, exact staging audience and explicitly pinned OAuth clients.
+// Existing read/hosting policy is unchanged when the direct flags are off.
 import {STAGING} from '../../staging-config.mjs';
 import {DIRECT_DRAFT_TITLE_SCOPE} from '../../src/direct-draft-title-broker.mjs';
-const hasDirect=s=>Array.isArray(s)&&s.includes(DIRECT_DRAFT_TITLE_SCOPE);
+import {DIRECT_MANAGEMENT_SCOPES} from '../../src/management-policy.mjs';
+const managementScopes=Object.values(DIRECT_MANAGEMENT_SCOPES);
+const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes];
+const direct=s=>Array.isArray(s)?s.filter(x=>allDirect.includes(x)):[];
 export function directTitleOAuthPolicy(env,base){
-  const flag=env.SITE_DIRECT_DRAFT_TITLE_ENABLED;
-  if(flag!==undefined&&flag!=='0'&&flag!=='1')throw Error('Invalid direct title flag');
-  const enabled=flag==='1';
-  const client=env.SITE_DIRECT_DRAFT_TITLE_CLIENT_ID;
-  if(enabled&&(env.DEPLOYMENT_MODE!=='staging'||env.ISSUER!==STAGING.issuer||
-    env.MCP_SERVER_URL!==STAGING.resource||env.TENANT_ID!==STAGING.tenant||
-    typeof client!=='string'||client.length>2048||client.length<12||
-    /[\s\u0000-\u001f\u007f]/.test(client)||client===env.SITE_ENROLLMENT_CLIENT_ID))
-    throw Error('Unapproved direct title client');
-  function accept(request){
-    if(!hasDirect(request.scope))return base.accept(request);
-    const scopes=request.scope;
-    return enabled&&request.resource===STAGING.resource&&request.clientId===client&&
-      scopes.includes('sites:read')&&new Set(scopes).size===scopes.length&&
-      scopes.every(s=>['sites:read','offline_access',DIRECT_DRAFT_TITLE_SCOPE].includes(s));
+  const pins=new Map();
+  function enable(flag,client,scopes){
+    if(flag!==undefined&&flag!=='0'&&flag!=='1')throw Error('Invalid direct execution flag');
+    if(flag!=='1')return false;
+    if(env.DEPLOYMENT_MODE!=='staging'||env.ISSUER!==STAGING.issuer||
+       env.MCP_SERVER_URL!==STAGING.resource||env.TENANT_ID!==STAGING.tenant||
+       typeof client!=='string'||client.length>2048||client.length<12||
+       /[\s\u0000-\u001f\u007f]/.test(client)||client===env.SITE_ENROLLMENT_CLIENT_ID)throw Error('Unapproved direct execution client');
+    for(const scope of scopes)pins.set(scope,client);
+    return true;
   }
-  return {enabled,options:enabled?{...base.options,scopesSupported:[...base.options.scopesSupported,DIRECT_DRAFT_TITLE_SCOPE]}:base.options,
+  const enabled=enable(env.SITE_DIRECT_DRAFT_TITLE_ENABLED,env.SITE_DIRECT_DRAFT_TITLE_CLIENT_ID,[DIRECT_DRAFT_TITLE_SCOPE]);
+  enable(env.SITE_DIRECT_MANAGEMENT_ENABLED,env.SITE_DIRECT_MANAGEMENT_CLIENT_ID,managementScopes);
+  // One existing app, not another OAuth identity with overlapping privileges.
+  if(new Set(pins.values()).size>1)throw Error('Direct capabilities must use the same approved client');
+  function accept(request){
+    const requested=direct(request.scope);
+    if(!requested.length)return base.accept(request);
+    return request.resource===STAGING.resource&&request.scope.includes('sites:read')&&
+      new Set(request.scope).size===request.scope.length&&
+      request.scope.every(s=>s==='sites:read'||s==='offline_access'||(pins.has(s)&&pins.get(s)===request.clientId));
+  }
+  return {enabled,options:pins.size?{...base.options,scopesSupported:[...base.options.scopesSupported,...pins.keys()]}:base.options,
     accept,
     exchange({clientId,subjectClientId,grantType,scope,requestedScope,resource}){
-      if(!hasDirect(scope)&&!hasDirect(requestedScope))return true;
-      return enabled&&clientId===client&&subjectClientId===client&&
-        ['authorization_code','refresh_token'].includes(grantType)&&
-        accept({resource,scope,clientId})&&accept({resource,scope:requestedScope,clientId})&&
-        hasDirect(scope)&&hasDirect(requestedScope);
+      const before=direct(scope),after=direct(requestedScope);
+      if(!before.length&&!after.length)return true;
+      return clientId===subjectClientId&&['authorization_code','refresh_token'].includes(grantType)&&
+        before.length===after.length&&before.every(s=>after.includes(s))&&
+        accept({resource,scope,clientId})&&accept({resource,scope:requestedScope,clientId});
     },
   };
 }

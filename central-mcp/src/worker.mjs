@@ -10,7 +10,7 @@ import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { delegateDraftTitle, draftTitleAvailable } from './draft-title-delegation.mjs';
 import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
 
-import { delegateManagement, managementAvailable } from './management-delegation.mjs';
+import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
 
 const READ_SCOPE = 'sites:read';
 
@@ -167,6 +167,26 @@ function createServer() {
       } catch {
         return {isError:true,content:[{type:'text',text:'Direct draft update unavailable or unverified. Do not retry automatically.'}]};
       }
+    });
+  }
+
+  if (directManagementAvailable(bindings)) {
+    server.registerTool('wordpress_management_direct', {
+      description: 'Make one routine change under an existing exact, revocable standing website-owner grant: an approved existing CSS/TXT/Markdown file, a draft Elementor heading, or a simple draft WooCommerce product name. Automatically verifies recovery preparation, current state, native write and readback. Never publishes, executes arbitrary code or changes payments. Do not retry an unverified outcome.',
+      annotations: {readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      inputSchema: {
+        site_id:z.string().min(3).max(80),request_id:z.string().min(12).max(80),
+        capability:z.enum(['file_text','elementor_heading','woocommerce_draft_name']),
+        target:z.union([
+          z.strictObject({path:z.string().min(1).max(220)}),
+          z.strictObject({post_id:z.number().int().positive(),element_id:z.string().min(3).max(80)}),
+          z.strictObject({product_id:z.number().int().positive()}),
+        ]),
+        value:z.string().max(16384),
+      },
+    },async(input,context)=>{
+      try{return toolResponse(await delegateDirectManagement(bindings,requestActor(context),input));}
+      catch{return {isError:true,content:[{type:'text',text:'Direct management unavailable or unverified. Do not retry automatically.'}]};}
     });
   }
 
