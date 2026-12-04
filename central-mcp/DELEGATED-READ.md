@@ -267,7 +267,26 @@ to the site-identity projection, encrypted with a dedicated nonextractable
 AES-256-GCM key, and logically deleted after one authorized delivery. Logical
 deletion is not a guarantee of physical deletion from backups; do not deploy
 until retention is reviewed. A bounded cleanup call is provided but not
-scheduled. No HTTP or MCP endpoint consumes the queue in this draft; provide
-rate limiting and a payment-free, measured timer before any activation.
+scheduled. No production binding or scheduler is configured. Provide provisioning,
+quality assurance and a payment-free measured timer before any activation.
 Run the isolated, synthetic Cloudflare D1 runtime tests with
 `npm run test:outbound-runtime`. No Cloudflare account is accessed.
+
+Candidate wiring (not configured): the existing OAuth-protected MCP worker can
+queue a site identity read, then collect it once with the returned job ID.
+Site polling uses two fixed first-party HTTPS POST paths and signed envelopes,
+not a forwarded WordPress or ChatGPT bearer token. Both paths fail closed
+unless all exact existing-app, pilot-origin, database, separate secret and
+dedicated rate-limit bindings are present. With no explicit bindings, the
+new MCP tool does not exist and the two paths return 404. WordPress has a
+one-cycle client that verifies the pinned Cloudflare job and current site
+native production grant, calls the existing fixed identity adapter, and
+rechecks local consent before returning a bounded response. It registers
+no schedule, REST action, credentials or automatic invocation. No path
+allows a draft write, file read, plugin change or caller-selected URL.
+
+Remaining rollout blockers: trusted enrollment tying both grants to keys
+without transmitting the local native grant in this channel, independent
+revoke and rotation from the approved UI, measured scheduler timing on the
+actual hosting in an acceptable HTTPS context, and original-app live
+acceptance. Do not change the native HTTPS guard to make cron appear ready.

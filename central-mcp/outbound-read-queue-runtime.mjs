@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare';
 import { createOutboundReadQueue } from './src/outbound-read-queue.mjs';
 import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './src/outbound-read-protocol.mjs';
+import { handleOutboundReadHttp,queueTool } from './src/outbound-read-http.mjs';
+import { STAGING } from './staging-config.mjs';
 
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[{
   name:'outbound-queue-test',modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',
@@ -17,7 +19,7 @@ try {
   const signer=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);
   const cipher=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   let t=1720000000;
-  const q=createOutboundReadQueue({db,jobKey:signer.privateKey,resultKey:cipher,now:()=>t});
+  const q=createOutboundReadQueue({db,jobKey:signer.privateKey,resultKey:cipher,now:()=>t,allowedOrigin:'https://fixture.example.org'});
   const run=(s,...a)=>db.prepare(s).bind(...a).run();
   const get=(s,...a)=>db.prepare(s).bind(...a).first();
   const pk=(await crypto.subtle.exportKey('jwk',keys.publicKey)).x;
@@ -86,6 +88,48 @@ try {
   assert.equal((await get('SELECT count(*) AS n FROM outbound_read_receipts')).n,0);
   await run("UPDATE central_sites SET status='suspended' WHERE id=?",site);
   await assert.rejects(q.poll(g4,...await sign('poll',{nonce:nonce()},g4)));
+
+  const pilot='site-pilot', pilotOrigin='https://andrewbaeten.nl', pg='d'.repeat(32);
+  await run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",pilot,actor.tenantId,pilotOrigin);
+  await run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",pilot,actor.tenantId,actor.subject);
+  await run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',pg,actor.tenantId,pilot,actor.subject,pilotOrigin,pk);
+  const httpKey=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',httpKey.privateKey);
+  const env={REGISTRY:db,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+    OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_SITE:pilotOrigin,
+    OUTBOUND_READ_LIMIT:{limit:async({key})=>({success:key==='wordpress-outbound-read-pilot'})},
+    OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},
+    OUTBOUND_READ_RESULT_KEY:{get:async()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')},
+  };
+  const storage=await env.OUTBOUND_READ_RESULT_KEY.get();
+  env.OUTBOUND_READ_RESULT_KEY.get=async()=>storage;
+  const msg=async(kind,v)=>{
+    const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:pilotOrigin,grant:pg,nonce:nonce(),ts:Math.floor(Date.now()/1000),...v});
+    const sig=await crypto.subtle.sign('Ed25519',keys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));
+    return {body,headers:{'content-type':'application/json','x-wp-read-binding':pg,'x-wp-read-signature':Buffer.from(sig).toString('base64url')}};
+  };
+  const url=kind=>OUTBOUND_AUDIENCE+'/wordpress/outbound/read/'+kind;
+  const req=(kind,args)=>new Request(url(kind),{method:'POST',...args});
+  await assert.rejects(queueTool({...env,OUTBOUND_READ_ENABLED:'0'},actor,pilot));
+  const pollRequest=await msg('poll',{});
+  assert.equal((await handleOutboundReadHttp(req('poll',pollRequest),{...env,OUTBOUND_READ_ENABLED:'0'})).status,404);
+  assert.equal((await handleOutboundReadHttp(req('poll',pollRequest),{...env,OUTBOUND_READ_LIMIT:{limit:async()=>({success:false})}})).status,429);
+  assert.equal((await handleOutboundReadHttp(req('poll',{...pollRequest,headers:{...pollRequest.headers,authorization:'Bearer not-valid-here'}}),env)).status,403);
+  await assert.rejects(queueTool(env,actor,site)); // pilot must not act on any other site
+  const pending=await queueTool(env,actor,pilot);
+  assert.equal(pending.executed,false);
+  assert.equal((await queueTool(env,actor,pilot,pending.job_id)).status,'pending_or_unavailable');
+  const httpPoll=await handleOutboundReadHttp(req('poll',pollRequest),env);
+  assert.equal(httpPoll.status,200);
+  const httpJob=await httpPoll.json();
+  assert.equal(httpJob.job,pending.job_id);
+  const httpResult=await msg('result',{job:httpJob.job,lease:httpJob.lease,identity:draft});
+  assert.equal((await handleOutboundReadHttp(req('result',httpResult),env)).status,204);
+  assert.equal((await handleOutboundReadHttp(req('result',httpResult),env)).status,403);
+  const collect=await queueTool(env,actor,pilot,pending.job_id);
+  assert.equal(collect.executed,true);
+  assert.deepEqual(collect.result,draft);
+  assert.equal((await queueTool(env,actor,pilot,pending.job_id)).executed,false);
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();

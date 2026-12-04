@@ -859,6 +859,28 @@ final class NativeOAuthServer {
 	}
 
 	/**
+	 * Verify a locally held native grant for the fixed outbound production read.
+	 *
+	 * Returns only a boolean and never transfers the native identifier.
+	 *
+	 * @param string $grant_id Local native grant identifier.
+	 * @param string $origin Exact configured site origin.
+	 * @return bool
+	 */
+	public static function outbound_grant_active( string $grant_id, string $origin ): bool {
+		if ( ! self::is_enabled() || $origin !== self::issuer() ||
+			1 !== preg_match( '/^[a-zA-Z0-9_-]{43}$/D', $grant_id ) ||
+			! self::central_client_enabled( self::PRODUCTION_CLIENT ) ) {
+			return false;
+		}
+		$grant = self::stored( 'grant', $grant_id );
+		return is_array( $grant )
+			&& ( $grant['client_id'] ?? '' ) === self::PRODUCTION_CLIENT
+			&& ( $grant['scope'] ?? '' ) === self::SCOPE
+			&& self::account_valid( $grant );
+	}
+
+	/**
 	 * Grant active.
 	 *
 	 * @param array $owner owner.
