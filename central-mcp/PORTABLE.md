@@ -63,6 +63,63 @@ lifecycle. Never initialize/migrate a production database automatically.
 SQLite is a single-node option; a different private registry backend must
 preserve the same authorization and atomic enrollment semantics.
 
+## Standalone read-only listener
+
+The candidate includes a concrete RFC 7662 token-introspection adapter
+and a Node HTTPS listener. This is a resource server, **not** an OAuth
+authorization server. The external issuer must be independently approved
+and support ChatGPT's authorization-code + PKCE flow, exact resource
+audience, the registered MCP client, and authenticated token
+introspection. The issuer must supply authoritative access-token claims
+including active status, issuer, exact audience, client ID, token type
+(Bearer), token_use (access), expiry, scope, tenant ID, provider (github),
+and verified numeric GitHub subject. An incompatible issuer is denied;
+GitHub API tokens are not accepted as central access tokens.
+
+On an approved POSIX host with Node 24 and the pinned dependencies, use
+an existing private runtime directory, owned by the service account
+(mode 0700), under trusted parent directories. It must contain regular
+single-link files owned by that account (mode 0600):
+
+- hub.json: non-secret keys origin, issuer, introspection_endpoint,
+  tenant_id, client_id (the exact approved MCP OAuth client),
+  introspection_client_id (separate resource credential), bind_host
+  (specific IP, no wildcard), port (integer).
+- issuer.secret: the independent introspection client secret.
+- tls.key and tls.crt: the accepted server key and certificate chain.
+- registry.sqlite: the existing approved, checkpointed registry database
+  with schema.sql, no WAL or outstanding journal sidecars.
+
+The listener opens the registry read-only. It does not create or migrate
+it, modify its grants, enroll sites, expose the private broker, or
+enable native execution. Its initial scope is the site list and
+nonexecuting read plans. Windows ACLs are not accepted by this launcher.
+
+Only after approval of the operator runtime, credentials, exact TLS
+hostname and ingress, the explicit start command from central-mcp is:
+
+    WPC_HUB_RUNTIME_DIR=/private/approved/hub node run-portable.mjs --listen
+
+There is no automatic service installation, public DNS, tunnel or
+infrastructure provisioning. The deployment must make the exact HTTPS
+resource reachable to the accepted client without trusting arbitrary
+forwarded host headers. Start locally first, with synthetic credentials
+and an isolated registry. Do not use the generated test certificate
+outside its fixture. Never store the runtime directory, secrets or real
+site data in the repository.
+
+Additional standalone tests (POSIX, OpenSSL in PATH):
+
+    node --test runtime-portable-tls.mjs runtime-portable-config.mjs
+
+These use genuine loopback TLS and SQLite but synthetic issuer claims
+and a test resource handler; they do not prove the composed launcher,
+real external issuer, ChatGPT consent or WordPress site execution.
+Run the complete pinned SDK regression and a real authorized staging
+acceptance before any release. Existing staged Worker enrollment,
+encrypted vault and site-owner proofs are still pinned to their
+original configuration and are not repointed by this launcher.
+
 ## Test without cloud provisioning
 
 From `central-mcp/` using the pinned dependencies and Node 24 with node:sqlite:
