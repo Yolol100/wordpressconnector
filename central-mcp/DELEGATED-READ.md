@@ -122,3 +122,68 @@ The private `createDraftTitleApproval` composition now shares the broker's exact
 ## Bounded central management (unbound candidate)
 
 See [MANAGEMENT.md](MANAGEMENT.md) for the three exact capability contracts, independent grants, approval authority, unresolved-write interlock and isolated Worker/D1 regression. No new native write scope or production deployment is enabled.
+
+## Direct execution profile (opt-in staging candidate)
+
+Routine changes must not require an extra owner prompt after the owner has
+explicitly granted the particular operation and target. The new
+wordpress_draft_title_direct tool is the first bounded action family. It does
+not expose the generic Runner, filesystem, Elementor or WooCommerce writes.
+The previous separately approved preview/apply tools remain unchanged.
+
+The separate OAuth scope sites:draft-title:direct is disabled by default.
+The auth Worker may advertise and issue it only for the existing, independently
+verified MCP client ID, exact staging issuer/resource and tenant. Code and
+refresh token exchanges require the exact approved client, read scope and
+direct scope; enrollment and other resources may not inherit it. The resource
+Worker needs the separate private SITE_DIRECT_DRAFT_TITLE_BROKER binding and
+SITE_DIRECT_DRAFT_TITLE_ENABLED='1'; neither is configured in deployment.
+OAuth login alone never grants access to a WordPress site or post. ChatGPT's
+own tool approval policies are independent and are not bypassed.
+
+The optional schema-direct-draft-title.sql migration creates standing grants
+and a durable request ledger, but creates no permissions. A trusted private
+owner controller must verify administrator consent, exact tenant/user/site/
+origin/post and native scope before creating a grant. Grants expire within
+30 days; revocation precedes replacement and grant IDs are never reused.
+The original central write grant and read grant remain necessary. This
+first candidate permits repeated title changes only on one explicitly
+authorized existing unpublished post per standing grant. Multiple approved
+sites and objects use separate grants under the same app. The owner-grant
+provisioning UI, native credential and verified WordPress transport are
+not supplied by the fixture or this migration.
+
+One MCP call performs an insert-only request claim, obtains a private
+site port, obtains a durable pre-write recovery reference and state digest,
+rechecks the current exact grant, applies the narrow change and independently
+reads the persisted result. The local port must enforce current native
+WordPress permission and locked snapshot/status and persist compensation
+before mutation; it must never publish or modify unrelated fields.
+Concurrent or repeated requests cannot dispatch again. A lost reply, revoked
+grant after dispatch or wrong readback retains an unverified object claim
+and recovery reference. No blind retry or destructive automatic rollback is
+allowed; independent reconciliation must establish the real site state before
+releasing that claim. The ledger stores a keyed title digest, not draft text.
+An explicit restore to the known original title can be a subsequent ordinary
+authorized command after a verified change. Automatic native compensation
+and the private reconciliation/recovery controller remain deployment gates.
+
+Local verification with pinned dependencies, no cloud provisioning:
+    npm test
+    npm run build
+    npm run build:auth
+    node runtime-integration.mjs
+    node runtime-integration.mjs --staging --broker
+    node runtime-enrollment.mjs
+    node runtime-direct-draft-title.mjs
+
+The last script uses actual built OAuth and MCP Workers, genuine named
+private Worker RPC and local D1. It registers synthetic OAuth clients with
+the provider, proves denied scope from a different client, proves read-only
+tokens cannot dispatch, and runs direct edit/restore on two synthetic native
+site ports under a single direct OAuth grant. The independent database
+readbacks validate the synthetic native state and retained recovery record.
+It also checks request replay and revocation after OAuth refresh.
+The fixture grants, fake native tables and fixture HMAC key must never be
+deployed. No actual owner consent, WordPress save, external app invocation,
+public latency or live restore has been demonstrated by this script.

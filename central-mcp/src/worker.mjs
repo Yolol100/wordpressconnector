@@ -8,6 +8,7 @@ import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs'
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { delegateDraftTitle, draftTitleAvailable } from './draft-title-delegation.mjs';
+import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
 
 import { delegateManagement, managementAvailable } from './management-delegation.mjs';
 
@@ -151,6 +152,21 @@ function createServer() {
     },async (input,context)=>{
       try{return toolResponse(await delegateManagement(bindings,requestActor(context),{...input,mode:'apply'}));}
       catch{return {isError:true,content:[{type:'text',text:'Management write not verified. Do not retry automatically.'}]};}
+    });
+  }
+
+  if (directDraftTitleAvailable(bindings)) {
+    server.registerTool('wordpress_draft_title_direct', {
+      description: 'Change the title of one existing unpublished post covered by a current standing administrator grant. Performs automatic backup, state check, write and independent readback through the private native port. Never publishes. Generate a stable unique request ID; do not retry an unverified outcome.',
+      annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
+      inputSchema: {site_id: z.string().min(3).max(80),post_id:z.number().int().positive(),
+        request_id:z.string().min(12).max(80),title:z.string().min(1).max(160)},
+    }, async (input, context) => {
+      try {
+        return toolResponse(await delegateDirectDraftTitle(bindings, requestActor(context), input));
+      } catch {
+        return {isError:true,content:[{type:'text',text:'Direct draft update unavailable or unverified. Do not retry automatically.'}]};
+      }
     });
   }
 
