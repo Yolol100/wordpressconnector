@@ -24,14 +24,31 @@ const grant = `EXISTS (
 const match = 'tenant_id=? AND subject=? AND site_id=? AND origin=? AND request_id=? AND post_id=? AND title_mac=?';
 const fresh = 'AND expires_at>? AND approved_at IS NOT NULL AND approved_at<=? AND consumed_at IS NULL';
 
+const pending = 'AND expires_at>? AND approved_at IS NULL AND consumed_at IS NULL';
+const validKey = key => key?.type==='secret' && key.extractable===false &&
+  key.algorithm?.name==='HMAC' && key.algorithm?.hash?.name==='SHA-256' &&
+  key.algorithm?.length>=256 && key.usages?.includes('sign');
+const validIntent = (input,origin) => fields.slice(0,3).every(k=>isIdentifier(input[k])) &&
+  input.origin===origin && Number.isSafeInteger(input.post_id) && input.post_id>=1 &&
+  typeof input.request_id==='string' && ID.test(input.request_id) &&
+  typeof input.title==='string' && input.title.length<=160 && TITLE.test(input.title) &&
+  input.title.trim()===input.title;
+const authOf = input => [input.tenant_id,input.subject,input.site_id,input.origin];
+const macOf = async (key,input) => Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,
+  new TextEncoder().encode(JSON.stringify([1,...authOf(input),input.request_id,input.post_id,input.title]))
+)), byte=>byte.toString(16).padStart(2,'0')).join('');
+const identityOf = input => Object.freeze(Object.fromEntries(fields.map(k=>[k,input[k]])));
+const clock = now => {
+  const t=Math.floor(now()/1000);
+  if(!Number.isSafeInteger(t)||t<=0||t>Number.MAX_SAFE_INTEGER-300) deny();
+  return t;
+};
+
 export function createDraftTitleBroker({registry, origin, titleKey, site, now=Date.now}={}) {
   if (canonicalSiteOrigin(origin) !== origin || typeof registry?.prepare!=='function' ||
       typeof site?.previewDraftTitle!=='function' || typeof site?.applyDraftTitle!=='function' ||
-      typeof site?.readDraftTitle!=='function' || titleKey?.type!=='secret' ||
-      titleKey.extractable || titleKey.algorithm?.name!=='HMAC' ||
-      titleKey.algorithm?.hash?.name!=='SHA-256' || titleKey.algorithm?.length<256 ||
-      !titleKey.usages?.includes('sign')) deny();
-  const time = () => Math.floor(now()/1000);
+      typeof site?.readDraftTitle!=='function' || !validKey(titleKey) || typeof now!=='function') deny();
+  const time = () => clock(now);
   const first = (sql,args) => registry.prepare(sql).bind(...args).first();
   const write = async (sql,args) => {
     const r=await registry.prepare(sql).bind(...args).run();
@@ -39,12 +56,8 @@ export function createDraftTitleBroker({registry, origin, titleKey, site, now=Da
   };
   return Object.freeze({async draftTitle(input) {
     if(!exact(input,[...fields,'mode','title']) ||
-       !fields.slice(0,3).every(k=>isIdentifier(input[k])) ||
-       input.origin!==origin || !Number.isSafeInteger(input.post_id) || input.post_id<1 ||
-       typeof input.request_id!=='string' || !ID.test(input.request_id) ||
-       typeof input.title!=='string' || input.title.length>160 || !TITLE.test(input.title) ||
-       input.title.trim()!==input.title || !['preview','apply'].includes(input.mode)) deny();
-    const identity=Object.freeze(Object.fromEntries(fields.map(k=>[k,input[k]])));
+       !validIntent(input,origin) || !['preview','apply'].includes(input.mode)) deny();
+    const identity=identityOf(input);
     const {mode,title}=input;
     const auth=[identity.tenant_id,identity.subject,identity.site_id,origin];
     const requireGrant=async()=>{if((await first('SELECT '+grant+' AS allowed',auth))?.allowed!==1) deny();};
@@ -54,9 +67,7 @@ export function createDraftTitleBroker({registry, origin, titleKey, site, now=Da
          fields.some(k=>r[k]!==identity[k]) || r.type!=='post' || r.status!=='draft') deny();
       return r;
     };
-    const titleMac=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',titleKey,
-      new TextEncoder().encode(JSON.stringify([1, ...auth,identity.request_id,identity.post_id,title]))
-    )), byte=>byte.toString(16).padStart(2,'0')).join('');
+    const titleMac=await macOf(titleKey,{...identity,title});
     const bound=[...auth,identity.request_id,identity.post_id,titleMac];
     await requireGrant();
     if(mode==='preview'){
@@ -84,5 +95,53 @@ export function createDraftTitleBroker({registry, origin, titleKey, site, now=Da
     await requireGrant();
     if(read.title!==title) deny();
     return {...identity,state:'verified'};
+  }});
+}
+
+// Private owner-consent composition ONLY. Never expose this authority as an
+// MCP tool, browser-supplied verifier, public broker method or generic RPC.
+// verifyOwner must independently authenticate a WordPress administrator and
+// consume that administrator's fresh, explicit, CSRF-protected consent to the
+// exact origin, identity tuple, snapshot and title shown in the owner UI.
+// This contract is not a deployed owner UI or a site capability issuer.
+export function createDraftTitleApproval({registry,origin,titleKey,verifyOwner,now=Date.now}={}) {
+  if(canonicalSiteOrigin(origin)!==origin || typeof registry?.prepare!=='function' ||
+     !validKey(titleKey) || typeof verifyOwner!=='function' || typeof now!=='function') deny();
+  return Object.freeze({async approve(input,ownerContext) {
+    try {
+      if(!exact(input,[...fields,'title']) || !validIntent(input,origin)) deny();
+      const identity=identityOf(input), title=input.title;
+      const auth=authOf(identity), mac=await macOf(titleKey,{...identity,title});
+      const bound=[...auth,identity.request_id,identity.post_id,mac];
+      const started=clock(now);
+      const row=await registry.prepare(`SELECT snapshot,expires_at FROM central_draft_title_intents
+        WHERE ${match} ${pending} AND ${grant}`).bind(...bound,started,...auth).first();
+      if(typeof row?.snapshot!=='string'||!HEX.test(row.snapshot)||
+         !Number.isSafeInteger(row.expires_at)||row.expires_at<=started||row.expires_at>started+300) deny();
+      const binding=Object.freeze({...identity,title_mac:mac,snapshot:row.snapshot,expires_at:row.expires_at});
+      // Context must originate in the trusted owner controller, never in MCP
+      // parameters. The verifier can see the title privately; no plaintext
+      // title is persisted or returned by this authority.
+      const controller=new AbortController();
+      let timer,proof;
+      try {
+        const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new AccessDenied());},5000);});
+        proof=await Promise.race([Promise.resolve().then(()=>verifyOwner(
+          Object.freeze({...binding,title}),ownerContext,controller.signal)),deadline]);
+        controller.signal.throwIfAborted();
+      } finally {clearTimeout(timer);controller.abort();}
+      const approvedAt=clock(now);
+      if(!exact(proof,[...Object.keys(binding),'administrator_approved','verified_at']) ||
+         !Object.keys(binding).every(k=>proof[k]===binding[k]) || proof.administrator_approved!==true ||
+         !Number.isSafeInteger(proof.verified_at)||proof.verified_at<started||proof.verified_at>approvedAt ||
+         approvedAt<started||approvedAt-started>5||approvedAt>=binding.expires_at) deny();
+      // Atomic compare-and-swap. No grant creation, overwriting approval,
+      // extending expiry or approval after revocation/consumption is possible.
+      const r=await registry.prepare(`UPDATE central_draft_title_intents SET approved_at=?
+        WHERE ${match} ${pending} AND snapshot=? AND expires_at=? AND ${grant}`)
+        .bind(approvedAt,...bound,approvedAt,binding.snapshot,binding.expires_at,...auth).run();
+      if(r?.success!==true||r.meta?.changes!==1) deny();
+      return Object.freeze({...identity,state:'approved'});
+    } catch {deny();}
   }});
 }
