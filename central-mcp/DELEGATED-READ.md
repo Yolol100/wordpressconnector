@@ -93,3 +93,71 @@ The WordPress administrator settings offer a fixed `Connect ChatGPT` link for th
 ## Single connection installation profile (candidate)
 
 A fresh installation with the existing explicit staging-origin pin and no previous native or GitHub approval now selects the central route only. Ordinary administrator activation queues a short-lived navigation to the existing central connection on the next normal Plugins-screen GET after WordPress Core completes activation; the per-administrator, site-bound activation record is consumed once and no untrusted activation query parameter is used; no native OAuth mode, grant, token, GitHub approval or external request is created by activation. The single settings page and fallback notice offer only Connect ChatGPT, plus local revocation when applicable. The existing WordPress administrator/nonce/PKCE consent POST initializes the native OAuth epoch for the central client, with no separate enable switch. A central-mode approval disables the standalone OAuth client and standalone file scope; it fails closed if the staging pin is no longer valid. Central-profile settings cannot create a new legacy GitHub pairing or direct MCP application password. Existing installations with stored legacy approvals retain their routes and revocation controls until a tested migration, and existing native WordPress authentication is not removed. Local approval is explicitly not proof of central registration. No production authorization, automatic ChatGPT account linking, central write grants, live registry disconnect/re-enrollment or legacy transport retirement is inferred from this profile. The already approved site/account registration, deployed private broker and live acceptance remain prerequisites.
+
+## Browser entry for the existing ChatGPT app (staging only)
+
+The fixed `wordpress_site_configuration` tool offers `/wordpress/configure`
+on the existing staging issuer, only with the approved private binding.
+The browser page accepts a same-origin POST for one preconfigured exact
+HTTPS origin. It cannot grant permissions by itself: GitHub identity
+and explicit WordPress administrator consent are verified separately.
+The default build has no active form. No new ChatGPT app is needed.
+
+## Private Cloudflare VPC read-only staging composition
+
+The existing staging app and issuer can now be configured with a named
+`ManagedSiteRead` binding and a private SQLite Durable Object
+`PrivateSiteReadVault`. Only the existing four exact internal broker routes
+can reach the private vault. Central owner consent, D1 grants, OAuth rotation
+and revocation are unchanged. The only native operations the VPC transport
+accepts are the existing two fixed read probes and the read token/revoke
+endpoints. A separate constant-time checked relay key is distinct from the
+vault and enrollment keys and is not forwarded to WordPress. Node on the
+relay independently resolves the configured registrable-domain origin,
+rejects non-public IPv4, pins the chosen TCP address, verifies the exact
+HTTPS hostname/certificate, never follows redirects and bounds I/O. There
+is no public relay route, no arbitrary URL, and no global-fetch fallback.
+
+All new bindings are off by default. To render staging configuration only,
+use explicit refs for the dedicated single-host/single-port Cloudflare
+Workers VPC Service, three independent secret names, GitHub browser PKCE
+client and registered WordPress staging origin. See
+`privateVpcStaging` in `staging-config.mjs` for exact environment keys.
+The staging resource Worker owns the named broker and creates the SQLite
+namespace through its export declaration. The staging auth Worker calls
+that broker and the existing enrollment RPC; the enrollment sessions use
+the approved staging D1, not production. Apply `schema-enrollment.sql` only
+after verifying the exact staging D1 and its recovery snapshot. The
+private broker host's `run-private-wordpress-egress.mjs --listen` binds
+only to 127.0.0.1. Use a same-host named Cloudflare Tunnel and scoped VPC
+Service only if the actual private relay mapping has been verified.
+Do not expose a hostname, LAN listener, broad network or public proxy
+to get around a binding failure. Do not put secret values in Git, CLI
+arguments, console, request logs, or the ChatGPT conversation.
+
+Before traffic: verify billing and access, reserve the exact approved
+private service and native staging site, install a separately authorized
+signed WordPress release that supports the staging client, and prove
+fresh owner consent, TLS, negative authorization checks and restoration.
+Stage-only service bindings must not change the default public app catalog;
+after accepted read deployment refresh the existing app's tools and test
+one real app read, then revoke and verify denial. Restore both Worker
+deployments to the captured versions if the staging rollout fails, disable
+the new binding, revoke any grants minted during the attempt and take the
+private relay offline. Do not delete the encrypted vault or edit production
+DNS. No WordPress write, production OAuth approval, paid resource, or live
+tunnel is authorized by this source change.
+
+`node runtime-enrollment.mjs --durable-broker` uses real local Miniflare
+Workers, PKCE provider, D1, named RPC and SQLite-backed Durable Object
+storing the existing encrypted vault records. It uses synthetic GitHub
+and WordPress endpoints and a synthetic VPC binding. Run also the original
+mode, `--vpc-egress`, the unit suite and both Worker dry runs without
+provisioning. The loopback relay test exercises its actual HTTP listener.
+These tests do not prove a live Cloudflare Tunnel, deployed VPC routing,
+WordPress-side production support, a real ChatGPT owner grant or a write.
+
+Official references:
+- https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/
+- https://developers.cloudflare.com/workers-vpc/api/
+- https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
