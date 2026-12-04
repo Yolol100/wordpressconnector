@@ -8,6 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,createDecipheriv} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
+import {finishEnrollmentFixture} from './enrollment-result.mjs';
 import {STAGING,CONFIGURATION_PATH} from './staging-config.mjs';
 import {createManagedSiteBroker} from './src/managed-site-broker.mjs';
 import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
@@ -19,6 +20,7 @@ const key='ab'.repeat(32),wpCode='C'.repeat(43),wpAccess='A'.repeat(43),wpRefres
 const root=await mkdtemp(join(tmpdir(),'central-enrollment-runtime-'));
 const vaultDb=new DatabaseSync(':memory:');
 let mf,broker,expectedGithub,expectedWp;
+let verified=false;
 const calls=[],unexpected=[];
 const common={modules:true,compatibilityDate:'2026-11-22',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public']};
 const pass=s=>console.log('PASS '+s);
@@ -254,6 +256,17 @@ try{
   assert.equal((await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'})).isError,true);
   assert.equal(calls.length,previous);pass('registry revocation prevents subsequent native access');
   assert.deepEqual(unexpected,[]);pass('no unexpected external requests');
-  console.log('ENROLLMENT_RUNTIME_PASS');
-}catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message,e.stack?.split('\n').slice(1,4).join('\n'));process.exitCode=1;}
-finally{if(mf)await mf.dispose();vaultDb.close();await rm(root,{recursive:true,force:true,maxRetries:3});console.log('ENROLLMENT_FIXTURE_REMOVED');}
+  verified=true;
+}catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message,e.stack?.split('\n').slice(1,4).join('\n'));}
+
+process.exitCode=await finishEnrollmentFixture({
+  verified,
+  steps:[
+    ['miniflare',async()=>{if(mf)await mf.dispose();}],
+    ['vault',()=>vaultDb.close()],
+    ['directory',()=>rm(root,{recursive:true,force:true,maxRetries:3})],
+  ],
+  incomingExit:()=>process.exitCode,
+  info:console.log,
+  error:console.error,
+});
