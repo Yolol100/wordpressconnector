@@ -14,6 +14,8 @@ Pages, posts, registered custom post types, revisions, trash/restore, registered
 
 Additional CSS is handled through WordPress core `wp_get_custom_css()`, `wp_get_custom_css_post()` and `wp_update_custom_css_post()` APIs. The connector does not write theme stylesheets directly for this feature. Public GitHub runtime may inspect only the active theme and may use `custom_css.patch` to upsert/remove one named managed block; full replacement stays on authenticated private/direct transports. Public receipts never include CSS bodies.
 
+Numeric classic-menu targets are resolved by exact term ID, not Core's fallback to a slug or name. Assigning a nonzero menu to a registered theme location requires that menu to exist; zero (including the existing omitted/null default) unassigns the location. A write reports success only when the resulting location map matches the planned map. Repairs of orphaned numeric assignments explicitly report that rollback is unavailable; malformed existing assignments fail closed.
+
 ## Gutenberg
 
 Parse, inspect, replace and patch serialized block trees using WordPress block parsing/serialization while preserving unrelated blocks.
