@@ -320,3 +320,17 @@ an existing one), site, read-only grant and outbound binding. It cannot
 reactivate an already registered or revoked site. Private browser UI and
 locally issued administrator authorization still must be wired and tested
 before exposing this flow. No production resource binds this entrypoint.
+
+The draft browser handoff reuses the existing issuer with a dedicated,
+short-lived PKCE browser client. All browser state is encrypted and consumed
+once; no refresh token or public registration endpoint is introduced for this
+flow. The browser proof form is same-origin and requires its secure session.
+WordPress has an administrator-only nonce-checked Settings screen, explicitly
+disabled by default, to approve and sign the one-time challenge. The screen
+never accepts or displays a secret key or native OAuth grant.
+
+Still required: production-safe provisioning of the local native grant and
+site/server keys, exact OAuth callback registration on the existing issuer,
+private Worker bindings and infrastructure validation. The concept browser
+flow cannot create or repair a missing local native grant. Do not deploy or
+activate it from the test fixtures.

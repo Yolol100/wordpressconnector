@@ -7,11 +7,12 @@ import { handleOutboundReadHttp,queueTool } from './src/outbound-read-http.mjs';
 import { STAGING } from './staging-config.mjs';
 import { createOutboundEnrollment } from './src/outbound-read-enrollment.mjs';
 import { createOutboundFirstApproval,createPrivateOutboundFirstSetup } from './src/outbound-first-approval.mjs';
+import { createOutboundFirstBrowser,firstBrowserPaths } from './auth/src/outbound-first-browser.mjs';
 import { loadAuthorizedSites } from './src/registry.mjs';
 
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[{
   name:'outbound-queue-test',modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',
-  d1Databases:{DB:'outbound-queue-fixture',FIRST:'outbound-first-fixture'},
+  d1Databases:{DB:'outbound-queue-fixture',FIRST:'outbound-first-fixture',BROWSER:'outbound-browser-fixture'},
 }]}));
 try {
   const db=await mf.getD1Database('DB','outbound-queue-test');
@@ -196,6 +197,63 @@ try {
   assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
   await assert.rejects(initial.prepare(actor)); // never use initial registration to restore revoked rights
   console.log('PASS: first approval on empty registry, only pinned owner and site key, atomic read-only enrollment, replay and restoration denied.');
+  const bd=await mf.getD1Database('BROWSER','outbound-queue-test');
+  const sessions=(await readFile(new URL('./schema-enrollment.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(Boolean);
+  for(const sql of [...base,...migration,...sessions])await bd.prepare(sql.trim()).run();
+  const browserId='fixture-browser-client', temporary='fixture-short-lived-token-012345';
+  let verified=true, receivedClaim;
+  const claims=()=>({clientId:browserId,audience:STAGING.resource,userId:verified?actor.subject:'67890',
+    props:{tenantId:STAGING.tenant,userId:verified?actor.subject:'67890'},scope:['sites:read']});
+  const privateEnv={...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,AUTH_SERVER:{
+    validateToken:async(_a,credential)=>credential===temporary?claims():null,
+  }};
+  const setup=createPrivateOutboundFirstSetup(privateEnv);
+  const envBrowser={...privateEnv,OUTBOUND_FIRST_BROWSER_ENABLED:'1',DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,
+    TENANT_ID:STAGING.tenant,GITHUB_ALLOWED_USER_ID:actor.subject,OUTBOUND_FIRST_BROWSER_CLIENT_ID:browserId,
+    OUTBOUND_FIRST_BROWSER_SESSIONS:bd,OUTBOUND_FIRST_BROWSER_KEY:{get:async()=> 'a'.repeat(64)},
+    OUTBOUND_FIRST_SETUP:{prepare:async token=>receivedClaim=await setup.prepare(token),complete:(token,proof)=>setup.complete(token,proof)}};
+  const ctrl=createOutboundFirstBrowser({env:envBrowser,exchangeCentral:async i=>{
+    assert.equal(i.client_id,browserId);assert.equal(i.redirect_uri,STAGING.issuer+firstBrowserPaths.callback);
+    assert.match(i.code_verifier,/^[a-f0-9]{64}$/);
+    return {access_token:temporary,token_type:'Bearer',expires_in:300};
+  },validateCentral:async token=>token===temporary?claims():null});
+  const web=(path,options)=>new Request(STAGING.issuer+path,options);
+  const post=(path,args,session,origin=STAGING.issuer)=>web(path,{method:'POST',headers:{
+    'content-type':'application/x-www-form-urlencoded',origin,...(session?{cookie:session}:{}),
+  },body:new URLSearchParams(args)});
+  const begin=async()=>{
+    const rr=await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin'}));
+    assert.equal(rr.status,303);
+    const redirect=new URL(rr.headers.get('location'));
+    const url=firstBrowserPaths.callback+'?'+new URLSearchParams({state:redirect.searchParams.get('state'),code:'fixture-code-1234'});
+    return {url,session:rr.headers.get('set-cookie').split(';')[0]};
+  };
+  const browserActor={...actor,tenantId:STAGING.tenant};
+  assert.equal((await ctrl.fetch(web(firstBrowserPaths.setup))).status,200);
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin'},null,'https://foreign.example'))).status,403);
+  const wrong=await begin();verified=false;
+  assert.equal((await ctrl.fetch(web(wrong.url,{headers:{cookie:wrong.session}}))).status,403);
+  verified=true;
+  const login=await begin();
+  assert.equal((await ctrl.fetch(web(login.url))).status,403);
+  const connected=await ctrl.fetch(web(login.url,{headers:{cookie:login.session}}));
+  assert.equal(connected.status,200);
+  assert.equal(connected.headers.get('cache-control'),'no-store');
+  assert.match(connected.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  const body=await connected.text();
+  assert(!body.includes(temporary));
+  assert.deepEqual(await loadAuthorizedSites(bd,browserActor),[]);
+  const session=connected.headers.get('set-cookie').split(';')[0];
+  const state=body.match(/name="state" value="([a-f0-9]{64})"/)[1];
+  const proof=await makeProof(receivedClaim);
+  const params={state,proof:JSON.stringify(proof)};
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,params,session,'https://foreign.example'))).status,403);
+  const complete=await ctrl.fetch(post(firstBrowserPaths.finish,params,session));
+  assert.equal(complete.status,200);
+  assert(!((await complete.text()).includes(receivedClaim.challenge)));
+  assert.equal((await loadAuthorizedSites(bd,browserActor))[0].site_url,pilotOrigin);
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,params,session))).status,403);
+  console.log('PASS: private browser login, PKCE/session controls, separate signed site proof, and replay rejection.');
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();

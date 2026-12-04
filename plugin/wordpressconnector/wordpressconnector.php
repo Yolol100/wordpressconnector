@@ -82,6 +82,7 @@ $wpconnector_files = array(
 	'includes/REST/Controller.php',
 	'includes/MCP/Controller.php',
 	'includes/Admin/class-settings.php',
+	'includes/Admin/class-outboundreadadmin.php',
 	'includes/Admin/ElementorJsonExport.php',
 	'includes/Admin/ElementorJsonImport.php',
 	'includes/CLI/class-command.php',

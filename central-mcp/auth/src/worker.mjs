@@ -10,6 +10,7 @@ import {
   READ_SCOPE,
 } from './github-identity.mjs';
 import {readConsentForm} from './consent-form.mjs';
+import {createOutboundFirstBrowser,firstBrowserPaths,firstBrowserReady} from './outbound-first-browser.mjs';
 import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
 import {CONFIGURATION_PATH,configurationRequest,configurationPage} from './site-configuration.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
@@ -33,6 +34,15 @@ const provider = new OAuthAuthorizationServer({
     const retired=env?.SITE_RETIRED_ENROLLMENT_CLIENT_ID;
     if(typeof retired==='string'&&retired&&(clientId===retired||subjectClientId===retired)){
       throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
+    }
+    const first=env?.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
+    if(typeof first==='string'&&first&&(clientId===first||subjectClientId===first)){
+      if(!firstBrowserReady(env)||grantType!=='authorization_code'||clientId!==first||subjectClientId!==first||
+        resource!==STAGING.resource||!Array.isArray(scope)||scope.length!==1||scope[0]!==READ_SCOPE||
+        !Array.isArray(requestedScope)||requestedScope.length!==1||requestedScope[0]!==READ_SCOPE){
+        throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
+      }
+      return {accessTokenTTL:300,refreshTokenTTL:0};
     }
     const dedicated=env?.SITE_ENROLLMENT_CLIENT_ID;
     if(typeof dedicated!=='string'||!dedicated||(clientId!==dedicated&&subjectClientId!==dedicated))return;
@@ -74,11 +84,19 @@ function consentPage(details, authRequest, handle) {
   ].join('');
 }
 
+function firstBrowserAuthorization(r,env) {
+  const redirect=STAGING.issuer+firstBrowserPaths.callback;
+  const browser=r.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
+  if(!browser&&r.redirectUri!==redirect)return true;
+  return browser&&r.redirectUri===redirect&&firstBrowserReady(env)&&r.resource===STAGING.resource&&
+    Array.isArray(r.scope)&&r.scope.length===1&&r.scope[0]===READ_SCOPE;
+}
+
 async function consent(request, env) {
   const oauth = provider.getOAuthApi(env);
   if (request.method === 'GET') {
     const authRequest = await oauth.parseAuthRequest(request);
-    if(!hostingPolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
+    if(!firstBrowserAuthorization(authRequest,env)||!hostingPolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
     const details = await oauth.describeConsent(authRequest);
     const begun = await oauth.beginConsent(authRequest);
     const headers = new Headers(begun.headers);
@@ -96,7 +114,7 @@ async function consent(request, env) {
     return new Response(null, {status: 302, headers: denied.headers});
   }
   const approved = await oauth.approveConsent(request, handle);
-  if(!hostingPolicy.accept(approved.request))return new Response('Resource scope unavailable',{status:400});
+  if(!firstBrowserAuthorization(approved.request,env)||!hostingPolicy.accept(approved.request))return new Response('Resource scope unavailable',{status:400});
   const verifier = newPkceVerifier();
   const pending = await oauth.beginUpstream(approved.request, {
     data: {verifier},
@@ -112,6 +130,7 @@ async function finishGithub(request, env) {
   const oauth = provider.getOAuthApi(env);
   const pending = await oauth.finishUpstream(request);
   const original = pending.request;
+  if(!firstBrowserAuthorization(original,env))return new Response(null,{status:400});
   if(!hostingPolicy.accept(original)){
     pending.headers.set('Location', authorizationErrorRedirect(original, 'access_denied'));
     return new Response(null, {status:302,headers:pending.headers});
@@ -149,6 +168,16 @@ export default class AuthServer extends WorkerEntrypoint {
       const path = new URL(request.url).pathname;
       if (path === '/authorize') return await consent(request, this.env);
       if (path === '/callback') return await finishGithub(request, this.env);
+      if (Object.values(firstBrowserPaths).includes(path)) {
+        const env=this.env;
+        return createOutboundFirstBrowser({env, exchangeCentral:async fields=>{
+          const tokenRequest=new Request(env.ISSUER+'/oauth/token',{method:'POST',
+            headers:{'content-type':'application/x-www-form-urlencoded','cache-control':'no-store'},body:new URLSearchParams(fields)});
+          const response=await provider.fetch(tokenRequest,env,this.ctx);
+          if(response.status!==200||response.redirected)throw new Error('Temporary setup token unavailable');
+          return boundedJson(response,8192);
+        },validateCentral:token=>provider.validateToken(env.MCP_SERVER_URL,token,env)}).fetch(request);
+      }
       if (enrollmentPaths.includes(path)) {
         // Do not make a generic HTTP bridge to the private enrollment RPC.
         // Only this same-issuer browser flow can invoke the named binding.
@@ -188,6 +217,7 @@ export default class AuthServer extends WorkerEntrypoint {
     await loadLoginConfig(this.env);
     if(!hostingPolicy.options.resources.includes(resource))return null;
     const claims=await provider.validateToken(resource, token, this.env);
+    if(claims?.clientId&&claims.clientId===this.env.OUTBOUND_FIRST_BROWSER_CLIENT_ID&&!firstBrowserReady(this.env))return null;
     if(!claims||claims.audience!==resource||
       (this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&claims.clientId===this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID)||!hostingPolicy.accept({resource,scope:claims.scope}))return null;
     return claims;
