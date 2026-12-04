@@ -187,3 +187,37 @@ It also checks request replay and revocation after OAuth refresh.
 The fixture grants, fake native tables and fixture HMAC key must never be
 deployed. No actual owner consent, WordPress save, external app invocation,
 public latency or live restore has been demonstrated by this script.
+
+## Cloudflare-compatible private vault storage (unbound candidate)
+
+The existing encrypted WordPress vault can now use the synchronous SQLite
+API of a SQLite-backed Durable Object through createDurableVaultDb. It uses
+the same AES-256-GCM records, exact schema, owner binding, revisions and
+compare-and-swap lifecycle as the Node SQLite vault. Only the four exact
+internal vault statements are accepted. Mutation counts use RETURNING
+rather than billing rowsWritten (which includes index operations), and BLOB
+values are converted without exposing or serializing credential values.
+
+The adapter consumes every SQL cursor before yielding and explicitly waits
+for storage.sync before a code exchange, token rotation or remote revoke.
+After the wait it rechecks the current claim and relevant grant. A deployed
+composition must retain normal Durable Object input/output gates; do not use
+allowUnconfirmed, disable output gates, expose the database or expose a token
+returning RPC. Only a trusted private broker may construct the vault with a
+securely managed independent key. This change does not create that broker,
+provision a namespace, bind a resource, grant permissions, or migrate any
+existing database. SQLite-backed Durable Objects have a free-plan option;
+the account's real plan and usage limits must be verified before provisioning.
+
+Run node runtime-durable-vault.mjs after the pinned npm install. It uses actual
+local workerd Durable Object SQLite storage and synthetic native OAuth calls.
+It checks exact SQL access, encrypted BLOBs, a stale CAS, concurrent code and
+refresh claims, fresh vault construction from the same stored rows, revoked
+registry denial, durable revocation and a revocation during storage sync.
+The fixture contains no deployable WordPress credentials or owner consent.
+The existing Node enrollment suite is retained.
+
+The DNS-pinned TLS egress adapter remains Node-only. The Worker storage
+adapter is NOT a substitute for verified pinned HTTPS transport or native
+WordPress OAuth write support. Do not enable enrollment or management using
+this change alone; no production origin or environment policy is relaxed.
