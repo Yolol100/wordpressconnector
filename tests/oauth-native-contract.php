@@ -150,7 +150,20 @@ function wp_safe_remote_post(): void { throw new RuntimeException( 'Native valid
 function wp_remote_retrieve_response_code( array $response ): int { return $response['response']['code']; }
 function wp_remote_retrieve_body( array $response ): string { return $response['body']; }
 function get_userdata( int $user_id ) { return 123 === $user_id ? (object) array( 'ID' => $user_id ) : false; }
-function user_can( int $user_id, string $permission ): bool { return 123 === $user_id && $GLOBALS['user_allowed'] && ( 'manage_options' === $permission || ( 'edit_plugins' === $permission && $GLOBALS['file_edit_allowed'] ) ); }
+function user_can( int $user_id, string $permission, ...$args ): bool {
+	return 123 === $user_id && $GLOBALS['user_allowed']
+		&& ( 'manage_options' === $permission || ( 'edit_plugins' === $permission && $GLOBALS['file_edit_allowed'] )
+			|| ( 'edit_post' === $permission && ( $args[0] ?? null ) === 41 && ! empty( $GLOBALS['draft_edit_allowed'] ) ) );
+}
+final class WP_Post {
+	public int $ID = 41;
+	public string $post_type = 'post';
+	public string $post_status = 'draft';
+	public string $post_password = '';
+}
+function get_post( int $id ) {
+	return 41 === $id ? ( $GLOBALS['draft_post'] ?? null ) : null;
+}
 function current_user_can( string $permission ): bool { return 'activate_plugins' === $permission ? $GLOBALS['user_allowed'] : user_can( 123, $permission ); }
 function is_admin(): bool { return true; }
 function is_network_admin(): bool { return false; }
@@ -801,6 +814,73 @@ $central_new_pair = $central_new_result->get_data();
 must( 200 === $server->revoke( token_request( array( 'client_id' => $central['client_id'], 'token' => $central_new_pair['refresh_token'] ) ) )->get_status()
     && null === NativeOAuthServer::introspect( $central_new_pair['access_token'] ), 'Central client revokes its complete grant' );
 must( null !== NativeOAuthServer::introspect( $chatgpt_pair->get_data()['access_token'] ), 'Central revocation preserves ChatGPT grant' );
+// Opt-in draft-title scope: a separate exact staging grant, never inferred
+// from an existing central read token or from an administrator role.
+$GLOBALS['environment'] = 'staging';
+update_option( 'wpconnector_native_oauth_enabled', array( 'site' => NativeOAuthServer::issuer(), 'approved_by' => 123, 'mode' => 'central' ) );
+$draft_scope = 'wpconnector:read wpconnector:draft-title';
+$draft_params = array_merge( $central, array( 'scope' => $draft_scope ) );
+must( null === internal( 'authorization_params', array( $draft_params ) ), 'Draft scope is unavailable by default' );
+must( null === NativeOAuthServer::central_draft_title_binding(), 'No server target is implicitly authorized' );
+$draft_grant = array( 'post_id' => 41, 'epoch' => str_repeat( 'd', 64 ), 'expires_at' => time() + 3600 );
+define( 'WPCONNECTOR_CENTRAL_DRAFT_TITLE_GRANT', $draft_grant );
+$GLOBALS['draft_post'] = new WP_Post();
+$GLOBALS['draft_edit_allowed'] = true;
+must( $draft_grant === NativeOAuthServer::central_draft_title_binding(), 'Exact owner-configured staging target available' );
+must( $draft_params === internal( 'authorization_params', array( $draft_params ) ), 'Pinned central client may request exact separate scope' );
+must( in_array( 'wpconnector:draft-title', NativeOAuthServer::metadata()['scopes_supported'], true ), 'Opt-in scope advertised by issuer' );
+must( null === internal( 'authorization_params', array( array_merge( $params, array( 'scope' => $draft_scope ) ) ) ), 'Standalone ChatGPT client cannot request central draft scope' );
+must( 'wpconnector:read' === internal( 'consent_scope', array( $draft_scope, 'approve', false, true ) ), 'Read consent cannot upgrade scope' );
+must( null === internal( 'consent_scope', array( $draft_scope, 'approve_draft_title', false, false ) ), 'Missing post edit capability denies draft consent' );
+must( $draft_scope === internal( 'consent_scope', array( $draft_scope, 'approve_draft_title', false, true ) ), 'Separate owner decision can consent to exact draft scope' );
+$draft_owner = array_merge( $central_owner, array( 'scope' => $draft_scope, 'draft_binding' => $draft_grant ) );
+$draft_body = $central_body;
+$issue_draft = static function ( array $record ) use ( $server, $draft_body ) {
+	$body = $draft_body;
+	$body['code'] = internal( 'issue', array( 'code', $record, 300 ) );
+	must( is_string( $body['code'] ), 'Test authorization code issued' );
+	return $server->token( token_request( $body ) );
+};
+foreach ( array(
+	array_merge( $draft_owner, array( 'draft_binding' => null ) ),
+	array_merge( $draft_owner, array( 'draft_binding' => array_merge( $draft_grant, array( 'post_id' => 42 ) ) ) ),
+	array_merge( $draft_owner, array( 'draft_binding' => array_merge( $draft_grant, array( 'epoch' => str_repeat( 'e', 64 ) ) ) ) ),
+	array_merge( $draft_owner, array( 'draft_binding' => array_merge( $draft_grant, array( 'expires_at' => time() - 1 ) ) ) ),
+) as $invalid_owner ) {
+	must( 'invalid_grant' === $issue_draft( $invalid_owner )->get_data()['error'], 'Missing, changed, expired or differently bound consent rejected' );
+}
+$draft_response = $issue_draft( $draft_owner );
+must( 200 === $draft_response->get_status(), 'Native scoped authorization code exchanged' );
+$draft_pair = $draft_response->get_data();
+$draft_claims = NativeOAuthServer::introspect( $draft_pair['access_token'] );
+must( $draft_scope === $draft_pair['scope'] && is_array( $draft_claims ) && 41 === $draft_claims['draft_post_id']
+	&& $draft_grant['epoch'] === $draft_claims['draft_epoch'], 'Native access token preserves exact target and grant epoch' );
+$draft_refresh = array( 'grant_type' => 'refresh_token', 'client_id' => $central['client_id'], 'resource' => $resource, 'refresh_token' => $draft_pair['refresh_token'] );
+foreach ( array( 'publish', 'private', 'trash' ) as $bad_status ) {
+	$GLOBALS['draft_post']->post_status = $bad_status;
+	must( null === NativeOAuthServer::introspect( $draft_pair['access_token'] ), 'Non-draft target denies token' );
+	must( 'invalid_grant' === $server->token( token_request( $draft_refresh ) )->get_data()['error'], 'Non-draft target denies refresh' );
+}
+$GLOBALS['draft_post']->post_status = 'draft';
+$GLOBALS['draft_post']->post_password = 'not-a-public-value';
+must( null === NativeOAuthServer::introspect( $draft_pair['access_token'] ), 'Password-protected draft denied' );
+$GLOBALS['draft_post']->post_password = '';
+$GLOBALS['draft_post']->post_type = 'page';
+must( null === NativeOAuthServer::introspect( $draft_pair['access_token'] ), 'Different post type denied' );
+$GLOBALS['draft_post']->post_type = 'post';
+$GLOBALS['draft_edit_allowed'] = false;
+must( null === NativeOAuthServer::introspect( $draft_pair['access_token'] ), 'Edit capability revocation denies draft token' );
+$GLOBALS['draft_edit_allowed'] = true;
+$GLOBALS['environment'] = 'production';
+must( null === NativeOAuthServer::introspect( $draft_pair['access_token'] ), 'Draft token fails closed in production' );
+$GLOBALS['environment'] = 'staging';
+$draft_rotated = $server->token( token_request( $draft_refresh ) );
+must( 200 === $draft_rotated->get_status(), 'Authorized scoped refresh succeeds' );
+$draft_new = $draft_rotated->get_data();
+must( 41 === NativeOAuthServer::introspect( $draft_new['access_token'] )['draft_post_id'], 'Refresh cannot change target' );
+must( 200 === $server->revoke( token_request( array( 'client_id' => $central['client_id'], 'token' => $draft_new['refresh_token'] ) ) )->get_status()
+	&& null === NativeOAuthServer::introspect( $draft_new['access_token'] ), 'Revocation removes exact draft grant' );
+echo "Central native OAuth draft scope contract OK.\n";
 $GLOBALS['environment'] = 'production';
 
 define( 'WPCONNECTOR_OAUTH_ISSUER', 'https://external-issuer.example.invalid' );
