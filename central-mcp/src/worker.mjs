@@ -253,3 +253,5 @@ export default new OAuthResourceServer({
     },
   },
 });
+
+export {ManagedSiteRead,PrivateSiteReadVault} from "./managed-private-vpc-worker.mjs";
