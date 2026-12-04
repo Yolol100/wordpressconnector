@@ -6,7 +6,7 @@ import {pinnedJsonPost,isPublicIPv4} from './pinned-site-transport.mjs';
 import {normalizeEgressCall,validateEgressConfig,VPC_URL,VPC_AUTH} from './private-vpc-wordpress.mjs';
 
 const deny=()=>Response.json({error:'Private WordPress egress unavailable'},{status:403,headers:{'cache-control':'no-store'}});
-export function createPrivateVPCWordPressEndpoint({origin,key,resolve4=defaultResolve4,request=defaultRequest}){
+export function createPrivateVPCWordPressEndpoint({origin,key,profile,resolve4=defaultResolve4,request=defaultRequest}){
   validateEgressConfig(origin,key);
   if(typeof resolve4!=='function'||typeof request!=='function')throw new Error('Private WordPress egress unavailable');
   const expected=Buffer.from(key,'ascii');
@@ -28,7 +28,7 @@ export function createPrivateVPCWordPressEndpoint({origin,key,resolve4=defaultRe
       });
       const run=async()=>{
         const data=await boundedJson(incoming,8192,signal);
-        const safe=normalizeEgressCall(data,origin);
+        const safe=normalizeEgressCall(data,origin,profile);
         const ips=await resolve4(safe.target.hostname);
         signal.throwIfAborted();
         if(!Array.isArray(ips)||ips.length<1||ips.length>32||!ips.every(isPublicIPv4))return deny();

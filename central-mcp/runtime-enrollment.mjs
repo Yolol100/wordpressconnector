@@ -9,18 +9,23 @@ import {createHash,randomBytes,createDecipheriv} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
 import {finishEnrollmentFixture} from './enrollment-result.mjs';
-import {STAGING,CONFIGURATION_PATH} from './staging-config.mjs';
+import {STAGING,CONFIGURATION_PATH as STAGING_CONFIGURATION_PATH} from './staging-config.mjs';
 import {createManagedSiteBroker} from './src/managed-site-broker.mjs';
 import {createVPCWordPressPost} from './src/private-vpc-wordpress.mjs';
 import {createPrivateVPCWordPressEndpoint} from './src/private-vpc-wordpress-node.mjs';
-import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
+import {WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
 
+import {readProfile,PRODUCTION_READ} from './src/native-read-profile.mjs';
+const production=process.argv.includes('--production-read');
+const profile=readProfile(production?PRODUCTION_READ:undefined);
+const {client:WP_CLIENT,wpRedirect:WP_CALLBACK,centralRedirect:CENTRAL_CALLBACK,configure:CONFIGURATION_PATH}=profile;
+let reportedEnvironment=profile.environment;
 const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUBJECT='123456789';
 const origin='https://pairing.example.com',appCallback='https://client.example/callback';
 const loginSecret='fixture-secret-not-real-0123456789',upstreamToken='fixture-github-token-not-real-0123456789';
 const key='ab'.repeat(32),wpCode='C'.repeat(43),wpAccess='A'.repeat(43),wpRefresh='R'.repeat(43);
 const vpcMode=process.argv.includes('--vpc-egress');
-const durableMode=process.argv.includes('--durable-broker');
+const durableMode=production||process.argv.includes('--durable-broker');
 const relayKey='12'.repeat(32);
 const root=await mkdtemp(join(tmpdir(),'central-enrollment-runtime-'));
 const vaultDb=new DatabaseSync(':memory:');
@@ -59,7 +64,7 @@ const nativeRequest=(url,options,callback)=>{
       assert.equal(endpoint,'/mcp');assert.equal(options.headers.authorization,'Bearer '+wpAccess);
       const rpc=JSON.parse(body),args=rpc.params.arguments;calls.push(args.action);
       assert.equal(args.dry_run,true);assert.equal(args.confirm,false);assert.deepEqual(args.payload,{});
-      const data=args.action==='connector.discover'?{wordpress:{site_url:origin,environment_type:'staging'},builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]))}:
+      const data=args.action==='connector.discover'?{wordpress:{site_url:origin,environment_type:reportedEnvironment},builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]))}:
         {fields:{WPLANG:'nl_NL',blogname:'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
       result={jsonrpc:'2.0',id:rpc.id,result:{isError:false,structuredContent:{result:{version:1,ok:true,action:args.action,request_id:args.request_id,dry_run:true,data}}}};
     }
@@ -67,25 +72,26 @@ const nativeRequest=(url,options,callback)=>{
     queueMicrotask(()=>{callback(res);res.emit('data',Buffer.from(JSON.stringify(result)));res.emit('end');});
   };return req;
 };
-const relayBinding=createPrivateVPCWordPressEndpoint({origin,key:relayKey,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
+const relayBinding=createPrivateVPCWordPressEndpoint({origin,key:relayKey,profile:profile.id,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
 async function fixtureVPC(req){
   const result=await relayBinding.fetch(new globalThis.Request(req.url,{method:req.method,
     headers:new globalThis.Headers(req.headers),body:await req.text(),redirect:'manual'}));
   return new Response(await result.text(),{status:result.status,headers:new Headers(result.headers)});
 }
-async function options(browserClient){
+async function options(browserClient,retired){
   const enabled=Boolean(browserClient);
   const durable=enabled&&durableMode;
+  const profileBindings=enabled&&production?{SITE_ENROLLMENT_PROFILE:profile.id,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{};
   const brokerService=durable?{name:'resource',entrypoint:'ManagedSiteRead'}:fixtureBroker;
   return convertV4MiniflareOptions({host:'127.0.0.1',port:0,kvPersist:join(root,'kv'),d1Persist:join(root,'d1'),workers:[
     {...common,name:'driver',script:`export default {async fetch(req,env){const url=${JSON.stringify(MCP)};const headers=new Headers(req.headers);headers.set('host',new URL(url).host);return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
     {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
-      bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{}),
+      bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...profileBindings,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{}),
         ...(durable?{SITE_PRIVATE_VPC_ENABLED:'1',SITE_ENROLLMENT_ORIGIN:origin,SITE_PRIVATE_VAULT_KEY:key,SITE_PRIVATE_EGRESS_KEY:relayKey}:{})},
       serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:brokerService}:{}),...(durable?{SITE_PRIVATE_EGRESS:fixtureVPC}:{})},
       ...(durable?{durableObjects:{SITE_PRIVATE_VAULT:{className:'PrivateSiteReadVault',useSQLite:true}}}:{}),d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
     {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
-      bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
+      bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,...profileBindings,...(retired?{SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired}:{}),DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
         ...(enabled?{SITE_ENROLLMENT_ENABLED:'1',SITE_ENROLLMENT_ORIGIN:origin,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{})},
       kvNamespaces:{OAUTH_KV:'enrollment-kv'},d1Databases:{SITE_ENROLLMENT_SESSIONS:'enrollment-db'},
       secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'enrollment-store',secret_name:'fixture-login'},
@@ -155,23 +161,25 @@ try{
   // KV is persisted only under this disposable fixture directory.
   mf=new Miniflare(await options());await secret('GITHUB_CLIENT_SECRET',loginSecret);
   assert.equal((await fetchLocal(AUTH+'/wordpress/connect?origin='+origin)).status,404);
-  const blocked=await fetchLocal(AUTH+CONFIGURATION_PATH);
+  const blocked=await fetchLocal(AUTH+STAGING_CONFIGURATION_PATH);
+  if(production)assert.equal((await fetchLocal(AUTH+CONFIGURATION_PATH)).status,404);
   assert.equal(blocked.status,503);assert.doesNotMatch(await blocked.text(),/<form/);
   pass('default auth Worker exposes only an unavailable configuration notice, no enrollment');
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
+  const retired=production?await register(readProfile().centralRedirect,'Fixture inactive staging browser',['authorization_code']):null;
   const appClient=await register(appCallback,'Fixture existing MCP client',['authorization_code','refresh_token']);
   // Miniflare version/option adapters may discard ephemeral KV state across
   // instances. Carry only the two actual synthetic DCR metadata records,
   // not grants, tokens or any external account data, into the second fixture.
   const initialKv=await mf.getKVNamespace('OAUTH_KV','auth');
-  const registrations=await Promise.all([[browserClient,CENTRAL_CALLBACK],[appClient,appCallback]].map(async([id,callback])=>{
+  const registrations=await Promise.all([[browserClient,CENTRAL_CALLBACK],[appClient,appCallback],...(retired?[[retired,readProfile().centralRedirect]]:[])].map(async([id,callback])=>{
     const name='client:'+id,raw=await initialKv.get(name);
     assert.ok(raw);const client=JSON.parse(raw);
     assert.equal(client.clientId,id);assert.deepEqual(client.redirectUris,[callback]);assert.equal(client.tokenEndpointAuthMethod,'none');
     return [name,raw];
   }));
   await mf.dispose();mf=null;
-  mf=new Miniflare(await options(browserClient));await secret('GITHUB_CLIENT_SECRET',loginSecret);await secret('SITE_ENROLLMENT_KEY',key);
+  mf=new Miniflare(await options(browserClient,retired));await secret('GITHUB_CLIENT_SECRET',loginSecret);await secret('SITE_ENROLLMENT_KEY',key);
   const nextKv=await mf.getKVNamespace('OAUTH_KV','auth');
   for(const [name,raw] of registrations){
     const present=await nextKv.get(name);
@@ -213,6 +221,17 @@ try{
   assert.equal(broadExchange.status,400);
   assert.equal((await broadExchange.json()).error,'invalid_grant');
   cookies.clear();pass('dedicated browser client rejects expanded scopes');
+  if(production){
+    assert.equal((await fetchLocal(AUTH+STAGING_CONFIGURATION_PATH)).status,404);
+    assert.equal((await fetchLocal(AUTH+readProfile().start+'?'+new URLSearchParams({origin}))).status,404);
+    const retiredVerifier=nonce(),retiredCallback=readProfile().centralRedirect;
+    const retiredLogin=AUTH+'/authorize?'+new URLSearchParams({client_id:retired,redirect_uri:retiredCallback,response_type:'code',scope:'sites:read',state:nonce(),code_challenge:digest(retiredVerifier),code_challenge_method:'S256',resource:MCP});
+    const old=await authenticate(retiredLogin);
+    const blockedToken=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:old.searchParams.get('code'),code_verifier:retiredVerifier,client_id:retired,redirect_uri:retiredCallback,resource:MCP}));
+    assert.equal(blockedToken.status,400);
+    assert.equal((await blockedToken.json()).error,'invalid_grant');
+    cookies.clear();pass('production refuses inactive staging routes and browser client');
+  }
   const page=await browser(AUTH+CONFIGURATION_PATH);
   assert.equal(page.status,200);assert.match(await page.text(),/name="origin"/);
   assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
@@ -221,7 +240,7 @@ try{
   assert.equal(start.status,302);assert.match(start.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Lax/);
   const centralURL=new URL(start.headers.get('location'));assert.equal(centralURL.searchParams.get('redirect_uri'),CENTRAL_CALLBACK);
   assert.equal(centralURL.searchParams.get('client_id'),browserClient);pass('plugin link starts encrypted one-use session on existing auth Worker');
-  const central=await authenticate(centralURL.href);assert.equal(central.origin,AUTH);assert.equal(central.pathname,'/wordpress/central-callback');
+  const central=await authenticate(centralURL.href);assert.equal(central.origin,AUTH);assert.equal(central.pathname,profile.central);
   assert.ok(central.searchParams.get('code'));pass('real existing provider consent, GitHub fixture and browser PKCE');
   const wp=await browser(central.href);
   if(wp.status!==302)throw new Error('Actual central callback failed with '+wp.status);
@@ -238,13 +257,20 @@ try{
   // after enrollment, rather than treating a best-effort revoke call as proof.
   const encrypted=Buffer.from(sessionRow.encrypted,'base64');
   const decipher=createDecipheriv('aes-256-gcm',Buffer.from(key,'hex'),Buffer.from(sessionRow.iv,'hex'));
-  decipher.setAAD(Buffer.from(JSON.stringify(['webactueel-enrollment-v1',sessionRow.state_hash,sessionRow.browser_hash,sessionRow.phase,sessionRow.expires_at])));
+  decipher.setAAD(Buffer.from(JSON.stringify([production?'webactueel-production-enrollment-v1':'webactueel-enrollment-v1',sessionRow.state_hash,sessionRow.browser_hash,sessionRow.phase,sessionRow.expires_at])));
   decipher.setAuthTag(encrypted.subarray(-16));
   const plain=Buffer.concat([decipher.update(encrypted.subarray(0,-16)),decipher.final()]);
   const {tokens:{access:enrollmentToken}}=JSON.parse(plain.toString('utf8'));plain.fill(0);
   assert.deepEqual(toolData(await rpc(enrollmentToken,'wordpress_sites_list',{})),{sites:[]});
   const beforeCookie=new Map(cookies);
   const callback=WP_CALLBACK+'?'+new URLSearchParams({state:target.searchParams.get('state'),iss:origin,code:wpCode});
+  if(production){
+    const stale=await browser(callback.replace(profile.callback,readProfile().callback));
+    assert.equal(stale.status,404);
+    assert.equal(stale.headers.has('set-cookie'),false);
+    assert.equal(calls.length,0);
+    pass('staging callback cannot consume production browser state');
+  }
   const done=await browser(callback);
   if(done.status!==200)throw new Error('Actual WordPress enrollment callback failed with '+done.status);
   assert.match(await done.text(),/read-only access/);
@@ -277,6 +303,14 @@ try{
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');
   assert.ok(!JSON.stringify(data).includes(wpAccess));pass('existing MCP app identity discovers paired site and executes only scoped read');
+  if(production){
+    reportedEnvironment='staging';const last=calls.length;
+    const wrongSite=await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'});
+    assert.equal(wrongSite.isError,true);
+    assert.deepEqual(calls.slice(last),['connector.discover']);
+    reportedEnvironment='production';
+    pass('production reader rejects staging at native discovery before identity data');
+  }
   await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(sites[0].site_id).run();
   assert.deepEqual(toolData(await rpc(appToken,'wordpress_sites_list',{})),{sites:[]});
   const previous=calls.length;

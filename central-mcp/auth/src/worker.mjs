@@ -30,6 +30,10 @@ const provider = new OAuthAuthorizationServer({
     if(hostingPolicy.enabled&&(!hostingPolicy.accept({resource,scope})||!hostingPolicy.accept({resource,scope:requestedScope}))){
       throw new OAuthError('invalid_scope',{description:'Resource scope unavailable'});
     }
+    const retired=env?.SITE_RETIRED_ENROLLMENT_CLIENT_ID;
+    if(typeof retired==='string'&&retired&&(clientId===retired||subjectClientId===retired)){
+      throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
+    }
     const dedicated=env?.SITE_ENROLLMENT_CLIENT_ID;
     if(typeof dedicated!=='string'||!dedicated||(clientId!==dedicated&&subjectClientId!==dedicated))return;
     if(env.SITE_ENROLLMENT_ENABLED!=='1'||env.DEPLOYMENT_MODE!=='staging'||
@@ -184,7 +188,8 @@ export default class AuthServer extends WorkerEntrypoint {
     await loadLoginConfig(this.env);
     if(!hostingPolicy.options.resources.includes(resource))return null;
     const claims=await provider.validateToken(resource, token, this.env);
-    if(!claims||claims.audience!==resource||!hostingPolicy.accept({resource,scope:claims.scope}))return null;
+    if(!claims||claims.audience!==resource||
+      (this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&claims.clientId===this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID)||!hostingPolicy.accept({resource,scope:claims.scope}))return null;
     return claims;
   }
 }

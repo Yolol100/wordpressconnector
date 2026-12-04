@@ -1,10 +1,10 @@
 import { bindings, defineConfig, exports as workerExports } from "cf/config";
-import { STAGING, isStagingMode, stagingRegistry, privateVpcStaging } from "./staging-config.mjs";
+import { STAGING, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
 
 export default defineConfig(({ mode, isPreview }) => {
   const staging = isStagingMode(mode, isPreview);
-  const vpc = privateVpcStaging(process.env,staging);
   const productionRegistry = "23eaa16d-61f1-4c69-bf15-fb189fee6e7d";
+  const vpc = privateVpcForExistingApp(process.env,staging,productionRegistry);
   return {
   worker: {
     name: staging ? STAGING.resourceName : "webactueel-central-mcp",
@@ -33,6 +33,7 @@ export default defineConfig(({ mode, isPreview }) => {
     env: {
       ...(vpc?{
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
+        ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile),SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client)}:{}),
         SITE_PRIVATE_VPC_ENABLED:bindings.text('1'),
         SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin),
         SITE_READ_BROKER:bindings.worker({worker:STAGING.resourceName,exportName:'ManagedSiteRead'}),
@@ -45,8 +46,8 @@ export default defineConfig(({ mode, isPreview }) => {
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : "https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp"),
       AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),
       REGISTRY: bindings.d1({
-        name: staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",
-        id: staging ? stagingRegistry(process.env, productionRegistry) : productionRegistry,
+        name: vpc?.registryId ? "webactueel-wordpress-live-read" : staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",
+        id: vpc?.registryId ?? (staging ? stagingRegistry(process.env, productionRegistry) : productionRegistry),
       }),
     },
   },

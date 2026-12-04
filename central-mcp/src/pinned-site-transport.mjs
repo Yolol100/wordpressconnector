@@ -1,3 +1,4 @@
+import {readProfile} from './native-read-profile.mjs';
 // Node-only adapter. Not a Cloudflare Worker polyfill: a verified private
 // egress runtime must provide this transport, with the exact owner-approved
 // site token. No public listener, proxy or fallback.
@@ -6,7 +7,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { canonicalSiteOrigin, READ_ACTIONS, AccessDenied } from './site-policy.mjs';
 import { boundedJson, callNativeRead, validateApproval, nativeReadBody, NATIVE_READ_HEADERS } from './site-read-broker.mjs';
-import {WP_CLIENT,WP_CALLBACK,WP_NAMESPACE,NATIVE_MCP_PATH,WP_TOKEN,PKCE,tokenPair,exact,WP_SCOPE} from './wordpress-oauth-contract.mjs';
+import {WP_NAMESPACE,NATIVE_MCP_PATH,WP_TOKEN,PKCE,tokenPair,exact,WP_SCOPE} from './wordpress-oauth-contract.mjs';
 const fail=()=>{throw new AccessDenied('Private site transport unavailable');};
 export function isPublicIPv4(ip){
   if(typeof ip!=='string'||isIP(ip)!==4)return false;
@@ -93,7 +94,8 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
  * private vault lookup. Neither can be derived from public request fields.
  * This module deliberately does not create a consent, token, or public route.
  */
-export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now,uuid=()=>crypto.randomUUID()}={}) {
+export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now,uuid=()=>crypto.randomUUID(),profile}={}) {
+  const environment=readProfile(profile).environment;
   if(typeof loadConsent!=='function'||typeof loadCredential!=='function'||typeof resolve4!=='function'||
       typeof request!=='function'||typeof now!=='function'||typeof uuid!=='function')fail();
   const keys=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
@@ -136,20 +138,21 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
         await current();
         return credential;
       }});
-    await callNativeRead({approval,transport,action:'connector.discover',signal,now,uuid});
+    await callNativeRead({approval,transport,action:'connector.discover',signal,now,uuid,profile});
     await current();
-    await callNativeRead({approval,transport,action:'site.identity.inspect',signal,now,uuid});
+    await callNativeRead({approval,transport,action:'site.identity.inspect',signal,now,uuid,profile});
     await current();
     // The canonical native reader verified actual origin, staging
     // environment, request correlation and authenticated identity response.
     // No WordPress fields, token, consent ID or raw challenge leave this layer.
     return Object.freeze({...binding,administrator_approved:true,origin_verified:true,
-      read_verified:true,environment:'staging',scope:WP_SCOPE,verified_at:Math.floor(now()/1000)});
+      read_verified:true,environment,scope:WP_SCOPE,verified_at:Math.floor(now()/1000)});
   };
 }
 
 /** Native OAuth token lifecycle for the same trusted pinned HTTPS egress. */
-export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now}={}){
+export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now,profile}={}){
+  const selected=readProfile(profile);
   if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof resolve4!=='function'||typeof request!=='function'||typeof now!=='function'||(nativePost!==undefined&&typeof nativePost!=='function'))fail();
   const resource=origin+NATIVE_MCP_PATH;
   const validToken=t=>typeof t==='string'&&WP_TOKEN.test(t);
@@ -170,7 +173,7 @@ export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=https
         const ips=nativePost?null:await resolve4(target.hostname);
         ctl.signal.throwIfAborted();
         if(!nativePost&&(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4)))fail();
-        const body=new URLSearchParams({client_id:WP_CLIENT,resource,...fields}).toString();
+        const body=new URLSearchParams({client_id:selected.client,resource,...fields}).toString();
         const response=await (nativePost??pinnedJsonPost)(target,{request,pinned:ips?.[0],signal:ctl.signal,body,limit:8192,
           headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'}});
         const data=await boundedJson(response,8192,ctl.signal);
@@ -189,7 +192,7 @@ export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=https
   return Object.freeze({
     exchange(code,verifier,signal){
       if(!validToken(code)||typeof verifier!=='string'||!PKCE.test(verifier))fail();
-      return post('/oauth/token',{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:WP_CALLBACK},signal);
+      return post('/oauth/token',{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:selected.wpRedirect},signal);
     },
     refresh(refreshToken,signal){
       if(!validToken(refreshToken))fail();

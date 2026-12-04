@@ -1,13 +1,14 @@
+import {readProfile} from './native-read-profile.mjs';
 // Fixed first-party WordPress client. No caller-selected OAuth endpoints.
 import {STAGING} from '../staging-config.mjs';
 import {canonicalSiteOrigin,AccessDenied} from './site-policy.mjs';
 
-export const WP_CLIENT='webactueel-central-mcp-staging';
-export const WP_CALLBACK=STAGING.issuer+'/wordpress/callback';
+export const WP_CLIENT=readProfile().client;
+export const WP_CALLBACK=readProfile().wpRedirect;
 export const WP_SCOPE='wpconnector:read';
 export const WP_NAMESPACE='/wp-json/webactueel-wordpress-connector/v1';
 export const NATIVE_MCP_PATH=WP_NAMESPACE+'/mcp';
-export const CENTRAL_CALLBACK=STAGING.issuer+'/wordpress/central-callback';
+export const CENTRAL_CALLBACK=readProfile().centralRedirect;
 export const PREPARE_INGRESS='https://site-read-broker.internal/v1/pairing/prepare';
 export const ABORT_INGRESS='https://site-read-broker.internal/v1/pairing/abort';
 export const ID=/^site-[a-f0-9]{32}$/;
@@ -40,10 +41,11 @@ export function tokenPair(data,issuedAt){
       !Number.isSafeInteger(issuedAt)||issuedAt<=0)fail();
   return Object.freeze({access_token:data.access_token,refresh_token:data.refresh_token,expires_at:issuedAt+900000});
 }
-export async function wordpressAuthorizeUrl(origin,state,verifier){
+export async function wordpressAuthorizeUrl(origin,state,verifier,profile){
+  const selected=readProfile(profile);
   if(canonicalSiteOrigin(origin)!==origin||typeof state!=='string'||!HEX.test(state))fail();
   const u=new URL(origin+'/wp-admin/admin-post.php');
-  u.search=new URLSearchParams({action:'wpconnector_oauth_authorize',client_id:WP_CLIENT,redirect_uri:WP_CALLBACK,
+  u.search=new URLSearchParams({action:'wpconnector_oauth_authorize',client_id:selected.client,redirect_uri:selected.wpRedirect,
     response_type:'code',state,code_challenge:await challenge(verifier),code_challenge_method:'S256',
     resource:origin+NATIVE_MCP_PATH,scope:WP_SCOPE}).toString();
   return u.href;
