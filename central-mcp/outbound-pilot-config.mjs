@@ -1,0 +1,42 @@
+// Opt-in configuration rendering only. No secrets or cloud resources created.
+import { stagingRegistry,STAGING } from './staging-config.mjs';
+
+const SITE='https://andrewbaeten.nl';
+const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const ref=(env,n,p)=>{
+  const s=env[n];
+  if(typeof s!=='string'||!p.test(s))throw new Error('Missing or unsafe pilot reference: '+n);
+  return s;
+};
+function publicKey(env,n){
+  const value=ref(env,n,/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
+  return value;
+}
+export function outboundPilot(env,staging,protectedRegistryId,vpc) {
+  const on=env.CENTRAL_OUTBOUND_PILOT_ENABLED;
+  if(on===undefined||on==='false')return null;
+  if(on!=='true'||!staging||vpc||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Outbound reader requires the isolated existing-app pilot');
+  if(env.CENTRAL_OUTBOUND_SITE!==SITE)throw new Error('Exact pilot site required');
+  const registry=ref(env,'CENTRAL_OUTBOUND_D1_ID',UUID);
+  if([protectedRegistryId,stagingRegistry(env,protectedRegistryId)].some(id=>id.toLowerCase()===registry.toLowerCase()))
+    throw new Error('Pilot registry must be independent');
+  const store=ref(env,'CENTRAL_OUTBOUND_SECRET_STORE_ID',/^[a-f0-9]{32}$/i);
+  const reserved=[STAGING.secretName,'central-auth-github-oauth-secret',...Object.entries(env)
+    .filter(([n,v])=>/^CENTRAL_(?:STAGING|LIVE_WORDPRESS)_.*SECRET_NAME$/.test(n)&&typeof v==='string').map(([,v])=>v)]
+    .map(s=>s.toLowerCase());
+  const [signer,result,browser]=['signer','result','browser'].map(role=>{
+    const n='CENTRAL_OUTBOUND_'+role.toUpperCase()+'_SECRET_NAME';
+    const value=ref(env,n,new RegExp('^central-wp-outbound-'+role+'-[a-z0-9][a-z0-9_-]{0,63}$'));
+    if(reserved.includes(value.toLowerCase()))throw new Error('Pilot secret reuse is forbidden');
+    return value;
+  });
+  const client=ref(env,'CENTRAL_OUTBOUND_BROWSER_CLIENT_ID',/^[A-Za-z0-9_-]{12,128}$/);
+  if([env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID,env.CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID,env.CENTRAL_STAGING_GITHUB_CLIENT_ID].includes(client))
+    throw new Error('Pilot browser client must be dedicated');
+  const owner=ref(env,'CENTRAL_STAGING_GITHUB_USER_ID',/^[1-9][0-9]{2,19}$/);
+  const siteKey=publicKey(env,'CENTRAL_OUTBOUND_SITE_PUBLIC_KEY');
+  const serverKey=publicKey(env,'CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY');
+  if(siteKey===serverKey)throw new Error('Site and app signing keys must differ');
+  const rate=Number(ref(env,'CENTRAL_OUTBOUND_RATE_NAMESPACE',/^[1-9][0-9]{4,8}$/));
+  return {site:SITE,registry,store,signer,result,browser,client,owner,siteKey,serverKey,rate};
+}

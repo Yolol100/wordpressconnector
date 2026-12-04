@@ -20,7 +20,7 @@ export async function outwardQueue(env) {
   if(!outboundReady(env))throw new Error('Outbound read disabled');
   const [signer,storage]=await Promise.all([env.OUTBOUND_READ_JOB_SIGNER.get(),env.OUTBOUND_READ_RESULT_KEY.get()]);
   const raw=JSON.parse(signer);
-  if(!raw||Object.keys(raw).sort().join(',')!=='crv,d,kty,x'||raw.kty!=='OKP'||raw.crv!=='Ed25519'||!b64url(raw.x)||!b64url(raw.d)||!b64url(storage)) {
+  if(!raw||Object.keys(raw).sort().join(',')!=='crv,d,kty,x'||raw.kty!=='OKP'||raw.crv!=='Ed25519'||!b64url(raw.x)||raw.x!==env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY||!b64url(raw.d)||!b64url(storage)) {
     throw new Error('Outbound read misconfigured');
   }
   const [jobKey,resultKey]=await Promise.all([

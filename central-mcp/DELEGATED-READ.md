@@ -344,3 +344,23 @@ this is not background scheduling.
 The site-side signing key and pinned app public key still need secure, separate
 provisioning. With no server flag and exact local keys, the screen and client
 remain inactive. Do not paste private keys in a browser field or a chat.
+
+#### Opt-in deploy profile (operator preflight)
+
+The `CENTRAL_OUTBOUND_PILOT_ENABLED=true` profile is valid only in the
+existing app's staging-named Worker configuration, only for
+`https://andrewbaeten.nl`, and is incompatible with either VPC reader
+profile or the staging hosting resource. It pins a dedicated registry,
+separate Secret Store roles and a dedicated temporary browser client.
+The profile keeps the existing app URLs, GitHub login, OAuth issuer and KV.
+Both Worker dry runs must use `--no-provision` first. Dry runs do not access
+or create cloud resources.
+
+Preflight requires exact source CI, an attested WordPress package, recovery
+access and snapshot-free rollback tested with the exact prior package,
+the EU registry migration, matching independently provisioned public keys
+and secret bindings, and the exact callback
+`/wordpress/outbound-configure/callback` registered on the existing issuer.
+Before updating Workers, record both prior versions and verify the rollback
+permissions separately. Never set this profile for an unrelated staging
+site. Do not bind pilot secrets to shared testing resources.

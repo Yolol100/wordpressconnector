@@ -153,5 +153,4 @@ final class OutboundReadAdmin {
 		echo '<p><label for="wpconnector-revoke-binding">Koppelcode (om ook Cloudflare in te trekken)</label><br><input id="wpconnector-revoke-binding" name="wpconnector_outbound_binding" maxlength="32"></p>';
 		echo '<button name="wpconnector_outbound_decision" value="revoke" class="button">Trek leestoegang in</button></form>';
 	}
-
 }

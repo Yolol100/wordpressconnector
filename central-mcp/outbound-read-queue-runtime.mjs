@@ -100,7 +100,7 @@ try {
   const httpKey=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',httpKey.privateKey);
   const env={REGISTRY:db,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
-    OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_SITE:pilotOrigin,
+    OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_SITE:pilotOrigin,OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
     OUTBOUND_READ_LIMIT:{limit:async({key})=>({success:key==='wordpress-outbound-read-pilot'})},
     OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},
     OUTBOUND_READ_RESULT_KEY:{get:async()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')},
