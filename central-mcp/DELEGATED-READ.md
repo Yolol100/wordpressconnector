@@ -290,3 +290,49 @@ Local validation:
   denial. The pipe, synthetic DNS/consent and fixture origin are not
   deployable; no edge HTTPS, actual browser owner consent, real site
   enrollment or connected ChatGPT app invocation is evidenced.
+
+## Browser configuration entry in the existing app (staging candidate)
+
+The existing authorization Worker now serves the fixed
+`/wordpress/configure` path on the exact staging issuer. It displays a
+Dutch, responsive, script-free form for a preapproved HTTPS staging origin.
+The page itself performs no enrollment, registry write or credential
+issuance. If enrollment is disabled it renders an unavailable notice
+without a form (503); production and other issuer origins are not enabled.
+The form permits same-origin POST only, bounds the actual body and
+duration, rejects duplicate or extra fields, and compares the entire
+canonical origin to the existing operator-configured site. The response
+uses no-store, no-referrer, hash-pinned inline CSS and a restrictive CSP.
+No operator origin, secret, credential or callback value is exposed
+in the page. A successful submission enters the same one-use D1 state,
+browser cookie, central PKCE/GitHub and native WordPress administrator
+consent workflow; the existing WordPress admin link remains unchanged.
+A site becomes visible only after the existing proof and activation.
+Only read access may be granted; draft-title/write scopes are separate.
+
+When the existing resource Worker is explicitly enabled for enrollment,
+the same MCP app additionally exposes `wordpress_site_configuration`
+for the authenticated staging read principal. It returns only the fixed
+browser link and required independent administrator consent status.
+It does not approve, enroll, send a token or modify WordPress. The default
+two-tool catalog remains unchanged. No second plugin, OAuth provider,
+MCP server or public private-broker proxy is introduced.
+
+This is an app-side setup link, NOT a documented mechanism for changing
+ChatGPT's own browser-configuration URL metadata. The existing custom
+MCP app must be refreshed/reviewed by an authorized workspace administrator
+after an accepted staging deployment; no claim is made that the ChatGPT
+settings button itself will be repaired by the new URL. See
+https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt.
+
+Run `npm test`, both `npm run build` and `npm run build:auth`, and
+`node runtime-enrollment.mjs`. The last test uses built Workers,
+local D1/KV, the actual central OAuth provider and private named RPC,
+with synthetic GitHub and WordPress upstream endpoints. It verifies
+the disabled page, form entry, independent OAuth grants, read-only
+activation, link discovery via the existing app identity, read and
+revocation. These fixtures do not prove real browser account consent,
+edge transport, actual app metadata editing, deployment, or live site
+registration. All existing enrollment release gates remain in place,
+including protected private transport, exact origin, rate limits,
+separate secrets and site owner approval. No deployment is enabled here.

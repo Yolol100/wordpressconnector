@@ -8,7 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomBytes,createDecipheriv} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
-import {STAGING} from './staging-config.mjs';
+import {STAGING,CONFIGURATION_PATH} from './staging-config.mjs';
 import {createManagedSiteBroker} from './src/managed-site-broker.mjs';
 import {WP_CLIENT,WP_CALLBACK,CENTRAL_CALLBACK,WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
 
@@ -136,7 +136,9 @@ try{
   // KV is persisted only under this disposable fixture directory.
   mf=new Miniflare(await options());await secret('GITHUB_CLIENT_SECRET',loginSecret);
   assert.equal((await fetchLocal(AUTH+'/wordpress/connect?origin='+origin)).status,404);
-  pass('default auth Worker exposes no enrollment');
+  const blocked=await fetchLocal(AUTH+CONFIGURATION_PATH);
+  assert.equal(blocked.status,503);assert.doesNotMatch(await blocked.text(),/<form/);
+  pass('default auth Worker exposes only an unavailable configuration notice, no enrollment');
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
   const appClient=await register(appCallback,'Fixture existing MCP client',['authorization_code','refresh_token']);
   // Miniflare version/option adapters may discard ephemeral KV state across
@@ -187,7 +189,11 @@ try{
   assert.equal(broadExchange.status,400);
   assert.equal((await broadExchange.json()).error,'invalid_grant');
   cookies.clear();pass('dedicated browser client rejects expanded scopes');
-  const start=await browser(AUTH+'/wordpress/connect?'+new URLSearchParams({origin}));
+  const page=await browser(AUTH+CONFIGURATION_PATH);
+  assert.equal(page.status,200);assert.match(await page.text(),/name="origin"/);
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  const start=await browser(AUTH+CONFIGURATION_PATH,{...form({origin}),
+    headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,'sec-fetch-site':'same-origin'}});
   assert.equal(start.status,302);assert.match(start.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Lax/);
   const centralURL=new URL(start.headers.get('location'));assert.equal(centralURL.searchParams.get('redirect_uri'),CENTRAL_CALLBACK);
   assert.equal(centralURL.searchParams.get('client_id'),browserClient);pass('plugin link starts encrypted one-use session on existing auth Worker');
@@ -236,6 +242,8 @@ try{
   const appToken=appPair.access_token;assert.ok(appToken);assert.ok(appPair.refresh_token);
   assert.equal(appPair.expires_in,3600,'existing app lifetime unchanged');
   pass('independent existing app OAuth grant and refresh capability unchanged');
+  assert.deepEqual(toolData(await rpc(appToken,'wordpress_site_configuration',{})),
+    {configuration_url:AUTH+CONFIGURATION_PATH,access:'read-only',status:'requires-browser-admin-consent'});
   const sites=toolData(await rpc(appToken,'wordpress_sites_list',{})).sites;assert.equal(sites.length,1);assert.equal(sites[0].site_url,origin);assert.equal(sites[0].access,'read');
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');

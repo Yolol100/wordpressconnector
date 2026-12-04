@@ -1,4 +1,5 @@
 // Non-secret references for explicit staging mode only. Never provision here.
+export const CONFIGURATION_PATH='/wordpress/configure';
 export const STAGING = Object.freeze({
   authName: 'webactueel-central-auth-staging',
   resourceName: 'webactueel-central-mcp-staging',
