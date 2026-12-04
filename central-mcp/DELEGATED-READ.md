@@ -171,8 +171,10 @@ staging callback, and does not create another ChatGPT app. It requires the
 existing administrator/nonce consent, S256 PKCE, a single-site WordPress
 installation reporting `production`, HTTPS and an explicit
 `WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN` bound to the exact origin,
-native resource and administration endpoint. Existing standalone and
-GitHub approvals are not implicitly migrated. There is no production
+native resource and administration endpoint. Existing standalone OAuth
+approvals still block this profile; a valid, site-bound GitHub approval may
+remain in place. The two approvals are shown and revoked independently.
+Neither approval authorizes the other. There is no production
 activation redirect, default grant, admin password sharing, write, file,
 update or publication permission. Existing native read bearer execution
 remains limited to the exact discovery and site identity probes.

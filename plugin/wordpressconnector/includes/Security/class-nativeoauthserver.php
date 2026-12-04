@@ -278,10 +278,16 @@ final class NativeOAuthServer {
 			|| ( is_array( $approval ) && in_array( $approval['mode'] ?? '', array( 'central', self::PRODUCTION_MODE ), true ) ) ) {
 			return true;
 		}
-		// Never select a new profile by hiding a previous local authorization.
-		return ( self::central_setup_available() || self::production_setup_available() )
-			&& ( null === $approval || '0' === $approval )
-			&& ! SitePairing::has_stored_approval();
+		// An existing native authorization is never overwritten by a new profile.
+		if ( null !== $approval && '0' !== $approval ) {
+			return false;
+		}
+		// An exact production opt-in may retain a valid, site-bound GitHub approval.
+		// Staging and invalid legacy records keep their existing behavior.
+		if ( SitePairing::has_stored_approval() ) {
+			return self::production_setup_available() && SitePairing::pairedAdministratorId() > 0;
+		}
+		return self::central_setup_available() || self::production_setup_available();
 	}
 
 	/**
@@ -314,8 +320,9 @@ final class NativeOAuthServer {
 		}
 		$approval = get_option( self::OPT_ENABLED, null );
 		if ( self::PRODUCTION_CLIENT === $client_id ) {
-			return self::production_setup_available() && in_array( $approval, array( null, '0', self::PRODUCTION_DISABLED ), true )
-				&& ! SitePairing::has_stored_approval();
+			return self::production_setup_available()
+				&& in_array( $approval, array( null, '0', self::PRODUCTION_DISABLED ), true )
+				&& ( ! SitePairing::has_stored_approval() || SitePairing::pairedAdministratorId() > 0 );
 		}
 		return self::central_setup_available() && in_array( $approval, array( null, '0', 'central-disabled' ), true );
 	}

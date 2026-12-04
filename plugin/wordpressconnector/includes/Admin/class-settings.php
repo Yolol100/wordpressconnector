@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 namespace Webactueel\WordPressConnector\Admin;
 
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
+use Webactueel\WordPressConnector\Security\SitePairing;
 use Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter;
 
 require_once __DIR__ . '/trait-settingsmethods.php';
@@ -91,7 +92,7 @@ final class Settings {
 		} elseif ( '' === $url ) {
 			echo '<p><strong>' . esc_html__( 'Connection unavailable: the approved central site configuration is missing or invalid.', 'wordpressconnector' ) . '</strong></p>';
 		} else {
-			echo '<p>' . esc_html__( 'Complete the one-time authorization for this website. The current staging connection grants read-only access.', 'wordpressconnector' ) . '</p>';
+			echo '<p>' . esc_html__( 'Complete the one-time authorization for this website. This ChatGPT connection grants read-only access.', 'wordpressconnector' ) . '</p>';
 		}
 		if ( '' !== $url ) {
 			echo '<p><a class="button button-primary" rel="noreferrer" href="' . esc_url( $url ) . '">' . esc_html__( 'Connect ChatGPT', 'wordpressconnector' ) . '</a></p>';
@@ -104,7 +105,27 @@ final class Settings {
 			submit_button( __( 'Revoke local ChatGPT access', 'wordpressconnector' ), 'secondary' );
 			echo '</form>';
 		}
-		echo '</div></div>';
+		echo '</div>';
+		$this->render_retained_github_approval();
+		echo '</div>';
+	}
+
+	/** Keep existing GitHub approval independently visible and revocable. */
+	private function render_retained_github_approval(): void {
+		if ( ! SitePairing::has_stored_approval() ) {
+			return;
+		}
+		echo '<div class="wpconnector-card"><h2>' . esc_html__( 'Existing GitHub Actions authorization', 'wordpressconnector' ) . '</h2>';
+		$status = SitePairing::pairedAdministratorId() > 0
+			? __( 'Your existing GitHub authorization has not changed.', 'wordpressconnector' )
+			: __( 'The stored GitHub authorization is no longer valid for this site.', 'wordpressconnector' );
+		echo '<p>' . esc_html( $status ) . '</p>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( 'wpconnector_site_pairing' );
+		echo '<input type="hidden" name="action" value="wpconnector_site_pairing" />';
+		echo '<input type="hidden" name="pairing_decision" value="disable" />';
+		submit_button( __( 'Revoke GitHub Actions access', 'wordpressconnector' ), 'secondary' );
+		echo '</form></div>';
 	}
 
 	/**
