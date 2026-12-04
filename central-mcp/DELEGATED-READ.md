@@ -274,39 +274,37 @@ Run the isolated, synthetic Cloudflare D1 runtime tests with
 
 Candidate wiring (not configured): the existing OAuth-protected MCP worker can
 queue a site identity read, then collect it once with the returned job ID.
-Site polling uses two fixed first-party HTTPS POST paths and signed envelopes,
-not a forwarded WordPress or ChatGPT bearer token. Both paths fail closed
+Site polling, response submission and revocation use fixed first-party HTTPS POST
+paths and signed envelopes, not forwarded WordPress or ChatGPT bearer tokens. These paths fail closed
 unless all exact existing-app, pilot-origin, database, separate secret and
 dedicated rate-limit bindings are present. With no explicit bindings, the
-new MCP tool does not exist and the two paths return 404. WordPress has a
-one-cycle client that verifies the pinned Cloudflare job and current site
-native production grant, calls the existing fixed identity adapter, and
+new MCP tool does not exist and these paths return 404. WordPress has a
+one-cycle client that verifies the pinned Cloudflare job and current local
+outbound grant, calls the existing fixed identity adapter, and
 rechecks local consent before returning a bounded response. It registers
 no schedule, REST action, credentials or automatic invocation. No path
 allows a draft write, file read, plugin change or caller-selected URL.
 
-Remaining rollout blockers: trusted enrollment tying both grants to keys
-without transmitting the local native grant in this channel, independent
-revoke and rotation from the approved UI, measured scheduler timing on the
-actual hosting in an acceptable HTTPS context, and original-app live
-acceptance. Do not change the native HTTPS guard to make cron appear ready.
+Remaining rollout blockers: secure key provisioning, rotation, measured
+scheduler timing on the actual hosting in an acceptable HTTPS context, and
+original-app live acceptance. Do not weaken the HTTPS guard for a scheduler.
 
 Enrollment candidate (not an HTTP handler): an already authorized central
 owner prepares a five-minute proof for the exact pilot, after independently
 checking the site signing public key in their authenticated WordPress
 administration. Only a hash of the one-time challenge is retained. The
-WordPress signer requires a current administrator and the exact active native
-production read grant and signs the exact app, origin, challenge, expiry and
+WordPress signer requires a current administrator and the exact active local
+outbound read grant and signs the exact app, origin, challenge, expiry and
 independently pinned app signing key. Completion is transactionally one-use;
 it rechecks the same tenant, user, site and registry permission. Changing or
 revoking permission invalidates an unfinished challenge. Rotation requires
-retiring the old binding and enrolling again. No native grant, private key
+retiring the old binding and enrolling again. No local grant identifier, private key
 or bearer token is returned by the proof.
 
 This is **second-stage enrollment** for a site already present and approved
 in the central registry. The pilot's deployed registry is not populated by
-these helpers. Before rollout, implement the administrator's private browser
-handoff and the first site/owner approval step without the private-VPC path.
+these helpers. Use the distinct first approval path for an empty dedicated
+registry.
 Never display or transport a raw challenge through ChatGPT tool output,
 URL parameters, logs or conventional email.
 
@@ -317,9 +315,8 @@ of public keys. Its authenticated prepare step creates a hashed challenge
 without activating a site. On valid administrator-signed site proof it can
 atomically create the first identity link (without overwriting or reviving
 an existing one), site, read-only grant and outbound binding. It cannot
-reactivate an already registered or revoked site. Private browser UI and
-locally issued administrator authorization still must be wired and tested
-before exposing this flow. No production resource binds this entrypoint.
+reactivate an already registered or revoked site. No production resource
+binds this entrypoint.
 
 The draft browser handoff reuses the existing issuer with a dedicated,
 short-lived PKCE browser client. All browser state is encrypted and consumed
@@ -329,8 +326,21 @@ WordPress has an administrator-only nonce-checked Settings screen, explicitly
 disabled by default, to approve and sign the one-time challenge. The screen
 never accepts or displays a secret key or native OAuth grant.
 
-Still required: production-safe provisioning of the local native grant and
-site/server keys, exact OAuth callback registration on the existing issuer,
-private Worker bindings and infrastructure validation. The concept browser
-flow cannot create or repair a missing local native grant. Do not deploy or
-activate it from the test fixtures.
+Still required: secure provisioning of site/server keys, exact OAuth callback
+registration on the existing issuer, private Worker bindings and
+infrastructure validation. Do not deploy or activate it from the test fixtures.
+
+The WordPress consent screen now has a separate explicit local grant for
+`site.identity.inspect`, rather than depending on the old inbound native OAuth
+token exchange. It is bound to the exact pilot URL, existing administrator and
+both signing keys, expires, and can be removed by an administrator. No WordPress
+or central OAuth token is created or modified. Re-check the grant immediately
+before reading and submitting. Local revoke stops WordPress from sending
+results. With the exact binding code, WordPress can also send a signed
+Cloudflare retirement request; only report that after its explicit 204.
+The browser screen can start a single manual pull using an enrolled binding;
+this is not background scheduling.
+
+The site-side signing key and pinned app public key still need secure, separate
+provisioning. With no server flag and exact local keys, the screen and client
+remain inactive. Do not paste private keys in a browser field or a chat.

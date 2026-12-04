@@ -3,7 +3,7 @@ import { OUTBOUND_ACTION, OUTBOUND_AUDIENCE } from './outbound-read-protocol.mjs
 import { createOutboundReadQueue } from './outbound-read-queue.mjs';
 import { STAGING } from '../staging-config.mjs';
 
-const routes=new Map([['/wordpress/outbound/read/poll','poll'],['/wordpress/outbound/read/result','result']]);
+const routes=new Map([['/wordpress/outbound/read/poll','poll'],['/wordpress/outbound/read/result','result'],['/wordpress/outbound/read/revoke','revoke']]);
 const noStore={'cache-control':'no-store','x-content-type-options':'nosniff'};
 const response=status=>new Response(null,{status,headers:noStore});
 const b64url=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
@@ -71,9 +71,10 @@ export async function handleOutboundReadHttp(request,env) {
   try{
     // Fixed, isolated pilot limiter; never use a caller-selected value as the quota key.
     if((await env.OUTBOUND_READ_LIMIT.limit({key:'wordpress-outbound-read-pilot'}))?.success!==true)return response(429);
-    const body=await limitedBody(request,kind==='poll'?1024:12288);
+    const body=await limitedBody(request,kind==='result'?12288:1024);
     const q=await outwardQueue(env);
     if(kind==='result')return response(await q.submit(grant,body,signature)?204:403);
+    if(kind==='revoke')return response(await q.revoke(grant,body,signature)?204:403);
     const job=await q.poll(grant,body,signature);
     if(!job)return response(204);
     return new Response(job.body,{status:200,headers:{...noStore,'content-type':'application/json','x-wp-read-signature':job.signature}});

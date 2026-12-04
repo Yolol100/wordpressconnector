@@ -39,7 +39,7 @@ export async function makeReadJob(key, scope, input, now) {
 }
 export async function verifySiteMessage(key,kind,body,signature,scope,now) {
   context(scope);
-  if(!Number.isSafeInteger(now)||!['poll','result'].includes(kind))throw new Error('Invalid message kind');
+  if(!Number.isSafeInteger(now)||!['poll','result','revoke'].includes(kind))throw new Error('Invalid message kind');
   const result=kind==='result';
   const v=parse(body,result?12288:1024);
   const fields=['aud','site','grant','nonce','ts',...(result?['job','lease','identity']:[])];

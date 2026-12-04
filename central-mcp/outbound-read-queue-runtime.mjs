@@ -254,6 +254,18 @@ try {
   assert.equal((await loadAuthorizedSites(bd,browserActor))[0].site_url,pilotOrigin);
   assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,params,session))).status,403);
   console.log('PASS: private browser login, PKCE/session controls, separate signed site proof, and replay rejection.');
+  const brSite=(await loadAuthorizedSites(bd,browserActor))[0].site_id;
+  const brBinding=await bd.prepare('SELECT id FROM outbound_current_bindings WHERE site_id=?').bind(brSite).first();
+  const cloud={...env,REGISTRY:bd};
+  await queueTool(cloud,browserActor,brSite);
+  const revokeBody=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:pilotOrigin,grant:brBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000)});
+  const revBytes=await crypto.subtle.sign('Ed25519',keys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\nrevoke\n'+revokeBody));
+  const revCase=req('revoke',{body:revokeBody,headers:{'content-type':'application/json','x-wp-read-binding':brBinding.id,'x-wp-read-signature':Buffer.from(revBytes).toString('base64url')}});
+  assert.equal((await handleOutboundReadHttp(revCase.clone(),cloud)).status,204);
+  assert.equal((await handleOutboundReadHttp(revCase,cloud)).status,403);
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs').first()).n,0);
+  await assert.rejects(queueTool(cloud,browserActor,brSite));
+  console.log('PASS: signed WordPress revocation retires the exact Cloudflare binding and removes queued work.');
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();

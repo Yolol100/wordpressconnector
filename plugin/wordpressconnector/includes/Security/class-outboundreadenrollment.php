@@ -21,12 +21,12 @@ final class OutboundReadEnrollment {
 	 * Sign the fixed app's one-time enrollment challenge.
 	 *
 	 * @param array  $claim One-time challenge from the trusted private browser flow.
-	 * @param string $native_grant Local native OAuth read grant identifier.
+	 * @param string $local_grant Local outbound-only authorization identifier.
 	 * @param string $site_key Local signing secret bytes.
 	 * @param string $server_key Independently pinned Cloudflare public key bytes.
 	 * @return array|null Result proof or null when denied.
 	 */
-	public static function proof( array $claim, string $native_grant, string $site_key, string $server_key ): ?array {
+	public static function proof( array $claim, string $local_grant, string $site_key, string $server_key ): ?array {
 		$keys = array( 'id', 'challenge', 'expires_at', 'origin', 'audience', 'server_public_key' );
 		$now  = time();
 		if ( ! is_admin() || ! current_user_can( 'manage_options' ) ||
@@ -39,7 +39,7 @@ final class OutboundReadEnrollment {
 			! is_int( $claim['expires_at'] ) || $claim['expires_at'] <= $now || $claim['expires_at'] > $now + 300 ||
 			self::SITE !== $claim['origin'] || OutboundReadProtocol::AUDIENCE !== $claim['audience'] ||
 			sodium_bin2base64( $server_key, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) !== $claim['server_public_key'] ||
-			! NativeOAuthServer::outbound_grant_active( $native_grant, self::SITE ) ) {
+			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 			return null;
 		}
 		$body = implode(

@@ -124,7 +124,7 @@ final class OutboundReadProtocol {
 		if ( ! self::scope_valid( $scope ) || strlen( $key ) !== 64 || ! function_exists( 'sodium_crypto_sign_detached' ) || ! function_exists( 'sodium_bin2base64' ) ) {
 			return null;
 		}
-		if ( 'poll' === $kind ) {
+		if ( in_array( $kind, array( 'poll', 'revoke' ), true ) ) {
 			$expected = array( 'nonce' );
 		} elseif ( 'result' === $kind ) {
 			$expected = array( 'nonce', 'job', 'lease', 'identity' );
@@ -139,7 +139,7 @@ final class OutboundReadProtocol {
 			return null;
 		}
 		$body = wp_json_encode( $scope + $data + array( 'ts' => $now ), JSON_UNESCAPED_SLASHES );
-		if ( ! is_string( $body ) || strlen( $body ) > ( 'poll' === $kind ? 1024 : 12288 ) ) {
+		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 12288 : 1024 ) ) {
 			return null;
 		}
 		return array(

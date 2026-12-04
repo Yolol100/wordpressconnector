@@ -23,6 +23,7 @@ $wpconnector_cleanup_current_site = static function (): void {
 		'wpconnector_github_oidc_site_pairing_v1',
 		'wpconnector_oauth_release_approval_v1',
 		'wpconnector_native_oauth_enabled',
+		'wpconnector_outbound_local_read',
 		'wpconnector_native_oauth_revision',
 		'wpconnector_native_oauth_installation',
 		'wpconnector_native_oauth_registered_redirect',

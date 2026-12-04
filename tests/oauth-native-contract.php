@@ -886,13 +886,6 @@ must( 200 !== $server->token( token_request( array_merge( $prod_body, array( 'cl
 $prod_result = $server->token( token_request( $prod_body ) );
 must( 200 === $prod_result->get_status(), 'Exact production client exchanges code with PKCE' );
 $prod_pair = $prod_result->get_data();
-$prod_grant_id = internal( 'stored', array( 'access', $prod_pair['access_token'] ) )['grant_id'];
-must( NativeOAuthServer::outbound_grant_active( $prod_grant_id, 'https://example.invalid' ), 'Outbound reader sees only the real active production grant' );
-must( ! NativeOAuthServer::outbound_grant_active( $prod_grant_id, 'https://other.invalid' ), 'Outbound reader rejects wrong site' );
-must( ! NativeOAuthServer::outbound_grant_active( $prod_pair['access_token'], 'https://example.invalid' ), 'Outbound reader does not accept an access token as a grant identifier' );
-$GLOBALS['ssl_ready'] = false;
-must( ! NativeOAuthServer::outbound_grant_active( $prod_grant_id, 'https://example.invalid' ), 'Outbound grant cannot bypass native HTTPS guard' );
-$GLOBALS['ssl_ready'] = true;
 $prod_claims = NativeOAuthServer::introspect( $prod_pair['access_token'] );
 must( is_array( $prod_claims ) && $production['client_id'] === $prod_claims['client_id']
     && 'wpconnector:read' === $prod_claims['scope'] && array( $resource ) === $prod_claims['aud'], 'Production token is client, scope and audience bound' );
@@ -913,7 +906,6 @@ must( 0 === $site_pairing::pairedAdministratorId() && is_array( NativeOAuthServe
 $site_pairing::enableForAdministrator( 123 );
 must( 200 === $server->revoke( token_request( array( 'client_id' => $production['client_id'], 'token' => $prod_next['refresh_token'] ) ) )->get_status()
     && null === NativeOAuthServer::introspect( $prod_next['access_token'] ), 'Revocation terminates production access' );
-must( ! NativeOAuthServer::outbound_grant_active( $prod_grant_id, 'https://example.invalid' ), 'Revocation terminates outbound authority' );
 
 define( 'WPCONNECTOR_OAUTH_ISSUER', 'https://external-issuer.example.invalid' );
 must( ! NativeOAuthServer::is_enabled(), 'External OAuth temporarily suppresses native mode' );

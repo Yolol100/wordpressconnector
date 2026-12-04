@@ -9,8 +9,8 @@ declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Security {
 	final class NativeOAuthServer {
-		public static function outbound_grant_active( string $id, string $origin ): bool {
-			return 'fixture-native-grant' === $id && 'https://andrewbaeten.nl' === $origin && $GLOBALS['fixture_grant'];
+		public static function issuer(): string {
+			return $GLOBALS['fixture_site'];
 		}
 	}
 }
@@ -18,9 +18,11 @@ namespace Webactueel\WordPressConnector\Security {
 namespace {
 	use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
 	use Webactueel\WordPressConnector\Security\OutboundReadProtocol;
+	use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization as Authorization;
 
 	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundreadprotocol.php';
 	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundreadenrollment.php';
+	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundlocalauthorization.php';
 
 	function is_admin(): bool {
 		return $GLOBALS['fixture_admin'];
@@ -28,6 +30,26 @@ namespace {
 
 	function current_user_can( $cap ): bool {
 		return 'manage_options' === $cap && $GLOBALS['fixture_admin'];
+	}
+
+	function is_ssl(): bool { return $GLOBALS['fixture_ssl']; }
+	function is_multisite(): bool { return false; }
+	function home_url( $path ): string { return $GLOBALS['fixture_site'] . $path; }
+	function get_current_user_id(): int { return 42; }
+	function wp_cache_delete( $key, $group ): bool { return true; }
+	function get_userdata( $id ) { return 42 === $id ? (object) array( 'ID' => $id ) : false; }
+	function user_can( $id, $cap ): bool { return 42 === $id && 'manage_options' === $cap && $GLOBALS['fixture_owner']; }
+	function get_option( $key, $default ) { return $GLOBALS['fixture_options'][$key] ?? $default; }
+	function add_option( $key, $value, $deprecated, $autoload ): bool {
+		if ( isset( $GLOBALS['fixture_options'][$key] ) || false !== $autoload ) {
+			return false;
+		}
+		$GLOBALS['fixture_options'][$key] = $value;
+		return true;
+	}
+	function delete_option( $key ): bool {
+		unset( $GLOBALS['fixture_options'][$key] );
+		return true;
 	}
 
 	function check_enrollment( bool $ok, string $why ): void {
@@ -41,7 +63,10 @@ namespace {
 		exit;
 	}
 	$GLOBALS['fixture_admin'] = true;
-	$GLOBALS['fixture_grant'] = true;
+	$GLOBALS['fixture_owner']   = true;
+	$GLOBALS['fixture_ssl']     = true;
+	$GLOBALS['fixture_site']    = 'https://andrewbaeten.nl';
+	$GLOBALS['fixture_options'] = array();
 	$site_keys   = sodium_crypto_sign_keypair();
 	$site_secret = sodium_crypto_sign_secretkey( $site_keys );
 	$site_public = sodium_crypto_sign_publickey( $site_keys );
@@ -54,10 +79,27 @@ namespace {
 		'audience'          => OutboundReadProtocol::AUDIENCE,
 		'server_public_key' => sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ),
 	);
-	$native = 'fixture-native-grant';
-	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $native, $site_secret, $server ), 'Disabled by default' );
+	$local = str_repeat( 'c', 32 );
+	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $local, $site_secret, $server ), 'Disabled by default' );
+	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Disabled setup cannot issue local consent' );
 	define( 'WPCONNECTOR_OUTBOUND_READ_ENABLED', true );
-	$proof = OutboundReadEnrollment::proof( $claim, $native, $site_secret, $server );
+	check_enrollment( '' === Authorization::current( $site_secret, $server ), 'No implicit local consent' );
+	$GLOBALS['fixture_admin'] = false;
+	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Approval requires administrator' );
+	$GLOBALS['fixture_admin'] = true;
+	check_enrollment( Authorization::approve( $site_secret, $server ), 'Owner grants only this local read' );
+	$local = Authorization::current( $site_secret, $server );
+	check_enrollment( '' !== $local, 'Current local grant available' );
+	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'No overwrite of existing consent' );
+	check_enrollment( '' === Authorization::current( $site_secret, random_bytes( 32 ) ), 'Wrong app signing key removes permission' );
+	$GLOBALS['fixture_ssl'] = false;
+	check_enrollment( ! Authorization::active( $local, $site_secret, $server ), 'Without SSL no permission' );
+	$GLOBALS['fixture_ssl'] = true;
+	$GLOBALS['fixture_owner'] = false;
+	check_enrollment( ! Authorization::active( $local, $site_secret, $server ), 'Administrator privilege removed' );
+	$GLOBALS['fixture_owner'] = true;
+
+	$proof = OutboundReadEnrollment::proof( $claim, $local, $site_secret, $server );
 	check_enrollment( is_array( $proof ) && array_keys( $proof ) === array( 'id', 'challenge', 'signature' ), 'Bounded proof only' );
 	$signed = implode( "\n", array( 'webactueel/wordpress-outbound-enrollment/v1', $claim['audience'], $claim['origin'], $claim['id'], $claim['challenge'], $claim['server_public_key'], (string) $claim['expires_at'] ) );
 	check_enrollment( sodium_crypto_sign_verify_detached( sodium_base642bin( $proof['signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $signed, $site_public ), 'Signature interoperates with fixed canonical byte frame' );
@@ -68,12 +110,14 @@ namespace {
 		array( 'server_public_key' => str_repeat( 'a', 43 ) ),
 		array( 'url' => 'https://other.example' ),
 	) as $patch ) {
-		check_enrollment( null === OutboundReadEnrollment::proof( array_replace( $claim, $patch ), $native, $site_secret, $server ), 'Wrong claims denied' );
+		check_enrollment( null === OutboundReadEnrollment::proof( array_replace( $claim, $patch ), $local, $site_secret, $server ), 'Wrong claims denied' );
 	}
 	$GLOBALS['fixture_admin'] = false;
-	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $native, $site_secret, $server ), 'Requires administrator' );
+	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $local, $site_secret, $server ), 'Requires administrator' );
 	$GLOBALS['fixture_admin'] = true;
-	$GLOBALS['fixture_grant'] = false;
-	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $native, $site_secret, $server ), 'Revoked native grant denied' );
+	check_enrollment( Authorization::revoke(), 'Local approval deletes with readback' );
+	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $local, $site_secret, $server ), 'Revoked local grant denied' );
+	check_enrollment( Authorization::approve( $site_secret, $server ), 'Fresh consent uses a new ID' );
+	check_enrollment( ! Authorization::active( $local, $site_secret, $server ), 'New consent cannot restore old in-flight local grant' );
 	echo "PASS: outbound enrollment signer\n";
 }

@@ -35,6 +35,7 @@ $wpconnector_files = array(
 	'includes/Security/class-nativeoauthserver.php',
 	'includes/Security/OAuthResourceServer.php',
 	'includes/Security/class-outboundreadprotocol.php',
+	'includes/Security/class-outboundlocalauthorization.php',
 	'includes/Security/class-outboundreadclient.php',
 	'includes/Security/class-outboundreadenrollment.php',
 	'includes/Security/ReleaseApproval.php',

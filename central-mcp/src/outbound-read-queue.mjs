@@ -93,6 +93,18 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, allowedOrig
       ]);
       return res[2]?.results?.[0]?.id===m.job;
     },
+    async revoke(binding,body,signature) {
+      const {m}=await bindingForPoll(binding,'revoke',body,signature);
+      const t=time(),attempt=id();
+      const res=await db.batch([
+        prune(binding,t),receiptStmt(binding,m,attempt,t),
+        st(`UPDATE outbound_read_bindings SET active=0 WHERE id=? AND active=1
+          AND EXISTS(SELECT 1 FROM outbound_current_bindings b WHERE b.id=outbound_read_bindings.id)
+          AND EXISTS(SELECT 1 FROM outbound_read_receipts n WHERE n.binding_id=outbound_read_bindings.id AND n.nonce=? AND n.attempt=?)
+          RETURNING id`,binding,m.nonce,attempt),
+      ]);
+      return res[2]?.results?.[0]?.id===binding;
+    },
     async take(actor,site,job) {
       author(actor,site);
       if(!isId(job))throw unavailable();

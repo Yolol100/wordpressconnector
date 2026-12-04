@@ -11,6 +11,8 @@ namespace Webactueel\WordPressConnector\Admin;
 
 use Throwable;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
+use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
+use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
 
 /**
@@ -68,17 +70,44 @@ final class OutboundReadAdmin {
 		}
 		$site_key   = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET', 64 );
 		$server_key = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', 32 );
-		$grant      = defined( 'WPCONNECTOR_OUTBOUND_READ_LOCAL_GRANT' ) ? constant( 'WPCONNECTOR_OUTBOUND_READ_LOCAL_GRANT' ) : '';
 		echo '<div class="wrap"><h1>Webactueel: andrewbaeten.nl alleen lezen</h1>';
-		if ( '' === $site_key || '' === $server_key || ! is_string( $grant ) ||
-			! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ||
-			! NativeOAuthServer::outbound_grant_active( $grant, self::SITE ) ) {
-			echo '<p>De lokale leestoestemming of beveiligde registratie is nog niet geconfigureerd. Er is niets gekoppeld.</p></div>';
+		$decision = isset( $_POST['wpconnector_outbound_decision'] ) && is_string( $_POST['wpconnector_outbound_decision'] )
+			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
+		if ( '' !== $decision ) {
+			check_admin_referer( self::PAGE );
+			if ( 'revoke' === $decision ) {
+				$binding = isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] )
+					? sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) ) : '';
+				if ( ! OutboundLocalAuthorization::revoke() ) {
+					echo '<p>Lokale intrekking kon niet worden bevestigd.</p>';
+				} elseif ( '' !== $binding && OutboundReadClient::revoke_central( $binding, $site_key ) ) {
+					echo '<p>WordPress en Cloudflare hebben de leestoegang ingetrokken.</p>';
+				} else {
+					echo '<p>WordPress geeft geen leestoegang meer. Intrekking in Cloudflare is niet bevestigd.</p>';
+				}
+			} elseif ( 'approve' === $decision ) {
+				echo OutboundLocalAuthorization::approve( $site_key, $server_key )
+					? '<p>Lokale toestemming voor alleen lezen vastgelegd. Je website is nog niet centraal gekoppeld.</p>'
+					: '<p>Er is geen nieuwe toestemming vastgelegd. Controleer de lokale sleutels.</p>';
+			}
+		}
+		$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
+		if ( '' === $site_key || '' === $server_key || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
+			echo '<p>De lokale sleutels zijn nog niet geconfigureerd. Er is niets gekoppeld.</p>';
+			self::consent_buttons( false );
+			echo '</div>';
+			return;
+		}
+		self::consent_buttons( '' !== $grant );
+		echo '<p>Controleer deze openbare sitesleutel in de vertrouwde app.</p><code>';
+		echo esc_html( sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) );
+		echo '</code>';
+		if ( '' === $grant ) {
+			echo '<p>Geef eerst apart toestemming voor de lokale leesactie.</p></div>';
 			return;
 		}
 		$proof = null;
-		if ( isset( $_POST['wpconnector_outbound_challenge'] ) && is_string( $_POST['wpconnector_outbound_challenge'] ) ) {
-			check_admin_referer( self::PAGE );
+		if ( 'sign' === $decision && isset( $_POST['wpconnector_outbound_challenge'] ) && is_string( $_POST['wpconnector_outbound_challenge'] ) ) {
 			$raw = sanitize_textarea_field( wp_unslash( $_POST['wpconnector_outbound_challenge'] ) );
 			if ( strlen( $raw ) <= 1024 ) {
 				$claim = json_decode( $raw, true, 8 );
@@ -90,9 +119,11 @@ final class OutboundReadAdmin {
 				echo '<p>Verzoek geweigerd. Er is geen nieuwe toegang verleend.</p>';
 			}
 		}
-		echo '<p>Controleer deze openbare sitesleutel in de vertrouwde app. Je geeft uitsluitend toestemming om de site-identiteit te lezen.</p><code>';
-		echo esc_html( sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) );
-		echo '</code>';
+		if ( 'poll' === $decision && isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] ) ) {
+			$binding = sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) );
+			$result  = OutboundReadClient::run( $grant, $binding, $site_key, $server_key );
+			echo 'submitted' === $result ? '<p>De aangevraagde site-identiteit is verstuurd.</p>' : '<p>Er is geen leesantwoord verstuurd.</p>';
+		}
 		$proof_json = is_array( $proof ) ? wp_json_encode( $proof ) : false;
 		if ( is_string( $proof_json ) ) {
 			echo '<p>Kopieer dit eenmalige bewijs alleen terug naar de privé-instelpagina.</p><textarea aria-label="Eenmalig WordPress-bewijs" readonly rows="5" cols="55">';
@@ -102,6 +133,25 @@ final class OutboundReadAdmin {
 		echo '<form method="post"><p><label for="wpconnector-outbound-challenge">Eenmalige registratie uit de privé-instelpagina</label></p>';
 		wp_nonce_field( self::PAGE );
 		echo '<textarea id="wpconnector-outbound-challenge" name="wpconnector_outbound_challenge" required maxlength="1024" rows="8" cols="55"></textarea>';
-		echo '<p><button class="button button-primary">Geef toestemming voor alleen lezen</button></p></form></div>';
+		echo '<p><button name="wpconnector_outbound_decision" value="sign" class="button">Maak eenmalig bewijs</button></p></form>';
+		echo '<form method="post"><p><label for="wpconnector-outbound-binding">Koppelcode voor een eenmalige leesproef</label></p>';
+		wp_nonce_field( self::PAGE );
+		echo '<input id="wpconnector-outbound-binding" name="wpconnector_outbound_binding" maxlength="32" required>';
+		echo '<p><button name="wpconnector_outbound_decision" value="poll" class="button">Haal één leesopdracht op</button></p></form></div>';
 	}
+	/**
+	 * Offer explicit local approval and revocation actions.
+	 *
+	 * @param bool $active Whether the current grant is active.
+	 */
+	private static function consent_buttons( bool $active ): void {
+		echo '<form method="post"><p>Leestoegang is beperkt tot de site-identiteit.</p>';
+		wp_nonce_field( self::PAGE );
+		if ( ! $active ) {
+			echo '<button name="wpconnector_outbound_decision" value="approve" class="button button-primary">Geef WordPress alleen-leestoegang</button> ';
+		}
+		echo '<p><label for="wpconnector-revoke-binding">Koppelcode (om ook Cloudflare in te trekken)</label><br><input id="wpconnector-revoke-binding" name="wpconnector_outbound_binding" maxlength="32"></p>';
+		echo '<button name="wpconnector_outbound_decision" value="revoke" class="button">Trek leestoegang in</button></form>';
+	}
+
 }
