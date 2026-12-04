@@ -202,9 +202,15 @@ extension. This is not a multi-site deployment. No new read or write scope
 is added.
 
 Use the independent `CENTRAL_LIVE_WORDPRESS_*` refs in `staging-config.mjs`.
-They require a distinct D1 registry, a dedicated secret store with three
-different secret refs, a private VPC service, and a distinct temporary
-browser OAuth client. The Durable Object instance, encryption contexts,
+They require a distinct D1 registry, three independent, separately generated
+secret values in the account's single Cloudflare Secret Store, a private
+VPC service, and a distinct temporary browser OAuth client. In that store,
+give the production keys role-specific names prefixed
+`central-wp-live-read-vault-`, `central-wp-live-read-egress-`, and
+`central-wp-live-read-enrollment-` with a nonempty rotation suffix. Staging
+cannot bind the reserved production/keyspace names. Never point either
+profile at the GitHub client secret, reuse values, or grant broader access
+to the store just to deploy. The Durable Object instance, encryption contexts,
 browser cookie, setup URL and both callbacks are separate from staging.
 When switching profiles, supply the known inactive browser client ID
 so it cannot mint a normal grant. Disable and revoke old enrollment

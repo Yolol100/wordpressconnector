@@ -1,6 +1,18 @@
 import {canonicalSiteOrigin} from './src/site-policy.mjs';
 // Non-secret references for explicit staging mode only. Never provision here.
 export const CONFIGURATION_PATH='/wordpress/configure';
+const LIVE_SECRET_PREFIX='central-wp-live-read-';
+const SECRET_NAME=/^[a-z0-9][a-z0-9_-]{7,119}$/i;
+const STAGING_SECRET_REFS=[
+  'CENTRAL_STAGING_PRIVATE_VAULT_SECRET_NAME',
+  'CENTRAL_STAGING_PRIVATE_EGRESS_SECRET_NAME',
+  'CENTRAL_STAGING_ENROLLMENT_SECRET_NAME',
+];
+
+function stagingSecrets(env) {
+  return ['central-auth-github-oauth-secret',STAGING.secretName,
+    ...STAGING_SECRET_REFS.map(key=>env[key]).filter(value=>typeof value==='string')].map(value=>value.toLowerCase());
+}
 export const STAGING = Object.freeze({
   authName: 'webactueel-central-auth-staging',
   resourceName: 'webactueel-central-mcp-staging',
@@ -47,12 +59,10 @@ export function privateVpcStaging(env,staging) {
   if(enable!=='true'||!staging)throw new Error('Private VPC is staging only');
   const origin=env.CENTRAL_STAGING_WORDPRESS_ORIGIN;
   if(canonicalSiteOrigin(origin)!==origin)throw new Error('An exact HTTPS WordPress origin is required');
-  const pattern=/^[a-z0-9][a-z0-9_-]{7,119}$/i;
   const storeId=reference(env,'CENTRAL_STAGING_PRIVATE_SECRET_STORE_ID',/^[a-f0-9]{32}$/i);
-  const vault=reference(env,'CENTRAL_STAGING_PRIVATE_VAULT_SECRET_NAME',pattern);
-  const egress=reference(env,'CENTRAL_STAGING_PRIVATE_EGRESS_SECRET_NAME',pattern);
-  const enrollment=reference(env,'CENTRAL_STAGING_ENROLLMENT_SECRET_NAME',pattern);
-  if(new Set([vault,egress,enrollment]).size!==3||[vault,egress,enrollment].includes(STAGING.secretName))throw new Error('Dedicated independent secret references required');
+  const [vault,egress,enrollment]=STAGING_SECRET_REFS.map(key=>reference(env,key,SECRET_NAME));
+  const names=[vault,egress,enrollment].map(value=>value.toLowerCase());
+  if(new Set(names).size!==3||names.some(name=>name.startsWith(LIVE_SECRET_PREFIX)||name===STAGING.secretName||name==='central-auth-github-oauth-secret'))throw new Error('Dedicated independent staging secret references required');
   return {
     origin,storeId,vault,egress,enrollment,
     service:reference(env,'CENTRAL_STAGING_PRIVATE_VPC_SERVICE_ID',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i),
@@ -75,19 +85,23 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
   }
   if(!staging||stage||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Production reader requires its own existing-app profile');
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-  const names=/^[a-z0-9][a-z0-9_-]{7,119}$/i;
   const stageRegistry=stagingRegistry(env,protectedRegistryId);
   const registryId=reference(env,'CENTRAL_LIVE_WORDPRESS_D1_ID',uuid,stageRegistry);
   if(registryId.toLowerCase()===protectedRegistryId.toLowerCase())throw new Error('Production reader requires an independent registry');
   const origin=env.CENTRAL_LIVE_WORDPRESS_ORIGIN;
   if(canonicalSiteOrigin(origin)!==origin||origin===env.CENTRAL_STAGING_WORDPRESS_ORIGIN||
      origin===STAGING.issuer||origin===new URL(STAGING.resource).origin)throw new Error('Independent exact HTTPS WordPress origin required');
-  const storeId=reference(env,'CENTRAL_LIVE_WORDPRESS_SECRET_STORE_ID',/^[a-f0-9]{32}$/i,'7a6cddd59ea6486380347454d35f98f4');
-  if(storeId.toLowerCase()===env.CENTRAL_STAGING_PRIVATE_SECRET_STORE_ID?.toLowerCase())throw new Error('Production reader requires a dedicated secret store');
-  const vault=reference(env,'CENTRAL_LIVE_WORDPRESS_VAULT_SECRET_NAME',names);
-  const egress=reference(env,'CENTRAL_LIVE_WORDPRESS_EGRESS_SECRET_NAME',names);
-  const enrollment=reference(env,'CENTRAL_LIVE_WORDPRESS_ENROLLMENT_SECRET_NAME',names);
-  if(new Set([vault,egress,enrollment].map(s=>s.toLowerCase())).size!==3)throw new Error('Require independent production secrets');
+  // Cloudflare supplies one account-level store. Bind only independently
+  // named, role-specific live keys; sharing the store must not share secrets.
+  const storeId=reference(env,'CENTRAL_LIVE_WORDPRESS_SECRET_STORE_ID',/^[a-f0-9]{32}$/i);
+  const blocked=stagingSecrets(env);
+  const [vault,egress,enrollment]=['vault','egress','enrollment'].map(role=>{
+    const key='CENTRAL_LIVE_WORDPRESS_'+role.toUpperCase()+'_SECRET_NAME';
+    const name=reference(env,key,SECRET_NAME);
+    const prefix=LIVE_SECRET_PREFIX+role+'-';
+    if(!name.startsWith(prefix)||name.length<=prefix.length||blocked.includes(name.toLowerCase()))throw new Error('Independent production secret reference required: '+key);
+    return name;
+  });
   const retired=env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID??'';
   if(retired&&!ids.test(retired))throw new Error('Invalid old enrollment client');
   return {profile:'production-read',registryId,origin,storeId,vault,egress,enrollment,retired,
