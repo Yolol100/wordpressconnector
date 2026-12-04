@@ -8,6 +8,8 @@ import { AccessDenied, READ_ACTIONS, isIdentifier } from './site-policy.mjs';
 import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
+import { outboundReady, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
+import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
 import {STAGING} from '../staging-config.mjs';
 
 const READ_SCOPE = 'sites:read';
@@ -112,6 +114,17 @@ function createServer() {
     });
   }
 
+  if (outboundReady(bindings)) {
+    server.registerTool('wordpress_site_identity_read_queued', {
+      description: 'Queue an approved read of the WordPress site identity. Poll using the returned job_id. It never changes WordPress, and cannot read posts, files or plugins.',
+      annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      inputSchema: {site_id:z.string().min(3).max(80),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async ({site_id,job_id},context)=>{
+      try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id));}
+      catch{return toolFailure();}
+    });
+  }
+
   return server;
 }
 
@@ -134,13 +147,20 @@ export class SiteEnrollment extends WorkerEntrypoint {
   }
 }
 
+// Bind separately from a reviewed, private browser controller only.
+export class OutboundFirstSetup extends WorkerEntrypoint {
+  fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
+  async prepare(accessToken) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken); }
+  async complete(accessToken,proof) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,proof); }
+}
+
 const handler = createMcpHandler(createServer, {
   route: '/mcp',
   corsOptions: false,
   legacy: 'reject',
 });
 
-export default new OAuthResourceServer({
+const oauthResource = new OAuthResourceServer({
   resourceMetadata: {
     resource: bindings.MCP_SERVER_URL,
     authorization_servers: [bindings.AUTH_SERVER_URL],
@@ -156,5 +176,12 @@ export default new OAuthResourceServer({
     },
   },
 });
+
+export default {
+  fetch(request,env,context) {
+    if(isOutboundReadRoute(request))return handleOutboundReadHttp(request,env);
+    return oauthResource.fetch(request,env,context);
+  },
+};
 
 export {ManagedSiteRead,PrivateSiteReadVault} from "./managed-private-vpc-worker.mjs";

@@ -45,6 +45,7 @@ use Webactueel\WordPressConnector\Adapters\YoastNativeAbilitiesAdapter;
 use Webactueel\WordPressConnector\Admin\ElementorJsonExport;
 use Webactueel\WordPressConnector\Admin\ElementorJsonImport;
 use Webactueel\WordPressConnector\Admin\Settings;
+use Webactueel\WordPressConnector\Admin\OutboundReadAdmin;
 use Webactueel\WordPressConnector\CLI\Command;
 use Webactueel\WordPressConnector\REST\AssetStore;
 use Webactueel\WordPressConnector\REST\Controller;
@@ -65,6 +66,7 @@ final class Plugin {
 	 * Process the boot operation in the Plugin component.
 	 */
 	public static function boot(): void {
+		OutboundReadAdmin::register();
 		add_action(
 			'before_woocommerce_init',
 			static function (): void {
