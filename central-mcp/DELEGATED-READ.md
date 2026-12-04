@@ -231,3 +231,62 @@ The DNS-pinned TLS egress adapter remains Node-only. The Worker storage
 adapter is NOT a substitute for verified pinned HTTPS transport or native
 WordPress OAuth write support. Do not enable enrollment or management using
 this change alone; no production origin or environment policy is relaxed.
+
+## Native draft-title private Node transport and real WordPress bridge
+
+The exact scoped native port now implements the direct broker's
+prepareDraftTitle/applyDraftTitle/readDraftTitle interface using the
+existing DNS-pinned Node HTTPS helper and MCP 2026-07-28 envelopes.
+It validates the standing central grant binding and separate native
+owner consent (tenant, subject, site, origin, post, grant and consent
+IDs, exact scope, expiration and revocation) before obtaining the
+credential, immediately before HTTPS dispatch and after the response.
+The native request IDs and recovery ID are derived using the exact PHP
+adapter contract. Only an independently verified native receipt is
+returned; no bearer, unrelated post fields or arbitrary action/URL
+crosses the broker boundary. The existing read vault cannot supply this
+scope. The trusted separate consent and credential providers still
+require implementation and accepted deployment; this resolver does
+not create grants or mint credentials.
+
+The existing Node HTTPS pinning must not run in a Cloudflare Worker.
+Cloudflare's node:https client is fetch-backed and does not implement
+custom lookup, servername or rejectUnauthorized options. Its
+resolveOverride option does not provide arbitrary cross-zone IP
+pinning. A local workerd TCP/TLS test also cannot establish deployed
+edge SNI/certificate behavior. Do not weaken the DNS/TLS boundary
+or enable the Worker binding merely because this private adapter
+passes Node tests. A verified equivalent private transport (with no
+unapproved provisioning or costs) remains a deployment gate.
+
+References:
+- https://developers.cloudflare.com/workers/runtime-apis/nodejs/http/
+- https://developers.cloudflare.com/workers/runtime-apis/nodejs/https/
+- https://developers.cloudflare.com/workers/runtime-apis/request/
+- https://github.com/cloudflare/workerd/issues/6903
+
+Local validation:
+- npm test in central-mcp exercises the exact broker/port contract,
+  scoped identity and consent denial, private/mixed DNS, receipt
+  correlation, oversized responses, cancellation and restoration.
+- The real WordPress bridge fixture is a second independent test:
+  create a fresh internal Docker network (no published ports) and a
+  fresh MariaDB 11.4 service at alias db, with the synthetic fixture
+  database/user/password documented in docs/LOCAL-RUNTIME-TESTING.md.
+  Start the PHP 8.3 WordPress container named
+  wpdt-bridge-<10 lowercase hex characters>-wp, mount source read-only
+  at /src, set WPCONNECTOR_DRAFT_FIXTURE=1 and WPCONNECTOR_DRAFT_BRIDGE=1.
+  Copy the distribution and Connector to /tmp/wp as in that runbook,
+  run the PHP fixture install mode, then execute
+  central-mcp/runtime-native-draft-title.mjs on the real Node host with
+  WPCONNECTOR_DRAFT_BRIDGE_CONTAINER set to that container name.
+  Always delete the disposable containers, anonymous volumes and network.
+  The private pipe passes synthetic bearer data only between the local
+  test processes, not logs or repository files. It replaces the network
+  transport, but uses real central SQLite claims, the native WordPress
+  OAuth token exchange, modern MCP REST dispatch, WordPress title saves
+  and independent MariaDB readbacks. It demonstrates modify/restore,
+  protected content and other draft, and revoked central/native consent
+  denial. The pipe, synthetic DNS/consent and fixture origin are not
+  deployable; no edge HTTPS, actual browser owner consent, real site
+  enrollment or connected ChatGPT app invocation is evidenced.

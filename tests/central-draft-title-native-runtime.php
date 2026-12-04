@@ -12,10 +12,13 @@ if ( PHP_SAPI !== 'cli' || '1' !== getenv( 'WPCONNECTOR_DRAFT_FIXTURE' ) || ! is
 	throw new RuntimeException( 'Disposable fixture only.' );
 }
 $_SERVER['HTTPS'] = 'on';
-$_SERVER['HTTP_HOST'] = 'draft-fixture.invalid';
+$_SERVER['HTTP_HOST'] = '1' === getenv( 'WPCONNECTOR_DRAFT_BRIDGE' ) ? 'draft-fixture.example.org' : 'draft-fixture.invalid';
 $_SERVER['SERVER_PORT'] = '443';
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $mode = $argv[1] ?? '';
+if ( 'bridge' === $mode ) {
+	ob_start();
+}
 
 if ( 'install' === $mode ) {
 	if ( is_file( '/tmp/wp/wp-config.php' ) ) {
@@ -47,7 +50,7 @@ $table_prefix='wp_';
 if (!defined('ABSPATH')) { define('ABSPATH',__DIR__.'/'); }
 require_once ABSPATH.'wp-settings.php';
 CONFIG;
-	file_put_contents( '/tmp/wp/wp-config.php', $config );
+	file_put_contents( '/tmp/wp/wp-config.php', str_replace( 'draft-fixture.invalid', $_SERVER['HTTP_HOST'], $config ) );
 	define( 'WP_INSTALLING', true );
 	require '/tmp/wp/wp-load.php';
 	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -65,7 +68,7 @@ CONFIG;
 	exit;
 }
 
-if ( 'test' !== $mode ) {
+if ( ! in_array( $mode, array( 'test', 'bridge' ), true ) ) {
 	throw new RuntimeException( 'Unknown fixture mode.' );
 }
 require '/tmp/wp/wp-load.php';
@@ -85,7 +88,7 @@ function verify_fixture( bool $condition, string $label ): void {
 	echo "PASS: $label\n";
 }
 verify_fixture( is_plugin_active( 'wordpressconnector/wordpressconnector.php' ) && defined( 'WPCONNECTOR_VERSION' ), 'real WordPress active Connector' );
-verify_fixture( 'staging' === wp_get_environment_type() && is_ssl() && 'https://draft-fixture.invalid' === home_url(), 'isolated HTTPS staging context' );
+verify_fixture( 'staging' === wp_get_environment_type() && is_ssl() && 'https://' . $_SERVER['HTTP_HOST'] === home_url(), 'isolated HTTPS staging context' );
 global $wpdb;
 verify_fixture( is_string( $wpdb->get_var( 'SELECT VERSION()' ) ), 'real database connection' );
 $owner = get_user_by( 'login', 'fixture-owner' );
@@ -187,6 +190,61 @@ function prepare_fixture( string $token, int $id, string $op ): array {
 	verify_fixture( is_array( $stored ) && $stored['rollback']['draft_title_recovery']['title'] === title_from_db( $id ), 'durable pre-write original title' );
 	return array( 'snapshot' => $data['snapshot'], 'recovery_id' => $data['recovery_id'] );
 }
+if ( 'bridge' === $mode ) {
+	if ( '1' !== getenv( 'WPCONNECTOR_DRAFT_BRIDGE' ) || 'https://draft-fixture.example.org' !== home_url() ) {
+		throw new RuntimeException( 'Isolated central/native bridge only.' );
+	}
+	ob_end_clean();
+	// This pipe contains only disposable credentials and synthetic content.
+	// The Node test consumes it privately; never display or persist it.
+	echo wp_json_encode( array(
+		'ready' => true,
+		'post_id' => $post_id,
+		'token' => $draft_pair['access_token'],
+		'grant_expires_at' => $grant['expires_at'] * 1000,
+	) ) . "\n";
+	flush();
+	while ( false !== ( $line = fgets( STDIN ) ) ) {
+		$packet = json_decode( $line, true, 512, JSON_THROW_ON_ERROR );
+		if ( ! is_array( $packet ) || ! is_string( $packet['body'] ?? null ) || ! is_array( $packet['headers'] ?? null ) || strlen( $packet['body'] ) > 4096 ) {
+			throw new RuntimeException( 'Invalid fixture packet.' );
+		}
+		$rpc = json_decode( $packet['body'], true, 512, JSON_THROW_ON_ERROR );
+		$args = $rpc['params']['arguments'] ?? array();
+		if ( 'wordpress_connector_execute' !== ( $rpc['params']['name'] ?? '' )
+			|| ! in_array( $args['action'] ?? '', array( 'post.draft_title.prepare', 'post.draft_title.apply', 'post.draft_title.read' ), true )
+			|| $post_id !== ( $args['payload']['id'] ?? null ) ) {
+			throw new RuntimeException( 'Fixture target refused.' );
+		}
+		wp_set_current_user( 0 );
+		$request = new WP_REST_Request( 'POST', '/webactueel-wordpress-connector/v1/mcp' );
+		foreach ( array( 'content-type', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'authorization' ) as $header ) {
+			$value = $packet['headers'][ $header ] ?? null;
+			if ( ! is_string( $value ) ) {
+				throw new RuntimeException( 'Missing fixture header.' );
+			}
+			$request->set_header( $header, $value );
+		}
+		$request->set_body( $packet['body'] );
+		$response = rest_do_request( $request );
+		wp_cache_delete( $post_id, 'posts' );
+		$persisted = get_post( $post_id );
+		echo wp_json_encode( array(
+			'status' => $response->get_status(),
+			'body' => $response->get_data(),
+			'persisted' => array(
+				'title' => title_from_db( $post_id ),
+				'status' => $persisted->post_status,
+				'content' => $persisted->post_content,
+				'excerpt' => $persisted->post_excerpt,
+				'other_title' => title_from_db( $other_id ),
+			),
+		) ) . "\n";
+		flush();
+	}
+	exit;
+}
+
 $token = $draft_pair['access_token'];
 $read_token = $read_pair['access_token'];
 $reply = need_ok( draft_call( $token, 'read', $post_id, 'fixture-read-001' ), 'scoped MCP read' );

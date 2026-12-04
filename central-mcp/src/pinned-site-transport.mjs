@@ -15,7 +15,7 @@ export function isPublicIPv4(ip){
 }
 // All native OAuth and MCP POSTs share this DNS-pinned TLS adapter.
 // No redirects, proxy, generic URL or caller-controlled header forwarding.
-async function pinnedJsonPost(target,{request,pinned,signal,body,headers,limit=65536}){
+export async function pinnedJsonPost(target,{request,pinned,signal,body,headers,limit=65536}){
   signal.throwIfAborted();
   return await new Promise((resolve,reject)=>{
     const req=request(target,{method:'POST',agent:false,family:4,autoSelectFamily:false,
