@@ -7,8 +7,9 @@ import {boundedJson} from '../../src/site-read-broker.mjs';
 import {CENTRAL_CALLBACK,PREPARE_INGRESS,ABORT_INGRESS,
   ID,HEX,WP_TOKEN,PKCE,exact,record,fail,digestHex,randomHex,challenge,bindingOf,wordpressAuthorizeUrl} from '../../src/wordpress-oauth-contract.mjs';
 import {createEnrollmentSessionStore} from './enrollment-session.mjs';
+import {CONFIGURATION_PATH,configurationRequest,configurationPage,readConfigurationOrigin} from './site-configuration.mjs';
 const CONNECT='/wordpress/connect',CENTRAL='/wordpress/central-callback',WORDPRESS='/wordpress/callback';
-export const enrollmentPaths=Object.freeze([CONNECT,CENTRAL,WORDPRESS]);
+export const enrollmentPaths=Object.freeze([CONNECT,CENTRAL,WORDPRESS,CONFIGURATION_PATH]);
 const COOKIE='__Host-webactueel-site-enrollment';
 const safeToken=x=>typeof x==='string'&&x.length>=20&&x.length<=4096&&!/[\s\x00-\x1f\x7f]/.test(x);
 const safeId=x=>typeof x==='string'&&x.length>=3&&x.length<=2048&&!/[\s\x00-\x1f\x7f]/.test(x);
@@ -78,13 +79,27 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
   }
   async function start(url){
     if(url.search.length>512||[...url.searchParams.keys()].length!==1||url.searchParams.get('origin')!==origin)fail();
+    return startApproved();
+  }
+  async function startApproved(signal){
+    signal?.throwIfAborted();
     const state=randomHex(),browser=randomHex(),verifier=randomHex();
     await sessions.put(state,browser,'central',now()+300000,{origin,verifier});
     const auth=new URL(STAGING.issuer+'/authorize');
     auth.search=new URLSearchParams({client_id:env.SITE_ENROLLMENT_CLIENT_ID,redirect_uri:CENTRAL_CALLBACK,
       response_type:'code',scope:'sites:read',resource:STAGING.resource,state,
       code_challenge:await challenge(verifier),code_challenge_method:'S256'}).toString();
+    signal?.throwIfAborted();
     return redirect(auth.href,browser,300);
+  }
+  async function configure(request){
+    if(!configurationRequest(request))return configurationPage(403);
+    if(request.method==='GET')return configurationPage(200);
+    if(request.method!=='POST')return configurationPage(405);
+    try{
+      await readConfigurationOrigin(request,origin);
+      return await startApproved(request.signal);
+    }catch{return configurationPage(403);}
   }
   async function central(request,url){
     const query=callbackQuery(url,{issuer:STAGING.issuer});
@@ -145,6 +160,7 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
   return Object.freeze({async fetch(request){
     try{
       const url=new URL(request.url);
+      if(url.pathname===CONFIGURATION_PATH)return await configure(request);
       if(url.origin!==STAGING.issuer||request.method!=='GET'||request.headers.has('authorization')||!enrollmentPaths.includes(url.pathname))fail();
       if(url.pathname===CONNECT)return await start(url);
       if(url.pathname===CENTRAL)return await central(request,url);

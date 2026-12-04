@@ -11,6 +11,7 @@ import {
 } from './github-identity.mjs';
 import {readConsentForm} from './consent-form.mjs';
 import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
+import {CONFIGURATION_PATH,configurationRequest,configurationPage} from './site-configuration.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
 import {STAGING} from '../../staging-config.mjs';
 import {hostingResourcePolicy} from './hosting-resource-policy.mjs';
@@ -147,7 +148,11 @@ export default class AuthServer extends WorkerEntrypoint {
       if (enrollmentPaths.includes(path)) {
         // Do not make a generic HTTP bridge to the private enrollment RPC.
         // Only this same-issuer browser flow can invoke the named binding.
-        if(this.env.SITE_ENROLLMENT_ENABLED!=='1')return new Response(null,{status:404,headers:{'cache-control':'no-store'}});
+        if(this.env.SITE_ENROLLMENT_ENABLED!=='1'){
+          if(path===CONFIGURATION_PATH&&this.env.DEPLOYMENT_MODE==='staging'&&this.env.ISSUER===STAGING.issuer&&configurationRequest(request))
+            return configurationPage(['GET','POST'].includes(request.method)?503:405);
+          return new Response(null,{status:404,headers:{'cache-control':'no-store'}});
+        }
         const env=this.env;
         const tokenForm=fields=>new Request(env.ISSUER+'/oauth/token',{method:'POST',
           headers:{'content-type':'application/x-www-form-urlencoded','cache-control':'no-store'},body:new URLSearchParams(fields)});

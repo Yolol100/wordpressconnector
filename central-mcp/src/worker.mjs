@@ -7,6 +7,7 @@ import { AccessDenied, READ_ACTIONS, isIdentifier } from './site-policy.mjs';
 import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
+import {STAGING,CONFIGURATION_PATH} from '../staging-config.mjs';
 
 const READ_SCOPE = 'sites:read';
 
@@ -69,6 +70,24 @@ function createServer() {
       return toolFailure();
     }
   });
+
+  // Fixed first-party browser entry, offered by the SAME app. This is not
+  // an OAuth token, automatic enrollment or an app reconfiguration API.
+  if(bindings.SITE_ENROLLMENT_ENABLED==='1'&&bindings.MCP_SERVER_URL===STAGING.resource&&
+      bindings.AUTH_SERVER_URL===STAGING.issuer&&typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
+      typeof bindings.AUTH_SERVER?.validateToken==='function'){
+    server.registerTool('wordpress_site_configuration',{
+      description:'Open the existing Webactueel WordPress Connector browser setup for an already approved staging site. Returns a fixed URL; the user must sign in and independently grant WordPress read access in the browser. Does not enroll, approve or modify a site.',
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+      inputSchema:{},
+    },async (_input,context)=>{
+      try{
+        const actor=requestActor(context);
+        if(actor.tenantId!==STAGING.tenant||!/^[1-9][0-9]{2,19}$/.test(actor.subject))return toolFailure();
+        return toolResponse({configuration_url:STAGING.issuer+CONFIGURATION_PATH,access:'read-only',status:'requires-browser-admin-consent'});
+      }catch{return toolFailure();}
+    });
+  }
 
   // No deployment config binds this service yet. A verified broker and site
   // pairing must be accepted separately before this tool becomes available.
@@ -135,3 +154,5 @@ export default new OAuthResourceServer({
     },
   },
 });
+
+export {ManagedSiteRead,PrivateSiteReadVault} from "./managed-private-vpc-worker.mjs";

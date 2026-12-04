@@ -15,7 +15,7 @@ export function isPublicIPv4(ip){
 }
 // All native OAuth and MCP POSTs share this DNS-pinned TLS adapter.
 // No redirects, proxy, generic URL or caller-controlled header forwarding.
-async function pinnedJsonPost(target,{request,pinned,signal,body,headers,limit=65536}){
+export async function pinnedJsonPost(target,{request,pinned,signal,body,headers,limit=65536}){
   signal.throwIfAborted();
   return await new Promise((resolve,reject)=>{
     const req=request(target,{method:'POST',agent:false,family:4,autoSelectFamily:false,
@@ -36,8 +36,8 @@ async function pinnedJsonPost(target,{request,pinned,signal,body,headers,limit=6
   });
 }
 
-export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsResolve4,request=httpsRequest,now=Date.now}){
-  if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof getCredential!=='function')fail();
+export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now}){
+  if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof getCredential!=='function'||(nativePost!==undefined&&typeof nativePost!=='function'))fail();
   const target=new URL(origin+NATIVE_MCP_PATH);
   return {async fetch(incoming,{approvalExpiresAt}={}){
     const controller=new AbortController();
@@ -66,19 +66,19 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
         if(rpc?.jsonrpc!=='2.0'||rpc.method!=='tools/call'||Object.keys(rpc).sort().join(',')!=='id,jsonrpc,method,params'||!rpc.params||Object.keys(rpc.params).sort().join(',')!=='_meta,arguments,name'||rpc.params.name!=='wordpress_connector_execute'||!args||Object.keys(args).sort().join(',')!=='action,confirm,dry_run,payload,request_id'||!READ_ACTIONS.includes(args.action)||args.confirm!==false||args.dry_run!==true||!args.payload||Array.isArray(args.payload)||typeof args.payload!=='object'||Object.keys(args.payload).length||args.request_id!==rpc.id||typeof rpc.id!=='string'||!/^[0-9a-f-]{36}$/.test(rpc.id))fail();
         // Pin the actual TCP connection to a checked public IPv4 address;
         // never perform a second uncontrolled DNS lookup. IPv6-only denied.
-        const ips=await resolve4(target.hostname);
-        if(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4))fail();
+        const ips=nativePost?null:await resolve4(target.hostname);
+        if(!nativePost&&(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4)))fail();
         checkApproval();
         const credential=await getCredential(controller.signal);
         if(!credential||credential.audience!==target.href||credential.scope!==WP_SCOPE||!Number.isSafeInteger(credential.expires_at)||credential.expires_at<=now()||credential.expires_at>now()+3600000||typeof credential.token!=='string'||!/^[A-Za-z0-9._~+\/-]{20,4096}={0,2}$/.test(credential.token))fail();
         checkApproval();
-        const pinned=ips[0];
+        const pinned=ips?.[0];
         const body=nativeReadBody(args.action,rpc.id);
         // HTTPS hostname/SNI and certificate verification remain against the
         // approved host; only the address lookup is replaced. No proxy/redirect.
         checkApproval();
         if(credential.expires_at<=now())fail();
-        return await pinnedJsonPost(target,{request,pinned,signal:controller.signal,body,headers:{
+        return await (nativePost??pinnedJsonPost)(target,{request,pinned,signal:controller.signal,body,headers:{
           authorization:'Bearer '+credential.token,...NATIVE_READ_HEADERS}});
       };
       return await Promise.race([run(),deadline,cancelled]);
@@ -93,7 +93,7 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
  * private vault lookup. Neither can be derived from public request fields.
  * This module deliberately does not create a consent, token, or public route.
  */
-export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dnsResolve4,request=httpsRequest,now=Date.now,uuid=()=>crypto.randomUUID()}={}) {
+export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now,uuid=()=>crypto.randomUUID()}={}) {
   if(typeof loadConsent!=='function'||typeof loadCredential!=='function'||typeof resolve4!=='function'||
       typeof request!=='function'||typeof now!=='function'||typeof uuid!=='function')fail();
   const keys=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
@@ -127,7 +127,7 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
       return consentId;
     };
     await current();
-    const transport=createPinnedSiteTransport({origin:approval.origin,resolve4,request,now,
+    const transport=createPinnedSiteTransport({origin:approval.origin,resolve4,request,nativePost,now,
       getCredential:async()=>{
         const id=await current();
         const credential=await loadCredential(binding,id,signal);
@@ -149,8 +149,8 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
 }
 
 /** Native OAuth token lifecycle for the same trusted pinned HTTPS egress. */
-export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=httpsRequest,now=Date.now}={}){
-  if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof resolve4!=='function'||typeof request!=='function'||typeof now!=='function')fail();
+export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now}={}){
+  if(typeof origin!=='string'||canonicalSiteOrigin(origin)!==origin||typeof resolve4!=='function'||typeof request!=='function'||typeof now!=='function'||(nativePost!==undefined&&typeof nativePost!=='function'))fail();
   const resource=origin+NATIVE_MCP_PATH;
   const validToken=t=>typeof t==='string'&&WP_TOKEN.test(t);
   async function post(endpoint,fields,outer){
@@ -167,11 +167,11 @@ export function createPinnedSiteOAuth({origin,resolve4=dnsResolve4,request=https
       const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{ctl.abort();reject(new AccessDenied());},3000);});
       const run=async()=>{
         const target=new URL(origin+WP_NAMESPACE+endpoint);
-        const ips=await resolve4(target.hostname);
+        const ips=nativePost?null:await resolve4(target.hostname);
         ctl.signal.throwIfAborted();
-        if(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4))fail();
+        if(!nativePost&&(!Array.isArray(ips)||ips.length===0||ips.length>32||!ips.every(isPublicIPv4)))fail();
         const body=new URLSearchParams({client_id:WP_CLIENT,resource,...fields}).toString();
-        const response=await pinnedJsonPost(target,{request,pinned:ips[0],signal:ctl.signal,body,limit:8192,
+        const response=await (nativePost??pinnedJsonPost)(target,{request,pinned:ips?.[0],signal:ctl.signal,body,limit:8192,
           headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'}});
         const data=await boundedJson(response,8192,ctl.signal);
         ctl.signal.throwIfAborted();
