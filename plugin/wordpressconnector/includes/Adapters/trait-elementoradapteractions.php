@@ -164,6 +164,9 @@ trait ElementorAdapterActions {
 			if ( ! isset( $replacement['id'] ) ) {
 				$replacement['id'] = $element_id;
 			}
+			if ( $element_id !== $replacement['id'] ) {
+				throw new RuntimeException( 'Elementor element replacement must retain the requested element ID.' );
+			}
 			$element = $replacement;
 		} else {
 			if ( isset( $payload['settings'] ) && is_array( $payload['settings'] ) ) {
