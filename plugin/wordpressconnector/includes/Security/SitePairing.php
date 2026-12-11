@@ -28,6 +28,11 @@ final class SitePairing {
 	private const OPTION    = 'wpconnector_github_oidc_site_pairing_v1';
 	private const NAMESPACE = 'webactueel-wordpress-connector/v1';
 
+	/** Whether any older site approval is stored, even if it is now invalid. */
+	public static function has_stored_approval(): bool {
+		return null !== get_option( self::OPTION, null );
+	}
+
 	/**
 	 * Process the audience operation in the SitePairing component.
 	 *

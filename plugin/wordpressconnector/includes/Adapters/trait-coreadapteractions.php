@@ -781,8 +781,7 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_get( array $payload ): array {
-		$selector = isset( $payload['id'] ) ? $this->require_menu_id( $payload ) : ( $payload['name'] ?? 0 );
-		$menu     = wp_get_nav_menu_object( $selector );
+		$menu = isset( $payload['id'] ) ? $this->require_exact_menu( $this->require_menu_id( $payload ) ) : wp_get_nav_menu_object( $payload['name'] ?? 0 );
 		if ( ! $menu ) {
 			throw new RuntimeException( 'Menu not found.' );
 		}
@@ -856,11 +855,8 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_update( array $payload, array $context ): array {
-		$id   = $this->require_menu_id( $payload );
-		$menu = wp_get_nav_menu_object( $id );
-		if ( ! $menu ) {
-			throw new RuntimeException( 'Menu not found.' );
-		}
+		$id     = $this->require_menu_id( $payload );
+		$menu   = $this->require_exact_menu( $id );
 		$name   = isset( $payload['name'] ) ? sanitize_text_field( (string) $payload['name'] ) : (string) $menu->name;
 		$before = array(
 			'id'   => $id,
@@ -950,9 +946,7 @@ trait CoreAdapterActions {
 				}
 			}
 		}
-		if ( ! wp_get_nav_menu_object( $menu_id ) ) {
-			throw new RuntimeException( 'Menu not found.' );
-		}
+		$this->require_exact_menu( $menu_id );
 		$before = $item_id ? get_post( $item_id ) : null;
 		$args   = array();
 		$map    = array(
@@ -1015,17 +1009,46 @@ trait CoreAdapterActions {
 		if ( ! isset( $registered[ $location ] ) ) {
 			throw new RuntimeException( 'Unknown menu location.' );
 		}
+		if ( 0 !== $menu_id ) {
+			$this->require_exact_menu( $menu_id );
+		}
 		$locations = get_nav_menu_locations();
-		$before    = isset( $locations[ $location ] ) ? (int) $locations[ $location ] : 0;
+		try {
+			$before = Input::non_negative_id( $locations[ $location ] ?? 0 );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Existing menu location state is malformed.' );
+		}
+		$rollback_supported = true;
+		if ( 0 !== $before && $menu_id !== $before ) {
+			try {
+				$this->require_exact_menu( $before );
+			} catch ( RuntimeException $error ) {
+				$rollback_supported = false;
+			}
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
-			return array(
+			$preview = array(
 				'before'               => $before,
 				'after'                => $menu_id,
 				'_current_fingerprint' => Fingerprint::make( $locations ),
 			);
+			if ( ! $rollback_supported ) {
+				$preview['rollback_supported'] = false;
+			}
+			return $preview;
 		}
 		$locations[ $location ] = $menu_id;
 		set_theme_mod( 'nav_menu_locations', $locations );
+		if ( Fingerprint::make( $locations ) !== Fingerprint::make( get_nav_menu_locations() ) ) {
+			throw new RuntimeException( 'WordPress menu location readback failed.' );
+		}
+		if ( ! $rollback_supported ) {
+			return array(
+				'location'           => $location,
+				'menu_id'            => $menu_id,
+				'rollback_supported' => false,
+			);
+		}
 		return array(
 			'location'  => $location,
 			'menu_id'   => $menu_id,

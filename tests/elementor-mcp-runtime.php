@@ -325,6 +325,36 @@ try {
     if ('Runtime after' !== ($changed['document']['data'][0]['elements'][0]['settings']['title'] ?? null)) {
         throw new RuntimeException('Elementor change was not persisted to the post.');
     }
+    // Reject a renamed replacement before saving, even if Elementor accepts it.
+    $rawBefore = get_post_meta($documentPostId, '_elementor_data', true);
+    $replacement = $changed['document']['data'][0]['elements'][0];
+    $replacement['id'] = 'aabbcc99';
+    foreach (array(true, false) as $dryRun) {
+        try {
+            $documentAdapter->patchElement(array(
+                'id' => $documentPostId,
+                'element_id' => 'aabbcc02',
+                'replace' => $replacement,
+            ), array('dry_run' => $dryRun));
+            throw new RuntimeException('Elementor patch accepted a changed element ID.');
+        } catch (RuntimeException $error) {
+            if ('Elementor element replacement must retain the requested element ID.' !== $error->getMessage()) {
+                throw $error;
+            }
+        }
+        if ($rawBefore !== get_post_meta($documentPostId, '_elementor_data', true)) {
+            throw new RuntimeException('Rejected Elementor ID replacement changed stored data.');
+        }
+    }
+    unset($replacement['id']);
+    $preview = $documentAdapter->patchElement(array(
+        'id' => $documentPostId, 'element_id' => 'aabbcc02', 'replace' => $replacement,
+    ), array('dry_run' => true));
+    if ('aabbcc02' !== ($preview['after_element']['id'] ?? null)
+        || $rawBefore !== get_post_meta($documentPostId, '_elementor_data', true)) {
+        throw new RuntimeException('Elementor ID inheritance or read-only preview regressed.');
+    }
+    echo "Elementor stable replacement ID and unchanged rejected document OK\n";
     $previousDocument = $before['document'];
     $documentAdapter->replaceDocument(array(
         'id' => $documentPostId,

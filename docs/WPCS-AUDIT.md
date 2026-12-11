@@ -10,17 +10,17 @@ audit-only Composer dependencies outside the plugin source:
 - PHP_CodeSniffer 3.13.6.
 - No ignored sniff categories, per-file suppressions or narrowed standards.
 
-The scan is **baseline/reporting-only**. A green audit job means the scanner
-ran and produced a valid report, **not** that the plugin is compliant. The
-job summary shows the exact error/warning totals; download the
-`wordpress-coding-standards-baseline` artifact for all file/line/sniff details.
-Do not hide legacy violations with a wholesale ignore file or automatic PHPCBF.
+The audit reports all findings and enforces a **zero-new-findings regression
+gate** against the exact protected base with the same pinned tools and ruleset.
+A green job does not mean zero existing violations. The summary shows the
+error/warning totals; the `wordpress-coding-standards-baseline` artifact contains
+the full file/line/sniff report. Do not weaken the gate or hide legacy findings.
 
 New changes should reduce actionable findings, prioritizing security,
 internationalization, correct escaping/sanitization and interoperability over
 cosmetic whitespace. Record comparable results before and after changes.
 Never replace the existing PHP runtime, WordPress, WooCommerce, security or
-package tests with this additional advisory audit.
+package tests with this additional regression audit.
 
 Local repeat: install `wp-coding-standards/wpcs:3.4.1` and
 `squizlabs/php_codesniffer:3.13.6` using Composer in a separate tool directory,

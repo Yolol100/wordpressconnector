@@ -64,6 +64,46 @@ try {
     remove_filter('woocommerce_product_class', $factoryFilter, 10);
 }
 
+// Real provider success path for exact create/update identity and rollback.
+$crudAdapter = new WooCommerceAdapter();
+$crudId = 0;
+try {
+    $created = $crudAdapter->productCreate(array(
+        'type' => 'simple', 'status' => 'draft',
+        'name' => 'Connector identity fixture', 'regular_price' => '3.50',
+    ), array('dry_run' => false));
+    $crudId = (int) ($created['product']['id'] ?? 0);
+    $saved = $crudId > 0 ? wc_get_product($crudId) : false;
+    if (!$saved instanceof WC_Product_Simple || $crudId !== $saved->get_id()
+        || 'draft' !== $saved->get_status() || 'Connector identity fixture' !== $saved->get_name()
+        || $crudId !== ($created['_rollback']['payload']['id'] ?? null)) {
+        throw new RuntimeException('Native WooCommerce product create identity failed.');
+    }
+    $updated = $crudAdapter->productUpdate(array(
+        'id' => (string) $crudId, 'name' => 'Connector identity updated',
+    ), array('dry_run' => false));
+    $freshProduct = wc_get_product($crudId);
+    if (!$freshProduct instanceof WC_Product_Simple || $crudId !== ($updated['after']['id'] ?? null)
+        || 'simple' !== ($updated['after']['type'] ?? null)
+        || 'Connector identity updated' !== $freshProduct->get_name()) {
+        throw new RuntimeException('Native WooCommerce product update identity failed.');
+    }
+    $restoredProduct = $crudAdapter->productUpdate($updated['_rollback']['payload'], array('dry_run' => false));
+    $freshProduct = wc_get_product($crudId);
+    if (!$freshProduct instanceof WC_Product_Simple || $crudId !== ($restoredProduct['after']['id'] ?? null)
+        || 'Connector identity fixture' !== $freshProduct->get_name()) {
+        throw new RuntimeException('Native WooCommerce product rollback failed.');
+    }
+    echo "WooCommerce native product create/update and rollback identity OK\n";
+} finally {
+    if ($crudId > 0) {
+        $crudProduct = wc_get_product($crudId);
+        if ($crudProduct instanceof WC_Product) {
+            $crudProduct->delete(true);
+        }
+    }
+}
+
 $expectHpos = 'yes' === getenv('WPC_RUNTIME_EXPECT_HPOS');
 $product = new WC_Product_Simple();
 $product->set_name('Connector runtime product');

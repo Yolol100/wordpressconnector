@@ -14,6 +14,7 @@ use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
+use Webactueel\WordPressConnector\Support\Input;
 
 require_once __DIR__ . '/../Support/class-chainedfailure.php';
 
@@ -299,23 +300,11 @@ final class AcfAdapter {
 			throw new RuntimeException( 'acf.schema.ensure_fields requires 1-12 top-level field definitions.' );
 		}
 		$this->assert_group_applies_to_post( $group_key, $post_id );
-		$group_id         = $this->group_id( $group_key );
-		$total            = 0;
-		$keys             = array();
-		$normalized       = $this->normalize_schema_fields( $requested, 0, $total, $keys );
-		$existing_fields  = $this->group_fields( $group_key );
-		$existing_by_key  = array();
-		$existing_by_name = array();
-		$next_menu_order  = 0;
-		foreach ( $existing_fields as $field ) {
-			if ( ! empty( $field['key'] ) ) {
-				$existing_by_key[ (string) $field['key'] ] = $field;
-			}
-			if ( ! empty( $field['name'] ) ) {
-				$existing_by_name[ (string) $field['name'] ] = $field;
-			}
-			$next_menu_order = max( $next_menu_order, ( (int) ( $field['menu_order'] ?? -1 ) ) + 1 );
-		}
+		$group_id   = $this->group_id( $group_key );
+		$total      = 0;
+		$keys       = array();
+		$normalized = $this->normalize_schema_fields( $requested, 0, $total, $keys );
+		list( $existing_by_key, $existing_by_name, $next_menu_order ) = $this->group_field_index( $group_key );
 
 		$before       = array();
 		$would_create = array();
@@ -356,12 +345,7 @@ final class AcfAdapter {
 			'group_key'            => $group_key,
 			'requested'            => $normalized,
 			'before'               => $before,
-			'would_create'         => array_map(
-				static function ( array $field ): string {
-					return $field['key'];
-				},
-				$would_create
-			),
+			'would_create'         => array_column( $would_create, 'key' ),
 			'_current_fingerprint' => Fingerprint::make( $state ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
@@ -400,12 +384,7 @@ final class AcfAdapter {
 		}
 
 		$result['after']   = $after;
-		$result['created'] = array_map(
-			static function ( array $field ): string {
-				return $field['key'];
-			},
-			$created
-		);
+		$result['created'] = array_column( $created, 'key' );
 		if ( $created ) {
 			$result['_rollback'] = array(
 				'action'  => 'acf.schema.remove_fields',
@@ -495,20 +474,28 @@ final class AcfAdapter {
 	}
 
 	/**
-	 * Process the group fields operation in the ACF adapter.
+	 * Index validated top-level fields and calculate the next menu order.
 	 *
-	 * @param string $group_key Field or lookup key.
-	 *
-	 * @return array Result of the operation.
-	 *
-	 * @throws \RuntimeException When the guarded operation cannot be completed safely.
+	 * @param string $group_key Field group lookup key.
+	 * @return array Fields by key, fields by name, and next menu order.
+	 * @throws \RuntimeException When the group or field records are invalid.
 	 */
-	private function group_fields( string $group_key ): array {
+	private function group_field_index( string $group_key ): array {
 		$group = acf_get_field_group( $group_key );
 		if ( ! is_array( $group ) ) {
 			throw new RuntimeException( 'ACF field group was not found: ' . esc_html( $group_key ) );
 		}
-		return $this->provider_fields( $group );
+		$by_key          = array();
+		$by_name         = array();
+		$next_menu_order = 0;
+		foreach ( $this->provider_fields( $group ) as $field ) {
+			$by_key[ $field['key'] ] = $field;
+			if ( ! empty( $field['name'] ) ) {
+				$by_name[ (string) $field['name'] ] = $field;
+			}
+			$next_menu_order = max( $next_menu_order, ( (int) ( $field['menu_order'] ?? -1 ) ) + 1 );
+		}
+		return array( $by_key, $by_name, $next_menu_order );
 	}
 
 	/**
@@ -542,13 +529,14 @@ final class AcfAdapter {
 	/**
 	 * Normalize requested text fields in the ACF adapter.
 	 *
-	 * @param array $requested Value used by this operation.
+	 * @param array $requested             Value used by this operation.
+	 * @param bool  $allow_normalized_type Accept the exact text marker in stored rollback definitions.
 	 *
 	 * @return array Result of the operation.
 	 *
 	 * @throws \RuntimeException When the guarded operation cannot be completed safely.
 	 */
-	private function normalize_requested_text_fields( array $requested ): array {
+	private function normalize_requested_text_fields( array $requested, bool $allow_normalized_type = false ): array {
 		$normalized = array();
 		$keys       = array();
 		$names      = array();
@@ -557,6 +545,9 @@ final class AcfAdapter {
 				throw new RuntimeException( 'ACF schema field at index ' . (int) $index . ' must be an object.' );
 			}
 			foreach ( array_keys( $field ) as $key ) {
+				if ( $allow_normalized_type && 'type' === $key && 'text' === $field['type'] ) {
+					continue;
+				}
 				if ( ! in_array( (string) $key, array( 'key', 'name', 'label' ), true ) ) {
 					throw new RuntimeException( 'Unknown ACF schema field property.' );
 				}
@@ -1603,12 +1594,19 @@ final class AcfAdapter {
 	private function target( array $payload ) {
 		if ( array_key_exists( 'target', $payload ) ) {
 			$target = $payload['target'];
-			if ( is_int( $target ) || is_string( $target ) ) {
+			if ( is_int( $target ) || ( is_string( $target ) && is_numeric( $target ) ) ) {
+				// Do not let ambiguous numeric targets select another post.
+				Input::positive_id( $target );
 				return $target;
 			}
+			if ( is_string( $target ) && '' !== trim( $target ) ) {
+				// Preserve ACF's named user, taxonomy and options targets.
+				return $target;
+			}
+			throw new RuntimeException( 'ACF target must be an explicit nonempty identifier.' );
 		}
-		if ( isset( $payload['post_id'] ) ) {
-			return (int) $payload['post_id'];
+		if ( array_key_exists( 'post_id', $payload ) ) {
+			return Input::positive_id( $payload['post_id'] );
 		}
 		throw new RuntimeException( 'ACF target is required. Use payload.target or payload.post_id.' );
 	}
