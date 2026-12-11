@@ -22,11 +22,12 @@ def action_run(conclusion="success", name="Connector CI", pr=1024, head=SHA):
 class FakeClient:
     repo = "Yolol100/wordpressconnector"
 
-    def __init__(self, filenames=None, ci=None, docker=None, wpcs=None, head=SHA, base="main"):
+    def __init__(self, filenames=None, ci=None, docker=None, wpcs=None, central=None, head=SHA, base="main"):
         self.filenames = filenames or ["plugin/wordpressconnector/includes/Adapters/Foo.php"]
         self.ci = ci if ci is not None else [action_run()]
         self.docker = docker if docker is not None else [action_run(name="Docker")]
         self.wpcs = wpcs if wpcs is not None else [action_run(name="WPCS")]
+        self.central = central if central is not None else [action_run(name="Central MCP foundation")]
         self.head, self.base = head, base
 
     def get(self, suffix):
@@ -40,6 +41,8 @@ class FakeClient:
             return {"workflow_runs": self.docker}
         if suffix.startswith("actions/workflows/wpcs-audit.yml/"):
             return {"workflow_runs": self.wpcs}
+        if suffix.startswith("actions/workflows/central-mcp-foundation.yml/"):
+            return {"workflow_runs": self.central}
         raise AssertionError("Unexpected API call: " + suffix)
 
 
@@ -140,6 +143,25 @@ class RequiredPrGateTests(unittest.TestCase):
         for client in bad_cases:
             with self.subTest(failure=str(client.__dict__)), self.assertRaises(gate.GateError):
                 gate.verify(client, 1024, SHA, deadline_seconds=0)
+
+    def test_central_changes_require_the_exact_current_central_check(self):
+        paths = ["central-mcp/src/worker.mjs"]
+        result = gate.verify(FakeClient(filenames=paths, docker=[]), 1024, SHA, deadline_seconds=0)
+        self.assertTrue(result["central_required"])
+        self.assertEqual(result["central"], "success")
+        self.assertFalse(result["docker_required"])
+        both = gate.verify(FakeClient(filenames=paths + ["plugin/wordpressconnector/file.php"]), 1024, SHA, deadline_seconds=0)
+        self.assertTrue(both["central_required"] and both["docker_required"])
+        docs = gate.verify(FakeClient(filenames=["README.md"], central=[], docker=[]), 1024, SHA, deadline_seconds=0)
+        self.assertFalse(docs["central_required"])
+        self.assertEqual(docs["central"], "not_applicable")
+        for runs in ([], [action_run(conclusion="failure")], [action_run(pr=1025)],
+                     [action_run(head="a"*40)], [dict(action_run(), status="in_progress")],
+                     [action_run(), dict(action_run(conclusion="failure"), created_at="2026-10-22T13:00:00Z")]):
+            with self.subTest(runs=runs), self.assertRaises(gate.GateError):
+                gate.verify(FakeClient(filenames=paths, central=runs), 1024, SHA, deadline_seconds=0)
+        with self.assertRaises(gate.GateError):
+            gate.classify_paths([".github/workflows/central-mcp-foundation.yml"])
 
     def test_invalid_identity(self):
         for repo, number, sha in (("", 1024, SHA), ("evil/../repo", 1024, SHA),
