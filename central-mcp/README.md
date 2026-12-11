@@ -14,6 +14,8 @@ One existing ChatGPT app, one central OAuth/MCP service, and one WordPress Conne
 
 See [DELEGATED-READ.md](DELEGATED-READ.md) for the exact enrollment, credential, transport and response contracts and [STAGING.md](STAGING.md) for deployment boundaries and rollback.
 
+For the independent Node/SQLite resource and private pairing candidate, see [PORTABLE.md](PORTABLE.md). It does not change the existing Worker staging deployment or enable actual site access.
+
 ## Local verification
 
 From `central-mcp/`, install both pinned dependency trees:
