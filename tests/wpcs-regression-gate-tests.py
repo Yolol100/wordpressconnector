@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Executable regression tests: drift and malformed WPCS evidence fail closed."""
-import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "wpcs-regression-gate.py"
@@ -116,63 +113,141 @@ with tempfile.TemporaryDirectory(prefix="wpcs-lines-") as directory:
 
 print("WPCS per-file/sniff/source-line baseline regression and fail-closed parser tests OK")
 
-# Exercise the exception with synthetic exact bytes. Production pins are
-# immutable; only this test process substitutes a fixture hash and findings.
+# WPCS-001 unit fixtures substitute only the file digest in the test process.
+# The production CLI has no allowlist argument, environment switch or test mode.
+import copy
+import hashlib
+import importlib.util
+from unittest.mock import patch
+
 spec = importlib.util.spec_from_file_location("wpcs_gate", SCRIPT)
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
-with tempfile.TemporaryDirectory(prefix="wpcs-exact-review-") as directory:
-    root = Path(directory)
-    before, after = root / "base", root / "candidate"
-    legacy = Path("plugin/wordpressconnector/includes/Auth.php")
-    for source in (before, after):
-        target = source / legacy
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"<?php\n")
-    target = after / gate.REVIEWED_TRANSACTION_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    reviewed_bytes = b"<?php\nfixed_transaction_query();\n"
-    target.write_bytes(reviewed_bytes)
-    relative = gate.REVIEWED_TRANSACTION_PATH.removeprefix(gate.ROOT)
-    sniff = "WordPress.DB.DirectDatabaseQuery.DirectQuery"
-    base_report = fixture({"includes/Auth.php": []})
-    candidate_report = fixture({"includes/Auth.php": [], relative: [("WARNING", sniff)]})
-    candidate_report["files"][PREFIX + relative]["messages"][0]["line"] = 2
-    bfile, cfile = root / "before.json", root / "after.json"
-    def compare_case(base_value, current_value, want_success):
-        bfile.write_text(json.dumps(base_value), encoding="utf-8")
-        cfile.write_text(json.dumps(current_value), encoding="utf-8")
-        errors, message = gate.compare(bfile, cfile, before, after)
-        assert (not errors) == want_success, message
-        return message
-    with patch.multiple(gate, REVIEWED_TRANSACTION_SHA256=hashlib.sha256(reviewed_bytes).hexdigest(),
-                        REVIEWED_TRANSACTION_FINDINGS=((2, sniff),)):
-        message = compare_case(base_report, candidate_report, True)
-        assert "REVIEWED EXCEPTION: 1" in message
-        compare_case(base_report, base_report, False)
-        extra = json.loads(json.dumps(candidate_report))
-        extra["files"][PREFIX + relative]["messages"].append(
-            {"type": "WARNING", "source": sniff, "line": 2, "column": 1})
-        extra["totals"]["warnings"] += 1
-        compare_case(base_report, extra, False)
-        wrong = json.loads(json.dumps(candidate_report))
-        wrong["files"][PREFIX + relative]["messages"][0]["type"] = "ERROR"
-        wrong["totals"] = {"errors": 1, "warnings": 0}
-        compare_case(base_report, wrong, False)
-        other = json.loads(json.dumps(candidate_report))
-        other["files"][PREFIX + "includes/Auth.php"]["messages"].append(
-            {"type": "WARNING", "source": sniff, "line": 1, "column": 1})
-        other["totals"]["warnings"] += 1
-        compare_case(base_report, other, False)
-        target.write_bytes(reviewed_bytes + b"// changed\n")
-        compare_case(base_report, candidate_report, False)
-        prior = before / gate.REVIEWED_TRANSACTION_PATH
-        prior.parent.mkdir(parents=True, exist_ok=True)
-        prior.write_bytes(reviewed_bytes)
-        compare_case(candidate_report, candidate_report, False)
-        target.write_bytes(reviewed_bytes + b"// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery\n")
-        assert "NEW PHP_CodeSniffer suppression" in compare_case(base_report, candidate_report, False)
-        target.write_bytes(reviewed_bytes)
-        assert gate.compare(bfile, cfile)[0], "No exception without both source roots"
+expected_positions = (
+    (28, 15, "DirectQuery"), (28, 15, "NoCaching"),
+    (46, 18, "DirectQuery"), (46, 18, "NoCaching"),
+    (92, 28, "DirectQuery"), (92, 28, "NoCaching"),
+    (100, 50, "DirectQuery"), (100, 50, "NoCaching"),
+    (103, 24, "DirectQuery"), (103, 24, "NoCaching"),
+    (125, 23, "DirectQuery"), (125, 23, "NoCaching"),
+    (133, 28, "DirectQuery"), (138, 28, "DirectQuery"), (181, 28, "DirectQuery"),
+)
+assert gate.WPCS001_SHA256 == "1c3448d99f504055bc9b717f046a3877b86499ca8ce4c78b677acd2531a36b4d"
+assert gate.WPCS001_PATH == "plugin/wordpressconnector/includes/Adapters/trait-centraldrafttitletransactionmethods.php"
+assert gate.WPCS001_POSITIONS == tuple((line, column, "WordPress.DB.DirectDatabaseQuery." + sniff)
+                                       for line, column, sniff in expected_positions)
 
-print("WPCS exact reviewed transaction exception tests OK")
+
+def report_with_target():
+    report = fixture({"includes/Auth.php": [("ERROR", "Sniff.Legacy")]})
+    report["files"][PREFIX + gate.WPCS001_PATH.split(gate.ROOT, 1)[1]] = {
+        "errors": 0, "warnings": 15,
+        "messages": [{"type": "WARNING", "source": "WordPress.DB.DirectDatabaseQuery." + sniff,
+                      "line": line, "column": column, "severity": 5, "fixable": False}
+                     for line, column, sniff in expected_positions],
+    }
+    report["totals"]["warnings"] = 15
+    return report
+
+
+with tempfile.TemporaryDirectory(prefix="wpcs-001-") as directory:
+    root = Path(directory)
+    old_root, new_root = root / "base", root / "candidate"
+    target = Path(gate.WPCS001_PATH)
+    target_key = PREFIX + gate.WPCS001_PATH.split(gate.ROOT, 1)[1]
+    ordinary = Path(gate.ROOT + "includes/Auth.php")
+    approved_bytes = ("<?php\n" + "".join(f"// fixed fixture line {i}\n" for i in range(2, 182))).encode()
+    plain = fixture({"includes/Auth.php": [("ERROR", "Sniff.Legacy")]})
+    reviewed = report_with_target()
+    cases = []
+
+    def prepare(old, new):
+        for source_root, content in ((old_root, old), (new_root, new)):
+            path = source_root / ordinary
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("<?php\n", encoding="utf-8")
+            path = source_root / target
+            if path.is_symlink() or path.exists():
+                path.unlink()
+            if content is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+
+    def check(name, before, after, expected, old=None, new=approved_bytes, roots=True, setup=None):
+        prepare(old, new)
+        if setup:
+            setup()
+        base_file, current_file = root / "before.json", root / "after.json"
+        base_file.write_text(json.dumps(before), encoding="utf-8")
+        current_file.write_text(json.dumps(after), encoding="utf-8")
+        try:
+            errors, summary = gate.compare(base_file, current_file, old_root if roots else None,
+                                           new_root if roots else None)
+            actual = 1 if errors else 0
+        except ValueError as error:
+            actual, summary = 2, str(error)
+        assert actual == expected, (name, expected, actual, summary)
+        if expected == 0 and new is not None:
+            assert "15 exact reviewed warnings remain visible" in summary
+            assert summary.count("  REVIEWED WARNING ") == 15
+        cases.append(name)
+
+    with patch.object(gate, "WPCS001_SHA256", hashlib.sha256(approved_bytes).hexdigest()):
+        check("absent before feature", plain, plain, 0, new=None)
+        check("exact initial exception", plain, reviewed, 0)
+        check("exact after baseline adoption", reviewed, reviewed, 0, old=approved_bytes)
+        check("new SQL despite unchanged report", plain, reviewed, 2, new=approved_bytes + b"SELECT 1;\n")
+        check("baseline cannot launder changed bytes", reviewed, reviewed, 2, old=approved_bytes,
+              new=approved_bytes.replace(b"fixture line 90", b"changed line 90"))
+        check("unapproved baseline cannot authorize candidate", reviewed, reviewed, 2,
+              old=approved_bytes + b"\n")
+        check("retirement requires review", reviewed, plain, 2, old=approved_bytes, new=None)
+        check("source absent despite report", plain, reviewed, 2, new=None)
+        check("source exists but omitted from report", plain, plain, 2)
+        check("source roots mandatory", plain, reviewed, 2, roots=False)
+        check("roots mandatory after adoption", reviewed, reviewed, 2, old=approved_bytes, roots=False)
+        for field, value in (("line", 29), ("column", 16), ("source", "Sniff.Other"),
+                             ("severity", 4), ("fixable", True), ("line", True)):
+            changed = copy.deepcopy(reviewed)
+            changed["files"][target_key]["messages"][0][field] = value
+            check("changed " + field, plain, changed, 2)
+        changed = copy.deepcopy(reviewed)
+        changed["files"][target_key]["messages"][0]["type"] = "ERROR"
+        changed["totals"].update(errors=2, warnings=14)
+        changed["files"][target_key].update(errors=1, warnings=14)
+        check("error cannot be excepted", plain, changed, 2)
+        changed = copy.deepcopy(reviewed)
+        changed["files"][target_key]["messages"].append(copy.deepcopy(changed["files"][target_key]["messages"][0]))
+        changed["files"][target_key]["warnings"] += 1
+        changed["totals"]["warnings"] += 1
+        check("duplicate approved warning", plain, changed, 2)
+        changed = copy.deepcopy(reviewed)
+        changed["files"][target_key]["messages"].pop()
+        changed["files"][target_key]["warnings"] -= 1
+        changed["totals"]["warnings"] -= 1
+        check("missing approved warning", plain, changed, 2)
+        changed = copy.deepcopy(reviewed)
+        changed["files"]["/alias/" + target.as_posix()] = copy.deepcopy(changed["files"][target_key])
+        changed["totals"]["warnings"] += 15
+        check("duplicate report path", plain, changed, 2)
+        changed = copy.deepcopy(reviewed)
+        changed["files"][PREFIX + "includes/Auth.php"]["messages"].append(
+            {"type": "WARNING", "source": gate.WPCS001_DIRECT, "line": 1, "column": 1})
+        changed["files"][PREFIX + "includes/Auth.php"]["warnings"] += 1
+        changed["totals"]["warnings"] += 1
+        check("same sniff in another file remains blocked", plain, changed, 1)
+        changed = copy.deepcopy(reviewed)
+        changed["files"][PREFIX + "includes/Auth.php"]["messages"][0]["source"] = "Sniff.New"
+        check("other new quality error remains blocked", plain, changed, 1)
+        check("new suppression remains blocked", plain, reviewed, 1,
+              setup=lambda: (new_root / ordinary).write_text("<?php\n// phpcs:disable\n", encoding="utf-8"))
+        # Path symlinks are not portable on Windows; Linux CI must exercise this.
+        if sys.platform != "win32":
+            def link_target():
+                path = new_root / target
+                copy_path = root / "copy.php"
+                copy_path.write_bytes(approved_bytes)
+                path.unlink()
+                path.symlink_to(copy_path)
+            check("symlink cannot substitute approved source", plain, reviewed, 2, setup=link_target)
+    print(f"WPCS-001 contract PASS ({len(cases)} positive and negative cases)")

@@ -37,7 +37,26 @@ jobs:
       - name: Install pinned WordPress test environment
         run: npm install --global @wordpress/env@11.17.0
       - name: Start disposable WordPress with Docker
-        run: wp-env start
+        shell: bash
+        run: |
+          set -euo pipefail
+          # All smoke commands use cli, never tests-cli. Avoid a second unused site.
+          printf '%s\n' '{"testsEnvironment":false}' > .wp-env.override.json
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if wp-env start 2>&1 | tee "$log"; then
+              break
+            fi
+            # Retry only a recognized transient registry failure before any smoke tests.
+            if [ "$attempt" -eq 3 ] ||
+               ! grep -qE 'auth\.docker\.io|registry-1\.docker\.io' "$log" ||
+               ! grep -qiE 'context deadline exceeded|timeout|500 Internal Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|connection reset by peer' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Docker registry startup failure; retry $attempt/2"
+            sleep "$((attempt * 15))"
+          done
       - name: Verify exact WordPress, PHP, and database runtime
         run: |
           wp-env run cli wp eval '
