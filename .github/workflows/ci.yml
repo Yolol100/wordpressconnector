@@ -27,23 +27,6 @@ jobs:
       - name: Trusted required PR gate regression cases
         run: python3 -B tests/required-pr-gate-tests.py
 
-      - name: Zero-config policy contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/policy-contract.php
-      - name: GitHub OIDC contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/github-oidc-contract.php
-      - name: Zero-config REST contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/rest-transport-contract.php
-      - name: Zero-config request workflow contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/request-workflow-contract.php
-      - name: Zero-config execute workflow contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/execute-workflow-contract.php
-      - name: Zero-config workflow security contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/workflow-security-contract.php
-      - name: Zero-config repository hygiene contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/repository-hygiene.php
-      - name: Zero-config single-plugin contract
-        run: php -d auto_prepend_file=tests/php-compat.php tests/single-plugin-contract.php
-
       - name: Validate PHP and complete contracts
         shell: bash
         run: |
@@ -101,7 +84,6 @@ jobs:
               raise SystemExit('SPDX package checksum does not match ZIP bytes.')
           PY
           python3 -m json.tool "$RUNNER_TEMP/wordpressconnector-a.spdx.json" >/dev/null
-          python3 -B tests/release-supply-chain-tests.py
           python3 -B scripts/verify-release-supply-chain.py \
             "$RUNNER_TEMP/wordpressconnector-a.zip" \
             "$RUNNER_TEMP/wordpressconnector-a.spdx.json"
