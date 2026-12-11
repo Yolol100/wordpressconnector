@@ -7,6 +7,7 @@ No blanket sniff exclusions and no reliance on a single total error count.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from collections import Counter
 import json
 import re
@@ -101,6 +102,64 @@ def load_counts(path: Path, source_root: Path | None = None) -> tuple[Counter, d
     return counts, totals
 
 
+# Explicit, owner-reviewed transaction exception. The full PHPCS scan and
+# report remain unchanged. Only these warnings in these exact reviewed bytes
+# may be accepted. Any changed transaction code requires fresh review.
+REVIEWED_TRANSACTION_PATH = (
+    ROOT + "includes/Adapters/trait-centraldrafttitletransactionmethods.php"
+)
+REVIEWED_TRANSACTION_SHA256 = "1c3448d99f504055bc9b717f046a3877b86499ca8ce4c78b677acd2531a36b4d"
+REVIEWED_TRANSACTION_SNIFS = frozenset({
+    "WordPress.DB.DirectDatabaseQuery.DirectQuery",
+    "WordPress.DB.DirectDatabaseQuery.NoCaching",
+})
+REVIEWED_TRANSACTION_FINDINGS = (
+    (28, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (28, "WordPress.DB.DirectDatabaseQuery.NoCaching"),
+    (46, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (46, "WordPress.DB.DirectDatabaseQuery.NoCaching"),
+    (92, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (92, "WordPress.DB.DirectDatabaseQuery.NoCaching"),
+    (100, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (100, "WordPress.DB.DirectDatabaseQuery.NoCaching"),
+    (103, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (103, "WordPress.DB.DirectDatabaseQuery.NoCaching"),
+    (125, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (125, "WordPress.DB.DirectDatabaseQuery.NoCaching"),
+    (133, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (138, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+    (181, "WordPress.DB.DirectDatabaseQuery.DirectQuery"),
+)
+
+def reviewed_transaction_counts(current: Counter, source_root: Path | None):
+    """Verify the whole reviewed source and the exact visible warning set."""
+    if source_root is None:
+        return Counter(), []
+    path = source_root / REVIEWED_TRANSACTION_PATH
+    observed = Counter({
+        key: value for key, value in current.items()
+        if key[0] == REVIEWED_TRANSACTION_PATH and key[2] in REVIEWED_TRANSACTION_SNIFS
+    })
+    if not path.exists():
+        return Counter(), []
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Reviewed transaction source is not a regular file")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != REVIEWED_TRANSACTION_SHA256:
+        if observed:
+            return Counter(), ["Reviewed transaction source changed; fresh governance review required."]
+        return Counter(), []
+    lines = data.decode("utf-8").splitlines()
+    expected = Counter(
+        (REVIEWED_TRANSACTION_PATH, "WARNING", sniff,
+         re.sub(r"\s+", " ", lines[number - 1].strip()))
+        for number, sniff in REVIEWED_TRANSACTION_FINDINGS
+    )
+    if expected != observed:
+        return Counter(), ["Reviewed transaction warning set differs from the exact approved audit."]
+    return expected, []
+
+
 def compare(
     base_file: Path, current_file: Path,
     base_root: Path | None = None, current_root: Path | None = None,
@@ -109,10 +168,11 @@ def compare(
         raise ValueError("Both trusted base and candidate source roots are required together")
     base, b = load_counts(base_file, base_root)
     current, c = load_counts(current_file, current_root)
+    reviewed, review_errors = reviewed_transaction_counts(current, current_root)
     additions = [
         (file, level, sniff, source, count - base[(file, level, sniff, source)])
         for (file, level, sniff, source), count in current.items()
-        if count > base[(file, level, sniff, source)]
+        if count > base[(file, level, sniff, source)] and (file, level, sniff, source) not in reviewed
     ]
     additions.sort()
     message = (
@@ -128,7 +188,12 @@ def compare(
             for file, level, sniff, source, extra in additions
         ) + "\n"
     else:
-        message += "PASS: no new findings compared with the exact trusted base.\n"
+        message += "PASS: no unreviewed new findings compared with the exact trusted base.\n"
+    if reviewed:
+        message += (f"REVIEWED EXCEPTION: {sum(reviewed.values())} transaction warnings remain visible; "
+                    f"exact source SHA-256 {REVIEWED_TRANSACTION_SHA256}.\n")
+    if review_errors:
+        message += "\n".join(review_errors) + "\n"
     suppression_errors = []
     if base_root is not None:
         base_directives = source_suppression_directives(base_root)
@@ -142,7 +207,7 @@ def compare(
         message += "\n".join("  " + item for item in suppression_errors) + "\n"
     return (
         [f"{file} {level} {sniff} {source[:80]} +{extra}" for file, level, sniff, source, extra in additions]
-        + suppression_errors,
+        + suppression_errors + review_errors,
         message,
     )
 
