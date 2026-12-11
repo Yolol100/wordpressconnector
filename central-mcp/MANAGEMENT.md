@@ -1,0 +1,197 @@
+# Central management: bounded capability candidate
+
+This extends the existing central gateway candidate; do not deploy it or
+advertise live WordPress write access. GitHub is used for source development
+and verification, not the daily management transport. All checked-in
+deployment configurations and the existing OAuth issuer remain unchanged.
+
+## First supported management contracts
+
+Two conditional MCP tools, wordpress_management_preview and
+wordpress_management_apply, are absent from all default deployment modes.
+They accept only the following fixed capability and target shapes:
+
+| Capability | Separate central scope | Fixed native adapters |
+| --- | --- | --- |
+| file_text | sites:files-text | filesystem.read_text / filesystem.write_text |
+| elementor_heading | sites:elementor-heading | elementor.inspect / elementor.patch_element |
+| woocommerce_draft_name | sites:woocommerce-draft-name | woocommerce.product.get / woocommerce.product.update |
+
+The file contract replaces one existing, owner-approved UTF-8 CSS/TXT/Markdown
+file inside an approved theme or plugin, at most 16 KiB, with the original
+SHA-256 and state token. The native filesystem policy, capability, explicit
+active-content acknowledgement for CSS and rollback checks remain mandatory.
+No PHP/JS execution, uploads/backups/configuration files, symlinks, arbitrary
+paths, creation, deletion or credential-bearing content.
+
+The Elementor contract targets one existing, owner-approved plain heading
+widget in an unpublished draft page, by numeric post ID and exact element
+ID. The native port must reject ambiguous IDs, other widget types, dynamic
+or shortcode titles, non-editable documents and published or concurrently
+changed targets. Only settings.title can be submitted. Atomic/V4 or
+third-party widget schemas are not inferred from this V3 heading contract.
+
+The WooCommerce contract targets one existing, owner-approved simple draft
+product by ID, changing only its plain name. The native port must check
+type/status/capability immediately before write and independently read back
+the exact same product. No creation, publishing, prices, stock, orders,
+customers, tax, shipping, coupons, payments or refunds.
+
+## Independent authorization and approval
+
+Enable only in the exact accepted staging deployment, with
+SITE_MANAGEMENT_ENABLED=1, SITE_MANAGEMENT_ORIGIN set to the one canonical
+approved staging origin, DEPLOYMENT_MODE=staging and a verified private RPC
+binding SITE_MANAGEMENT_BROKER. The resource uses the authenticated central
+principal and checks current read grant and capability scope. The broker
+independently checks active identity, exact verified site origin, current
+site read AND write grant, and a distinct per-capability/per-target grant.
+
+Apply schema-management.sql only to an approved dedicated staging registry
+after backup. The private owner controller must be separately authenticated
+and create/revoke central_management_grants only after independently
+verified WordPress owner consent. Each newly granted or renewed permission
+requires a new unpredictable grant_epoch; global site/identity revocation
+must also retire affected target grants. Do not clear revoked_at to revive
+old intent approvals. No general management or write permission is inferred
+from installation, read credentials, or a chat instruction.
+
+Preview creates an expiring (five-minute) internal intent without changing
+WordPress. The broker stores request/target identity, state token and
+domain-separated HMACs of before/after values using a separate nonextractable
+HMAC-SHA-256 key; no plaintext content. Preview returns only the exact
+approved field/file and proposed value, not complete native documents or
+product/customer records. It is an internal state-changing approval
+reservation, not an idempotent tool.
+
+The private createManagementApproval authority is NOT an MCP tool, public
+route, or generic RPC. Its trusted verifyOwner callback must independently
+authenticate the exact WordPress administrator, show the exact site, target,
+original and proposed value, and consume fresh CSRF-protected consent bound
+to the request, grant epoch, snapshot and HMACs. It must not be a caller-
+provided assertion. Approval is atomic, short-lived, and single-use.
+
+Before dispatch, independent readback must still match the approved snapshot
+and original value. The broker consumes approval with a conditional update,
+and an unresolved-target uniqueness index serializes mutations even across
+request IDs and users. The private site port independently enforces the
+exact native scope, target, deadline, locked state, native capabilities and
+Runner/adapter policy. The central bearer is never forwarded. It must
+reconstruct the fixed native request rather than trust generic action
+arguments. After write, a separate read must match the exact target and new
+value; only then can the broker mark the intent verified.
+
+A timeout, unexpected receipt, readback mismatch, or revoked grant after
+claim remains an unknown outcome, not a confirmed failure/no-change.
+Never retry or clear the unresolved marker automatically. An independently
+authorized operator must reconcile actual site state and backup before
+clearing it. The verified original value can be restored by a new preview,
+new owner consent and exact current-state guard. This restores only the
+approved value; full WordPress metadata, database and filesystem recovery
+must be tested separately before live use.
+
+## Remaining integration and release gates
+
+The actual existing native OAuth server still issues read-only tokens for
+the central client. No new central or native write scopes, site-local
+approval UI, encrypted management credential store, real native
+management port or deployed private RPC binding are included here.
+The native scopes in management-policy.mjs are reserved names, not usable
+tokens. Do not substitute legacy admin credentials, GitHub OIDC, or a
+browser write to claim app success. The private native controller must
+enforce the independently consented scopes, role revocation, per-object
+target locks, exact draft and widget status under the lock, canonical
+case-sensitive file path, no secret exposure, native state token, bounded
+TLS/egress and tested snapshot/restore. No general filesystem or provider
+ability bridge is authorized.
+
+The existing draft-title candidate is preserved, still disabled. First
+prove site pairing and the accepted native release on one approved staging
+installation. Add one native scope/action at a time; pass real WordPress,
+Elementor and WooCommerce runtime checks, independent backup/restore and
+external ChatGPT read/preview/apply/restore before enabling other sites.
+Never use a published page, live shop order or an unapproved test object.
+The existing central service remains the intended single ChatGPT app.
+
+## Verification
+
+    npm ci
+    npm test
+    npm run build
+    node runtime-management.mjs
+
+The Node suite uses real SQLite and simulated native operations and owner
+consent. The separate runtime-management fixture uses the actual built
+resource Worker and MCP SDK, isolated Miniflare D1 and a private RPC binding
+to the real management broker, with synthetic auth tokens and WordPress
+replies. It tests all three roundtrips and denies read-only tokens, missing
+approval, unknown target and duplicate execution in the unit suite.
+It is not the real OAuth issuer, native WordPress runtime or deployed app.
+All fixture data is synthetic and there are no external requests.
+Run the existing default, staging-broker and enrollment regressions too.
+
+## Direct execution with standing target grants
+
+The opt-in wordpress_management_direct tool handles exactly the three existing
+capability families in one request, without a new owner-consent prompt for each
+routine change. The old preview/apply and independently approved recovery
+routes remain available; no existing grant is promoted automatically.
+
+The separate schema-management-direct.sql migration requires schema.sql and
+schema-management.sql first. It creates no permissions. Each direct grant
+requires independently verified owner consent for the exact tenant, subject,
+site, canonical origin, capability, target and current base grant epoch.
+Grants expire within 30 days; renewal or reauthorization must use a new
+unpredictable grant ID and a new base grant epoch, retiring the previous
+grant. Global site/identity revocation must retire associated grants too.
+A CSS direct grant must explicitly cover browser-active content for its exact
+approved existing file. Native WordPress policy remains mandatory.
+
+The new OAuth scopes are sites:files-text:direct,
+sites:elementor-heading:direct and sites:woocommerce-draft-name:direct.
+They are distinct from the original manual scopes. Set the direct management
+feature flag and exact independently verified client pin only after separate
+staging acceptance. Both direct management and direct title modes, when
+enabled, must use the same approved MCP OAuth client. The existing default
+read-only issuer and resource configurations are unchanged. The resource
+needs the separate private SITE_DIRECT_MANAGEMENT_BROKER binding with
+manageDirect, SITE_DIRECT_MANAGEMENT_ENABLED=1, and exact staging endpoints.
+There is no checked-in deployment or automatic enrollment.
+
+The private broker resolves an authorized site only after all current grant
+checks, requires an exact durable native recovery receipt, claims the same
+intent ledger and unresolved-target index as manual management, and persists
+the recovery reference before dispatch. No manual approval is fabricated:
+approved_at remains NULL on direct intents. Concurrent manual/direct claims
+cannot both write the same target. Replay is denied before native preparation
+when a request already exists. A concurrent preparation may leave a harmless
+extra native backup; the native port must support safe bounded backup cleanup.
+A failure after the claim leaves it unresolved until independent operator
+reconciliation. Do not mark an unverified mutation as success or automatically
+retry it. No raw file or content value is stored in the central intent ledger.
+
+The trusted native resolver must select a separately consented and
+authenticated site-bound capability. Its prepare method must persist and
+verify a native recovery snapshot without editing the target; its apply
+method must enforce the same local authorization, grant epoch, direct grant,
+recovery record, exact native target, capability, state token and deadline
+under the site's own mutation lock. Readback must independently observe
+persisted native state. These are deployment gates, not implemented native
+OAuth or recovery endpoints. The native port must not accept arbitrary
+actions or credentials forwarded from the central client. The direct route
+has a 4.5-second broker deadline and a 6-second gateway deadline; timeouts
+retain unresolved claims where a write may have happened. No external
+latency guarantee follows from local timing.
+
+Verification: node --test test/management-direct.test.mjs, npm test,
+npm run build, npm run build:auth, node runtime-management-direct.mjs.
+The new runtime script runs the real built MCP and OAuth Workers, private
+Worker RPC and local D1; all site owner consents and native ports are synthetic.
+It proves one-call change and restoration for all three capability families
+on two fixture sites, separate OAuth scope enforcement, client pinning,
+read-only denial, replay denial and revocation after refresh. The shared
+ledger tests also cover simultaneous manual/direct operations and recovery
+record failure. This is not real WordPress, Elementor or WooCommerce
+provider integration, external ChatGPT approval, or deployed app evidence.
+The native connection, independent full recovery, owner enrollment and
+scope rollout must pass separate acceptance before live enablement.

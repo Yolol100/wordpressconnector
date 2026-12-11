@@ -116,6 +116,9 @@ This catalog is generated from the connector action registrations. Security labe
 | `plugin.settings.update` | mutation, privileged | Update allowlisted plugin settings through plugin-owned APIs with dry-run, readback and rollback. |
 | `plugin.update` | mutation, privileged, system_update | Update one installed plugin. |
 | `portfolio.case_text_update` | mutation, privileged | Update portfolio intro content plus description fields on one standard post with stale-state protection and rollback. |
+| `post.draft_title.read` | privileged | Read the title of the exact separately consented native OAuth staging draft. |
+| `post.draft_title.prepare` | mutation, privileged | Persist the original draft title and exact state before a native OAuth staging write. |
+| `post.draft_title.apply` | mutation, privileged | Change only the authorized staging draft title with recovery and verified readback. |
 | `post.create` | mutation | Create a post, page or custom post type object. |
 | `post.get` | read-only | Read one post object. |
 | `post.list` | read-only | List posts, pages or custom post types. |

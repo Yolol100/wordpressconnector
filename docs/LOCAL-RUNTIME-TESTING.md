@@ -89,3 +89,68 @@ The isolated PHP contract mocks and Docker smoke tests do not prove WordPress ho
 - No production credentials, contact data, site URL, or request payloads are needed. Test failures block this new runtime gate but must not silently change existing trusted executor permissions.
 - Keep independent PHP-version, static contract, package integrity, security and deployment checks. Docker is not a replacement for them.
 - Prefer the existing `@wordpress/env` tool over writing a custom application Dockerfile or creating a separate Docker repository.
+
+## Native central draft-title staging candidate
+
+The existing native WordPress OAuth issuer and MCP Runner now support the
+separately consented scope `wpconnector:read wpconnector:draft-title` for
+one exact existing, unpublished, unprotected post. It is disabled by
+default, requires the existing central-only HTTPS staging profile and
+an administrator-provisioned server-side
+`WPCONNECTOR_CENTRAL_DRAFT_TITLE_GRANT` array containing an integer
+`post_id`, a unique 64-character lowercase hex `epoch` and an integer
+UNIX `expires_at` no more than 30 days ahead. A new grant must use a
+new epoch; do not reuse an old configuration. Setup/read consent alone
+does not grant this scope. Native administrator consent is separate.
+
+The private MCP semantic actions are `post.draft_title.read`,
+`post.draft_title.prepare` and `post.draft_title.apply`. The exact
+payload is `id` (positive integer) and `operation_id` (12-80 ASCII
+letters, digits, underscore or hyphen). Apply additionally requires
+`title`, `snapshot` and `recovery_id` from the exact preparation.
+Read is dry-run; prepare and apply require confirm and non-dry-run.
+Their native request IDs are `wpdt-{phase}-{sha256(id:operation_id)}`.
+The preparation stores and reads back the original title before any
+write. A restore is another guarded preparation/apply/readback with a
+new operation ID and the original title; no generic rollback action is
+authorized by this token. Unknown outcomes must be reconciled first.
+
+The candidate uses the normal WordPress API and an exact InnoDB row
+transaction; it denies multisite and external object caches and verifies
+the post row before committing.
+The private transaction trait keeps the fixed SQL visible to the full WPCS
+scan, without suppression comments or a generic SQL endpoint. It checks the
+connection ID, transaction state, autocommit and bounded lock timeout before
+writing, before commit and during verified session cleanup. A replacement
+connection is never treated as the original transaction. Unknown outcomes
+require independent reconciliation; do not retry automatically.
+The synthetic transaction contract is part of `scripts/run-contracts.sh`.
+It does not prove real database rollback or hook behavior. WordPress Core's
+public post APIs do not supply an equivalent InnoDB row lock and transaction
+API. Any remaining direct-database audit findings require a separately
+reviewed governance decision; the trusted audit and required gate are not
+modified by this implementation. The isolated runtime is MariaDB, not a
+guarantee of MySQL or hosting parity. Hooks may affect external systems
+or other tables and cannot be assumed reversible. Concurrent grant or
+role changes within an already running PHP request and custom database
+drop-ins need separate staging acceptance before deployment.
+
+Run `tests/central-draft-title-native-runtime.php` in a fresh isolated
+WordPress PHP container, with its source checkout mounted read-only as
+`/src`, the WordPress distribution copied to `/tmp/wp` and the plugin
+copied under `/tmp/wp/wp-content/plugins/wordpressconnector`. Use
+`WPCONNECTOR_DRAFT_FIXTURE=1`, a private internal Docker network with
+no published ports and a fresh MariaDB service at alias `db`; the
+synthetic database/user/password are fixture/fixture/fixture-only.
+Run the fixture once with `install`, then with `test`. Destroy both
+containers and the network after the run. Do not use any actual site or
+credentials. The fixture simulates consent issuance but exercises real
+native token exchange, REST/MCP dispatch, WordPress saves and MariaDB
+readback, rollback on an unexpected hook mutation, locking and
+revocation. It does not test live browser consent or external ChatGPT.
+
+The central private transport, separate scoped token enrollment/vault
+and site/owner standing grants still require an accepted deployed
+composition. Do not route write scope through the existing read-only
+vault or expose a generic HTTP proxy. No actual connected ChatGPT app
+mutation is evidenced by this local fixture.

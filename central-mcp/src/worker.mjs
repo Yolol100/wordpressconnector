@@ -9,6 +9,9 @@ import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { outboundReady, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
 import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
 import {STAGING} from '../staging-config.mjs';
+import { delegateDraftTitle, draftTitleAvailable } from './draft-title-delegation.mjs';
+import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
+import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
 
 const READ_SCOPE = 'sites:read';
 const selected=readProfile(bindings.SITE_ENROLLMENT_PROFILE);
@@ -68,6 +71,105 @@ function createServer() {
       try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id));}
       catch{return toolFailure();}
     });
+  }
+
+  // Keep all candidate writes unavailable to the separate production reader.
+  if (selected.environment === 'staging' && bindings.DEPLOYMENT_MODE === 'staging') {
+    if (draftTitleAvailable(bindings)) {
+      server.registerTool('wordpress_draft_title_preview', {
+        description: 'Prepare a title change for one already approved unpublished WordPress post. Reserves an expiring intent; does not modify WordPress.',
+        annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+        inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
+          request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
+      }, async (input, context) => {
+        try {
+          return toolResponse(await delegateDraftTitle(bindings, requestActor(context), {...input, mode:'preview'}));
+        } catch {
+          return toolFailure();
+        }
+      });
+      server.registerTool('wordpress_draft_title_apply', {
+        description: 'Apply one independently approved unpublished WordPress post title change. Use the same request ID as the preview. Never publishes. Never retry an unverified result automatically.',
+        annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+        inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
+          request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
+      }, async (input, context) => {
+        try {
+          return toolResponse(await delegateDraftTitle(bindings, requestActor(context), {...input, mode:'apply'}));
+        } catch {
+          return {isError:true, content:[{type:'text', text:'Draft update not verified. Do not retry automatically.'}]};
+        }
+      });
+    }
+
+    // Disabled in every checked-in deployment. These tools do not issue
+    // scopes, create grants or approve edits; the private broker does not
+    // accept arbitrary WordPress actions.
+    if (managementAvailable(bindings)) {
+      const inputSchema = {
+        site_id: z.string().min(3).max(80),
+        request_id: z.string().min(12).max(80),
+        capability: z.enum(['file_text','elementor_heading','woocommerce_draft_name']),
+        target: z.union([
+          z.strictObject({path:z.string().min(1).max(220)}),
+          z.strictObject({post_id:z.number().int().positive(),element_id:z.string().min(3).max(80)}),
+          z.strictObject({product_id:z.number().int().positive()}),
+        ]),
+        value: z.string().max(16384),
+      };
+      server.registerTool('wordpress_management_preview', {
+        description: 'Prepare an independently authorized staging-only change: one existing CSS/TXT/Markdown file, one existing draft Elementor heading, or one draft simple WooCommerce product name. Returns exact original and proposed values. Does not change WordPress; approval must occur outside MCP.',
+        annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+        inputSchema,
+      }, async (input,context)=>{
+        try{return toolResponse(await delegateManagement(bindings,requestActor(context),{...input,mode:'preview'}));}
+        catch{return toolFailure();}
+      });
+      server.registerTool('wordpress_management_apply', {
+        description: 'Apply exactly one separately owner-approved staging change using the identical preview request ID, capability, target and value. Verify via independent readback. Never publishes, runs code, changes payments or retries an uncertain outcome. Restoration requires a fresh preview and owner approval.',
+        annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+        inputSchema,
+      },async (input,context)=>{
+        try{return toolResponse(await delegateManagement(bindings,requestActor(context),{...input,mode:'apply'}));}
+        catch{return {isError:true,content:[{type:'text',text:'Management write not verified. Do not retry automatically.'}]};}
+      });
+    }
+
+    if (directDraftTitleAvailable(bindings)) {
+      server.registerTool('wordpress_draft_title_direct', {
+        description: 'Change the title of one existing unpublished post covered by a current standing administrator grant. Performs automatic backup, state check, write and independent readback through the private native port. Never publishes. Generate a stable unique request ID; do not retry an unverified outcome.',
+        annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
+        inputSchema: {site_id: z.string().min(3).max(80),post_id:z.number().int().positive(),
+          request_id:z.string().min(12).max(80),title:z.string().min(1).max(160)},
+      }, async (input, context) => {
+        try {
+          return toolResponse(await delegateDirectDraftTitle(bindings, requestActor(context), input));
+        } catch {
+          return {isError:true,content:[{type:'text',text:'Direct draft update unavailable or unverified. Do not retry automatically.'}]};
+        }
+      });
+    }
+
+    if (directManagementAvailable(bindings)) {
+      server.registerTool('wordpress_management_direct', {
+        description: 'Make one routine change under an existing exact, revocable standing website-owner grant: an approved existing CSS/TXT/Markdown file, a draft Elementor heading, or a simple draft WooCommerce product name. Automatically verifies recovery preparation, current state, native write and readback. Never publishes, executes arbitrary code or changes payments. Do not retry an unverified outcome.',
+        annotations: {readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+        inputSchema: {
+          site_id:z.string().min(3).max(80),request_id:z.string().min(12).max(80),
+          capability:z.enum(['file_text','elementor_heading','woocommerce_draft_name']),
+          target:z.union([
+            z.strictObject({path:z.string().min(1).max(220)}),
+            z.strictObject({post_id:z.number().int().positive(),element_id:z.string().min(3).max(80)}),
+            z.strictObject({product_id:z.number().int().positive()}),
+          ]),
+          value:z.string().max(16384),
+        },
+      },async(input,context)=>{
+        try{return toolResponse(await delegateDirectManagement(bindings,requestActor(context),input));}
+        catch{return {isError:true,content:[{type:'text',text:'Direct management unavailable or unverified. Do not retry automatically.'}]};}
+      });
+    }
+
   }
 
   return server;

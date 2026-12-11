@@ -49,6 +49,7 @@ $wpconnector_files = array(
 	'includes/Adapters/class-connectionreadinessadapter.php',
 	'includes/Adapters/AbilitiesAdapter.php',
 	'includes/Adapters/class-coreadapter.php',
+	'includes/Adapters/class-centraldrafttitleadapter.php',
 	'includes/Adapters/class-gutenbergadapter.php',
 	'includes/Adapters/class-siteeditoradapter.php',
 	'includes/Adapters/ElementorCapabilitiesAdapter.php',
