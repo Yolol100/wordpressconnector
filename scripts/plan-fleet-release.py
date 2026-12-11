@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ THEME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,79}$")
 SITE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 VERSION = re.compile(r"^(?:0|[1-9][0-9]{0,7})(?:\.(?:0|[1-9][0-9]{0,7})){1,3}$")
 SHA256 = re.compile(r"^[a-f0-9]{64}$")
+MAX_BYTES = 32 * 1024 * 1024
 
 
 class PlanError(ValueError):
@@ -178,6 +180,51 @@ def plan_release(inventory):
     }
 
 
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise PlanError("Duplicate JSON field.")
+        result[key] = value
+    return result
+
+
+def reject_constant(_value):
+    raise PlanError("Non-finite JSON value.")
+
+
+def inventory_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def read_private_inventory(path):
+    # Match the fleet-health input boundary. On Windows, private ACLs
+    # still need independent operator verification.
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise PlanError("Require a regular, singly linked private inventory.")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or inventory_stamp(info) != inventory_stamp(before)):
+            raise PlanError("Inventory file identity changed or is invalid.")
+        if os.name == "posix" and info.st_mode & 0o077:
+            raise PlanError("Private inventory must not be group/world accessible.")
+        if info.st_size > MAX_BYTES:
+            raise PlanError("Inventory exceeds byte limit.")
+        content = handle.read(MAX_BYTES + 1)
+        if (inventory_stamp(os.fstat(handle.fileno())) != inventory_stamp(info)
+                or inventory_stamp(path.lstat()) != inventory_stamp(info)):
+            raise PlanError("Inventory changed during read.")
+    if len(content) > MAX_BYTES:
+        raise PlanError("Inventory exceeds byte limit.")
+    return json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys,
+                      parse_constant=reject_constant)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, help="Private inventory JSON, never commit this file.")
@@ -186,8 +233,7 @@ def main():
     input_path, output_path = Path(args.input), Path(args.output)
     if input_path.resolve() == output_path.resolve():
         raise PlanError("Input and output must be different files.")
-    with input_path.open("r", encoding="utf-8") as handle:
-        data = json.load(handle)
+    data = read_private_inventory(input_path)
     result = plan_release(data)
     descriptor = os.open(str(output_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -202,6 +248,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (PlanError, ValueError, OSError, json.JSONDecodeError) as error:
+    except (PlanError, ValueError, OSError, RecursionError) as error:
         print("Fleet planning failed: {}".format(type(error).__name__), file=sys.stderr)
         sys.exit(1)
