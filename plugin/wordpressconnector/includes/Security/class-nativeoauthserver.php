@@ -11,22 +11,22 @@ namespace Webactueel\WordPressConnector\Security;
 
 /** Native OAuth authorization server with grant-bound token lifecycle. */
 final class NativeOAuthServer {
-	private const NAMESPACE        = 'webactueel-wordpress-connector/v1';
-	private const CLIENT_ID        = 'https://chatgpt.com/oauth/client.json';
-	private const REDIRECT         = 'https://chatgpt.com/connector_platform_oauth_redirect';
-	private const CENTRAL_CLIENT   = 'webactueel-central-mcp-staging';
-	private const CENTRAL_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
-	private const OPT_ENABLED      = 'wpconnector_native_oauth_enabled';
-	private const OPT_REVISION     = 'wpconnector_native_oauth_revision';
-	private const OPT_INSTALLATION = 'wpconnector_native_oauth_installation';
-	private const OPT_REDIRECT     = 'wpconnector_native_oauth_registered_redirect';
-	private const STORE_PREFIX     = 'wpconnector_native_oauth_';
-	private const SCOPE            = 'wpconnector:read';
-	private const FILES_SCOPE      = 'wpconnector:files';
+	private const NAMESPACE         = 'webactueel-wordpress-connector/v1';
+	private const CLIENT_ID         = 'https://chatgpt.com/oauth/client.json';
+	private const REDIRECT          = 'https://chatgpt.com/connector_platform_oauth_redirect';
+	private const CENTRAL_CLIENT    = 'webactueel-central-mcp-staging';
+	private const CENTRAL_REDIRECT  = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
+	private const OPT_ENABLED       = 'wpconnector_native_oauth_enabled';
+	private const OPT_REVISION      = 'wpconnector_native_oauth_revision';
+	private const OPT_INSTALLATION  = 'wpconnector_native_oauth_installation';
+	private const OPT_REDIRECT      = 'wpconnector_native_oauth_registered_redirect';
+	private const STORE_PREFIX      = 'wpconnector_native_oauth_';
+	private const SCOPE             = 'wpconnector:read';
+	private const FILES_SCOPE       = 'wpconnector:files';
 	private const DRAFT_TITLE_SCOPE = 'wpconnector:draft-title';
-	private const CODE_TTL         = 300;
-	private const ACCESS_TTL       = 900;
-	private const REFRESH_TTL      = 2592000;
+	private const CODE_TTL          = 300;
+	private const ACCESS_TTL        = 900;
+	private const REFRESH_TTL       = 2592000;
 
 	/** Register. */
 	public function register(): void {
@@ -651,7 +651,7 @@ final class NativeOAuthServer {
 				'scope'          => $granted_scope,
 			);
 			if ( self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $granted_scope ) {
-				if ( ! $draft_permitted || $draft_binding !== self::central_draft_title_binding() ) {
+				if ( ! $draft_permitted || self::central_draft_title_binding() !== $draft_binding ) {
 					self::send_callback( $params, array( 'error' => 'access_denied' ) );
 				}
 				$owner['draft_binding'] = $draft_binding;
@@ -1058,7 +1058,7 @@ final class NativeOAuthServer {
 		if ( isset( $owner['draft_binding'] ) ) {
 			$payload['draft_binding'] = $owner['draft_binding'];
 		}
-		$access  = self::issue( 'access', $payload, self::ACCESS_TTL );
+		$access = self::issue( 'access', $payload, self::ACCESS_TTL );
 		if ( null === $access ) {
 			return self::token_error( 'server_error', 503 );
 		}

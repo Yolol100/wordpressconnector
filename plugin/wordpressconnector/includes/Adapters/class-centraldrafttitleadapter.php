@@ -160,8 +160,12 @@ final class CentralDraftTitleAdapter {
 		}
 
 		$claims = self::claims( $context, $id );
-		$row = self::row( $id );
-		$result = array( 'post_id' => $id, 'type' => 'post', 'status' => 'draft' );
+		$row    = self::row( $id );
+		$result = array(
+			'post_id' => $id,
+			'type'    => 'post',
+			'status'  => 'draft',
+		);
 		if ( ! self::valid_title( $row['post_title'] ) ) {
 			throw new RuntimeException( 'Original title cannot be restored under this narrow contract.' );
 		}
@@ -169,14 +173,14 @@ final class CentralDraftTitleAdapter {
 			$result['title'] = $row['post_title'];
 			return $result;
 		}
-		$store = new SnapshotStore();
+		$store       = new SnapshotStore();
 		$recovery_id = self::request_id( 'apply', $id, $op );
 		if ( 'prepare' === $mode ) {
 			if ( null !== $store->getRecord( $recovery_id ) ) {
 				throw new RuntimeException( 'Native recovery record already exists. Do not retry automatically.' );
 			}
 			$snapshot = self::snapshot( $row );
-			$record = array(
+			$record   = array(
 				'draft_title_recovery' => array(
 					'claims'       => $claims,
 					'operation_id' => $op,
@@ -192,12 +196,15 @@ final class CentralDraftTitleAdapter {
 				|| 'post.draft_title.prepare' !== ( $persisted['source_action'] ?? '' ) ) {
 				throw new RuntimeException( 'Native recovery record not verified.' );
 			}
-			return $result + array( 'snapshot' => $snapshot, 'recovery_id' => $recovery_id );
+			return $result + array(
+				'snapshot'    => $snapshot,
+				'recovery_id' => $recovery_id,
+			);
 		}
 
 		$record = $store->getRecord( $recovery_id );
 		$backup = $record['rollback']['draft_title_recovery'] ?? null;
-		if ( $recovery_id !== ( $payload['recovery_id'] ?? null )
+		if ( ( $payload['recovery_id'] ?? null ) !== $recovery_id
 			|| ! is_string( $payload['snapshot'] ?? null ) || 1 !== preg_match( '/\A[a-f0-9]{64}\z/D', $payload['snapshot'] )
 			|| ! self::valid_title( $payload['title'] ?? null )
 			|| ! is_array( $backup ) || 'post.draft_title.prepare' !== ( $record['source_action'] ?? '' )
@@ -259,7 +266,16 @@ final class CentralDraftTitleAdapter {
 			}
 			wp_cache_delete( $id, 'posts' );
 			if ( $title !== $before['post_title'] ) {
-				$updated = wp_update_post( wp_slash( array( 'ID' => $id, 'post_title' => $title, 'edit_date' => true ) ), true );
+				$updated = wp_update_post(
+					wp_slash(
+						array(
+							'ID'         => $id,
+							'post_title' => $title,
+							'edit_date'  => true,
+						)
+					),
+					true
+				);
 				if ( is_wp_error( $updated ) || $id !== $updated ) {
 					throw new RuntimeException( 'Native draft title write failed.' );
 				}
