@@ -20,6 +20,7 @@ trait CentralDraftTitleTransactionMethods {
 	 * @param int  $id Exact post ID.
 	 * @param bool $lock Acquire the row lock inside our transaction.
 	 * @return array Actual persisted state.
+	 * @throws RuntimeException When the exact unpublished draft is unavailable.
 	 */
 	private static function row( int $id, bool $lock = false ): array {
 		global $wpdb;
@@ -34,7 +35,12 @@ trait CentralDraftTitleTransactionMethods {
 		return $row;
 	}
 
-	/** Read fresh connection identity and transaction settings. */
+	/**
+	 * Read fresh connection identity and transaction settings.
+	 *
+	 * @return array Verified database session settings.
+	 * @throws RuntimeException When the database session cannot be verified.
+	 */
 	private static function transaction_session(): array {
 		global $wpdb;
 		$state = $wpdb->get_row( 'SELECT CONNECTION_ID() AS connection_id, @@session.in_transaction AS in_transaction, @@session.autocommit AS autocommit, @@session.innodb_lock_wait_timeout AS lock_wait_timeout', ARRAY_A );
@@ -59,6 +65,7 @@ trait CentralDraftTitleTransactionMethods {
 	 * @param array $original Original session.
 	 * @param bool  $active Expected transaction state.
 	 * @param int   $timeout Expected lock wait limit.
+	 * @throws RuntimeException When the transaction session changes.
 	 */
 	private static function assert_transaction_session( array $original, bool $active, int $timeout ): void {
 		$state = self::transaction_session();
@@ -73,6 +80,7 @@ trait CentralDraftTitleTransactionMethods {
 	 *
 	 * @param array $original Original session.
 	 * @param bool  $attempted Whether we attempted to start a transaction.
+	 * @throws RuntimeException When rollback or session restoration cannot be verified.
 	 */
 	private static function restore_transaction_session( array $original, bool $attempted ): void {
 		global $wpdb;
@@ -105,6 +113,7 @@ trait CentralDraftTitleTransactionMethods {
 	 * @param string $title Requested title.
 	 * @param array  $backup Persisted prior state.
 	 * @param array  $context Trusted Runner context.
+	 * @throws RuntimeException When the guarded mutation or its cleanup cannot be verified.
 	 */
 	private function apply_locked( int $id, string $title, array $backup, array $context ): void {
 		global $wpdb;
@@ -193,6 +202,7 @@ trait CentralDraftTitleTransactionMethods {
 	 * @param array  $before Prior exact row.
 	 * @param array  $after Current exact row.
 	 * @param string $title Expected title.
+	 * @throws RuntimeException When readback does not match the exact permitted mutation.
 	 */
 	private static function assert_after( array $before, array $after, string $title ): void {
 		$before['post_title'] = $title;
