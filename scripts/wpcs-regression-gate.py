@@ -7,6 +7,7 @@ No blanket sniff exclusions and no reliance on a single total error count.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from collections import Counter
 import json
 import re
@@ -101,6 +102,70 @@ def load_counts(path: Path, source_root: Path | None = None) -> tuple[Counter, d
     return counts, totals
 
 
+# WPCS-001: proposed, separately reviewed exception for one fixed transaction
+# implementation. No runtime option or PR-supplied allowlist activates it.
+# Evidence: PR 1523, head 7023f2089889f2115dccf1228b4c66c053a5e79e,
+# WPCS run 48864403767, artifact 16563737827 (complete report retained).
+WPCS001_PATH = ROOT + "includes/Adapters/trait-centraldrafttitletransactionmethods.php"
+WPCS001_SHA256 = "1c3448d99f504055bc9b717f046a3877b86499ca8ce4c78b677acd2531a36b4d"
+WPCS001_DIRECT = "WordPress.DB.DirectDatabaseQuery.DirectQuery"
+WPCS001_NOCACHE = "WordPress.DB.DirectDatabaseQuery.NoCaching"
+WPCS001_POSITIONS = (
+    (28, 15, WPCS001_DIRECT), (28, 15, WPCS001_NOCACHE),
+    (46, 18, WPCS001_DIRECT), (46, 18, WPCS001_NOCACHE),
+    (92, 28, WPCS001_DIRECT), (92, 28, WPCS001_NOCACHE),
+    (100, 50, WPCS001_DIRECT), (100, 50, WPCS001_NOCACHE),
+    (103, 24, WPCS001_DIRECT), (103, 24, WPCS001_NOCACHE),
+    (125, 23, WPCS001_DIRECT), (125, 23, WPCS001_NOCACHE),
+    (133, 28, WPCS001_DIRECT), (138, 28, WPCS001_DIRECT),
+    (181, 28, WPCS001_DIRECT),
+)
+
+
+def wpcs001_findings(report_file: Path, root: Path | None, counts: Counter) -> Counter:
+    """Verify the whole file and exact report independently of baseline counts."""
+    report = json.loads(report_file.read_text(encoding="utf-8"))
+    entries = [entry for path, entry in report["files"].items()
+               if ROOT in path and ROOT + path.split(ROOT, 1)[1].replace("\\", "/") == WPCS001_PATH]
+    if root is None:
+        if entries:
+            raise ValueError("WPCS-001 requires exact trusted and candidate source roots")
+        return Counter()
+    path = root.resolve()
+    for part in Path(WPCS001_PATH).parts:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError("WPCS-001 rejects symlinked source paths")
+    if not path.exists():
+        if entries:
+            raise ValueError("WPCS-001 report references an absent approved source")
+        return Counter()
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != WPCS001_SHA256:
+        raise ValueError("WPCS-001 source bytes changed; separate review required")
+    if len(entries) != 1:
+        raise ValueError("WPCS-001 requires one complete, unambiguous file report")
+    entry = entries[0]
+    if (type(entry.get("errors")) is not int or entry["errors"] != 0
+            or type(entry.get("warnings")) is not int or entry["warnings"] != len(WPCS001_POSITIONS)):
+        raise ValueError("WPCS-001 report totals differ from the approved findings")
+    positions = Counter()
+    for item in entry["messages"]:
+        if (item.get("type") != "WARNING" or type(item.get("severity")) is not int
+                or item["severity"] != 5 or item.get("fixable") is not False
+                or type(item.get("line")) is not int or type(item.get("column")) is not int):
+            raise ValueError("WPCS-001 unexpected finding severity or location")
+        positions[(item["line"], item["column"], item["source"])] += 1
+    if positions != Counter(WPCS001_POSITIONS):
+        raise ValueError("WPCS-001 exact finding identities differ; separate review required")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    approved = Counter((WPCS001_PATH, "WARNING", sniff, re.sub(r"\s+", " ", lines[line - 1].strip()))
+                       for line, column, sniff in WPCS001_POSITIONS)
+    actual = Counter({key: count for key, count in counts.items() if key[0] == WPCS001_PATH})
+    if actual != approved:
+        raise ValueError("WPCS-001 findings disagree with the full scan comparison")
+    return approved
+
+
 def compare(
     base_file: Path, current_file: Path,
     base_root: Path | None = None, current_root: Path | None = None,
@@ -115,11 +180,24 @@ def compare(
         if count > base[(file, level, sniff, source)]
     ]
     additions.sort()
+    # Verify both sides even after the exact file becomes part of main. Never
+    # turn these reviewed warnings into an unrestricted legacy baseline slot.
+    base_approved = wpcs001_findings(base_file, base_root, base)
+    approved = wpcs001_findings(current_file, current_root, current)
+    if base_approved and not approved:
+        raise ValueError("WPCS-001 retirement requires separate review")
+    accepted = [item for item in additions if approved.get(item[:4], 0) >= item[4]]
+    additions = [item for item in additions if approved.get(item[:4], 0) < item[4]]
     message = (
         f"WordPress Coding Standards regression gate: baseline "
         f"{b['errors']} errors / {b['warnings']} warnings; "
         f"current {c['errors']} errors / {c['warnings']} warnings.\n"
     )
+    if approved:
+        message += (f"WPCS-001: {sum(approved.values())} exact reviewed warnings remain visible; "
+                    f"{sum(item[4] for item in accepted)} new findings accepted by the pinned exception.\n")
+        for line, column, sniff in WPCS001_POSITIONS:
+            message += f"  REVIEWED WARNING {sniff} in {WPCS001_PATH}:{line}:{column}\n"
     if additions:
         message += "NEW PHPCS findings (source + severity + file, not merely total):\n"
         message += "\n".join(
@@ -128,7 +206,7 @@ def compare(
             for file, level, sniff, source, extra in additions
         ) + "\n"
     else:
-        message += "PASS: no new findings compared with the exact trusted base.\n"
+        message += "PASS: no unapproved new findings compared with the exact trusted base.\n"
     suppression_errors = []
     if base_root is not None:
         base_directives = source_suppression_directives(base_root)
