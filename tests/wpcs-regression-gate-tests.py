@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Executable regression tests: drift and malformed WPCS evidence fail closed."""
+import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "wpcs-regression-gate.py"
@@ -112,3 +115,64 @@ with tempfile.TemporaryDirectory(prefix="wpcs-lines-") as directory:
         raise AssertionError("Moving a baseline suppression within one file must fail")
 
 print("WPCS per-file/sniff/source-line baseline regression and fail-closed parser tests OK")
+
+# Exercise the exception with synthetic exact bytes. Production pins are
+# immutable; only this test process substitutes a fixture hash and findings.
+spec = importlib.util.spec_from_file_location("wpcs_gate", SCRIPT)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+with tempfile.TemporaryDirectory(prefix="wpcs-exact-review-") as directory:
+    root = Path(directory)
+    before, after = root / "base", root / "candidate"
+    legacy = Path("plugin/wordpressconnector/includes/Auth.php")
+    for source in (before, after):
+        target = source / legacy
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"<?php\n")
+    target = after / gate.REVIEWED_TRANSACTION_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    reviewed_bytes = b"<?php\nfixed_transaction_query();\n"
+    target.write_bytes(reviewed_bytes)
+    relative = gate.REVIEWED_TRANSACTION_PATH.removeprefix(gate.ROOT)
+    sniff = "WordPress.DB.DirectDatabaseQuery.DirectQuery"
+    base_report = fixture({"includes/Auth.php": []})
+    candidate_report = fixture({"includes/Auth.php": [], relative: [("WARNING", sniff)]})
+    candidate_report["files"][PREFIX + relative]["messages"][0]["line"] = 2
+    bfile, cfile = root / "before.json", root / "after.json"
+    def compare_case(base_value, current_value, want_success):
+        bfile.write_text(json.dumps(base_value), encoding="utf-8")
+        cfile.write_text(json.dumps(current_value), encoding="utf-8")
+        errors, message = gate.compare(bfile, cfile, before, after)
+        assert (not errors) == want_success, message
+        return message
+    with patch.multiple(gate, REVIEWED_TRANSACTION_SHA256=hashlib.sha256(reviewed_bytes).hexdigest(),
+                        REVIEWED_TRANSACTION_FINDINGS=((2, sniff),)):
+        message = compare_case(base_report, candidate_report, True)
+        assert "REVIEWED EXCEPTION: 1" in message
+        compare_case(base_report, base_report, False)
+        extra = json.loads(json.dumps(candidate_report))
+        extra["files"][PREFIX + relative]["messages"].append(
+            {"type": "WARNING", "source": sniff, "line": 2, "column": 1})
+        extra["totals"]["warnings"] += 1
+        compare_case(base_report, extra, False)
+        wrong = json.loads(json.dumps(candidate_report))
+        wrong["files"][PREFIX + relative]["messages"][0]["type"] = "ERROR"
+        wrong["totals"] = {"errors": 1, "warnings": 0}
+        compare_case(base_report, wrong, False)
+        other = json.loads(json.dumps(candidate_report))
+        other["files"][PREFIX + "includes/Auth.php"]["messages"].append(
+            {"type": "WARNING", "source": sniff, "line": 1, "column": 1})
+        other["totals"]["warnings"] += 1
+        compare_case(base_report, other, False)
+        target.write_bytes(reviewed_bytes + b"// changed\n")
+        compare_case(base_report, candidate_report, False)
+        prior = before / gate.REVIEWED_TRANSACTION_PATH
+        prior.parent.mkdir(parents=True, exist_ok=True)
+        prior.write_bytes(reviewed_bytes)
+        compare_case(candidate_report, candidate_report, False)
+        target.write_bytes(reviewed_bytes + b"// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery\n")
+        assert "NEW PHP_CodeSniffer suppression" in compare_case(base_report, candidate_report, False)
+        target.write_bytes(reviewed_bytes)
+        assert gate.compare(bfile, cfile)[0], "No exception without both source roots"
+
+print("WPCS exact reviewed transaction exception tests OK")
