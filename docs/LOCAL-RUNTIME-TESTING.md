@@ -117,7 +117,19 @@ authorized by this token. Unknown outcomes must be reconciled first.
 
 The candidate uses the normal WordPress API and an exact InnoDB row
 transaction; it denies multisite and external object caches and verifies
-the post row before committing. The isolated runtime is MariaDB, not a
+the post row before committing.
+The private transaction trait keeps the fixed SQL visible to the full WPCS
+scan, without suppression comments or a generic SQL endpoint. It checks the
+connection ID, transaction state, autocommit and bounded lock timeout before
+writing, before commit and during verified session cleanup. A replacement
+connection is never treated as the original transaction. Unknown outcomes
+require independent reconciliation; do not retry automatically.
+The synthetic transaction contract is part of `scripts/run-contracts.sh`.
+It does not prove real database rollback or hook behavior. WordPress Core's
+public post APIs do not supply an equivalent InnoDB row lock and transaction
+API. Any remaining direct-database audit findings require a separately
+reviewed governance decision; the trusted audit and required gate are not
+modified by this implementation. The isolated runtime is MariaDB, not a
 guarantee of MySQL or hosting parity. Hooks may affect external systems
 or other tables and cannot be assumed reversible. Concurrent grant or
 role changes within an already running PHP request and custom database

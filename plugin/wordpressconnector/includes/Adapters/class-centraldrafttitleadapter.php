@@ -15,8 +15,12 @@ use Webactueel\WordPressConnector\Runtime\SnapshotStore;
 use Webactueel\WordPressConnector\Security\OAuthResourceServer;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 
+require_once __DIR__ . '/trait-centraldrafttitletransactionmethods.php';
+
 /** Authenticated central staging draft title operations. */
 final class CentralDraftTitleAdapter {
+	use CentralDraftTitleTransactionMethods;
+
 	/**
 	 * Register the narrow actions. No action accepts a general post payload.
 	 *
@@ -89,29 +93,6 @@ final class CentralDraftTitleAdapter {
 			throw new RuntimeException( 'Native draft-title grant or supported staging runtime unavailable.' );
 		}
 		return $claims;
-	}
-
-	/**
-	 * Read the exact persisted row, bypassing the post object cache.
-	 *
-	 * @param int  $id Exact post ID.
-	 * @param bool $lock Acquire the InnoDB row lock in our own transaction.
-	 * @return array Actual persisted state.
-	 * @throws RuntimeException When the target is not an editable draft.
-	 */
-	private static function row( int $id, bool $lock = false ): array {
-		global $wpdb;
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Exact single-row native state and transaction guard; no caller SQL.
-		$row = $lock
-			? $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->posts} WHERE ID = %d FOR UPDATE", $id ), ARRAY_A )
-			: $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$wpdb->posts} WHERE ID = %d", $id ), ARRAY_A );
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		if ( ! is_array( $row ) || (int) ( $row['ID'] ?? 0 ) !== $id
-			|| 'post' !== ( $row['post_type'] ?? '' ) || 'draft' !== ( $row['post_status'] ?? '' )
-			|| '' !== ( $row['post_password'] ?? null ) || ! is_string( $row['post_title'] ?? null ) ) {
-			throw new RuntimeException( 'Exact unpublished draft unavailable.' );
-		}
-		return $row;
 	}
 
 	/**
@@ -214,109 +195,5 @@ final class CentralDraftTitleAdapter {
 		}
 		$this->apply_locked( $id, $payload['title'], $backup, $context );
 		return $result;
-	}
-
-	/**
-	 * Update via the native WordPress API under a bounded InnoDB row lock.
-	 * This candidate fails closed on unsupported database/session semantics.
-	 * A hook that commits or reconnects makes the result unknown.
-	 *
-	 * @param int    $id Exact draft.
-	 * @param string $title Requested title.
-	 * @param array  $backup Persisted prior state.
-	 * @param array  $context Trusted Runner context.
-	 * @throws RuntimeException When the native update cannot be verified.
-	 */
-	private function apply_locked( int $id, string $title, array $backup, array $context ): void {
-		global $wpdb;
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fixed transaction and exact table engine checks for staging row-lock semantics.
-		$previous = $wpdb->get_var( 'SELECT @@session.innodb_lock_wait_timeout' );
-		if ( ! is_numeric( $previous ) || (int) $previous < 1
-			|| '0' !== (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) {
-			throw new RuntimeException( 'Supported standalone database session required.' );
-		}
-		foreach ( array( $wpdb->posts, $wpdb->postmeta, $wpdb->options, $wpdb->terms, $wpdb->term_taxonomy, $wpdb->term_relationships ) as $table ) {
-			$engine = $wpdb->get_var( $wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s', $table ) );
-			if ( 'InnoDB' !== $engine ) {
-				throw new RuntimeException( 'Transactional WordPress tables required.' );
-			}
-		}
-		$started = false;
-		try {
-			if ( false === $wpdb->query( 'SET SESSION innodb_lock_wait_timeout = 1' ) || false === $wpdb->query( 'START TRANSACTION' ) ) {
-				throw new RuntimeException( 'Native row-lock transaction unavailable.' );
-			}
-			$started = true;
-			if ( '1' !== (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) {
-				throw new RuntimeException( 'Native transaction not verified.' );
-			}
-			$before = self::row( $id, true );
-			if ( self::claims( $context, $id ) !== $backup['claims']
-				|| ! hash_equals( $backup['snapshot'], self::snapshot( $before ) )
-				|| $backup['title'] !== $before['post_title'] ) {
-				throw new RuntimeException( 'Stale native draft or revoked grant.' );
-			}
-			// Do not overwrite another editor's visible active editing session.
-			$edit_lock = get_post_meta( $id, '_edit_lock', true );
-			if ( is_string( $edit_lock ) && '' !== $edit_lock ) {
-				$parts = explode( ':', $edit_lock );
-				if ( isset( $parts[0] ) && ctype_digit( $parts[0] ) && (int) $parts[0] > time() - 150 ) {
-					throw new RuntimeException( 'Draft is being edited in WordPress.' );
-				}
-			}
-			wp_cache_delete( $id, 'posts' );
-			if ( $title !== $before['post_title'] ) {
-				$updated = wp_update_post(
-					wp_slash(
-						array(
-							'ID'         => $id,
-							'post_title' => $title,
-							'edit_date'  => true,
-						)
-					),
-					true
-				);
-				if ( is_wp_error( $updated ) || $id !== $updated ) {
-					throw new RuntimeException( 'Native draft title write failed.' );
-				}
-			}
-			if ( '1' !== (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) {
-				throw new RuntimeException( 'Native transaction interrupted; outcome requires reconciliation.' );
-			}
-			$after = self::row( $id );
-			self::assert_after( $before, $after, $title );
-			if ( self::claims( $context, $id ) !== $backup['claims'] || false === $wpdb->query( 'COMMIT' ) ) {
-				throw new RuntimeException( 'Native commit or grant not verified.' );
-			}
-			$started = false;
-			if ( '0' !== (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) {
-				throw new RuntimeException( 'Native commit state unknown.' );
-			}
-			self::assert_after( $before, self::row( $id ), $title );
-		} finally {
-			if ( $started && '1' === (string) $wpdb->get_var( 'SELECT @@session.in_transaction' ) ) {
-				$wpdb->query( 'ROLLBACK' );
-			}
-			$wpdb->query( $wpdb->prepare( 'SET SESSION innodb_lock_wait_timeout = %d', (int) $previous ) );
-			wp_cache_delete( $id, 'posts' );
-		}
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-	}
-
-	/**
-	 * Require exact title and no unrelated persisted row changes. Core is
-	 * allowed to refresh its two modification timestamps.
-	 *
-	 * @param array  $before Prior exact row.
-	 * @param array  $after Current exact row.
-	 * @param string $title Expected title.
-	 * @throws RuntimeException When WordPress did not preserve the contract.
-	 */
-	private static function assert_after( array $before, array $after, string $title ): void {
-		$before['post_title'] = $title;
-		unset( $before['post_modified'], $before['post_modified_gmt'], $after['post_modified'], $after['post_modified_gmt'] );
-		if ( $before !== $after ) {
-			throw new RuntimeException( 'Native draft readback did not match the exact title-only mutation.' );
-		}
 	}
 }
