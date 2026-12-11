@@ -36,6 +36,7 @@ final class OAuthResourceServer {
 	private const SCOPE                   = 'wpconnector:read';
 	private const UPDATE_SCOPE            = 'wpconnector:update';
 	private const FILES_SCOPE             = 'wpconnector:files';
+	private const DRAFT_TITLE_SCOPE       = 'wpconnector:draft-title';
 	private const MAX_TOKEN_AGE           = 3600;
 	private const MAX_INTROSPECTION_BYTES = 16384;
 	private const RATE_LIMIT_PER_IP       = 12;
@@ -58,6 +59,14 @@ final class OAuthResourceServer {
 	 * @var bool
 	 */
 	private bool $staging_files_authorized = false;
+
+	/**
+	 * Ephemeral native bearer for revalidation immediately before a scoped
+	 * draft operation. Never persisted, logged or returned.
+	 *
+	 * @var string|null
+	 */
+	private ?string $draft_title_bearer = null;
 
 	/**
 	 * Return strictly configured, site-local OAuth settings.
@@ -148,6 +157,9 @@ final class OAuthResourceServer {
 		}
 		if ( ! empty( $config['native'] ) && NativeOAuthServer::staging_files_enabled() ) {
 			$scopes[] = self::FILES_SCOPE;
+		}
+		if ( ! empty( $config['native'] ) && null !== NativeOAuthServer::central_draft_title_binding() ) {
+			$scopes[] = self::DRAFT_TITLE_SCOPE;
 		}
 		return array(
 			'resource'                 => self::resource(),
@@ -257,6 +269,32 @@ final class OAuthResourceServer {
 		return true;
 	}
 
+	/**
+	 * Revalidate the native grant for this exact post and current user.
+	 * External issuers, read tokens and other clients cannot enter this lane.
+	 *
+	 * @param int $post_id Exact requested native post ID.
+	 * @return array|null Minimal verified target binding.
+	 */
+	public function draft_title_claims( int $post_id ): ?array {
+		if ( ! $this->authenticated || null === $this->draft_title_bearer || $post_id <= 0 ) {
+			return null;
+		}
+		$claims = NativeOAuthServer::introspect( $this->draft_title_bearer );
+		if ( ! is_array( $claims ) || ( $claims['draft_post_id'] ?? null ) !== $post_id
+			|| ( $claims['scope'] ?? '' ) !== self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE
+			|| ( $claims['client_id'] ?? '' ) !== 'webactueel-central-mcp-staging'
+			|| ( $claims['user_id'] ?? null ) !== get_current_user_id()
+			|| ! is_string( $claims['draft_epoch'] ?? null ) ) {
+			return null;
+		}
+		return array(
+			'user_id' => $claims['user_id'],
+			'post_id' => $post_id,
+			'epoch'   => $claims['draft_epoch'],
+		);
+	}
+
 	/** Authorizes ONLY native-OAuth staging file actions under a separate consented scope. */
 	public function can_edit_staging_files(): bool {
 		return $this->authenticated && $this->staging_files_authorized;
@@ -273,6 +311,7 @@ final class OAuthResourceServer {
 		$this->authenticated            = false;
 		$this->update_authorized        = false;
 		$this->staging_files_authorized = false;
+		$this->draft_title_bearer       = null;
 
 		$authorization = (string) $request->get_header( 'authorization' );
 		if ( '' === $authorization || 0 !== stripos( $authorization, 'bearer' ) ) {
@@ -376,6 +415,13 @@ final class OAuthResourceServer {
 			&& NativeOAuthServer::staging_files_enabled()
 			&& in_array( self::FILES_SCOPE, preg_split( '/ +/', $scope ), true )
 			&& ( user_can( $config['user_id'], 'edit_plugins' ) || user_can( $config['user_id'], 'edit_themes' ) );
+		// Keep the token only within this authenticated request. Revalidation
+		// checks the current native grant again under the mutation lock.
+		if ( ! empty( $config['native'] ) && self::SCOPE . ' ' . self::DRAFT_TITLE_SCOPE === $scope
+			&& 'webactueel-central-mcp-staging' === ( $claims['client_id'] ?? null )
+			&& is_int( $claims['draft_post_id'] ?? null ) ) {
+			$this->draft_title_bearer = $match[1];
+		}
 		wp_set_current_user( $config['user_id'] );
 		$this->authenticated = true;
 		return true;

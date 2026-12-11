@@ -16,19 +16,22 @@ import {CONFIGURATION_PATH,configurationRequest,configurationPage} from './site-
 import {boundedJson} from '../../src/site-read-broker.mjs';
 import {STAGING} from '../../staging-config.mjs';
 import {hostingResourcePolicy} from './hosting-resource-policy.mjs';
+import {directTitleOAuthPolicy} from './direct-title-oauth-policy.mjs';
 
 const hostingPolicy=hostingResourcePolicy(workerBindings);
+const resourcePolicy=directTitleOAuthPolicy(workerBindings,hostingPolicy);
 
 const provider = new OAuthAuthorizationServer({
   issuer: workerBindings.ISSUER,
-  ...hostingPolicy.options,
+  ...resourcePolicy.options,
   clientIdMetadataDocumentEnabled: true,
   clientRegistrationEndpoint: '/oauth/register',
   // Browser enrollment is temporary, not another persistent MCP client.
   // Limit only the exact separately registered staging client, including
   // direct token exchanges; all existing app grants retain their defaults.
   tokenExchangeCallback({env,clientId,subjectClientId,grantType,scope,requestedScope,resource}){
-    if(hostingPolicy.enabled&&(!hostingPolicy.accept({resource,scope})||!hostingPolicy.accept({resource,scope:requestedScope}))){
+    if(!resourcePolicy.exchange({clientId,subjectClientId,grantType,scope,requestedScope,resource}) ||
+        (hostingPolicy.enabled&&(!resourcePolicy.accept({resource,scope,clientId})||!resourcePolicy.accept({resource,scope:requestedScope,clientId})))){
       throw new OAuthError('invalid_scope',{description:'Resource scope unavailable'});
     }
     const retired=env?.SITE_RETIRED_ENROLLMENT_CLIENT_ID;
@@ -76,6 +79,8 @@ function consentPage(details, authRequest, handle) {
     '<p>Access is returned to: <strong>', host, '</strong></p>',
     '<p>Requested permissions: <strong>', scopes, '</strong></p>',
     '<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>',
+    ...(authRequest.scope.some(scope=>['sites:files-text:direct','sites:elementor-heading:direct','sites:woocommerce-draft-name:direct'].includes(scope))?['<p>Direct management requires separate revocable standing website-owner grants for the specific approved files, draft headings or draft product names. No arbitrary code or publication access.</p>']:[]),
+    ...(authRequest.scope.includes('sites:draft-title:direct')?['<p>Direct draft-title editing requires a separate, revocable website-owner grant for each approved post. It never publishes or grants other write access.</p>']:[]),
     '<form method="post" action="/authorize">',
     '<input type="hidden" name="handle" value="', escapeHtml(handle), '">',
     '<button type="submit" name="decision" value="approve">Approve and sign in with GitHub</button>',
@@ -96,7 +101,7 @@ async function consent(request, env) {
   const oauth = provider.getOAuthApi(env);
   if (request.method === 'GET') {
     const authRequest = await oauth.parseAuthRequest(request);
-    if(!firstBrowserAuthorization(authRequest,env)||!hostingPolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
+    if(!firstBrowserAuthorization(authRequest,env)||!resourcePolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
     const details = await oauth.describeConsent(authRequest);
     const begun = await oauth.beginConsent(authRequest);
     const headers = new Headers(begun.headers);
@@ -114,7 +119,7 @@ async function consent(request, env) {
     return new Response(null, {status: 302, headers: denied.headers});
   }
   const approved = await oauth.approveConsent(request, handle);
-  if(!firstBrowserAuthorization(approved.request,env)||!hostingPolicy.accept(approved.request))return new Response('Resource scope unavailable',{status:400});
+  if(!firstBrowserAuthorization(approved.request,env)||!resourcePolicy.accept(approved.request))return new Response('Resource scope unavailable',{status:400});
   const verifier = newPkceVerifier();
   const pending = await oauth.beginUpstream(approved.request, {
     data: {verifier},
@@ -131,7 +136,7 @@ async function finishGithub(request, env) {
   const pending = await oauth.finishUpstream(request);
   const original = pending.request;
   if(!firstBrowserAuthorization(original,env))return new Response(null,{status:400});
-  if(!hostingPolicy.accept(original)){
+  if(!resourcePolicy.accept(original)){
     pending.headers.set('Location', authorizationErrorRedirect(original, 'access_denied'));
     return new Response(null, {status:302,headers:pending.headers});
   }
@@ -215,11 +220,11 @@ export default class AuthServer extends WorkerEntrypoint {
 
   async validateToken(resource, token) {
     await loadLoginConfig(this.env);
-    if(!hostingPolicy.options.resources.includes(resource))return null;
+    if(!resourcePolicy.options.resources.includes(resource))return null;
     const claims=await provider.validateToken(resource, token, this.env);
     if(claims?.clientId&&claims.clientId===this.env.OUTBOUND_FIRST_BROWSER_CLIENT_ID&&!firstBrowserReady(this.env))return null;
     if(!claims||claims.audience!==resource||
-      (this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&claims.clientId===this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID)||!hostingPolicy.accept({resource,scope:claims.scope}))return null;
+      (this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&claims.clientId===this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID)||!resourcePolicy.accept({resource,scope:claims.scope,clientId:claims.clientId}))return null;
     return claims;
   }
 }

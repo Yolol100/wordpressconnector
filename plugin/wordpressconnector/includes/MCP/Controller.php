@@ -902,13 +902,22 @@ final class Controller {
 		if ( ! is_bool( $dry_run ) || ! is_bool( $confirm ) ) {
 			return $this->tool_error( 'dry_run and confirm must be booleans.' );
 		}
-		// Native OAuth is read-only unless this token has a separately consented
-		// staging-file scope. Never inherit GitHub or browser permissions.
+		// The three exact draft-title actions require a separately consented
+		// native staging bearer. Never inherit GitHub or browser permissions.
+		$draft_title_action = in_array( $action, array( 'post.draft_title.read', 'post.draft_title.prepare', 'post.draft_title.apply' ), true );
+		if ( $draft_title_action && ( null === $this->oauth_resource
+			|| ! is_int( $arguments['payload']['id'] ?? null )
+			|| null === $this->oauth_resource->draft_title_claims( $arguments['payload']['id'] )
+			|| isset( $arguments['expected_fingerprint'] ) || isset( $arguments['expected_state_token'] ) ) ) {
+			return $this->tool_error( 'An exact native draft-title grant is required.' );
+		}
+		// Native OAuth otherwise permits only read-only inspection and the
+		// separately consented staging-file scope.
 		if ( null !== $this->oauth_resource && $this->oauth_resource->isAuthenticated() ) {
 			$read_only_probe = in_array( $action, array( 'connector.discover', 'site.identity.inspect' ), true )
 				&& true === $dry_run && false === $confirm && array() === $arguments['payload'];
-			if ( ! $read_only_probe && ! $this->staging_file_action_allowed( $action, $arguments['payload'], $dry_run, $confirm ) ) {
-				return $this->tool_error( 'OAuth bearer access is restricted to read-only site inspection or separately approved staging file edits.' );
+			if ( ! $read_only_probe && ! $draft_title_action && ! $this->staging_file_action_allowed( $action, $arguments['payload'], $dry_run, $confirm ) ) {
+				return $this->tool_error( 'OAuth bearer access is restricted to read-only site inspection or separately approved staging actions.' );
 			}
 		}
 
@@ -993,6 +1002,7 @@ final class Controller {
 				'authenticated_user_id'      => get_current_user_id(),
 				'require_release_provenance' => $require_release_provenance,
 				'require_owner_approval'     => $require_owner_approval,
+				'native_draft_resource'      => in_array( $action, array( 'post.draft_title.read', 'post.draft_title.prepare', 'post.draft_title.apply' ), true ) ? $this->oauth_resource : null,
 			)
 		);
 	}

@@ -17,6 +17,7 @@ use Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter;
 use Webactueel\WordPressConnector\Adapters\CacheMaintenanceAdapter;
 use Webactueel\WordPressConnector\Adapters\CodeSnippetsAdapter;
 use Webactueel\WordPressConnector\Adapters\CoreAdapter;
+use Webactueel\WordPressConnector\Adapters\CentralDraftTitleAdapter;
 use Webactueel\WordPressConnector\Adapters\CustomCssAdapter;
 use Webactueel\WordPressConnector\Adapters\DiscoveryAdapter;
 use Webactueel\WordPressConnector\Adapters\ElementorAdapter;
@@ -82,6 +83,7 @@ final class Plugin {
 			new ConnectionReadinessAdapter(),
 			new AbilitiesAdapter(),
 			new CoreAdapter(),
+			new CentralDraftTitleAdapter(),
 			new GutenbergAdapter(),
 			new SiteEditorAdapter(),
 			new ElementorCapabilitiesAdapter(),
