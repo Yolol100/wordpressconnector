@@ -16,6 +16,12 @@ final class NativeOAuthServer {
 	private const REDIRECT         = 'https://chatgpt.com/connector_platform_oauth_redirect';
 	private const CENTRAL_CLIENT   = 'webactueel-central-mcp-staging';
 	private const CENTRAL_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
+
+	private const PRODUCTION_CLIENT   = 'webactueel-central-mcp-production-read';
+	private const PRODUCTION_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/production-callback';
+	private const PRODUCTION_MODE     = 'central-production-read';
+	private const PRODUCTION_DISABLED = 'central-production-read-disabled';
+
 	private const OPT_ENABLED      = 'wpconnector_native_oauth_enabled';
 	private const OPT_REVISION     = 'wpconnector_native_oauth_revision';
 	private const OPT_INSTALLATION = 'wpconnector_native_oauth_installation';
@@ -41,6 +47,7 @@ final class NativeOAuthServer {
 	public static function is_enabled(): bool {
 		$approval = get_option( self::OPT_ENABLED, array() );
 		$home     = home_url( '/' );
+		$mode     = $approval['mode'] ?? '';
 		$mcp      = rest_url( self::NAMESPACE . '/mcp' );
 		$admin    = admin_url( 'admin-post.php' );
 		return is_array( $approval )
@@ -48,7 +55,8 @@ final class NativeOAuthServer {
 			&& is_int( $approval['approved_by'] ?? null )
 			&& $approval['approved_by'] > 0
 			&& null !== self::installation_id()
-			&& ( 'central' !== ( $approval['mode'] ?? '' ) || self::central_setup_available() )
+			&& ( 'central' !== $mode || self::central_setup_available() )
+			&& ( self::PRODUCTION_MODE !== $mode || self::production_setup_available() )
 			&& ! defined( 'WPCONNECTOR_OAUTH_ISSUER' )
 			&& is_ssl()
 			&& 'https' === wp_parse_url( $home, PHP_URL_SCHEME )
@@ -237,21 +245,65 @@ final class NativeOAuthServer {
 			&& 'https' === wp_parse_url( $origin, PHP_URL_SCHEME );
 	}
 
+	/** The production client requires an independent, exact server-side opt-in. */
+	private static function production_setup_available(): bool {
+		$origin = self::issuer();
+		return defined( 'WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN' )
+			&& ! defined( 'WPCONNECTOR_OAUTH_ISSUER' )
+			&& is_ssl() && ! is_multisite()
+			&& 'production' === wp_get_environment_type()
+			&& constant( 'WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN' ) === $origin
+			&& OAuthResourceServer::resource() === $origin . '/wp-json/' . self::NAMESPACE . '/mcp'
+			&& admin_url( 'admin-post.php' ) === $origin . '/wp-admin/admin-post.php'
+			&& 'https' === wp_parse_url( $origin, PHP_URL_SCHEME )
+			&& 1 === preg_match( '#\Ahttps://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\z#D', $origin );
+	}
+
+	/**
+	 * The two statically registered clients never share a redirect path.
+	 *
+	 * @param string $client_id Exact OAuth client identifier.
+	 */
+	private static function central_redirect( string $client_id ): string {
+		if ( self::PRODUCTION_CLIENT === $client_id ) {
+			return self::PRODUCTION_REDIRECT;
+		}
+		return self::CENTRAL_CLIENT === $client_id ? self::CENTRAL_REDIRECT : '';
+	}
+
 	/** The centrally managed installation has exactly one enrollment route. */
 	public static function central_only_profile(): bool {
 		$approval = get_option( self::OPT_ENABLED, null );
-		if ( 'central-disabled' === $approval || ( is_array( $approval ) && 'central' === ( $approval['mode'] ?? '' ) ) ) {
+		if ( in_array( $approval, array( 'central-disabled', self::PRODUCTION_DISABLED ), true )
+			|| ( is_array( $approval ) && in_array( $approval['mode'] ?? '', array( 'central', self::PRODUCTION_MODE ), true ) ) ) {
 			return true;
 		}
-		// Never select a new profile by hiding a previous local authorization.
-		return self::central_setup_available()
-			&& ( null === $approval || '0' === $approval )
-			&& ! SitePairing::has_stored_approval();
+		// An existing native authorization is never overwritten by a new profile.
+		if ( null !== $approval && '0' !== $approval ) {
+			return false;
+		}
+		// An exact production opt-in may retain a valid, site-bound GitHub approval.
+		// Staging and invalid legacy records keep their existing behavior.
+		if ( SitePairing::has_stored_approval() ) {
+			return self::production_setup_available() && SitePairing::pairedAdministratorId() > 0;
+		}
+		return self::central_setup_available() || self::production_setup_available();
 	}
 
-	/** A local, approved native mode is still required for every token operation. */
-	private static function central_client_enabled(): bool {
-		return self::is_enabled() && self::central_setup_available();
+	/**
+	 * A local, approved native mode is still required for every token operation.
+	 *
+	 * @param string $client_id Exact OAuth client identifier.
+	 */
+	private static function central_client_enabled( string $client_id ): bool {
+		if ( ! self::is_enabled() ) {
+			return false;
+		}
+		if ( self::PRODUCTION_CLIENT === $client_id ) {
+			$approval = get_option( self::OPT_ENABLED, array() );
+			return self::PRODUCTION_MODE === ( $approval['mode'] ?? '' ) && self::production_setup_available();
+		}
+		return self::CENTRAL_CLIENT === $client_id && self::central_setup_available();
 	}
 
 	/**
@@ -262,8 +314,17 @@ final class NativeOAuthServer {
 	 * @param string $redirect  Exact callback.
 	 */
 	private static function central_setup_request( string $client_id, string $redirect ): bool {
-		return self::CENTRAL_CLIENT === $client_id && self::CENTRAL_REDIRECT === $redirect
-			&& self::central_setup_available() && self::central_only_profile() && ! self::has_prior_approval();
+		if ( '' === $redirect || self::central_redirect( $client_id ) !== $redirect
+			|| ! self::central_only_profile() || self::has_prior_approval() ) {
+			return false;
+		}
+		$approval = get_option( self::OPT_ENABLED, null );
+		if ( self::PRODUCTION_CLIENT === $client_id ) {
+			return self::production_setup_available()
+				&& in_array( $approval, array( null, '0', self::PRODUCTION_DISABLED ), true )
+				&& ( ! SitePairing::has_stored_approval() || SitePairing::pairedAdministratorId() > 0 );
+		}
+		return self::central_setup_available() && in_array( $approval, array( null, '0', 'central-disabled' ), true );
 	}
 
 	/**
@@ -302,16 +363,20 @@ final class NativeOAuthServer {
 
 	/**
 	 * Offer the fixed central setup link only to an administrator of the
-	 * explicitly approved staging origin. Activation alone grants nothing.
+	 * explicitly approved origin. Activation alone grants nothing.
 	 *
 	 * @return string Empty when central enrollment is unavailable.
 	 */
 	public static function central_connection_url(): string {
-		if ( ( ! self::central_client_enabled() && ! self::central_setup_request( self::CENTRAL_CLIENT, self::CENTRAL_REDIRECT ) )
-			|| ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return '';
 		}
-		return 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/connect?origin=' . rawurlencode( self::issuer() );
+		$client_id = self::production_setup_available() ? self::PRODUCTION_CLIENT : self::CENTRAL_CLIENT;
+		if ( ! self::central_client_enabled( $client_id ) && ! self::central_setup_request( $client_id, self::central_redirect( $client_id ) ) ) {
+			return '';
+		}
+		$path = self::PRODUCTION_CLIENT === $client_id ? '/wordpress/production-connect' : '/wordpress/connect';
+		return 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev' . $path . '?origin=' . rawurlencode( self::issuer() );
 	}
 
 	/**
@@ -321,7 +386,7 @@ final class NativeOAuthServer {
 	 */
 	private static function client_allowed( string $client_id ): bool {
 		return ( self::CLIENT_ID === $client_id && ! self::central_only_profile() )
-			|| ( self::CENTRAL_CLIENT === $client_id && self::central_client_enabled() );
+			|| self::central_client_enabled( $client_id );
 	}
 
 	/**
@@ -333,7 +398,7 @@ final class NativeOAuthServer {
 	 */
 	private static function client_scope_allowed( string $client_id, string $scope ): bool {
 		return self::client_allowed( $client_id )
-			&& ( self::CENTRAL_CLIENT === $client_id ? self::SCOPE === $scope : self::scope_allowed( $scope ) );
+			&& ( '' !== self::central_redirect( $client_id ) ? self::SCOPE === $scope : self::scope_allowed( $scope ) );
 	}
 
 	/**
@@ -343,8 +408,9 @@ final class NativeOAuthServer {
 	 * @param string $client_id Exact OAuth client identifier.
 	 */
 	private static function redirect_valid( string $redirect, string $client_id = self::CLIENT_ID ): bool {
-		if ( self::CENTRAL_CLIENT === $client_id ) {
-			return self::central_client_enabled() && self::CENTRAL_REDIRECT === $redirect;
+		$central = self::central_redirect( $client_id );
+		if ( '' !== $central ) {
+			return self::central_client_enabled( $client_id ) && $central === $redirect;
 		}
 		if ( self::CLIENT_ID !== $client_id || self::central_only_profile() ) {
 			return false;
@@ -366,7 +432,7 @@ final class NativeOAuthServer {
 		}
 		// This public client is statically registered by the site owner, with
 		// one fixed callback and mandatory PKCE. It has no dynamic metadata URL.
-		if ( self::CENTRAL_CLIENT === $client_id ) {
+		if ( '' !== self::central_redirect( $client_id ) ) {
 			return true;
 		}
 		$cached = get_transient( 'wpconnector_native_oauth_cimd_verified' );
@@ -473,7 +539,7 @@ final class NativeOAuthServer {
 			$params['redirect_uri']
 		);
 		// Allow only the already-pinned OAuth callback host for this redirect.
-		$callback_host  = self::CENTRAL_CLIENT === $params['client_id'] ? wp_parse_url( self::CENTRAL_REDIRECT, PHP_URL_HOST ) : 'chatgpt.com';
+		$callback_host  = wp_parse_url( $params['redirect_uri'], PHP_URL_HOST );
 		$allow_callback = static function ( array $hosts ) use ( $callback_host ): array {
 			$hosts[] = $callback_host;
 			return $hosts;
@@ -510,7 +576,7 @@ final class NativeOAuthServer {
 
 	/** Authorize. */
 	public function authorize(): void {
-		if ( ! self::is_enabled() && ! self::central_setup_available() ) {
+		if ( ! self::is_enabled() && ! self::central_setup_available() && ! self::production_setup_available() ) {
 			wp_die( 'OAuth authorization is disabled.', 'OAuth unavailable', array( 'response' => 404 ) );
 		}
 		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REQUEST_METHOD'] ) ) : '';
@@ -557,7 +623,7 @@ final class NativeOAuthServer {
 			// The single WordPress consent POST also enables the local native
 			// mode on first enrollment. No separate settings toggle is needed.
 			if ( $setup ) {
-				self::initialize_mode( 'central' );
+				self::initialize_mode( self::PRODUCTION_CLIENT === $params['client_id'] ? self::PRODUCTION_MODE : 'central' );
 			}
 			if ( ! self::client_scope_allowed( $params['client_id'], $granted_scope ) ) {
 				self::send_callback( $params, array( 'error' => 'access_denied' ) );
@@ -584,7 +650,9 @@ final class NativeOAuthServer {
 		header( 'X-Frame-Options: DENY', true );
 		$is_central = self::CENTRAL_CLIENT === $params['client_id'];
 		$html       = '<h1>' . ( $is_central ? esc_html__( 'Connect Webactueel Management to this staging site', 'wordpressconnector' ) : esc_html__( 'Connect ChatGPT to this WordPress site', 'wordpressconnector' ) ) . '</h1>';
-		if ( $is_central ) {
+		if ( self::PRODUCTION_CLIENT === $params['client_id'] ) {
+			$html .= '<p>' . esc_html__( 'Allow Webactueel to read the identity and connector status of this live site. This connection cannot edit content or files, install updates, or access another site.', 'wordpressconnector' ) . '</p>';
+		} elseif ( $is_central ) {
 			$html .= '<p>' . esc_html__( 'Authorize the registered Webactueel staging server to inspect this exact site. This connection cannot edit files or content, install updates or authorize another site.', 'wordpressconnector' ) . '</p>';
 		} elseif ( $files_requested && $files_permitted ) {
 			$html .= '<p>' . esc_html__( 'Optional staging file editing is available for this administrator. It is limited to existing CSS, TXT and Markdown files and still requires explicit confirmation, SHA-256 checks and rollback.', 'wordpressconnector' ) . '</p>';
@@ -1110,11 +1178,13 @@ final class NativeOAuthServer {
 	/**
 	 * Establish a fresh local OAuth epoch only after explicit admin consent.
 	 *
-	 * @param string $mode Either the existing standalone mode or central.
+	 * @param string $mode Exact approved native profile.
 	 */
 	private static function initialize_mode( string $mode ): void {
-		if ( ! current_user_can( 'manage_options' ) ||
-			( 'central' === $mode && ! self::central_setup_request( self::CENTRAL_CLIENT, self::CENTRAL_REDIRECT ) ) ) {
+		$client_id = self::PRODUCTION_MODE === $mode ? self::PRODUCTION_CLIENT : self::CENTRAL_CLIENT;
+		if ( ! current_user_can( 'manage_options' )
+			|| ! in_array( $mode, array( 'standalone', 'central', self::PRODUCTION_MODE ), true )
+			|| ( 'standalone' !== $mode && ! self::central_setup_request( $client_id, self::central_redirect( $client_id ) ) ) ) {
 			wp_die( 'Native OAuth setup is not authorized.', 'Forbidden', array( 'response' => 403 ) );
 		}
 		if ( ! is_ssl() || 'https' !== wp_parse_url( rest_url( self::NAMESPACE . '/mcp' ), PHP_URL_SCHEME )
@@ -1138,8 +1208,8 @@ final class NativeOAuthServer {
 			'site'        => self::issuer(),
 			'approved_by' => get_current_user_id(),
 		);
-		if ( 'central' === $mode ) {
-			$approval['mode'] = 'central';
+		if ( 'standalone' !== $mode ) {
+			$approval['mode'] = $mode;
 		}
 		update_option( self::OPT_ENABLED, $approval, false );
 		if ( ! self::is_enabled() || get_option( self::OPT_ENABLED, null ) !== $approval ) {
@@ -1196,7 +1266,12 @@ final class NativeOAuthServer {
 				}
 			}
 		} elseif ( 'disable' === $decision ) {
+			$approval = get_option( self::OPT_ENABLED, null );
 			$disabled = self::central_only_profile() ? 'central-disabled' : '0';
+			if ( self::PRODUCTION_DISABLED === $approval || ( is_array( $approval ) && self::PRODUCTION_MODE === ( $approval['mode'] ?? '' ) )
+				|| ( 'central-disabled' !== $approval && ! self::has_prior_approval() && self::production_setup_available() && self::central_only_profile() ) ) {
+				$disabled = self::PRODUCTION_DISABLED;
+			}
 			update_option( self::OPT_ENABLED, $disabled, false );
 			if ( get_option( self::OPT_ENABLED, null ) !== $disabled ) {
 				wp_die( 'Unable to revoke native OAuth approval.', 'OAuth unavailable', array( 'response' => 503 ) );

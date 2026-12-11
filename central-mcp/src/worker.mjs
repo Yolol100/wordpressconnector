@@ -1,11 +1,17 @@
+import {readProfile} from './native-read-profile.mjs';
 import { OAuthResourceServer, insufficientScope } from '@cloudflare/workers-oauth-provider';
+import { createCentralServer } from './central-server.mjs';
 import { createMcpHandler, getMcpAuthContext } from 'agents/mcp/server';
 import { env as bindings, WorkerEntrypoint } from 'cloudflare:workers';
+import { z } from 'zod';
 import { AccessDenied } from './site-policy.mjs';
-import { createCentralServer } from './central-server.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
+import { outboundReady, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
+import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
+import {STAGING} from '../staging-config.mjs';
 
 const READ_SCOPE = 'sites:read';
+const selected=readProfile(bindings.SITE_ENROLLMENT_PROFILE);
 
 function requestActor(context) {
   // These fields are populated only by a validated OAuth resource-server token.
@@ -23,8 +29,48 @@ function requestActor(context) {
   };
 }
 
+function toolResponse(payload) {
+  return { content: [{type: 'text', text: JSON.stringify(payload)}] };
+}
+
+function toolFailure() {
+  // Do not disclose WordPress identifiers or other tenants on failures.
+  return { isError: true, content: [{type: 'text', text: 'This site is unavailable or access was denied.'}] };
+}
+
 function createServer() {
-  return createCentralServer({registry: bindings.REGISTRY, broker: bindings.SITE_READ_BROKER, requestActor});
+  const server = createCentralServer({registry: bindings.REGISTRY, broker: bindings.SITE_READ_BROKER, requestActor});
+
+  // Fixed first-party browser entry, offered by the SAME app. This is not
+  // an OAuth token, automatic enrollment or an app reconfiguration API.
+  if(bindings.SITE_ENROLLMENT_ENABLED==='1'&&bindings.MCP_SERVER_URL===STAGING.resource&&
+      bindings.AUTH_SERVER_URL===STAGING.issuer&&typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
+      typeof bindings.AUTH_SERVER?.validateToken==='function'){
+    server.registerTool('wordpress_site_configuration',{
+      description:'Open the existing Webactueel WordPress Connector browser setup for an already approved WordPress site. Returns a fixed URL; the user must sign in and independently grant WordPress read access in the browser. Does not enroll, approve or modify a site.',
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+      inputSchema:{},
+    },async (_input,context)=>{
+      try{
+        const actor=requestActor(context);
+        if(actor.tenantId!==STAGING.tenant||!/^[1-9][0-9]{2,19}$/.test(actor.subject))return toolFailure();
+        return toolResponse({configuration_url:STAGING.issuer+selected.configure,access:'read-only',status:'requires-browser-admin-consent'});
+      }catch{return toolFailure();}
+    });
+  }
+
+  if (outboundReady(bindings)) {
+    server.registerTool('wordpress_site_identity_read_queued', {
+      description: 'Queue an approved read of the WordPress site identity. Poll using the returned job_id. It never changes WordPress, and cannot read posts, files or plugins.',
+      annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      inputSchema: {site_id:z.string().min(3).max(80),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async ({site_id,job_id},context)=>{
+      try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id));}
+      catch{return toolFailure();}
+    });
+  }
+
+  return server;
 }
 
 
@@ -46,13 +92,20 @@ export class SiteEnrollment extends WorkerEntrypoint {
   }
 }
 
+// Bind separately from a reviewed, private browser controller only.
+export class OutboundFirstSetup extends WorkerEntrypoint {
+  fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
+  async prepare(accessToken) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken); }
+  async complete(accessToken,proof) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,proof); }
+}
+
 const handler = createMcpHandler(createServer, {
   route: '/mcp',
   corsOptions: false,
   legacy: 'reject',
 });
 
-export default new OAuthResourceServer({
+const oauthResource = new OAuthResourceServer({
   resourceMetadata: {
     resource: bindings.MCP_SERVER_URL,
     authorization_servers: [bindings.AUTH_SERVER_URL],
@@ -68,3 +121,12 @@ export default new OAuthResourceServer({
     },
   },
 });
+
+export default {
+  fetch(request,env,context) {
+    if(isOutboundReadRoute(request))return handleOutboundReadHttp(request,env);
+    return oauthResource.fetch(request,env,context);
+  },
+};
+
+export {ManagedSiteRead,PrivateSiteReadVault} from "./managed-private-vpc-worker.mjs";

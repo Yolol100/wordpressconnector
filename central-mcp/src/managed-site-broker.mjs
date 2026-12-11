@@ -15,7 +15,7 @@ async function pairingInput(req,limit){
     return await boundedJson(req,limit,ctl.signal);
   }finally{clearTimeout(timer);req.signal.removeEventListener('abort',stop);}
 }
-export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,request,now=Date.now}={}){
+export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,request,nativePost,now=Date.now,profile}={}){
   if(!registry||typeof registry.prepare!=='function')fail();
   const assertPending=async(b,signal)=>{
     signal.throwIfAborted();
@@ -37,10 +37,10 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
     signal.throwIfAborted();validateApproval(a,now());
     if(site.site_url!==a.origin)fail();
   };
-  const oauth=createPinnedSiteOAuth({origin,resolve4,request,now});
-  const vault=createWordPressVault({db:vaultDb,key,origin,oauth,assertPending,now});
+  const oauth=createPinnedSiteOAuth({origin,resolve4,request,nativePost,now,profile});
+  const vault=createWordPressVault({db:vaultDb,key,origin,oauth,assertPending,now,profile});
   const verifier=createPrivateOwnerProofHandler({verifyOwner:createSiteOwnerVerifier({
-    loadConsent:vault.loadConsent,loadCredential:vault.loadCredential,resolve4,request,now}),now});
+    loadConsent:vault.loadConsent,loadCredential:vault.loadCredential,resolve4,request,nativePost,now,profile}),now,profile});
   return Object.freeze({async fetch(req){
     try{
       if(!(req instanceof Request)||req.method!=='POST'||req.headers.has('authorization')||req.headers.has('cookie')||req.signal.aborted)fail();
@@ -59,8 +59,8 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
             const input=await boundedJson(req,2048,ctl.signal);
             ctl.signal.throwIfAborted();
             const approval=vault.approval(input);
-            const broker=createSiteReadBroker({db:registry,approval,now,transport:createPinnedSiteTransport({
-              origin,resolve4,request,now,getCredential:signal=>vault.activeCredential(approval,signal,assertGrant)})});
+            const broker=createSiteReadBroker({db:registry,approval,now,profile,transport:createPinnedSiteTransport({
+              origin,resolve4,request,nativePost,now,getCredential:signal=>vault.activeCredential(approval,signal,assertGrant)})});
             const response=await broker.fetch(new Request(READ_INGRESS,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input),signal:ctl.signal}));
             ctl.signal.throwIfAborted();
             if(response.status===200){

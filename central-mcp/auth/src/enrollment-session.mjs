@@ -1,3 +1,4 @@
+import {readProfile} from '../../src/native-read-profile.mjs';
 // One-use browser state with atomic D1 consumption and separate AES-GCM key.
 import {digestHex,HEX,fail} from '../../src/wordpress-oauth-contract.mjs';
 const bytes=new TextEncoder(), decoder=new TextDecoder('utf-8',{fatal:true});
@@ -6,10 +7,12 @@ const unhex=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));
 const b64=a=>btoa(String.fromCharCode(...a));
 const decode=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 const phases=['central','wordpress'];
-export async function createEnrollmentSessionStore({db,keyHex,now=Date.now,cryptoProvider=globalThis.crypto}={}){
+export async function createEnrollmentSessionStore({db,keyHex,now=Date.now,cryptoProvider=globalThis.crypto,profile}={}){
+  const selected=readProfile(profile);
   if(!db||typeof db.prepare!=='function'||typeof keyHex!=='string'||!HEX.test(keyHex)||typeof now!=='function')fail();
   const key=await cryptoProvider.subtle.importKey('raw',unhex(keyHex),{name:'AES-GCM'},false,['encrypt','decrypt']);
-  const aad=(state,browser,phase,expiry)=>bytes.encode(JSON.stringify(['webactueel-enrollment-v1',state,browser,phase,expiry]));
+  const version=selected.environment==='production'?'webactueel-production-enrollment-v1':'webactueel-enrollment-v1';
+  const aad=(state,browser,phase,expiry)=>bytes.encode(JSON.stringify([version,state,browser,phase,expiry]));
   async function hashes(state,browser,phase){
     if(typeof state!=='string'||!HEX.test(state)||typeof browser!=='string'||!HEX.test(browser)||!phases.includes(phase))fail();
     return [await digestHex(state,cryptoProvider),await digestHex(browser,cryptoProvider)];

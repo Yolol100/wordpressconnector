@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
-import {STAGING} from '../staging-config.mjs';
+import {STAGING,CONFIGURATION_PATH} from '../staging-config.mjs';
 import {createPrivateEnrollment} from '../src/pairing-challenge.mjs';
 import {createManagedSiteBroker} from '../src/managed-site-broker.mjs';
 import {createPinnedSiteOAuth} from '../src/pinned-site-transport.mjs';
@@ -107,8 +107,17 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
     const response=await controller.fetch(new Request(url,{method,headers:h}));
     const c=response.headers.get('set-cookie');if(c)cookie=c.split(';',1)[0];return response;
   };
-  async function start(controller){
-    const res=await browser(controller,STAGING.issuer+'/wordpress/connect?'+new URLSearchParams({origin}));
+  async function start(controller,viaConfiguration=false){
+    let res;
+    if(viaConfiguration){
+      const page=await browser(controller,STAGING.issuer+CONFIGURATION_PATH);
+      assert.equal(page.status,200);
+      assert.match(await page.text(),/name="origin"/);
+      res=await controller.fetch(new Request(STAGING.issuer+CONFIGURATION_PATH,{
+        method:'POST',headers:{origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded','sec-fetch-site':'same-origin'},
+        body:new URLSearchParams({origin})}));
+      const c=res.headers.get('set-cookie');if(c)cookie=c.split(';',1)[0];
+    }else res=await browser(controller,STAGING.issuer+'/wordpress/connect?'+new URLSearchParams({origin}));
     assert.equal(res.status,302);assert.match(res.headers.get('set-cookie'),/Secure; HttpOnly; SameSite=Lax/);
     const target=new URL(res.headers.get('location'));assert.equal(target.origin,STAGING.issuer);assert.equal(target.pathname,'/authorize');
     assert.equal(target.searchParams.get('client_id'),clientId);assert.equal(target.searchParams.get('redirect_uri'),CENTRAL_CALLBACK);
@@ -116,8 +125,8 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
     centralVerifierHash=target.searchParams.get('code_challenge');
     return {url:CENTRAL_CALLBACK+'?'+new URLSearchParams({state:target.searchParams.get('state'),code:'123456789:fixtureGrantId:syntheticCentralCode'}),cookie};
   }
-  async function central(controller){
-    const first=await start(controller);
+  async function central(controller,viaConfiguration=false){
+    const first=await start(controller,viaConfiguration);
     const res=await browser(controller,first.url);
     assert.equal(res.status,302);
     const target=new URL(res.headers.get('location'));assert.equal(target.origin,origin);assert.equal(target.pathname,'/wp-admin/admin-post.php');
@@ -130,8 +139,8 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
   return {sql,vaultSql,db,broker,mock,env,create,browser,start,central,visible,revocations,
     denyCentral:()=>authValid=false,counts:()=>({centralCalls,reserveCalls,completeCalls})};
 }
-test('browser flow, encrypted real SQLite state, actual registry and private broker composition',async t=>{
-  const f=fixture(t),c=await f.create(),pending=await f.central(c);
+test('configuration page to browser flow, encrypted real SQLite state, actual registry and private broker composition',async t=>{
+  const f=fixture(t),c=await f.create(),pending=await f.central(c,true);
   assert.deepEqual(await f.visible(),[]);
   const raw=f.sql.prepare('SELECT * FROM central_enrollment_sessions').get();
   assert.equal(raw.state_hash,hash(pending.state));assert.ok(!JSON.stringify(raw).includes(centralToken));assert.ok(!JSON.stringify(raw).includes(refreshCentral));
@@ -442,4 +451,73 @@ test('pinned native OAuth refuses mixed DNS, redirects, malformed responses and 
     await assert.rejects(createPinnedSiteOAuth({...opts,request:change.request}).exchange(nativeCode,'v'.repeat(64),signal()));
   }
   assert.deepEqual(await createPinnedSiteOAuth(opts).exchange(nativeCode,'v'.repeat(64),signal()),resultPair(1000000));
+});
+
+test('configuration landing page is side-effect-free and never exposes a target or secret',async t=>{
+  const f=fixture(t),c=await f.create();
+  const url=STAGING.issuer+CONFIGURATION_PATH;
+  const r=await c.fetch(new Request(url));
+  assert.equal(r.status,200);
+  assert.equal(r.headers.get('cache-control'),'no-store');
+  assert.equal(r.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(r.headers.get('x-frame-options'),'DENY');
+  const csp=r.headers.get('content-security-policy');
+  assert.match(csp,/default-src 'none'/);
+  assert.match(csp,/form-action 'self'/);
+  assert.match(csp,/frame-ancestors 'none'/);
+  const body=await r.text();
+  const css=body.match(/<style>([^<]+)<\/style>/)?.[1];
+  assert.ok(css);
+  assert.ok(csp.includes("'sha256-"+createHash('sha256').update(css).digest('base64')+"'"));
+  assert.match(body,/lang="nl"/);assert.match(body,/for="origin"/);
+  assert.match(body,/uitsluitend leesrechten/);
+  assert.doesNotMatch(body,/<script|https:\/\/fixture\.example\.com|synthetic-central|fixture-central-browser-client/);
+  assert.equal(r.headers.get('set-cookie'),null);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
+  assert.deepEqual(f.counts(),{centralCalls:0,reserveCalls:0,completeCalls:0});
+});
+test('configuration form rejects cross-site, arbitrary targets, duplicate fields, credentials, and oversized body before state creation',async t=>{
+  const f=fixture(t),c=await f.create(),url=STAGING.issuer+CONFIGURATION_PATH;
+  const headers={origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded','sec-fetch-site':'same-origin'};
+  const correct=new URLSearchParams({origin}).toString();
+  const variants=[
+    [url,{method:'POST',headers:{...headers,origin:'https://evil.example.org'},body:correct}],
+    [url,{method:'POST',headers:{...headers,origin:'null'},body:correct}],
+    [url,{method:'POST',headers:{...headers,'sec-fetch-site':'cross-site'},body:correct}],
+    [url,{method:'POST',headers:{...headers,authorization:'Bearer fixture'},body:correct}],
+    [url,{method:'POST',headers:{...headers,'content-type':'application/json'},body:correct}],
+    [url,{method:'POST',headers,body:correct+'&origin='+encodeURIComponent(origin)}],
+    [url,{method:'POST',headers,body:correct+'&redirect_uri=https%3A%2F%2Fevil.example.org'}],
+    [url,{method:'POST',headers,body:'origin=https%3A%2F%2Fevil.example.org'}],
+    [url,{method:'POST',headers,body:'origin='+encodeURIComponent(origin+'/')}],
+    [url,{method:'POST',headers,body:'origin='+encodeURIComponent(origin+'/path')}],
+    [url,{method:'POST',headers,body:'origin='+encodeURIComponent('http://fixture.example.com')}],
+    [url,{method:'POST',headers,body:'origin='+encodeURIComponent('https://user:password@fixture.example.com')}],
+    [url,{method:'POST',headers,body:'origin='+encodeURIComponent('https://127.0.0.1')}],
+    [url,{method:'POST',headers,body:'origin='+('a'.repeat(1025))}],
+    [url,{method:'POST',headers:{...headers,'content-length':'999'},body:correct}],
+    [url+'?origin='+encodeURIComponent(origin),{method:'GET'}],
+    ['https://evil.example.org'+CONFIGURATION_PATH,{method:'GET'}],
+    [url,{method:'PUT'}]
+  ];
+  for(const [target,init] of variants){
+    const r=await c.fetch(new Request(target,init));
+    assert.ok([403,405].includes(r.status));
+    assert.equal(r.headers.get('location'),null);
+    assert.doesNotMatch(await r.text(),/<form/);
+  }
+  const noOrigin=new Request(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:correct});
+  assert.equal((await c.fetch(noOrigin)).status,403);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
+  assert.deepEqual(f.mock.calls,[]);assert.deepEqual(f.counts(),{centralCalls:0,reserveCalls:0,completeCalls:0});
+});
+test('configuration form cancellation stops stalled request without creating a session',async t=>{
+  const f=fixture(t),c=await f.create(),url=STAGING.issuer+CONFIGURATION_PATH,ctl=new AbortController();
+  let cancelled=false;
+  const body=new ReadableStream({pull(){return new Promise(()=>{});},cancel(){cancelled=true;}});
+  const r=new Request(url,{method:'POST',headers:{origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded'},body,duplex:'half',signal:ctl.signal});
+  const pending=c.fetch(r);
+  await new Promise(r=>setImmediate(r));ctl.abort();
+  assert.equal((await pending).status,403);assert.equal(cancelled,true);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
 });

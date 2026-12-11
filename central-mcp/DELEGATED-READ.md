@@ -93,3 +93,274 @@ The WordPress administrator settings offer a fixed `Connect ChatGPT` link for th
 ## Single connection installation profile (candidate)
 
 A fresh installation with the existing explicit staging-origin pin and no previous native or GitHub approval now selects the central route only. Ordinary administrator activation queues a short-lived navigation to the existing central connection on the next normal Plugins-screen GET after WordPress Core completes activation; the per-administrator, site-bound activation record is consumed once and no untrusted activation query parameter is used; no native OAuth mode, grant, token, GitHub approval or external request is created by activation. The single settings page and fallback notice offer only Connect ChatGPT, plus local revocation when applicable. The existing WordPress administrator/nonce/PKCE consent POST initializes the native OAuth epoch for the central client, with no separate enable switch. A central-mode approval disables the standalone OAuth client and standalone file scope; it fails closed if the staging pin is no longer valid. Central-profile settings cannot create a new legacy GitHub pairing or direct MCP application password. Existing installations with stored legacy approvals retain their routes and revocation controls until a tested migration, and existing native WordPress authentication is not removed. Local approval is explicitly not proof of central registration. No production authorization, automatic ChatGPT account linking, central write grants, live registry disconnect/re-enrollment or legacy transport retirement is inferred from this profile. The already approved site/account registration, deployed private broker and live acceptance remain prerequisites.
+
+## Browser entry for the existing ChatGPT app (staging only)
+
+The fixed `wordpress_site_configuration` tool offers `/wordpress/configure`
+on the existing staging issuer, only with the approved private binding.
+The browser page accepts a same-origin POST for one preconfigured exact
+HTTPS origin. It cannot grant permissions by itself: GitHub identity
+and explicit WordPress administrator consent are verified separately.
+The default build has no active form. No new ChatGPT app is needed.
+
+## Private Cloudflare VPC read-only staging composition
+
+The existing staging app and issuer can now be configured with a named
+`ManagedSiteRead` binding and a private SQLite Durable Object
+`PrivateSiteReadVault`. Only the existing four exact internal broker routes
+can reach the private vault. Central owner consent, D1 grants, OAuth rotation
+and revocation are unchanged. The only native operations the VPC transport
+accepts are the existing two fixed read probes and the read token/revoke
+endpoints. A separate constant-time checked relay key is distinct from the
+vault and enrollment keys and is not forwarded to WordPress. Node on the
+relay independently resolves the configured registrable-domain origin,
+rejects non-public IPv4, pins the chosen TCP address, verifies the exact
+HTTPS hostname/certificate, never follows redirects and bounds I/O. There
+is no public relay route, no arbitrary URL, and no global-fetch fallback.
+
+All new bindings are off by default. To render staging configuration only,
+use explicit refs for the dedicated single-host/single-port Cloudflare
+Workers VPC Service, three independent secret names, GitHub browser PKCE
+client and registered WordPress staging origin. See
+`privateVpcStaging` in `staging-config.mjs` for exact environment keys.
+The staging resource Worker owns the named broker and creates the SQLite
+namespace through its export declaration. The staging auth Worker calls
+that broker and the existing enrollment RPC; the enrollment sessions use
+the approved staging D1, not production. Apply `schema-enrollment.sql` only
+after verifying the exact staging D1 and its recovery snapshot. The
+private broker host's `run-private-wordpress-egress.mjs --listen` binds
+only to 127.0.0.1. Use a same-host named Cloudflare Tunnel and scoped VPC
+Service only if the actual private relay mapping has been verified.
+Do not expose a hostname, LAN listener, broad network or public proxy
+to get around a binding failure. Do not put secret values in Git, CLI
+arguments, console, request logs, or the ChatGPT conversation.
+
+Before traffic: verify billing and access, reserve the exact approved
+private service and native staging site, install a separately authorized
+signed WordPress release that supports the staging client, and prove
+fresh owner consent, TLS, negative authorization checks and restoration.
+Stage-only service bindings must not change the default public app catalog;
+after accepted read deployment refresh the existing app's tools and test
+one real app read, then revoke and verify denial. Restore both Worker
+deployments to the captured versions if the staging rollout fails, disable
+the new binding, revoke any grants minted during the attempt and take the
+private relay offline. Do not delete the encrypted vault or edit production
+DNS. No WordPress write, production OAuth approval, paid resource, or live
+tunnel is authorized by this source change.
+
+`node runtime-enrollment.mjs --durable-broker` uses real local Miniflare
+Workers, PKCE provider, D1, named RPC and SQLite-backed Durable Object
+storing the existing encrypted vault records. It uses synthetic GitHub
+and WordPress endpoints and a synthetic VPC binding. Run also the original
+mode, `--vpc-egress`, the unit suite and both Worker dry runs without
+provisioning. The loopback relay test exercises its actual HTTP listener.
+These tests do not prove a live Cloudflare Tunnel, deployed VPC routing,
+WordPress-side production support, a real ChatGPT owner grant or a write.
+
+Official references:
+- https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/
+- https://developers.cloudflare.com/workers-vpc/api/
+- https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+
+## Production WordPress reader (WordPress-side candidate only)
+
+This change registers a separate, read-only native WordPress OAuth client
+`webactueel-central-mcp-production-read`. The client uses exactly
+`/wordpress/production-callback` on the existing central issuer, not the
+staging callback, and does not create another ChatGPT app. It requires the
+existing administrator/nonce consent, S256 PKCE, a single-site WordPress
+installation reporting `production`, HTTPS and an explicit
+`WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN` bound to the exact origin,
+native resource and administration endpoint. Existing standalone OAuth
+approvals still block this profile; a valid, site-bound GitHub approval may
+remain in place. The two approvals are shown and revoked independently.
+Neither approval authorizes the other. There is no production
+activation redirect, default grant, admin password sharing, write, file,
+update or publication permission. Existing native read bearer execution
+remains limited to the exact discovery and site identity probes.
+
+Do not set the live site's pin yet. This candidate implements only the
+WordPress half. The matching central start and callback paths, distinct
+profile-bound registry grants and vault, real private egress, and end-to-end
+consent and revocation tests must be shipped and verified first. The central
+production-read profile must attest the actual production environment and
+must not share staging credentials, session state, grant identity or an
+egress fallback. A signed WordPress package, a recoverable site backup and
+explicit administrator approval are required before trying the original
+ChatGPT app. A mode or origin mismatch denies credentials while it
+persists; revoke the grant before moving or restoring the configuration
+instead of relying on the mismatch for permanent revocation.
+
+## Cloudflare counterpart for the existing app's production reader
+
+On the existing app's Workers, the production-read exception is explicitly
+selected by `CENTRAL_LIVE_WORDPRESS_READ_ENABLED=true`. The app's current
+MCP URL, auth issuer, OAuth KV and GitHub login are not replaced. One
+approved native origin is selected at a time; the production profile is
+mutually exclusive with staging enrollment and the hosting-resource
+extension. This is not a multi-site deployment. No new read or write scope
+is added.
+
+Use the independent `CENTRAL_LIVE_WORDPRESS_*` refs in `staging-config.mjs`.
+They require a distinct D1 registry, three independent, separately generated
+secret values in the account's single Cloudflare Secret Store, a private
+VPC service, and a distinct temporary browser OAuth client. In that store,
+give the production keys role-specific names prefixed
+`central-wp-live-read-vault-`, `central-wp-live-read-egress-`, and
+`central-wp-live-read-enrollment-` with a nonempty rotation suffix. Staging
+cannot bind the reserved production/keyspace names. Never point either
+profile at the GitHub client secret, reuse values, or grant broader access
+to the store just to deploy. The Durable Object instance, encryption contexts,
+browser cookie, setup URL and both callbacks are separate from staging.
+When switching profiles, supply the known inactive browser client ID
+so it cannot mint a normal grant. Disable and revoke old enrollment
+registrations and tokens before reverting to older code that knows nothing
+about them. The real Node relay must run with
+`WPC_PRIVATE_EGRESS_PROFILE=production-read` and its own exact origin and
+key; neither side accepts an egress request from the other profile. Only
+two native read probes are delegated, and discovery must confirm the
+production environment before identity inspection.
+
+Read-only rollout checkpoints, in order: verify both reviewed commits and an
+approved signed WordPress package; identify a verified backup and restore
+route; provision only approved distinct private refs and verify TLS on the
+authorized host; apply the registry and enrollment schemas to the exact
+dedicated D1 and approve only the known owner; verify release/rollback
+versions; pin the site and get separate WordPress admin consent; refresh
+tools in the existing ChatGPT app and prove the two reads. Revoke the
+registry and native WordPress grants, verify denial, and restore the old
+Worker versions if the canary fails. Do not copy production data into a
+fixture, treat a staging environment label as production, or expose a
+public relay. A persistent egress service must be independently verified
+before any availability claim. This commit deploys nothing.
+
+Run `node runtime-enrollment.mjs --production-read` after building both
+Workers. It uses real local Miniflare Workers, D1 and SQLite Durable Object
+storage, with synthetic GitHub, WordPress and private VPC endpoints. It
+does not authenticate a real WordPress site or call the actual ChatGPT app.
+
+### Site-originated reader: disabled protocol draft
+
+The optional, tunnel-free design has an isolated Ed25519 interoperability
+layer for one existing semantic action, `site.identity.inspect`. It adds
+no tool, public route, job scheduler, grant, deploy flag or credential. It is
+not a fallback to the private VPC profile. Both halves bind each message to
+the exact existing app audience, site, grant, purpose and a bounded timestamp.
+The allowed response matches the existing site-identity projection.
+
+Before activation, integrate issuance and acceptance with independently
+authorized site and ChatGPT grants, use durable atomic claim/revoke checks
+before WordPress execution and before delivery, and protect queued responses
+at rest. Bind enrolled keys to the installation and exact site; provide
+rotation, rollback and revocation. The WordPress HTTP bridge must pin the
+fixed HTTPS app URL, reject redirects and never accept a caller-supplied URL.
+Measure the hosting timer and use a queued status if the existing tool's
+synchronous timeout cannot accommodate the measured polling interval.
+No changes to live deployment settings are necessary to review this draft.
+
+The draft D1 mailbox consumes the same `central_sites`, `central_site_grants`
+and `central_identity_links` conditions as the current read registry. Missing
+or revoked enrollment denies queueing, leasing, submission and delivery.
+Retirement is irreversible for the old binding and removes pending jobs and
+receipts; reapproval requires a newly provisioned binding. Job data is limited
+to the site-identity projection, encrypted with a dedicated nonextractable
+AES-256-GCM key, and logically deleted after one authorized delivery. Logical
+deletion is not a guarantee of physical deletion from backups; do not deploy
+until retention is reviewed. A bounded cleanup call is provided but not
+scheduled. No production binding or scheduler is configured. Provide provisioning,
+quality assurance and a payment-free measured timer before any activation.
+Run the isolated, synthetic Cloudflare D1 runtime tests with
+`npm run test:outbound-runtime`. No Cloudflare account is accessed.
+
+Candidate wiring (not configured): the existing OAuth-protected MCP worker can
+queue a site identity read, then collect it once with the returned job ID.
+Site polling, response submission and revocation use fixed first-party HTTPS POST
+paths and signed envelopes, not forwarded WordPress or ChatGPT bearer tokens. These paths fail closed
+unless all exact existing-app, pilot-origin, database, separate secret and
+dedicated rate-limit bindings are present. With no explicit bindings, the
+new MCP tool does not exist and these paths return 404. WordPress has a
+one-cycle client that verifies the pinned Cloudflare job and current local
+outbound grant, calls the existing fixed identity adapter, and
+rechecks local consent before returning a bounded response. It registers
+no schedule, REST action, credentials or automatic invocation. No path
+allows a draft write, file read, plugin change or caller-selected URL.
+
+Remaining rollout blockers: secure key provisioning, rotation, measured
+scheduler timing on the actual hosting in an acceptable HTTPS context, and
+original-app live acceptance. Do not weaken the HTTPS guard for a scheduler.
+
+Enrollment candidate (not an HTTP handler): an already authorized central
+owner prepares a five-minute proof for the exact pilot, after independently
+checking the site signing public key in their authenticated WordPress
+administration. Only a hash of the one-time challenge is retained. The
+WordPress signer requires a current administrator and the exact active local
+outbound read grant and signs the exact app, origin, challenge, expiry and
+independently pinned app signing key. Completion is transactionally one-use;
+it rechecks the same tenant, user, site and registry permission. Changing or
+revoking permission invalidates an unfinished challenge. Rotation requires
+retiring the old binding and enrolling again. No local grant identifier, private key
+or bearer token is returned by the proof.
+
+This is **second-stage enrollment** for a site already present and approved
+in the central registry. The pilot's deployed registry is not populated by
+these helpers. Use the distinct first approval path for an empty dedicated
+registry.
+Never display or transport a raw challenge through ChatGPT tool output,
+URL parameters, logs or conventional email.
+
+The first-registration candidate is a separate disabled private service
+entrypoint, `OutboundFirstSetup`. It is limited to the exact existing app,
+server-pinned owner identity, pilot origin and independently pinned key pair
+of public keys. Its authenticated prepare step creates a hashed challenge
+without activating a site. On valid administrator-signed site proof it can
+atomically create the first identity link (without overwriting or reviving
+an existing one), site, read-only grant and outbound binding. It cannot
+reactivate an already registered or revoked site. No production resource
+binds this entrypoint.
+
+The draft browser handoff reuses the existing issuer with a dedicated,
+short-lived PKCE browser client. All browser state is encrypted and consumed
+once; no refresh token or public registration endpoint is introduced for this
+flow. The browser proof form is same-origin and requires its secure session.
+WordPress has an administrator-only nonce-checked Settings screen, explicitly
+disabled by default, to approve and sign the one-time challenge. The screen
+never accepts or displays a secret key or native OAuth grant.
+
+Still required: secure provisioning of site/server keys, exact OAuth callback
+registration on the existing issuer, private Worker bindings and
+infrastructure validation. Do not deploy or activate it from the test fixtures.
+
+The WordPress consent screen now has a separate explicit local grant for
+`site.identity.inspect`, rather than depending on the old inbound native OAuth
+token exchange. It is bound to the exact pilot URL, existing administrator and
+both signing keys, expires, and can be removed by an administrator. No WordPress
+or central OAuth token is created or modified. Re-check the grant immediately
+before reading and submitting. Local revoke stops WordPress from sending
+results. With the exact binding code, WordPress can also send a signed
+Cloudflare retirement request; only report that after its explicit 204.
+The browser screen can start a single manual pull using an enrolled binding;
+this is not background scheduling.
+
+The site-side signing key and pinned app public key still need secure, separate
+provisioning. With no server flag and exact local keys, the screen and client
+remain inactive. Do not paste private keys in a browser field or a chat.
+
+#### Opt-in deploy profile (operator preflight)
+
+The `CENTRAL_OUTBOUND_PILOT_ENABLED=true` profile is valid only in the
+existing app's staging-named Worker configuration, only for
+`https://andrewbaeten.nl`, and is incompatible with either VPC reader
+profile or the staging hosting resource. It pins a dedicated registry,
+separate Secret Store roles and a dedicated temporary browser client.
+The profile keeps the existing app URLs, GitHub login, OAuth issuer and KV.
+Both Worker dry runs must use `--no-provision` first. Dry runs do not access
+or create cloud resources.
+
+Preflight requires exact source CI, an attested WordPress package, recovery
+access and snapshot-free rollback tested with the exact prior package,
+the EU registry migration, matching independently provisioned public keys
+and secret bindings, and the exact callback
+`/wordpress/outbound-configure/callback` registered on the existing issuer.
+Before updating Workers, record both prior versions and verify the rollback
+permissions separately. Never set this profile for an unrelated staging
+site. Do not bind pilot secrets to shared testing resources.

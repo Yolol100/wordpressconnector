@@ -1,3 +1,4 @@
+import {readProfile} from './native-read-profile.mjs';
 import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.mjs';
 import { loadAuthorizedSite } from './registry.mjs';
 import { exact, record, NATIVE_MCP_PATH, WP_SCOPE } from './wordpress-oauth-contract.mjs';
@@ -44,7 +45,7 @@ function validateEnvelope(value, approval) {
   return value;
 }
 
-function narrowResult(action, data, origin) {
+function narrowResult(action, data, origin, environment) {
   if(!record(data)) fail();
   if(action==='site.identity.inspect') {
     const keys=IDENTITY_FIELDS;
@@ -52,11 +53,11 @@ function narrowResult(action, data, origin) {
     return {fields:Object.fromEntries(keys.map(k=>[k,data.fields[k]])),fingerprint:data.fingerprint};
   }
   // Return only fixed capability booleans; no plugin inventory, paths, raw options or secrets.
-  if(!record(data.wordpress) || !record(data.builders) || data.wordpress.environment_type!=='staging' ||
+  if(!record(data.wordpress) || !record(data.builders) || data.wordpress.environment_type!==environment ||
      typeof data.wordpress.site_url!=='string' || canonicalSiteOrigin(data.wordpress.site_url)!==origin) fail();
   const keys=BUILDER_FIELDS;
   if(!keys.every(k=>typeof data.builders[k]==='boolean')) fail();
-  return {environment:'staging',builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
+  return {environment,builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
 }
 
 export const NATIVE_READ_HEADERS=Object.freeze({'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'});
@@ -68,7 +69,7 @@ export function nativeReadBody(action,id) {
 }
 
 // Callers must independently establish current consent.
-export async function callNativeRead({approval,transport,action,signal,now=Date.now,uuid=()=>crypto.randomUUID()}) {
+export async function callNativeRead({approval,transport,action,signal,now=Date.now,uuid=()=>crypto.randomUUID(),profile}) {
   if(!signal || !transport || typeof transport.fetch!=='function' || !READ_ACTIONS.includes(action)) fail();
   signal.throwIfAborted();
   const approved=validateApproval(approval,now());
@@ -84,7 +85,7 @@ export async function callNativeRead({approval,transport,action,signal,now=Date.
   validateApproval(approved,now());
   const value=rpc?.result?.structuredContent?.result;
   if(rpc?.jsonrpc!=='2.0' || rpc.id!==id || rpc.error || rpc.result.isError!==false || !record(value) || value.version!==1 || value.ok!==true || value.action!==action || value.dry_run!==true || value.request_id!==id) fail();
-  return narrowResult(action,value.data,approved.origin);
+  return narrowResult(action,value.data,approved.origin,readProfile(profile).environment);
 }
 
 async function checkGrant(db, actor, approval) {
@@ -94,7 +95,7 @@ async function checkGrant(db, actor, approval) {
 
 // Private ingress only. The transport is a separately verified single-site credential
 // boundary (not global fetch); no public endpoint or caller-supplied URL is accepted.
-export function createSiteReadBroker({db, approval, transport, now=Date.now, uuid=()=>crypto.randomUUID()}) {
+export function createSiteReadBroker({db, approval, transport, now=Date.now, uuid=()=>crypto.randomUUID(),profile}) {
   return {async fetch(request) {
     let timer; const ctl=new AbortController();
     let rejectCancelled;
@@ -120,7 +121,7 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
           validateApproval(approved,now());
         };
         await current();
-        const call=action=>callNativeRead({approval:approved,transport,action,signal:ctl.signal,now,uuid});
+        const call=action=>callNativeRead({approval:approved,transport,action,signal:ctl.signal,now,uuid,profile});
         // Check the actual WordPress environment before any identity result.
         const discovery=await call('connector.discover');
         await current();
@@ -140,7 +141,8 @@ export function createSiteReadBroker({db, approval, transport, now=Date.now, uui
  * challenge-bound consent/vault verifier, never supplied by a caller.
  * Do not expose this handler as a public HTTP route.
  */
-export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now}={}) {
+export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now,profile}={}){
+  const environment=readProfile(profile).environment;
   if(typeof verifyOwner!=='function'||typeof now!=='function')fail();
   return {async fetch(request){
     const ctl=new AbortController();let timer,rejectCancelled;
@@ -169,7 +171,7 @@ export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now}={}) {
             'read_verified','environment','scope','verified_at'])||
             !Object.keys(binding).every(k=>proof[k]===binding[k])||
             proof.administrator_approved!==true||proof.origin_verified!==true||proof.read_verified!==true||
-            proof.environment!=='staging'||proof.scope!==WP_SCOPE||
+            proof.environment!==environment||proof.scope!==WP_SCOPE||
             !Number.isSafeInteger(proof.verified_at)||proof.verified_at<Math.floor(time/1000)||
             proof.verified_at>Math.floor(now()/1000)||now()>=input.expires_at*1000)fail();
         return json(proof);

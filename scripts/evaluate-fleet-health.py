@@ -229,19 +229,41 @@ def unique_keys(pairs):
     return result
 
 
+def input_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def read_private(path):
-    if path.is_symlink() or not path.is_file():
-        raise EvidenceError("Require regular private input file.")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    # Keep the same bounded file-identity contract as plan-fleet-release.py.
+    # This still requires a trusted private parent directory and, on Windows,
+    # independently verified ACLs.
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise EvidenceError("Require regular private input file with one link.")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise EvidenceError("Require regular private input file with one link.")
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or input_stamp(info) != input_stamp(before)):
+            raise EvidenceError("Private input file identity changed or is invalid.")
         if os.name == "posix" and info.st_mode & 0o077:
             raise EvidenceError("Private input must not be group/world accessible.")
-        content = handle.read(MAX_BYTES+1)
+        if info.st_size > MAX_BYTES:
+            raise EvidenceError("Evidence exceeds byte limit.")
+        content = handle.read(MAX_BYTES + 1)
+        try:
+            after = path.lstat()
+        except OSError:
+            raise EvidenceError("Private input changed during read.") from None
+        if (input_stamp(os.fstat(handle.fileno())) != input_stamp(info)
+                or input_stamp(after) != input_stamp(info)):
+            raise EvidenceError("Private input changed during read.")
     if len(content) > MAX_BYTES:
         raise EvidenceError("Evidence exceeds byte limit.")
+    if len(content) != info.st_size:
+        raise EvidenceError("Private input length changed during read.")
     return json.loads(content.decode("utf-8"), object_pairs_hook=unique_keys,
                       parse_constant=lambda _value: (_ for _ in ()).throw(EvidenceError("Non-finite JSON value.")))
 

@@ -1,10 +1,25 @@
-// Private Node-only vault. A deployment must supply an owner-only SQLite
-// database and a separately managed 256-bit key. Never open a public listener.
+import {readProfile} from './native-read-profile.mjs';
+// Private vault using an owner-only synchronous SQLite adapter and a
+// separately managed 256-bit key. Never open a public listener.
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {STAGING} from '../staging-config.mjs';
 import {canonicalSiteOrigin} from './site-policy.mjs';
 import {bindingOf,sameBinding,exact,WP_TOKEN,WP_SCOPE,NATIVE_MCP_PATH,ID,fail} from './wordpress-oauth-contract.mjs';
 
+// Shared exact statements; the Worker storage adapter must not expose generic SQL.
+export const VAULT_SQL=Object.freeze({
+  schema:`CREATE TABLE IF NOT EXISTS wpconnector_vault (
+    site_id TEXT PRIMARY KEY NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision>0),
+    status TEXT NOT NULL CHECK(status IN ('exchanging','ready','refreshing','blocked','revoked')),
+    iv BLOB NOT NULL CHECK(length(iv)=12),
+    encrypted BLOB NOT NULL CHECK(length(encrypted)<=8192),
+    tag BLOB NOT NULL CHECK(length(tag)=16)
+  ) STRICT`,
+  read:"SELECT * FROM wpconnector_vault WHERE site_id=?",
+  insert:"INSERT OR IGNORE INTO wpconnector_vault(site_id,revision,status,iv,encrypted,tag) VALUES (?,1,'exchanging',?,?,?)",
+  update:"UPDATE wpconnector_vault SET revision=?,status=?,iv=?,encrypted=?,tag=? WHERE site_id=? AND revision=? AND status=?",
+});
 const GRANT_TTL=2592000000;
 const VALID=['exchanging','ready','refreshing','blocked','revoked'];
 const ACCESS_KEYS=['access_token','refresh_token','expires_at'];
@@ -17,20 +32,15 @@ const assertPair=(p,time)=>{
   return {access_token:p.access_token,refresh_token:p.refresh_token,expires_at:p.expires_at};
 };
 
-export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date.now}={}){
+export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date.now,profile}={}){
   if(!db||typeof db.prepare!=='function'||typeof db.exec!=='function'||!Buffer.isBuffer(key)||key.length!==32||
       canonicalSiteOrigin(origin)!==origin||!oauth||!['exchange','refresh','revoke'].every(k=>typeof oauth[k]==='function')||
       typeof assertPending!=='function'||typeof now!=='function')fail();
   const secret=Buffer.from(key);
-  db.exec(`CREATE TABLE IF NOT EXISTS wpconnector_vault (
-    site_id TEXT PRIMARY KEY NOT NULL,
-    revision INTEGER NOT NULL CHECK(revision>0),
-    status TEXT NOT NULL CHECK(status IN ('exchanging','ready','refreshing','blocked','revoked')),
-    iv BLOB NOT NULL CHECK(length(iv)=12),
-    encrypted BLOB NOT NULL CHECK(length(encrypted)<=8192),
-    tag BLOB NOT NULL CHECK(length(tag)=16)
-  ) STRICT`);
-  const aad=(id,rev,status)=>Buffer.from(JSON.stringify(['wpconnector-vault-v1',STAGING.tenant,id,rev,status]));
+  const sync=typeof db.sync==='function'?()=>db.sync():null;
+  db.exec(VAULT_SQL.schema);
+  const version=readProfile(profile).environment==='production'?'wpconnector-production-vault-v1':'wpconnector-vault-v1';
+  const aad=(id,rev,status)=>Buffer.from(JSON.stringify([version,STAGING.tenant,id,rev,status]));
   function seal(id,rev,status,value){
     const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',secret,iv);
     cipher.setAAD(aad(id,rev,status));
@@ -40,7 +50,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
   }
   function row(id){
     if(typeof id!=='string'||!ID.test(id))fail();
-    const r=db.prepare('SELECT * FROM wpconnector_vault WHERE site_id=?').get(id);
+    const r=db.prepare(VAULT_SQL.read).get(id);
     if(!r)return null;
     if(r.site_id!==id||!Number.isSafeInteger(r.revision)||r.revision<=0||!VALID.includes(r.status))fail();
     try{
@@ -58,13 +68,13 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
   }
   function insert(binding,value){
     const parts=seal(binding.site_id,1,'exchanging',value);
-    const n=db.prepare('INSERT OR IGNORE INTO wpconnector_vault(site_id,revision,status,iv,encrypted,tag) VALUES (?,1,\'exchanging\',?,?,?)').run(binding.site_id,...parts);
+    const n=db.prepare(VAULT_SQL.insert).run(binding.site_id,...parts);
     if(n.changes!==1)fail();
     return {id:binding.site_id,rev:1,status:'exchanging',value};
   }
   function change(r,status,value=r.value){
     const rev=r.rev+1,parts=seal(r.id,rev,status,value);
-    const n=db.prepare('UPDATE wpconnector_vault SET revision=?,status=?,iv=?,encrypted=?,tag=? WHERE site_id=? AND revision=? AND status=?')
+    const n=db.prepare(VAULT_SQL.update)
       .run(rev,status,...parts,r.id,r.rev,r.status);
     if(n.changes!==1)fail();
     return {id:r.id,rev,status,value};
@@ -106,6 +116,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       }else claimed=insert(binding,value);
       let pair;
       try{
+        if(sync){await sync();await assertPending(binding,signal);if(row(claimed.id)?.rev!==claimed.rev)fail();}
         checkSignal(signal);bindingOf(binding,origin,now());
         pair=assertPair(await oauth.exchange(code,verifier,signal),now());
         checkSignal(signal);bindingOf(binding,origin,now());
@@ -173,6 +184,9 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       const claimed=change(r,'refreshing');
       let next;
       try{
+        if(sync){await sync();await assertGrant(approval,signal);if(row(claimed.id)?.rev!==claimed.rev)fail();}
+        checkSignal(signal);
+        if(r.value.grant_expires_at<=now())fail();
         next=assertPair(await oauth.refresh(r.value.pair.refresh_token,signal),now());
         if(next.refresh_token===r.value.pair.refresh_token)fail();
         checkSignal(signal);
@@ -192,6 +206,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       const r=requireBinding(binding,{expired:true,status:VALID});
       if(r.status==='revoked'&&r.value.pair===null)return r.value.remote_revoked===true;
       const stopped=r.status==='revoked'?r:change(r,'revoked');
+      if(sync){await sync();if(row(stopped.id)?.rev!==stopped.rev)fail();}
       if(!stopped.value.pair){
         // An exchange may be in flight; a late token pair must be revoked
         // by its losing writer. Do not report remote revocation as verified.
@@ -199,6 +214,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       }
       if(!await revokeRemote(stopped.value.pair))return false;
       change(stopped,'revoked',{...stopped.value,pair:null,remote_revoked:true});
+      if(sync)await sync();
       return true;
     },
   });
