@@ -11,7 +11,6 @@ namespace Webactueel\WordPressConnector\Admin;
 
 use Webactueel\WordPressConnector\Security\SitePairing;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
-use Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter;
 
 /**
  * Canonical implementations with native compatibility aliases.
@@ -21,13 +20,24 @@ trait SettingsMethods {
 	 * Process the unpaired notice operation in the Settings component.
 	 */
 	public function unpaired_notice(): void {
-		if ( ! current_user_can( 'manage_options' ) || SitePairing::pairedAdministratorId() ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		// The settings overview already displays pairing state and its action.
 		// Avoid repeating the global notice inside this screen's page heading.
 		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 		if ( $screen && isset( $screen->id ) && 'settings_page_' . self::PAGE === $screen->id ) {
+			return;
+		}
+		if ( self::single_connection_profile() ) {
+			$url = NativeOAuthServer::central_connection_url();
+			if ( '' !== $url && ! NativeOAuthServer::has_prior_approval() ) {
+				echo '<div class="notice notice-info"><p>' . esc_html__( 'WordPress Connector is installed. Complete the single ChatGPT connection.', 'wordpressconnector' ) . ' ';
+				echo '<a href="' . esc_url( $url ) . '" rel="noreferrer">' . esc_html__( 'Connect ChatGPT', 'wordpressconnector' ) . '</a></p></div>';
+			}
+			return;
+		}
+		if ( SitePairing::pairedAdministratorId() ) {
 			return;
 		}
 		$url = admin_url( 'options-general.php?page=' . self::PAGE );
@@ -52,7 +62,7 @@ trait SettingsMethods {
 	 * @param string $hook Registered WordPress hook name.
 	 */
 	public function enqueue_connection_doctor( string $hook ): void {
-		if ( 'settings_page_' . self::PAGE !== $hook || ! current_user_can( 'manage_options' ) ) {
+		if ( 'settings_page_' . self::PAGE !== $hook || ! current_user_can( 'manage_options' ) || self::single_connection_profile() ) {
 			return;
 		}
 		$src = plugins_url( 'assets/connection-doctor.js', WPCONNECTOR_FILE );
@@ -96,6 +106,9 @@ trait SettingsMethods {
 			: '';
 		try {
 			if ( 'enable' === $decision ) {
+				if ( self::single_connection_profile() ) {
+					wp_die( esc_html__( 'Use the single central connection.', 'wordpressconnector' ), esc_html__( 'Permission denied', 'wordpressconnector' ), array( 'response' => 403 ) );
+				}
 				SitePairing::enableForAdministrator( get_current_user_id() );
 			} elseif ( 'disable' === $decision ) {
 				SitePairing::disable();
@@ -139,6 +152,9 @@ trait SettingsMethods {
 			);
 		}
 		check_admin_referer( 'wpconnector_create_application_password' );
+		if ( self::single_connection_profile() ) {
+			wp_die( esc_html__( 'Use the single central connection.', 'wordpressconnector' ), esc_html__( 'Permission denied', 'wordpressconnector' ), array( 'response' => 403 ) );
+		}
 		$confirmation = isset( $_POST['confirm_direct_access'] ) && is_string( $_POST['confirm_direct_access'] )
 			? sanitize_text_field( wp_unslash( $_POST['confirm_direct_access'] ) )
 			: '';
@@ -237,6 +253,11 @@ trait SettingsMethods {
 			return;
 		}
 
+		if ( self::single_connection_profile() ) {
+			$this->render_single_connection();
+			return;
+		}
+
 		$paired = (bool) SitePairing::pairedAdministratorId();
 		$oauth  = NativeOAuthServer::is_enabled();
 		$legacy = $this->legacy_bridge_active();
@@ -249,11 +270,11 @@ trait SettingsMethods {
 		);
 
 		echo '<div class="wrap wpconnector-admin">';
-		echo '<header class="wpconnector-header"><div>';
+		echo '<header class="wpconnector-header"><div class="wpconnector-brand"><span class="wpconnector-brand-mark" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><div>';
 		echo '<p class="wpconnector-eyebrow">' . esc_html__( 'Connections and site access', 'wordpressconnector' ) . '</p>';
-		echo '<h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
+		echo '<div class="wpconnector-title-row"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1><span class="wpconnector-version">' . esc_html( WPCONNECTOR_VERSION ) . '</span></div>';
 		echo '<p>' . esc_html__( 'Manage ChatGPT and GitHub access without leaving your WordPress dashboard.', 'wordpressconnector' ) . '</p>';
-		echo '</div><a class="button button-primary" href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT', 'wordpressconnector' ) . '</a></header>';
+		echo '</div></div><a class="button button-primary" href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT', 'wordpressconnector' ) . '</a></header>';
 
 		if ( $legacy ) {
 			echo '<div class="notice notice-warning inline"><p><strong>' . esc_html__( 'Legacy Elementor JSON Bridge detected.', 'wordpressconnector' ) . '</strong> ';

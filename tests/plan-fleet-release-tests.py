@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "plan-fleet-release.py"
 spec = importlib.util.spec_from_file_location("fleet_planner", SCRIPT)
@@ -209,6 +210,8 @@ class FleetPlanTests(unittest.TestCase):
             input_file = Path(folder) / "private.json"
             output_file = Path(folder) / "result.json"
             input_file.write_text(json.dumps(self.request), encoding="utf-8")
+            if os.name == "posix":
+                input_file.chmod(0o600)
             cmd = [sys.executable, str(SCRIPT), "--input", str(input_file), "--output", str(output_file)]
             completed = subprocess.run(cmd, text=True, capture_output=True, check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -218,6 +221,104 @@ class FleetPlanTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(output_file.stat().st_mode), 0o600)
             second = subprocess.run(cmd, text=True, capture_output=True, check=False)
             self.assertNotEqual(second.returncode, 0)
+
+    def test_cli_rejects_ambiguous_and_nonfinite_json_without_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "private.json"
+            out = Path(folder) / "plan.json"
+            encoded = json.dumps(self.request)
+            inputs = (
+                encoded.replace('"authorized": true', '"authorized": false, "authorized": true'),
+                encoded.replace('"active": true', '"active": false, "active": true'),
+                encoded.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1'),
+                encoded.replace('"schema_version": 1', '"schema_version": NaN'),
+                encoded.replace('"schema_version": 1', '"schema_version": Infinity'),
+                encoded.replace('"schema_version": 1', '"schema_version": -Infinity'),
+                "[" * 2000 + "]" * 2000,
+            )
+            for value in inputs:
+                source.write_text(value, encoding="utf-8")
+                if os.name == "posix":
+                    source.chmod(0o600)
+                with self.subTest(case=inputs.index(value)):
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPT), "--input", str(source), "--output", str(out)],
+                        text=True, capture_output=True, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(out.exists())
+                    self.assertNotIn("site-002", result.stderr)
+                    self.assertNotIn(str(source), result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_private_inventory_byte_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "private.json"
+            raw = json.dumps(self.request).encode("utf-8")
+            source.write_bytes(raw)
+            if os.name == "posix":
+                source.chmod(0o600)
+            with patch.object(planner, "MAX_BYTES", len(raw)):
+                self.assertEqual(planner.read_private_inventory(source), self.request)
+            with patch.object(planner, "MAX_BYTES", len(raw)-1):
+                with self.assertRaisesRegex(planner.PlanError, "byte limit"):
+                    planner.read_private_inventory(source)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX private file and link checks")
+    def test_private_inventory_rejects_public_permissions_and_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "private.json"
+            source.write_text(json.dumps(self.request), encoding="utf-8")
+            source.chmod(0o644)
+            with self.assertRaisesRegex(planner.PlanError, "group/world"):
+                planner.read_private_inventory(source)
+            source.chmod(0o600)
+            alias = Path(folder) / "alias.json"
+            alias.symlink_to(source)
+            with self.assertRaises(planner.PlanError):
+                planner.read_private_inventory(alias)
+            alias.unlink()
+            os.link(source, alias)
+            with self.assertRaises(planner.PlanError):
+                planner.read_private_inventory(source)
+            with self.assertRaises(planner.PlanError):
+                planner.read_private_inventory(alias)
+            alias.unlink()
+            self.assertEqual(planner.read_private_inventory(source), self.request)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX concurrent private file checks")
+    def test_private_inventory_rejects_changes_during_read(self):
+        # Deterministically mutate the real temporary file after the first
+        # descriptor stat, before bytes are read. No external data or site.
+        for change in ("content", "mode", "replace", "hardlink"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "private.json"
+                raw = json.dumps(self.request)
+                source.write_text(raw, encoding="utf-8")
+                source.chmod(0o600)
+                replacement = Path(folder) / "replacement.json"
+                replacement.write_text(raw + " ", encoding="utf-8")
+                replacement.chmod(0o600)
+                real_fstat = os.fstat
+                calls = 0
+
+                def mutate_once(fd):
+                    nonlocal calls
+                    info = real_fstat(fd)
+                    calls += 1
+                    if calls == 1:
+                        if change == "content":
+                            source.write_text(raw + " ", encoding="utf-8")
+                        elif change == "mode":
+                            source.chmod(0o644)
+                        elif change == "replace":
+                            replacement.replace(source)
+                        else:
+                            os.link(source, Path(folder) / "alias.json")
+                    return info
+
+                with patch.object(planner.os, "fstat", side_effect=mutate_once):
+                    with self.assertRaisesRegex(planner.PlanError, "changed during read"):
+                        planner.read_private_inventory(source)
 
     def test_empty_site_list_is_no_change(self):
         self.request["sites"] = []

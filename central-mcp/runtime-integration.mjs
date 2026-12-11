@@ -5,7 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { createHash, randomBytes } from 'node:crypto';
 import { STAGING } from './staging-config.mjs';
+import {HOSTING_STAGING_RESOURCE} from './auth/src/hosting-resource-policy.mjs';
+import { createSiteReadBroker, createPrivateOwnerProofHandler, OWNER_PROOF_INGRESS } from './src/site-read-broker.mjs';
+import { createSiteOwnerVerifier } from './src/pinned-site-transport.mjs';
+import { EventEmitter } from 'node:events';
 const staging = process.argv.includes('--staging');
+const withHosting=process.argv.includes('--hosting');
+if(withHosting&&!staging)throw new Error('Hosting fixture requires staging');
+// This flag only injects a synthetic private binding into local Miniflare.
+const withBroker = process.argv.includes('--broker');
 const AUTH=staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev';
 const MCP=staging ? STAGING.resource : 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp';
 const SUBJECT='123456789';
@@ -18,10 +26,54 @@ const denied=[];
 let outboundCalls=0;
 let githubId=Number(SUBJECT);
 let upstreamChallenge=null;
+let localDb;
+let brokerCalls=0;
+let nativeCalls=0;
+let nativeAllowed=true;
+let pairingProofHandler=null,pairingProofCalls=0;
+const fixtureOrigin='https://example.com';
+const fixtureBuilders=Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]));
+const fixtureTransport={async fetch(request){
+  nativeCalls++;
+  assert.equal(request.url,fixtureOrigin+'/wp-json/webactueel-wordpress-connector/v1/mcp');
+  assert.equal(request.redirect,'manual');
+  assert.equal(request.headers.has('authorization'),false);
+  const rpc=await request.json(), args=rpc.params.arguments;
+  assert.equal(rpc.method,'tools/call');
+  assert.equal(rpc.params.name,'wordpress_connector_execute');
+  assert.equal(args.dry_run,true);
+  assert.equal(args.confirm,false);
+  assert.deepEqual(args.payload,{});
+  if(!nativeAllowed)return new globalThis.Response(null,{status:401});
+  const data=args.action==='connector.discover'
+    ? {wordpress:{environment_type:'staging',site_url:fixtureOrigin},builders:fixtureBuilders,plugins:{private:'not returned'}}
+    : {fields:{WPLANG:'nl_NL',blogname:'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
+  return globalThis.Response.json({jsonrpc:'2.0',id:rpc.id,result:{isError:false,structuredContent:{result:{version:1,ok:true,action:args.action,request_id:args.request_id,dry_run:true,data}}}});
+}};
+async function fixtureBroker(request){
+  if(request.url===OWNER_PROOF_INGRESS){
+    pairingProofCalls++;
+    assert.ok(pairingProofHandler,'Private proof handler not initialized');
+    assert.equal(request.headers.has('authorization'),false);assert.equal(request.headers.has('cookie'),false);
+    const local=new globalThis.Request(request.url,{method:request.method,headers:new globalThis.Headers(request.headers),body:await request.text()});
+    const reply=await pairingProofHandler.fetch(local);
+    return new Response(await reply.text(),{status:reply.status,headers:new Headers(reply.headers)});
+  }
+  brokerCalls++;
+  assert.ok(localDb,'Local D1 not initialized');
+  assert.equal(request.url,'https://site-read-broker.internal/v1/read');
+  assert.equal(request.headers.has('authorization'),false);
+  assert.equal(request.headers.has('cookie'),false);
+  const handler=createSiteReadBroker({db:localDb,approval:{tenant_id:TENANT,subject:SUBJECT,site_id:'fixture-site',origin:fixtureOrigin,expires_at:Date.now()+60000},transport:fixtureTransport});
+  // Miniflare's fetch classes can differ from Node's native classes.
+  const localRequest=new globalThis.Request(request.url,{method:request.method,headers:new globalThis.Headers(request.headers),body:await request.text()});
+  const response=await handler.fetch(localRequest);
+  return new Response(await response.text(),{status:response.status,headers:new Headers(response.headers)});
+}
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
-{...common,name:'driver',script:`export default { async fetch(req,env){const url=${JSON.stringify(MCP)}; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
-{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH},serviceBindings:{AUTH_SERVER:'auth'},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
-{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01'},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
+{...common,name:'driver',script:`export default { async fetch(req,env){if(new URL(req.url).pathname==='/__fixture_enrollment'){if(req.method!=='POST')return new Response(null,{status:405});try{const auth=req.headers.get('authorization')||'';const body=await req.json();if(!auth.startsWith('Bearer ')||!['reserve','complete'].includes(body.operation))return new Response(null,{status:400});const token=auth.slice(7);const result=body.operation==='reserve'?await env.ENROLLMENT.reserve(token,body.input):await env.ENROLLMENT.complete(token,body.input);return Response.json(result);}catch{return new Response(null,{status:403});}}const url=${JSON.stringify(MCP)}; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource',ENROLLMENT:{name:'resource',entrypoint:'SiteEnrollment'}},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
+{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(staging&&withBroker?{SITE_ENROLLMENT_ENABLED:'1'}:{})},serviceBindings:{AUTH_SERVER:'auth',...(withBroker?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
+{...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',...(withHosting?{HMP_ENABLE_HOSTING_RESOURCE:'true',HMP_HOSTING_RESOURCE:HOSTING_STAGING_RESOURCE}:{})},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
   outboundCalls++;
   if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
     const body=new URLSearchParams(await req.text());
@@ -51,9 +103,9 @@ async function browser(url,init={}){const headers=new Headers(init.headers);if(c
 const digest=x=>createHash('sha256').update(x).digest('base64url');
 const nonce=()=>randomBytes(32).toString('base64url');
 let clientId,verifier,authCode,accessToken,refreshToken;
-async function authorize(decision='approve',checkInvalid=false){
+async function authorize(decision='approve',checkInvalid=false,resource=MCP,scope='sites:read offline_access'){
   cookies.clear();verifier=nonce();const state=nonce();
-  const params=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope:'sites:read offline_access',state,code_challenge:digest(verifier),code_challenge_method:'S256',resource:MCP});
+  const params=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope,state,code_challenge:digest(verifier),code_challenge_method:'S256',resource});
   const page=await browser(AUTH+'/authorize?'+params);
   assert.equal(page.status,200,'consent page');
   const html=await page.text();const handle=html.match(/name="handle" value="([^"]+)"/)?.[1];assert.ok(handle,'consent handle');
@@ -99,12 +151,21 @@ try{
   githubId=Number(SUBJECT);auth=await authorize();assert.equal(auth.error,null);assert.equal(outboundCalls,4);assert.ok(auth.code,'valid authorization code');authCode=auth.code;pass('consent, mock GitHub callback and PKCE');
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:authCode,client_id:clientId,redirect_uri:cb,code_verifier:nonce(),resource:MCP}));assert.equal(r.status,400);pass('wrong PKCE verifier rejected');
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:authCode,client_id:clientId,redirect_uri:cb,code_verifier:verifier,resource:MCP}));if(r.status!==200)throw new Error('Code exchange failed '+r.status+' '+(await r.json()).error);const tokens=await r.json();accessToken=tokens.access_token;refreshToken=tokens.refresh_token;assert.ok(accessToken&&refreshToken);assert.notEqual(accessToken,UPSTREAM_TOKEN);pass('code exchange; distinct downstream tokens');
-  const db=await mf.getD1Database('REGISTRY','resource');
+  const db=await mf.getD1Database('REGISTRY','resource');localDb=db;
   const sql=await readFile('schema.sql','utf8');await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
   const discovery=result(await rpc(accessToken,'server/discover',{}));assert.ok(discovery.supportedVersions.includes('2026-07-28'));pass('actual auth-to-resource RPC and modern MCP discovery');
-  const listed=result(await rpc(accessToken,'tools/list'));assert.deepEqual(listed.tools.map(t=>t.name).sort(),['wordpress_site_read_plan','wordpress_sites_list']);pass('exact two read-only MCP tools');
+  const listed=result(await rpc(accessToken,'tools/list'));
+  const expected=['wordpress_site_read_plan','wordpress_sites_list'];
+  if(withBroker)expected.push('wordpress_site_read_execute');
+  if(staging&&withBroker)expected.push('wordpress_site_configuration');
+  assert.deepEqual(listed.tools.map(t=>t.name).sort(),expected.sort());pass('exact read-only MCP tools for current binding');
+  if(staging&&withBroker){
+    assert.deepEqual(toolData(await rpc(accessToken,'tools/call',{name:'wordpress_site_configuration',arguments:{}})),
+      {configuration_url:AUTH+'/wordpress/configure',access:'read-only',status:'requires-browser-admin-consent'});
+    pass('same app exposes only the fixed staging configuration link');
+  }
   for(const tool of listed.tools){assert.equal(tool.annotations?.readOnlyHint,true,tool.name);assert.equal(tool.annotations?.destructiveHint,false,tool.name);assert.equal(tool.annotations?.idempotentHint,true,tool.name);assert.equal(tool.annotations?.openWorldHint,false,tool.name);}pass('explicit read-only tool safety annotations');
-  const list=()=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:{}});
+  const list=(cursor)=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:cursor===undefined?{}:{cursor}});
   assert.deepEqual(toolData(await list()),{sites:[]});pass('no membership yields empty site list');
   await db.batch([
     db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,1)").bind('fixture-site',TENANT,'https://example.com','Fixture','active'),
@@ -115,14 +176,137 @@ try{
   assert.deepEqual(toolData(await list()),{sites:[]});pass('site grant without enrolled identity is denied');
   await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
   assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('real local D1 membership and tenant isolation');
+
+  // The synthetic driver dispatches asynchronously, allowing the Node-hosted
+  // broker callback to run before the Worker deadline. Never deploy this route.
+  async function fixtureEnrollment(operation,token,input){
+    const response=await fetchLocal('https://fixture-driver.example/__fixture_enrollment',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({operation,input})});
+    if(response.status!==200)throw new Error('Fixture enrollment denied: '+response.status);
+    return response.json();
+  }
+  const enrollment={reserve:(token,input)=>fixtureEnrollment('reserve',token,input),complete:(token,input)=>fixtureEnrollment('complete',token,input)};
+  const inaccessible=await fetchLocal(new URL(MCP).origin+'/enrollment',{method:'POST',headers:{authorization:'Bearer '+accessToken,'content-type':'application/json'},body:'{}'});
+  assert.ok(inaccessible.status===404||inaccessible.status===400||inaccessible.status===405);pass('no public enrollment HTTP route');
+  if(staging&&withBroker){
+    // Actual named RPC -> OAuth Auth Worker -> D1 -> same private broker.
+    // Only the independent site-owner consent, DNS and native HTTPS are synthetic.
+    const pairingOrigin='https://pairing.example.com',pairingPath=pairingOrigin+'/wp-json/webactueel-wordpress-connector/v1/mcp';
+    const fixturePairingToken='synthetic-pairing-token-not-real';
+    let pairingConsent=null;const pairingCalls=[];
+    const verifyOwner=createSiteOwnerVerifier({now:Date.now,
+      loadConsent:async()=>pairingConsent,resolve4:async()=>['93.184.216.34'],
+      loadCredential:async(_binding,consentId)=>{
+        assert.equal(consentId,'fixture-owner-consent');
+        return {audience:pairingPath,scope:'wpconnector:read',expires_at:Date.now()+60000,token:fixturePairingToken};
+      },
+      request:(url,options,callback)=>{
+        assert.equal(url.href,pairingPath);assert.equal(options.rejectUnauthorized,true);
+        assert.equal(options.servername,'pairing.example.com');assert.equal(options.headers.authorization,'Bearer '+fixturePairingToken);
+        options.lookup(url.hostname,{},(error,address,family)=>{assert.ifError(error);assert.equal(address,'93.184.216.34');assert.equal(family,4);});
+        const req=new EventEmitter();req.destroy=()=>{};req.end=body=>{
+          const rpc=JSON.parse(body),args=rpc.params.arguments;pairingCalls.push(args.action);
+          assert.equal(args.dry_run,true);assert.equal(args.confirm,false);assert.deepEqual(args.payload,{});
+          const data=args.action==='connector.discover'
+            ?{wordpress:{environment_type:'staging',site_url:pairingOrigin},builders:fixtureBuilders}
+            :{fields:{WPLANG:'nl_NL',blogname:'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
+          const res=new EventEmitter();res.statusCode=200;res.headers={'content-type':'application/json'};res.destroy=()=>{};
+          queueMicrotask(()=>{callback(res);res.emit('data',Buffer.from(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result:{isError:false,structuredContent:{result:{version:1,ok:true,action:args.action,request_id:args.request_id,dry_run:true,data}}}})));res.emit('end');});
+        };return req;
+      }});
+    pairingProofHandler=createPrivateOwnerProofHandler({verifyOwner});
+    await assert.rejects(async()=>await enrollment.reserve('invalid-local-token-not-real',{origin:pairingOrigin}));
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM central_pairing_challenges').first()).n,0);
+    pass('invalid central token denied before private enrollment');
+    const pendingSite=await enrollment.reserve(accessToken,{origin:pairingOrigin});
+    assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);
+    const storedChallenge=await db.prepare('SELECT secret_hash,consumed_at FROM central_pairing_challenges WHERE site_id=?').bind(pendingSite.site_id).first();
+    assert.equal(storedChallenge.secret_hash,createHash('sha256').update(pendingSite.secret).digest('hex'));
+    assert.equal(storedChallenge.consumed_at,null);pass('real D1 pending pairing invisible; digest only');
+    const pairInput={site_id:pendingSite.site_id,origin:pendingSite.origin,secret:pendingSite.secret};
+    await assert.rejects(async()=>await enrollment.complete(accessToken,{...pairInput,secret:'0'.repeat(64)}));
+    await assert.rejects(async()=>await enrollment.complete(accessToken,pairInput));assert.deepEqual(pairingCalls,[]);
+    pairingConsent={site_id:pendingSite.site_id,tenant_id:TENANT,subject:SUBJECT,origin:pairingOrigin,
+      challenge_sha256:storedChallenge.secret_hash,expires_at:pendingSite.expires_at,consent_id:'fixture-owner-consent',
+      administrator_approved:true,approved_at:Date.now(),revoked_at:null,scope:'wpconnector:read'};
+    const pairedSite=await enrollment.complete(accessToken,pairInput);
+    assert.deepEqual(pairingCalls,['connector.discover','site.identity.inspect']);assert.equal(pairingProofCalls,2);pass('actual private Worker RPC requires consent and two native reads');
+    assert.deepEqual(pairedSite,{site_id:pendingSite.site_id,site_url:pendingSite.origin,access:'read'});
+    assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id).sort(),['fixture-site',pendingSite.site_id].sort());
+    const pairedGrant=await db.prepare('SELECT read_granted,write_granted FROM central_site_grants WHERE site_id=?').bind(pendingSite.site_id).first();
+    assert.deepEqual(pairedGrant,{read_granted:1,write_granted:0});
+    await assert.rejects(async()=>await enrollment.complete(accessToken,pairInput));pass('real D1 atomic read-only pairing and replay denial');
+    await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(pendingSite.site_id).run();
+    assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('paired grant revocation hides site');
+
+  }else{
+    await assert.rejects(async()=>await enrollment.reserve(accessToken,{origin:'https://pairing.example.com'}));
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM central_pairing_challenges').first()).n,0);
+    assert.equal(pairingProofCalls,0);pass('private enrollment disabled outside approved staging broker fixture');
+  }
   const plan=await rpc(accessToken,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'fixture-site',action:'site.identity.inspect'}});
   assert.equal(toolData(plan).executed,false);assert.equal(toolData(plan).plan.dry_run,true);pass('read plan does not dispatch');
   const other=await rpc(accessToken,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'other-site',action:'site.identity.inspect'}});
   assert.equal(result(other).isError,true);pass('other tenant denied');
+  if(withBroker){
+    const execute=(site_id,action='site.identity.inspect')=>rpc(accessToken,'tools/call',{name:'wordpress_site_read_execute',arguments:{site_id,action}});
+    assert.equal(brokerCalls,0);assert.equal(nativeCalls,0);
+    const found=toolData(await execute('fixture-site','connector.discover'));
+    assert.deepEqual(found,{site_id:'fixture-site',action:'connector.discover',executed:true,result:{environment:'staging',builders:fixtureBuilders}});
+    assert.equal(brokerCalls,1);assert.equal(nativeCalls,1);pass('authenticated Worker to private broker discovery');
+    const identity=toolData(await execute('fixture-site'));
+    assert.equal(identity.executed,true);assert.equal(identity.result.fields.blogname,'Fixture');
+    assert.equal(brokerCalls,2);assert.equal(nativeCalls,3);pass('broker verifies staging before identity read');
+    assert.equal(result(await execute('other-site')).isError,true);
+    assert.equal(brokerCalls,2);assert.equal(nativeCalls,3);pass('ungranted site cannot reach broker');
+    nativeAllowed=false;
+    assert.equal(result(await execute('fixture-site')).isError,true);
+    assert.equal(brokerCalls,3);assert.equal(nativeCalls,4);nativeAllowed=true;pass('native credential rejection fails closed');
+    const badAction=await execute('fixture-site','post.update');
+    assert.ok(badAction.payload?.error||badAction.payload?.result?.isError===true);
+    assert.equal(brokerCalls,3);assert.equal(nativeCalls,4);pass('mutations do not reach broker');
+  }
+  // Real D1 keyset pages through the existing authenticated tool.
+  const pageIds=Array.from({length:105},(_,i)=>'page-site-'+String(i).padStart(3,'0'));
+  for(let offset=0;offset<pageIds.length;offset+=25){
+    await db.batch(pageIds.slice(offset,offset+25).flatMap(id=>[
+      db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,label,status,origin_verified) VALUES (?,?,?,?,?,1)").bind(id,TENANT,'https://'+id+'.example.com','Fixture','active'),
+      db.prepare("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES (?,?,?,1)").bind(id,TENANT,SUBJECT),
+    ]));
+  }
+  const page1=toolData(await list());
+  assert.deepEqual(page1.sites.map(s=>s.site_id),['fixture-site',...pageIds.slice(0,99)]);
+  assert.equal(page1.next_cursor,pageIds[98]);
+  await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(pageIds[99]).run();
+  const page2=toolData(await list(page1.next_cursor));
+  assert.deepEqual(page2.sites.map(s=>s.site_id),pageIds.slice(100));assert.equal(Object.hasOwn(page2,'next_cursor'),false);
+  assert.deepEqual(toolData(await list(pageIds[104])),{sites:[]});
+  pass('authenticated D1 pagination over 100 sites with live grant revocation');
   await db.prepare("UPDATE central_identity_links SET revoked_at=CURRENT_TIMESTAMP WHERE tenant_id=?").bind(TENANT).run();
+  assert.deepEqual(toolData(await list(page1.next_cursor)),{sites:[]});pass('old page cursor cannot restore revoked membership');
   assert.deepEqual(toolData(await list()),{sites:[]});pass('membership revocation effective immediately');
+  await assert.rejects(async()=>await enrollment.reserve(accessToken,{origin:'https://another-pairing.example.com'}));
+  pass('private enrollment cannot reserve with revoked membership');
+  if(withBroker){assert.equal(result(await rpc(accessToken,'tools/call',{name:'wordpress_site_read_execute',arguments:{site_id:'fixture-site',action:'site.identity.inspect'}})).isError,true);assert.equal(brokerCalls,3);assert.equal(nativeCalls,4);pass('revoked membership prevents private dispatch');}
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:refreshToken,client_id:clientId,resource:MCP}));assert.equal(r.status,200);const refreshed=await r.json();assert.ok(refreshed.access_token);accessToken=refreshed.access_token;pass('refresh token');
   assert.deepEqual(toolData(await list()),{sites:[]});pass('refreshed token cannot restore revoked membership');
   r=await fetchLocal(meta.revocation_endpoint,form({token:accessToken,token_type_hint:'access_token',client_id:clientId}));assert.equal(r.status,200);r=await fetchLocal(MCP,{headers:{authorization:'Bearer '+accessToken}});assert.equal(r.status,401);pass('revoked access token denied');
+  if(withHosting){
+    const before=outboundCalls;
+    const wrong=new URLSearchParams({client_id:clientId,redirect_uri:cb,response_type:'code',scope:'sites:read hosting:read',state:nonce(),code_challenge:digest(nonce()),code_challenge_method:'S256',resource:HOSTING_STAGING_RESOURCE});
+    assert.equal((await browser(AUTH+'/authorize?'+wrong)).status,400);
+    assert.equal(outboundCalls,before);
+    const login=await authorize('approve',false,HOSTING_STAGING_RESOURCE,'hosting:read offline_access');
+    assert.equal(login.error,null);assert.ok(login.code);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:login.code,client_id:clientId,redirect_uri:cb,code_verifier:verifier,resource:HOSTING_STAGING_RESOURCE}));
+    assert.equal(r.status,200);const hosting=await r.json();assert.equal(hosting.scope,'hosting:read offline_access');assert.equal(hosting.resource,HOSTING_STAGING_RESOURCE);
+    const crossed=await fetchLocal(MCP,{headers:{authorization:'Bearer '+hosting.access_token}});
+    assert.equal(crossed.status,401);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:hosting.refresh_token,client_id:clientId,resource:MCP}));assert.equal(r.status,400);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:hosting.refresh_token,client_id:clientId,resource:HOSTING_STAGING_RESOURCE}));
+    assert.equal(r.status,200);const renewed=await r.json();assert.equal(renewed.resource,HOSTING_STAGING_RESOURCE);assert.equal(renewed.scope,'hosting:read offline_access');
+    r=await fetchLocal(meta.revocation_endpoint,form({token:renewed.refresh_token,token_type_hint:'refresh_token',client_id:clientId}));assert.equal(r.status,200);
+    r=await fetchLocal(meta.token_endpoint,form({grant_type:'refresh_token',refresh_token:renewed.refresh_token,client_id:clientId,resource:HOSTING_STAGING_RESOURCE}));assert.equal(r.status,400);
+    pass('real central auth GitHub consent, separate hosting audience, refresh and revocation');
+  }
   assert.deepEqual(denied,[]);pass('no unexpected outbound requests');console.log('INTEGRATION PASS');
 }catch(e){console.error('INTEGRATION FAIL',e.message);process.exitCode=1;}finally{await mf.dispose();}

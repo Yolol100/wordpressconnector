@@ -30,7 +30,7 @@ Use from a trusted private workspace:
 python3 scripts/plan-fleet-release.py --input /private/enrolled-sites.json --output /private/release-plan.json
 ```
 
-The input schema is version 1, with one release and a bounded list of site references. Example values are fictional:
+The input must be a regular singly linked private UTF-8 JSON file (0600 on POSIX), no larger than 32 MiB. Duplicate object keys and non-finite JSON constants are rejected. On Windows, the operator must independently verify the private ACL. The input schema is version 1, with one release and a bounded list of site references. Example values are fictional:
 
 ```json
 {

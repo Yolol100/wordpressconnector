@@ -29,6 +29,7 @@ $GLOBALS['acf_test_groups'] = array(
 $GLOBALS['acf_test_fields'] = array();
 $GLOBALS['acf_test_next_id'] = 1000;
 $GLOBALS['acf_test_fail_key'] = '';
+$GLOBALS['acf_value_calls'] = array();
 
 function get_post($id)
 {
@@ -44,11 +45,18 @@ function current_user_can($capability, ...$args): bool
 }
 function get_fields($target, $format = false): array
 {
+    $GLOBALS['acf_value_calls'][] = array('get_fields', $target);
     return array();
 }
 function update_field($key, $value, $target): bool
 {
+    $GLOBALS['acf_value_calls'][] = array('update_field', $target);
     return empty($GLOBALS['acf_test_update_failure']);
+}
+function delete_field($key, $target): bool
+{
+    $GLOBALS['acf_value_calls'][] = array('delete_field', $target);
+    return true;
 }
 function esc_html($value): string
 {
@@ -56,6 +64,7 @@ function esc_html($value): string
 }
 function get_field($key, $target, $format = false)
 {
+    $GLOBALS['acf_value_calls'][] = array('get_field', $target);
     return null;
 }
 function wp_json_encode($value): string
@@ -197,6 +206,7 @@ function acf_delete_field_group($id = 0): bool
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/Json.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/Input.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Security/Policy.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/class-registry.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/class-acfadapter.php';
@@ -593,4 +603,198 @@ try {
 }
 echo "ACF malformed provider field list and record rejection contracts OK\n";
 
+// Exercise the persisted snapshot through the actual Runner and Registry.
+// The option storage and ACF provider remain isolated in-memory fixtures.
+function get_option($key, $default = false) { return $GLOBALS['acf_test_options'][$key] ?? $default; }
+function update_option($key, $value, $autoload = null): bool {
+    $GLOBALS['acf_test_options'][$key] = $value;
+    return true;
+}
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/class-request.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/class-result.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/SnapshotStore.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/ProcessedStore.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Runtime/Runner.php';
+
+// Both schema paths append after the highest existing menu order, retain
+// provider field identity and report the same preview/create key ordering.
+$fixtureBefore = $GLOBALS['acf_test_fields'];
+$fixtureNextId = $GLOBALS['acf_test_next_id'];
+try {
+    $GLOBALS['acf_test_fields'] = array();
+    $existing = acf_update_field(array(
+        'key' => 'field_existing_order123', 'name' => 'existing_order', 'label' => 'Existing',
+        'type' => 'text', 'parent' => 500, 'menu_order' => 9, 'required' => 0,
+    ));
+    $unrelated = acf_update_field(array(
+        'key' => 'field_other_order123', 'name' => 'other_order', 'label' => 'Other group',
+        'type' => 'text', 'parent' => 501, 'menu_order' => 90, 'required' => 0,
+    ));
+    foreach (array(
+        array('ensureTextFields', 'removeTextFields', array(), false),
+        array('ensureTextFields', 'removeTextFields', array(), true),
+        array('ensureFields', 'removeFields', array('type' => 'text'), false),
+    ) as $case) {
+        list($ensure, $remove, $extra, $public) = $case;
+        Policy::setPublicRepositoryContext($public);
+        $fields = array(
+            array('key' => 'field_order_alpha123', 'name' => 'order_alpha', 'label' => 'Alpha') + $extra,
+            array('key' => 'field_order_beta123', 'name' => 'order_beta', 'label' => 'Beta') + $extra,
+        );
+        $payload = array('post_id' => 4470, 'group_key' => 'group_existing123', 'fields' => $fields);
+        $original = $GLOBALS['acf_test_fields'];
+        $keys = array_column($fields, 'key');
+        $preview = $adapter->$ensure($payload, array('dry_run' => true));
+        if ($preview['would_create'] !== $keys || $GLOBALS['acf_test_fields'] !== $original) {
+            throw new RuntimeException('ACF shared field index changed dry-run ordering or wrote fields: ' . $ensure);
+        }
+        $result = $adapter->$ensure($payload, array('dry_run' => false));
+        if ($result['created'] !== $keys || $result['_current_fingerprint'] !== $preview['_current_fingerprint']
+            || acf_get_field($keys[0])['menu_order'] !== 10 || acf_get_field($keys[1])['menu_order'] !== 11
+            || acf_get_field($existing['key']) !== $existing || acf_get_field($unrelated['key']) !== $unrelated) {
+            throw new RuntimeException('ACF shared field index changed field ordering or identity: ' . $ensure);
+        }
+        $repeat = $adapter->$ensure($payload, array('dry_run' => true));
+        if ($repeat['would_create'] !== array() || array_keys($repeat['before']) !== $keys) {
+            throw new RuntimeException('ACF shared field index lost idempotent lookup: ' . $ensure);
+        }
+        $collision = $payload;
+        $collision['fields'] = array(array(
+            'key' => 'field_order_conflict123', 'name' => 'order_alpha', 'label' => 'Collision',
+        ) + $extra);
+        $persisted = $GLOBALS['acf_test_fields'];
+        foreach (array(true, false) as $dryRun) {
+            try {
+                $adapter->$ensure($collision, array('dry_run' => $dryRun));
+                throw new LogicException('ACF accepted a conflicting field name.');
+            } catch (RuntimeException $e) {
+                if (strpos($e->getMessage(), 'Existing ACF field name conflicts') !== 0
+                    || $GLOBALS['acf_test_fields'] !== $persisted) {
+                    throw $e;
+                }
+            }
+        }
+        if ('removeTextFields' === $remove) {
+            // The stored normalized 'type' marker must work on rollback,
+            // while create input and arbitrary remove types stay forbidden.
+            $typed = $payload;
+            $typed['fields'][0]['type'] = 'text';
+            $legacy = $result['_rollback']['payload'];
+            if ($legacy['fields'][0]['type'] !== 'text') {
+                throw new RuntimeException('Text rollback snapshot format changed.');
+            }
+            $dryRollback = $adapter->$remove($legacy, array('dry_run' => true, 'rollback_mode' => true));
+            if (array_keys($dryRollback['before']) !== $keys || $GLOBALS['acf_test_fields'] !== $persisted) {
+                throw new RuntimeException('Stored text rollback preview did not preserve state.');
+            }
+            $invalid = array(array($ensure, $typed), array($remove, $legacy, false), array($remove, $legacy, 'true'));
+            foreach (array('image', 'TEXT', null, true, array('text')) as $invalidType) {
+                $bad = $legacy;
+                $bad['fields'][0]['type'] = $invalidType;
+                $invalid[] = array($remove, $bad);
+            }
+            foreach ($invalid as $attempt) {
+                foreach (array(true, false) as $dryRun) {
+                    try {
+                        $adapter->{$attempt[0]}($attempt[1], array('dry_run' => $dryRun, 'rollback_mode' => $attempt[2] ?? ($attempt[0] === $remove)));
+                        throw new LogicException('ACF accepted an unsupported text schema type.');
+                    } catch (RuntimeException $e) {
+                        if ($e->getMessage() !== 'Unknown ACF schema field property.'
+                            || $GLOBALS['acf_test_fields'] !== $persisted) {
+                            throw $e;
+                        }
+                    }
+                }
+            }
+        }
+        if ('removeTextFields' === $remove) {
+            $snapshotStore = new \Webactueel\WordPressConnector\Runtime\SnapshotStore();
+            $rollbackRegistry = new Registry();
+            $adapter->register($rollbackRegistry);
+            $runner = new \Webactueel\WordPressConnector\Runtime\Runner(
+                $rollbackRegistry, $snapshotStore, new \Webactueel\WordPressConnector\Runtime\ProcessedStore()
+            );
+            $requestId = 'acf-schema-rollback-order-123';
+            $snapshotStore->put($requestId, $result['_rollback'], array(
+                'source_action' => 'acf.schema.ensure_text_fields', 'public_repository_mode' => $public,
+            ));
+            $rollbackPayload = array('request_id' => $requestId);
+            $rollbackPreview = $runner->rollback($rollbackPayload, array('dry_run' => true, 'confirm' => true));
+            if ($GLOBALS['acf_test_fields'] !== $persisted
+                || ($public && !preg_match('/^[a-f0-9]{64}$/D', $rollbackPreview['_current_fingerprint'] ?? ''))
+                || (!$public && $rollbackPreview['would_execute'] !== $result['_rollback'])) {
+                throw new RuntimeException('Runner did not preview the stored text rollback safely.');
+            }
+            $rollbackResult = $runner->rollback($rollbackPayload, array('dry_run' => false, 'confirm' => true));
+            if ($rollbackResult['restored_with'] !== 'acf.schema.remove_text_fields'
+                || $rollbackResult['result']['removed'] !== $keys) {
+                throw new RuntimeException('Runner did not execute the stored text rollback.');
+            }
+        } else {
+            $adapter->$remove($result['_rollback']['payload'], array('dry_run' => false, 'rollback_mode' => true));
+        }
+        if ($GLOBALS['acf_test_fields'] !== $original) {
+            throw new RuntimeException('ACF rollback failed to preserve unrelated fields: ' . $ensure);
+        }
+    }
+} finally {
+    $GLOBALS['acf_test_fields'] = $fixtureBefore;
+    $GLOBALS['acf_test_next_id'] = $fixtureNextId;
+    unset($GLOBALS['acf_test_options']);
+    Policy::setPublicRepositoryContext(false);
+}
+echo "ACF field index order, collision, dry-run and rollback contract OK\n";
+
+// Never allow the provider to select an implicit current post or a coerced ID.
+$invalid = array(
+    array('post_id' => true), array('post_id' => false), array('post_id' => 0),
+    array('post_id' => -1), array('post_id' => 4470.5), array('post_id' => '4470junk'),
+    array('post_id' => '4.47e3'), array('post_id' => ' 4470'), array('post_id' => null),
+    array('post_id' => array(4470)), array('post_id' => '999999999999999999999999'),
+    array('target' => 0), array('target' => -1), array('target' => '0'),
+    array('target' => '4.47e3'), array('target' => ''), array('target' => '   '),
+    array('target' => false, 'post_id' => 4470), array('target' => null, 'post_id' => 4470),
+);
+foreach ($invalid as $identity) {
+    foreach (array('get', 'update', 'delete') as $method) {
+        foreach (array(true, false) as $dry) {
+            $payload = $identity + array('fields' => 'update' === $method ? array('field_fixture' => 'value') : array('field_fixture'));
+            $beforeCalls = $GLOBALS['acf_value_calls'];
+            try {
+                $adapter->$method($payload, array('dry_run' => $dry));
+                throw new RuntimeException('Invalid ACF identity reached the provider.');
+            } catch (RuntimeException $error) {
+                if (!in_array($error->getMessage(), array('Identifier must be a positive integer.', 'ACF target must be an explicit nonempty identifier.'), true)) {
+                    throw $error;
+                }
+            }
+            if ($beforeCalls !== $GLOBALS['acf_value_calls']) {
+                throw new RuntimeException('Invalid ACF target caused a provider call.');
+            }
+        }
+    }
+}
+foreach (array(
+    array(array('post_id' => 4470), 4470), array(array('post_id' => '0004470'), 4470),
+    array(array('target' => '0004470'), '0004470'), array(array('target' => 4470), 4470),
+    array(array('target' => 'user_2'), 'user_2'), array(array('target' => 'category_3'), 'category_3'),
+    array(array('target' => 'event_4'), 'event_4'), array(array('target' => 'option'), 'option'),
+    array(array('target' => 'options', 'post_id' => 4470), 'options')
+) as list($identity, $expected)) {
+    foreach (array('get', 'update', 'delete') as $method) {
+        $payload = $identity + array('fields' => 'update' === $method ? array('field_fixture' => 'value') : array('field_fixture'));
+        $beforeCount = count($GLOBALS['acf_value_calls']);
+        $result = $adapter->$method($payload, array('dry_run' => false));
+        $calls = array_slice($GLOBALS['acf_value_calls'], $beforeCount);
+        if ($expected !== ($result['target'] ?? null) || !$calls) {
+            throw new RuntimeException('Explicit ACF target compatibility changed.');
+        }
+        foreach ($calls as $call) {
+            if ($expected !== $call[1]) {
+                throw new RuntimeException('ACF provider received a different target.');
+            }
+        }
+    }
+}
+echo "ACF exact target and named target compatibility contract OK\n";
 echo "complex ACF schema runtime contract OK\n";

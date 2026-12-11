@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/evaluate-fleet-health.py"
 SPEC = importlib.util.spec_from_file_location("fleet_health",SCRIPT)
@@ -178,6 +179,72 @@ class FleetHealthTests(unittest.TestCase):
             os.link(p,Path(directory)/"alias.json")
             with self.assertRaises(health.EvidenceError):
                 health.read_private(p)
+
+    @unittest.skipUnless(os.name=="posix","POSIX private input race tests")
+    def test_private_input_rejects_replacement_before_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/"input.json"
+            replacement=Path(directory)/"replacement.json"
+            p.write_text(json.dumps(self.data),encoding="utf-8")
+            replacement.write_text(json.dumps(self.data),encoding="utf-8")
+            p.chmod(0o600)
+            replacement.chmod(0o600)
+            real_open=os.open
+            def swap_before_open(path, flags):
+                replacement.replace(p)
+                return real_open(path,flags)
+            with patch.object(health.os,"open",side_effect=swap_before_open):
+                with self.assertRaisesRegex(health.EvidenceError,"identity changed"):
+                    health.read_private(p)
+
+    @unittest.skipUnless(os.name=="posix","POSIX private input race tests")
+    def test_private_input_rejects_changes_during_read(self):
+        # Real temporary file operations, deterministically scheduled after
+        # the initial descriptor stat. All data is invented.
+        for change in ("content","mode","replace","hardlink","unlink"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                p=Path(directory)/"input.json"
+                replacement=Path(directory)/"replacement.json"
+                raw=json.dumps(self.data)
+                p.write_text(raw,encoding="utf-8")
+                replacement.write_text(raw,encoding="utf-8")
+                p.chmod(0o600)
+                replacement.chmod(0o600)
+                real_fstat=os.fstat
+                calls=0
+                def mutate_once(fd):
+                    nonlocal calls
+                    info=real_fstat(fd)
+                    calls+=1
+                    if calls==1:
+                        if change=="content":
+                            changed=raw.replace("site-001","site-002",1)
+                            self.assertNotEqual(changed,raw)
+                            self.assertEqual(len(changed),len(raw))
+                            p.write_text(changed,encoding="utf-8")
+                            os.utime(p,ns=(info.st_atime_ns,info.st_mtime_ns+1000000000))
+                        elif change=="mode":
+                            p.chmod(0o644)
+                        elif change=="replace":
+                            replacement.replace(p)
+                        elif change=="hardlink":
+                            os.link(p,Path(directory)/"alias.json")
+                        else:
+                            p.unlink()
+                    return info
+                with patch.object(health.os,"fstat",side_effect=mutate_once):
+                    with self.assertRaisesRegex(health.EvidenceError,"changed during read"):
+                        health.read_private(p)
+
+    def test_private_input_size_limit_and_stable_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/"input.json"
+            p.write_bytes(b" "* (health.MAX_BYTES+1))
+            p.chmod(0o600)
+            with self.assertRaisesRegex(health.EvidenceError,"byte limit"):
+                health.read_private(p)
+            p.write_text(json.dumps(self.data),encoding="utf-8")
+            self.assertEqual(health.read_private(p),self.data)
 
     def test_missing_site_requires_reconciliation(self):
         old=self.report()

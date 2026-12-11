@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector\Adapters;
 
 use Webactueel\WordPressConnector\Runtime\Registry;
-use Webactueel\WordPressConnector\Security\Policy;
 
 /**
  * Canonical implementations with native legacy method aliases in the host.

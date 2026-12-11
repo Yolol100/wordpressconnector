@@ -1,8 +1,16 @@
 import {bindings, defineConfig} from 'cf/config';
-import {STAGING, isStagingMode, stagingAuth} from '../staging-config.mjs';
+import {STAGING, isStagingMode, stagingAuth, stagingRegistry, privateVpcForExistingApp} from '../staging-config.mjs';
+import {HOSTING_STAGING_RESOURCE} from './src/hosting-resource-policy.mjs';
+
+import {outboundPilot} from "../outbound-pilot-config.mjs";
 
 export default defineConfig(({mode, isPreview}) => {
   const staging = isStagingMode(mode, isPreview);
+  const protectedRegistryId = '23eaa16d-61f1-4c69-bf15-fb189fee6e7d';
+  const vpc = privateVpcForExistingApp(process.env,staging,protectedRegistryId);
+  const pilot = outboundPilot(process.env,staging,protectedRegistryId,vpc);
+  const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
+  if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');
   const productionKvId = '9112d5d0c4b34e0ba8e28ae6737506e4';
   const productionClientId = 'Ov23li4w6NyZWDQ5kEa0';
   const selected = staging ? stagingAuth(process.env, productionKvId, productionClientId) : {
@@ -33,10 +41,31 @@ export default defineConfig(({mode, isPreview}) => {
       },
     },
     env: {
+      ...(pilot?{
+        OUTBOUND_FIRST_BROWSER_ENABLED:bindings.text('1'),
+        OUTBOUND_READ_SITE:bindings.text(pilot.site),
+        OUTBOUND_FIRST_BROWSER_CLIENT_ID:bindings.text(pilot.client),
+        OUTBOUND_FIRST_BROWSER_SESSIONS:bindings.d1({name:'webactueel-wordpress-live-read',id:pilot.registry}),
+        OUTBOUND_FIRST_BROWSER_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.browser}),
+        OUTBOUND_FIRST_SETUP:bindings.worker({worker:STAGING.resourceName,exportName:'OutboundFirstSetup'}),
+      }:{}),
+      ...(vpc?{
+        SITE_ENROLLMENT_ENABLED:bindings.text('1'),
+        ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile)}:{}),
+        ...(vpc.retired?{SITE_RETIRED_ENROLLMENT_CLIENT_ID:bindings.text(vpc.retired)}:{}),
+        SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin),
+        SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client),
+        SITE_ENROLLMENT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.enrollment}),
+        SITE_ENROLLMENT:bindings.worker({worker:STAGING.resourceName,exportName:'SiteEnrollment'}),
+        SITE_READ_BROKER:bindings.worker({worker:STAGING.resourceName,exportName:'ManagedSiteRead'}),
+        SITE_ENROLLMENT_SESSIONS:bindings.d1({name:vpc.registryId?'webactueel-wordpress-live-read':'webactueel-central-mcp-registry-staging',
+          id:vpc.registryId??stagingRegistry(process.env,protectedRegistryId)}),
+      }:{}),
       OAUTH_KV: bindings.kv({id: selected.kvId}),
       ISSUER: bindings.text(staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev'),
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp'),
       DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
+      ...(hostingEnabled?{HMP_ENABLE_HOSTING_RESOURCE:bindings.text('true'),HMP_HOSTING_RESOURCE:bindings.text(HOSTING_STAGING_RESOURCE)}:{}),
       TENANT_ID: bindings.text(staging ? STAGING.tenant : 'team-webactueel'),
       GITHUB_ALLOWED_USER_ID: bindings.text(selected.userId),
       GITHUB_CLIENT_ID: bindings.text(selected.clientId),

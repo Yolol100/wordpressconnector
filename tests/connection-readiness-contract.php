@@ -22,7 +22,7 @@ namespace {
         'paired' => false, 'plugins' => array(), 'network' => array(),
         'writes' => 0, 'outbound' => 0,
         'permissions' => array('manage_options' => true, 'install_plugins' => true, 'update_plugins' => true),
-        'file_mod_allowed' => true,
+        'file_mod_allowed' => true, 'auto_update_plugins' => array(),
     );
 
     function rest_url(string $path): string { return $GLOBALS['setup_readiness']['url'] . $path; }
@@ -32,11 +32,13 @@ namespace {
         return 'active_plugins' === $name ? $GLOBALS['setup_readiness']['plugins'] : $default;
     }
     function get_site_option(string $name, $default = false) {
+        if ('auto_update_plugins' === $name) return $GLOBALS['setup_readiness']['auto_update_plugins'];
         return 'active_sitewide_plugins' === $name ? $GLOBALS['setup_readiness']['network'] : $default;
     }
     function current_user_can(string $capability): bool { return ! empty($GLOBALS['setup_readiness']['permissions'][$capability]); }
     function wp_is_file_mod_allowed(string $context): bool { return $GLOBALS['setup_readiness']['file_mod_allowed']; }
     function update_option(): void { ++$GLOBALS['setup_readiness']['writes']; throw new RuntimeException('Unexpected write'); }
+    function update_site_option(): void { ++$GLOBALS['setup_readiness']['writes']; throw new RuntimeException('Unexpected site-option write'); }
     function wp_remote_get(): void { ++$GLOBALS['setup_readiness']['outbound']; throw new RuntimeException('Unexpected external request'); }
 
     $assert = static function (bool $condition, string $message): void {
@@ -74,6 +76,31 @@ namespace {
         && ($management['server_policy_gates']['system_updates'] ?? null) === true
         && ($management['wordpress_file_modifications_allowed'] ?? null) === true,
         'Private readiness must report exact capability/flag indicators without claiming successful writes.');
+
+    $expectedAutoUpdate = array(
+        'native_opt_in_recorded' => false,
+        'wp_cron_spawn_disabled' => false,
+        'automatic_updater_disabled_constant' => false,
+        'background_execution_verified' => false,
+    );
+    $assert(($management['connector_auto_update'] ?? null) === $expectedAutoUpdate,
+        'Default native preference is not selected; background execution is unverified.');
+    foreach (array(
+        'unrelated' => array(array('hello.php', 'unrelated/unrelated.php'), false),
+        'case mismatch' => array(array('WordPressConnector/wordpressconnector.php'), false),
+        'exact sparse selection' => array(array(3 => 'wordpressconnector/wordpressconnector.php', 7 => 'other/other.php'), true),
+        'invalid value after selection' => array(array('wordpressconnector/wordpressconnector.php', 42), null),
+        'empty value before selection' => array(array('', 'wordpressconnector/wordpressconnector.php'), null),
+        'string instead of array' => array('wordpressconnector/wordpressconnector.php', null),
+        'false instead of array' => array(false, null),
+        'null instead of array' => array(null, null),
+    ) as $label => $scenario) {
+        $GLOBALS['setup_readiness']['auto_update_plugins'] = $scenario[0];
+        $expectedAutoUpdate['native_opt_in_recorded'] = $scenario[1];
+        $assert($adapter->inspect()['management']['connector_auto_update'] === $expectedAutoUpdate,
+            'Invalid native auto-update readiness: ' . $label);
+    }
+    $GLOBALS['setup_readiness']['auto_update_plugins'] = array();
 
     $GLOBALS['setup_readiness']['permissions']['install_plugins'] = false;
     $GLOBALS['setup_readiness']['file_mod_allowed'] = false;
@@ -122,6 +149,18 @@ namespace {
         $assert($expected->getMessage() === 'Connection readiness does not accept parameters.',
             'Setup read must reject injected payloads.');
     }
+
+    // Constants cannot be reset within this process; test them last.
+    $GLOBALS['setup_readiness']['auto_update_plugins'] = array('wordpressconnector/wordpressconnector.php');
+    $expectedAutoUpdate['native_opt_in_recorded'] = true;
+    define('DISABLE_WP_CRON', true);
+    $expectedAutoUpdate['wp_cron_spawn_disabled'] = true;
+    $assert($adapter->inspect()['management']['connector_auto_update'] === $expectedAutoUpdate,
+        'Disabling built-in cron spawning must not imply that the updater is disabled.');
+    define('AUTOMATIC_UPDATER_DISABLED', true);
+    $expectedAutoUpdate['automatic_updater_disabled_constant'] = true;
+    $assert($adapter->inspect()['management']['connector_auto_update'] === $expectedAutoUpdate,
+        'Disabling the updater must preserve the recorded opt-in and unverified execution state.');
 
     $assert($GLOBALS['setup_readiness']['writes'] === 0
         && $GLOBALS['setup_readiness']['outbound'] === 0,

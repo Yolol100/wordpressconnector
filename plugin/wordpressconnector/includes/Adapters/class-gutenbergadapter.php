@@ -100,20 +100,9 @@ final class GutenbergAdapter {
 			return $result;
 		}
 
-		$updated = wp_update_post(
-			wp_slash(
-				array(
-					'ID'           => (int) $post->ID,
-					'post_content' => $after_content,
-				)
-			),
-			true
-		);
-		if ( is_wp_error( $updated ) || (int) $post->ID !== $updated ) {
-			throw new RuntimeException( 'WordPress Gutenberg document update failed.' );
-		}
-
-		$result['_rollback'] = array(
+		$this->save_verified_content( (int) $post->ID, $after_content );
+		$result['readback_verified'] = true;
+		$result['_rollback']         = array(
 			'action'  => 'gutenberg.replace',
 			'payload' => array(
 				'id'      => (int) $post->ID,
@@ -194,20 +183,9 @@ final class GutenbergAdapter {
 			return $result;
 		}
 
-		$updated = wp_update_post(
-			wp_slash(
-				array(
-					'ID'           => (int) $post->ID,
-					'post_content' => $after_content,
-				)
-			),
-			true
-		);
-		if ( is_wp_error( $updated ) || (int) $post->ID !== $updated ) {
-			throw new RuntimeException( 'WordPress Gutenberg document update failed.' );
-		}
-
-		$result['_rollback'] = array(
+		$this->save_verified_content( (int) $post->ID, $after_content );
+		$result['readback_verified'] = true;
+		$result['_rollback']         = array(
 			'action'  => 'gutenberg.replace',
 			'payload' => array(
 				'id'      => (int) $post->ID,
@@ -215,6 +193,35 @@ final class GutenbergAdapter {
 			),
 		);
 		return $result;
+	}
+
+	/**
+	 * Save through Core and verify the exact persisted document before reporting success.
+	 *
+	 * @param int    $post_id Exact target post ID.
+	 * @param string $content Requested serialized document.
+	 * @throws \RuntimeException If the provider rejects or changes the requested content.
+	 */
+	private function save_verified_content( int $post_id, string $content ): void {
+		$updated = wp_update_post(
+			wp_slash(
+				array(
+					'ID'           => $post_id,
+					'post_content' => $content,
+				)
+			),
+			true
+		);
+		if ( is_wp_error( $updated ) || $post_id !== $updated ) {
+			throw new RuntimeException( 'WordPress Gutenberg document update failed.' );
+		}
+
+		$actual = get_post( $post_id );
+		if ( ! $actual instanceof \WP_Post || $post_id !== (int) $actual->ID || $content !== (string) $actual->post_content ) {
+			// Core filters may transform a write. Do not blindly overwrite the
+			// resulting state or promise a rollback for an unverified mutation.
+			throw new RuntimeException( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' );
+		}
 	}
 
 	/**

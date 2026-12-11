@@ -17,10 +17,19 @@
     const names = config.tabs.map(function (tab) { return tab.name; });
     const tabId = function (name) { return 'wpconnector-tab-' + name; };
     const panelId = function (name) { return 'wpconnector-' + name; };
+    const icons = { overview: 'dashboard', chatgpt: 'format-chat', github: 'admin-links', advanced: 'admin-settings' };
+
+    if (!names.length || names.some(function (name) { return !doc.getElementById(panelId(name)); })) {
+        return;
+    }
+
+    function hashName(hash) {
+        const name = hash.replace(/^#wpconnector-/, '');
+        return hash === '#' + panelId(name) && names.indexOf(name) !== -1 ? name : null;
+    }
 
     function validHash() {
-        const name = win.location.hash.replace(/^#wpconnector-/, '');
-        return names.indexOf(name) !== -1 ? name : 'overview';
+        return hashName(win.location.hash) || names[0];
     }
 
     function updatePanels(selected) {
@@ -41,35 +50,68 @@
         const selected = state[0];
         const setSelected = state[1];
         const buttons = element.useRef({});
+        const pendingPanelFocus = element.useRef(null);
 
         element.useEffect(function () {
             updatePanels(selected);
+            if (pendingPanelFocus.current === selected) {
+                pendingPanelFocus.current = null;
+                doc.getElementById(panelId(selected)).focus();
+            }
         }, [selected]);
 
         element.useEffect(function () {
             function handleHashChange() {
                 setSelected(validHash());
             }
+            function handleSectionLink(event) {
+                // Leave modified clicks, external links, forms and disclosure
+                // controls to their native browser behavior.
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+                    event.ctrlKey || event.shiftKey || event.altKey) {
+                    return;
+                }
+                const link = event.target.closest && event.target.closest('.wpconnector-admin a[href^="#wpconnector-"]');
+                const name = link && hashName(link.getAttribute('href'));
+                if (!name || link.target || link.hasAttribute('download')) {
+                    return;
+                }
+                event.preventDefault();
+                select(name, 'panel');
+            }
             win.addEventListener('hashchange', handleHashChange);
+            win.addEventListener('popstate', handleHashChange);
+            doc.addEventListener('click', handleSectionLink);
             return function () {
                 win.removeEventListener('hashchange', handleHashChange);
+                win.removeEventListener('popstate', handleHashChange);
+                doc.removeEventListener('click', handleSectionLink);
             };
-        }, []);
+        }, [selected]);
 
         function select(name, focus) {
             if (names.indexOf(name) === -1) {
                 return;
             }
-            // Keep native hash links working for the fallback and deep links.
+            // Pointer navigation adds history; keyboard roaming replaces the
+            // entry so traversing tabs does not flood browser history.
             if (win.location.hash !== '#' + panelId(name)) {
-                if (win.history && win.history.replaceState) {
-                    win.history.replaceState(null, '', '#' + panelId(name));
+                const method = focus === 'tab' ? 'replaceState' : 'pushState';
+                if (win.history && win.history[method]) {
+                    win.history[method](null, '', '#' + panelId(name));
                 } else {
                     win.location.hash = panelId(name);
                 }
             }
+            if (focus === 'panel') {
+                if (name === selected) {
+                    doc.getElementById(panelId(name)).focus();
+                } else {
+                    pendingPanelFocus.current = name;
+                }
+            }
             setSelected(name);
-            if (focus && buttons.current[name]) {
+            if (focus === 'tab' && buttons.current[name]) {
                 buttons.current[name].focus();
             }
         }
@@ -89,7 +131,7 @@
                 return;
             }
             event.preventDefault();
-            select(names[next], true);
+            select(names[next], 'tab');
         }
 
         return element.createElement(
@@ -110,9 +152,10 @@
                         'aria-selected': isActive ? 'true' : 'false',
                         'aria-controls': panelId(tab.name),
                         className: 'wpconnector-tab' + (isActive ? ' is-active' : ''),
-                        onClick: function () { select(tab.name, false); },
+                        onClick: function () { select(tab.name, null); },
                         onKeyDown: function (event) { onKeyDown(event, tab.name); }
                     },
+                    element.createElement('span', { className: 'dashicons dashicons-' + icons[tab.name], 'aria-hidden': 'true' }),
                     tab.title
                 );
             })

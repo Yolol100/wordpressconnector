@@ -13,7 +13,6 @@ use RuntimeException;
 use Throwable;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
-use Webactueel\WordPressConnector\Support\Json;
 use Webactueel\WordPressConnector\Support\Input;
 
 /**
@@ -164,6 +163,9 @@ trait ElementorAdapterActions {
 			$replacement = $payload['replace'];
 			if ( ! isset( $replacement['id'] ) ) {
 				$replacement['id'] = $element_id;
+			}
+			if ( $element_id !== $replacement['id'] ) {
+				throw new RuntimeException( 'Elementor element replacement must retain the requested element ID.' );
 			}
 			$element = $replacement;
 		} else {

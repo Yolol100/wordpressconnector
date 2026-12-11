@@ -2,9 +2,9 @@
 Contributors: webactueel
 Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.19
+Stable tag: 1.20.21
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,12 @@ For full historic release notes and security boundaries, see https://github.com/
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
 == Changelog ==
+
+= 1.20.21 =
+* Add an opt-in, read-only site identity connection through the existing Webactueel WordPress Connector. It remains disabled unless explicitly configured and independently approved.
+
+= 1.20.20 =
+* Allows independently consented, read-only production ChatGPT site inspection to retain a valid GitHub Actions authorization when the exact site is explicitly configured. The two approvals are revocable separately. No production authorization or write permissions are enabled by upgrading.
 
 = 1.20.19 =
 * Unpublished release candidate: preserve native WordPress auto-update opt-in controls when the installed version matches the latest canonical release. No package is offered for equal or older versions. Existing per-site consent, protected-main package verification and Core updater policies remain authoritative. Automatic rollout, staging restore and release acceptance require separate evidence.
