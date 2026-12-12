@@ -675,6 +675,89 @@ update_option( 'wpconnector_native_oauth_enabled', array( 'site' => 'https://exa
 must( ! NativeOAuthServer::is_enabled(), 'Plain HTTP never enables OAuth' );
 must( NativeOAuthServer::has_prior_approval(), 'Stored approval remains visible for revocation even when native mode is blocked' );
 $GLOBALS['ssl_ready'] = true;
+// Uniform registration fixture: the Core environment may be the default
+// production value on an explicitly approved test installation. Do not
+// reclassify that environment or inherit staging-file or draft scopes.
+$managed_saved_options = $GLOBALS['options'];
+$managed_saved_transients = $GLOBALS['transients'];
+$managed_saved_expiry = $GLOBALS['transient_expires'];
+$managed_saved_environment = $GLOBALS['environment'];
+$GLOBALS['options'] = array();
+$GLOBALS['transients'] = array();
+$GLOBALS['transient_expires'] = array();
+$GLOBALS['environment'] = 'production';
+$managed = array_merge( $params, array(
+    'client_id' => 'webactueel-central-mcp-managed-read',
+    'redirect_uri' => 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/managed-callback',
+) );
+must( ! defined( 'WPCONNECTOR_CENTRAL_STAGING_ORIGIN' ) && ! defined( 'WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN' ), 'Managed fixture uses neither server origin pin' );
+must( ! NativeOAuthServer::is_enabled(), 'Fresh installation does not grant access' );
+must( false !== strpos( NativeOAuthServer::central_connection_url(), '/wordpress/managed-connect?origin=https%3A%2F%2Fexample.invalid' ), 'Administrator receives fixed managed connection link with no wp-config settings' );
+must( $managed === internal( 'authorization_params', array( $managed, true ) ), 'Managed setup accepts exact public client, callback and PKCE' );
+must( null === internal( 'authorization_params', array( $managed ) ), 'Initial enrollment is not a token grant' );
+foreach ( array(
+    array( 'scope' => 'wpconnector:read wpconnector:files' ),
+    array( 'scope' => 'wpconnector:read wpconnector:draft-title' ),
+    array( 'redirect_uri' => $managed['redirect_uri'] . '?other=1' ),
+    array( 'resource' => 'https://other.invalid/wp-json/webactueel-wordpress-connector/v1/mcp' ),
+    array( 'code_challenge_method' => 'plain' ),
+) as $invalid ) {
+    must( null === internal( 'authorization_params', array( array_merge( $managed, $invalid ), true ) ), 'Managed rejects wider scope, foreign audience, callback or weak PKCE' );
+}
+$GLOBALS['ssl_ready'] = false;
+must( null === internal( 'authorization_params', array( $managed, true ) ), 'Managed refuses HTTP' );
+$GLOBALS['ssl_ready'] = true;
+$GLOBALS['multisite'] = true;
+must( null === internal( 'authorization_params', array( $managed, true ) ), 'Managed refuses unverified multisite configuration' );
+$GLOBALS['multisite'] = false;
+$GLOBALS['user_allowed'] = false;
+must( '' === NativeOAuthServer::central_connection_url(), 'Nonadministrator receives no connection link' );
+try {
+    internal( 'initialize_mode', array( 'central-managed-read' ) );
+    must( false, 'Nonadministrator cannot initialize managed mode' );
+} catch ( RuntimeException $error ) {
+    must( 403 === $error->getCode(), 'Managed setup rejects nonadministrator' );
+}
+$GLOBALS['user_allowed'] = true;
+$GLOBALS['options']['wpconnector_native_oauth_enabled'] = array( 'site' => 'https://example.invalid', 'approved_by' => 123 );
+must( null === internal( 'authorization_params', array( $managed, true ) ), 'Managed cannot replace an existing native approval' );
+$GLOBALS['options'] = array();
+must( 404 === $server->token( token_request( array() ) )->get_status(), 'No token exchange before consent' );
+internal( 'initialize_mode', array( 'central-managed-read' ) ); // Authenticated administrator and nonce-protected consent fixture.
+$managed_approval = get_option( 'wpconnector_native_oauth_enabled' );
+must( NativeOAuthServer::is_enabled() && NativeOAuthServer::central_only_profile(), 'Managed profile enabled only after explicit consent' );
+must( 'central-managed-read' === $managed_approval['mode'] && 'production' === $managed_approval['environment'], 'Actual environment is bound without changing Core configuration' );
+must( null === internal( 'authorization_params', array( $params, true ) ), 'Managed approval does not enable standalone OAuth' );
+must( ! NativeOAuthServer::staging_files_enabled() && null === NativeOAuthServer::central_draft_title_binding(), 'Managed profile never grants staging write features' );
+$managed_owner = array_merge( $owner, array( 'client_id' => $managed['client_id'], 'redirect_uri' => $managed['redirect_uri'], 'scope' => 'wpconnector:read' ) );
+$managed_code = internal( 'issue', array( 'code', $managed_owner, 300 ) );
+$managed_body = base_token( 'authorization_code', $managed_code, $verifier );
+$managed_body['client_id'] = $managed['client_id'];
+$managed_body['redirect_uri'] = $managed['redirect_uri'];
+$managed_pair = $server->token( token_request( $managed_body ) );
+must( 200 === $managed_pair->get_status(), 'Managed fixed client exchanges valid PKCE code' );
+$managed_tokens = $managed_pair->get_data();
+$managed_claims = NativeOAuthServer::introspect( $managed_tokens['access_token'] );
+must( is_array( $managed_claims ) && 'wpconnector:read' === $managed_claims['scope'] && $managed['client_id'] === $managed_claims['client_id'], 'Managed token retains exact client and read scope' );
+$managed_resource = new OAuthResourceServer();
+must( true === $managed_resource->authenticate( new WP_REST_Request( array( 'authorization' => 'Bearer ' . $managed_tokens['access_token'] ) ) ), 'Managed native bearer authenticates' );
+must( ! $managed_resource->canSelfUpdate() && ! $managed_resource->can_edit_staging_files() && null === $managed_resource->draft_title_claims( 1 ), 'No update, file or draft privileges' );
+$GLOBALS['home_origin'] = 'https://other.invalid';
+must( null === NativeOAuthServer::introspect( $managed_tokens['access_token'] ), 'Copied site cannot inherit managed token' );
+$GLOBALS['home_origin'] = 'https://example.invalid';
+$GLOBALS['environment'] = 'staging';
+must( null === NativeOAuthServer::introspect( $managed_tokens['access_token'] ), 'Changed Core environment invalidates prior approval' );
+$GLOBALS['environment'] = 'production';
+$GLOBALS['user_allowed'] = false;
+must( null === NativeOAuthServer::introspect( $managed_tokens['access_token'] ), 'Administrator downgrade revokes eligibility' );
+$GLOBALS['user_allowed'] = true;
+must( 200 === $server->revoke( token_request( array( 'client_id' => $managed['client_id'], 'token' => $managed_tokens['refresh_token'] ) ) )->get_status() && null === NativeOAuthServer::introspect( $managed_tokens['access_token'] ), 'Managed native revocation invalidates whole grant' );
+$GLOBALS['options'] = $managed_saved_options;
+$GLOBALS['transients'] = $managed_saved_transients;
+$GLOBALS['transient_expires'] = $managed_saved_expiry;
+$GLOBALS['environment'] = $managed_saved_environment;
+echo "Uniform managed read-only OAuth contract OK.\n";
+
 // Independent central-client fixture. No real site, credential, callback or
 // deployment is used. Reuse the native grant lifecycle, never a second issuer.
 $GLOBALS['options'] = array(

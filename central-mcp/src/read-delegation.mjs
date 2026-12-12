@@ -1,4 +1,5 @@
 import { AccessDenied } from './site-policy.mjs';
+import {MANAGED_READ,matchesReadEnvironment} from './native-read-profile.mjs';
 import { loadAuthorizedSite, loadAuthorizedSiteRead } from './registry.mjs';
 import { boundedJson, READ_INGRESS, IDENTITY_FIELDS, BUILDER_FIELDS } from './site-read-broker.mjs';
 import { exact } from './wordpress-oauth-contract.mjs';
@@ -7,14 +8,14 @@ const MAX_BYTES = 65536;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
 
 // A private broker is necessary but does not relax the central disclosure contract.
-function validDelegatedResult(action, result) {
+function validDelegatedResult(action, result, profile) {
   if (action === 'site.identity.inspect') {
     return exact(result, ['fields', 'fingerprint']) && exact(result.fields, IDENTITY_FIELDS) &&
       IDENTITY_FIELDS.every(k => typeof result.fields[k] === 'string' && result.fields[k].length <= 1024) &&
       typeof result.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(result.fingerprint);
   }
   if (action === 'connector.discover') {
-    return exact(result, ['environment', 'builders']) && result.environment === 'staging' &&
+    return exact(result, ['environment', 'builders']) && matchesReadEnvironment(profile===MANAGED_READ?MANAGED_READ:'staging',result.environment) &&
       exact(result.builders, BUILDER_FIELDS) && BUILDER_FIELDS.every(k => typeof result.builders[k] === 'boolean');
   }
   return false;
@@ -24,7 +25,7 @@ function validDelegatedResult(action, result) {
 // It must independently verify current membership, site grant, origin and
 // per-site WordPress credentials before contacting the exact WordPress MCP
 // endpoint. The central OAuth token is never forwarded. No public URL fallback.
-export async function executeDelegatedRead(db, broker, actor, siteId, action) {
+export async function executeDelegatedRead(db, broker, actor, siteId, action, profile) {
   if (!broker || typeof broker.fetch !== 'function' ||
       typeof actor?.tenantId !== 'string' || !ID.test(actor.tenantId) ||
       typeof actor?.subject !== 'string' || !ID.test(actor.subject) ||
@@ -65,7 +66,7 @@ export async function executeDelegatedRead(db, broker, actor, siteId, action) {
     if (!exact(data, expected) ||
         data.ok !== true || data.site_id !== siteId || data.action !== action ||
         data.tenant_id !== actor.tenantId || data.subject !== actor.subject ||
-        data.origin !== envelope.origin || !validDelegatedResult(action, data.result)) {
+        data.origin !== envelope.origin || !validDelegatedResult(action, data.result, profile)) {
       throw new AccessDenied('Site response identity mismatch');
     }
     // A revocation during the broker call must prevent disclosure to the caller.

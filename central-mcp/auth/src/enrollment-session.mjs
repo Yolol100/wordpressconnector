@@ -11,7 +11,7 @@ export async function createEnrollmentSessionStore({db,keyHex,now=Date.now,crypt
   const selected=readProfile(profile);
   if(!db||typeof db.prepare!=='function'||typeof keyHex!=='string'||!HEX.test(keyHex)||typeof now!=='function')fail();
   const key=await cryptoProvider.subtle.importKey('raw',unhex(keyHex),{name:'AES-GCM'},false,['encrypt','decrypt']);
-  const version=selected.environment==='production'?'webactueel-production-enrollment-v1':'webactueel-enrollment-v1';
+  const version=selected.environment==='production'?'webactueel-production-enrollment-v1':selected.id==='managed-read'?'webactueel-managed-enrollment-v1':'webactueel-enrollment-v1';
   const aad=(state,browser,phase,expiry)=>bytes.encode(JSON.stringify([version,state,browser,phase,expiry]));
   async function hashes(state,browser,phase){
     if(typeof state!=='string'||!HEX.test(state)||typeof browser!=='string'||!HEX.test(browser)||!phases.includes(phase))fail();

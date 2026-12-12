@@ -39,7 +39,8 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
   const secret=Buffer.from(key);
   const sync=typeof db.sync==='function'?()=>db.sync():null;
   db.exec(VAULT_SQL.schema);
-  const version=readProfile(profile).environment==='production'?'wpconnector-production-vault-v1':'wpconnector-vault-v1';
+  const selected=readProfile(profile);
+  const version=selected.environment==='production'?'wpconnector-production-vault-v1':selected.id==='managed-read'?'wpconnector-managed-read-vault-v1':'wpconnector-vault-v1';
   const aad=(id,rev,status)=>Buffer.from(JSON.stringify([version,STAGING.tenant,id,rev,status]));
   function seal(id,rev,status,value){
     const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',secret,iv);

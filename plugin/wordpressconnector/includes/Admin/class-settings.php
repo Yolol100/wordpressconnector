@@ -422,6 +422,14 @@ final class Settings {
 			}
 			echo '<p>' . esc_html__( 'A previous native OAuth approval is still stored. Revoke it to prevent old grants from becoming active again when external OAuth is removed.', 'wordpressconnector' ) . '</p>';
 		}
+		$managed_connection = '';
+		if ( ! $revocation_ready ) {
+			$managed_connection = NativeOAuthServer::central_connection_url();
+			if ( '' !== $managed_connection ) {
+				echo '<p>' . esc_html__( 'Use the existing Webactueel connector with separate read-only approval for this website. No wp-config.php changes are required for managed registration.', 'wordpressconnector' ) . '</p>';
+				echo '<p><a class="button button-primary" rel="noreferrer" href="' . esc_url( $managed_connection ) . '">' . esc_html__( 'Connect ChatGPT', 'wordpressconnector' ) . '</a></p>';
+			}
+		}
 		$state = $enabled ? __( 'Enabled: consent required for each link', 'wordpressconnector' ) : ( $prior_approval ? __( 'Inactive: revoke previous native approval', 'wordpressconnector' ) : __( 'Disabled', 'wordpressconnector' ) );
 		echo '<p><strong>' . esc_html( $state ) . '</strong></p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
@@ -432,7 +440,7 @@ final class Settings {
 			$revocation_ready
 			? __( 'Disable and revoke all ChatGPT OAuth tokens', 'wordpressconnector' )
 			: __( 'Enable WordPress-hosted OAuth', 'wordpressconnector' ),
-			$revocation_ready ? 'secondary' : 'primary'
+			$revocation_ready || '' !== $managed_connection ? 'secondary' : 'primary'
 		);
 		echo '</form>';
 		if ( $enabled ) {

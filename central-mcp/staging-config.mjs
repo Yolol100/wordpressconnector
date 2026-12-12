@@ -56,6 +56,9 @@ export function stagingAuth(env, productionKvId, productionClientId) {
 // new service, migration, key or scope available in the default build.
 export function privateVpcStaging(env,staging) {
   const enable=env.CENTRAL_STAGING_PRIVATE_VPC_ENABLED;
+  const managed=env.CENTRAL_STAGING_MANAGED_READ_ENABLED;
+  if(managed!==undefined&&managed!=='false'&&managed!=='true')throw new Error('Invalid managed read switch');
+  if(managed==='true'&&(!staging||enable!=='true'))throw new Error('Managed read is an explicit isolated staging control-plane profile');
   if(enable===undefined||enable==='false')return null;
   if(enable!=='true'||!staging)throw new Error('Private VPC is staging only');
   const origins=approvedOrigins(env.CENTRAL_STAGING_WORDPRESS_ORIGIN,env.CENTRAL_STAGING_WORDPRESS_ORIGINS);
@@ -64,10 +67,14 @@ export function privateVpcStaging(env,staging) {
   const [vault,egress,enrollment]=STAGING_SECRET_REFS.map(key=>reference(env,key,SECRET_NAME));
   const names=[vault,egress,enrollment].map(value=>value.toLowerCase());
   if(new Set(names).size!==3||names.some(name=>name.startsWith(LIVE_SECRET_PREFIX)||name===STAGING.secretName||name==='central-auth-github-oauth-secret'))throw new Error('Dedicated independent staging secret references required');
+  const client=reference(env,'CENTRAL_STAGING_ENROLLMENT_CLIENT_ID',/^[a-zA-Z0-9_-]{12,128}$/);
+  const retired=env.CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID;
+  if(retired!==undefined&&(managed!=='true'||!/^[a-zA-Z0-9_-]{12,128}$/.test(retired)||retired===client))
+    throw new Error('Retired enrollment client must be distinct and managed-profile only');
   return {
-    ...target,storeId,vault,egress,enrollment,
+    ...target,storeId,vault,egress,enrollment,client,
+    ...(managed==='true'?{profile:'managed-read',...(retired?{retired}:{})}:{}),
     service:reference(env,'CENTRAL_STAGING_PRIVATE_VPC_SERVICE_ID',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i),
-    client:reference(env,'CENTRAL_STAGING_ENROLLMENT_CLIENT_ID',/^[a-zA-Z0-9_-]{12,128}$/),
   };
 }
 
@@ -81,7 +88,7 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
   if(enabled!=='true'){
     const retired=env.CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID;
     if(!stage||retired===undefined)return stage;
-    if(!ids.test(retired)||retired===stage.client)throw new Error('Production and staging browser clients must differ');
+    if(!ids.test(retired)||retired===stage.client||(stage.retired&&stage.retired!==retired))throw new Error('Conflicting enrollment client retirement');
     return {...stage,retired};
   }
   if(!staging||stage||env.CENTRAL_STAGING_WORDPRESS_ORIGINS!==undefined||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Production reader requires its own existing-app profile');

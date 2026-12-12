@@ -1,5 +1,5 @@
 import {approvedOrigins,approvedOrigin} from './staging-origins.mjs';
-import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
+import {readProfile,PRODUCTION_READ,MANAGED_READ} from './native-read-profile.mjs';
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {STAGING} from '../staging-config.mjs';
@@ -25,7 +25,7 @@ export class ManagedSiteRead extends WorkerEntrypoint {
   async fetch(req){
     if(!enabled(this.env,req)||typeof this.env.SITE_PRIVATE_VAULT?.getByName!=='function')return unavailable();
     try{const selected=readProfile(this.env.SITE_ENROLLMENT_PROFILE);
-      const name=selected.id===PRODUCTION_READ?'private-production-read-vault-v1':'private-staging-read-vault-v1';
+      const name=selected.id===PRODUCTION_READ?'private-production-read-vault-v1':selected.id===MANAGED_READ?'private-managed-read-vault-v1':'private-staging-read-vault-v1';
       return await this.env.SITE_PRIVATE_VAULT.getByName(name).fetch(req);}
     catch{return unavailable();}
   }

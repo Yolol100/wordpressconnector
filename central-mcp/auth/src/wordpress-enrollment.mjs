@@ -1,5 +1,5 @@
 import {approvedOrigins,approvedOrigin} from '../../src/staging-origins.mjs';
-import {readProfile,profilePaths,PRODUCTION_READ,ALL_ENROLLMENT_PATHS} from '../../src/native-read-profile.mjs';
+import {readProfile,profilePaths,PRODUCTION_READ,MANAGED_READ,ALL_ENROLLMENT_PATHS} from '../../src/native-read-profile.mjs';
 // Existing auth Worker browser flow. No public credential or pairing RPC.
 // The central browser client is pre-registered ONCE on the existing issuer,
 // with the exact callback and public PKCE. No extra GitHub app or MCP server.
@@ -68,8 +68,9 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
   const selected=readProfile(env.SITE_ENROLLMENT_PROFILE);
   const production=selected.id===PRODUCTION_READ;
   const paths=profilePaths(selected);
-  const cookieName=production?'__Host-webactueel-production-enrollment':'__Host-webactueel-site-enrollment';
-  const forEnrollment=parameters=>production?{...parameters,profile:selected.id}:parameters;
+  const managed=selected.id===MANAGED_READ;
+  const cookieName=production?'__Host-webactueel-production-enrollment':managed?'__Host-webactueel-managed-enrollment':'__Host-webactueel-site-enrollment';
+  const forEnrollment=parameters=>(production||managed)?{...parameters,profile:selected.id}:parameters;
   const origins=approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,production);
   const sessions=await createEnrollmentSessionStore({db:env.SITE_ENROLLMENT_SESSIONS,keyHex:await env.SITE_ENROLLMENT_KEY.get(),now,profile:selected.id});
   async function dispose(tokens){

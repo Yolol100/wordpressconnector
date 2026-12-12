@@ -1,4 +1,4 @@
-import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
+import {readProfile,PRODUCTION_READ,MANAGED_READ} from './native-read-profile.mjs';
 import {AccessDenied, READ_ACTIONS, canonicalSiteOrigin} from './site-policy.mjs';
 import {boundedJson,nativeReadBody,NATIVE_READ_HEADERS} from './site-read-broker.mjs';
 import {exact,NATIVE_MCP_PATH,WP_NAMESPACE,WP_TOKEN,PKCE} from './wordpress-oauth-contract.mjs';
@@ -15,9 +15,9 @@ export function validateEgressConfig(origin,key){
 }
 export function normalizeEgressCall(input,origin,profile){
   const selected=readProfile(profile);
-  const production=selected.id===PRODUCTION_READ;
-  const keys=production?['op','body','bearer','profile']:['op','body','bearer'];
-  if(!exact(input,keys)||(production&&input.profile!==selected.id)||typeof input.op!=='string'||!Object.hasOwn(paths,input.op)||typeof input.body!=='string'||
+  const strict=selected.id===PRODUCTION_READ||selected.id===MANAGED_READ;
+  const keys=strict?['op','body','bearer','profile']:['op','body','bearer'];
+  if(!exact(input,keys)||(strict&&input.profile!==selected.id)||typeof input.op!=='string'||!Object.hasOwn(paths,input.op)||typeof input.body!=='string'||
     input.body.length>4096)fail();
   const target=new URL(origin+paths[input.op]);
   if(input.op==='read'){
@@ -55,7 +55,7 @@ export function createVPCWordPressPost({binding,origin,key,profile,multiple=fals
       !signal||typeof signal.throwIfAborted!=='function')fail();
     const op=Object.keys(paths).find(k=>paths[k]===target.pathname);
     const bearer=headers?.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1]??null;
-    const input=profile===PRODUCTION_READ?{op,body,bearer,profile}:{op,body,bearer};
+    const input=(profile===PRODUCTION_READ||profile===MANAGED_READ)?{op,body,bearer,profile}:{op,body,bearer};
     const safe=normalizeEgressCall(input,origin,profile);
     if(limit!==safe.limit)fail();
     signal.throwIfAborted();

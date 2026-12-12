@@ -103,6 +103,41 @@ HTTPS origin. It cannot grant permissions by itself: GitHub identity
 and explicit WordPress administrator consent are verified separately.
 The default build has no active form. No new ChatGPT app is needed.
 
+## Uniform managed read-only enrollment (candidate)
+
+The same existing ChatGPT MCP URL and central account can offer the fixed
+`/wordpress/managed-configure` page when the isolated control plane is
+explicitly deployed with `CENTRAL_STAGING_MANAGED_READ_ENABLED=true`.
+Approve each exact HTTPS origin centrally (the same single/list configuration
+and private VPC relay allowlist), register a distinct public PKCE browser
+client with the exact `/wordpress/managed-central-callback` URI, and set the
+relay profile to `managed-read`. The native WordPress client and
+`/wordpress/managed-callback` are fixed, never supplied by the caller. Use
+independent staging keys and retire the prior enrollment client using
+`CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID` before switching; do not switch a nonempty registry without a reviewed migration.
+
+The same plugin offers Connect ChatGPT in its administrator settings without
+requiring a per-site origin constant or `WP_ENVIRONMENT_TYPE`. WordPress
+must have a canonical HTTPS root and matching REST/admin URLs, no conflicting
+external OAuth issuer, and no existing native or server-pinned profile to
+overwrite. Multisite remains unsupported. Existing legacy GitHub authorization
+remains independent. Initial requests only offer the existing authenticated,
+nonce-protected administrator consent. The exact origin, administrator,
+native OAuth epoch and actual Core environment are recorded at consent;
+an environment/origin change blocks the existing token. The profile cannot
+issue file, draft-title or update scopes and does not treat a WordPress
+installation as staging. The central owner proof and discovery report the
+actual supported Core environment, not a fabricated staging marker.
+The approved origin and dedicated browser client are enforced at the private
+enrollment RPC and the relay as well. The browser sessions and vault use
+separate profile contexts. Existing pinned staging and production profiles
+retain their original authorization checks.
+
+The candidate is not active by default. It does not authorize production
+access, remove the central origin approval, migrate existing grants, or
+publish or install a release. Live site enrollment, separate administrator
+consent and a real ChatGPT read remain acceptance gates.
+
 ## Private Cloudflare VPC read-only staging composition
 
 The existing staging app and issuer can now be configured with a named

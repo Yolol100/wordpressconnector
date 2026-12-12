@@ -1,5 +1,5 @@
 import {approvedOrigins,approvedOrigin} from './staging-origins.mjs';
-import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
+import {readProfile,PRODUCTION_READ,MANAGED_READ,matchesReadEnvironment} from './native-read-profile.mjs';
 // Private enrollment coordinator. Not an MCP tool or public HTTP endpoint.
 // verifyOwner MUST be supplied by a separately authenticated site-consent and
 // pinned-origin verifier. Never take this dependency or its result from a
@@ -159,7 +159,7 @@ export function createSitePairing({db, verifyOwner, now = () => Math.floor(Date.
           'read_verified','environment','scope','verified_at']) ||
           !Object.keys(binding).every(k=>proof[k]===binding[k]) ||
           proof.administrator_approved!==true || proof.origin_verified!==true ||
-          proof.read_verified!==true || proof.environment!==expectedEnvironment ||
+          proof.read_verified!==true || !matchesReadEnvironment(expectedEnvironment,proof.environment) ||
           proof.scope!=='wpconnector:read' || !Number.isSafeInteger(proof.verified_at) ||
           proof.verified_at<started || proof.verified_at>time ||
           time<started || time-started>5 || time>=pending.expires_at) fail();
@@ -199,15 +199,16 @@ export function createPrivateEnrollment(env) {
       typeof env.REGISTRY?.prepare!=='function' || typeof env.REGISTRY?.batch!=='function') fail();
   const selected=readProfile(env.SITE_ENROLLMENT_PROFILE);
   const production=selected.id===PRODUCTION_READ;
-  if(production&&(typeof env.SITE_ENROLLMENT_CLIENT_ID!=='string'||!env.SITE_ENROLLMENT_CLIENT_ID||
-      canonicalSiteOrigin(env.SITE_ENROLLMENT_ORIGIN)!==env.SITE_ENROLLMENT_ORIGIN))fail();
-  const origins=env.SITE_ENROLLMENT_ORIGINS===undefined?null:approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,production);
+  const strict=production||selected.id===MANAGED_READ;
+  if(strict&&(typeof env.SITE_ENROLLMENT_CLIENT_ID!=='string'||!env.SITE_ENROLLMENT_CLIENT_ID))fail();
+  const origins=!strict&&env.SITE_ENROLLMENT_ORIGINS===undefined?null:approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,production);
   function profileInput(input,fields){
-    if(!production){
+    if(!strict){
       if(origins)approvedOrigin(input?.origin,origins);
       return input;
     }
-    if(!exact(input,[...fields,'profile'])||input.profile!==selected.id||input.origin!==env.SITE_ENROLLMENT_ORIGIN)fail();
+    if(!exact(input,[...fields,'profile'])||input.profile!==selected.id)fail();
+    approvedOrigin(input.origin,origins);
     return Object.fromEntries(fields.map(key=>[key,input[key]]));
   }
   async function authenticate(token) {
@@ -220,7 +221,7 @@ export function createPrivateEnrollment(env) {
         validated.userId!==validated.props.userId||!Array.isArray(validated.scope)||
         !validated.scope.includes('sites:read')||typeof validated.clientId!=='string'||
         !validated.clientId||validated.clientId.length>2048||
-        (production&&validated.clientId!==env.SITE_ENROLLMENT_CLIENT_ID))fail();
+        (strict&&validated.clientId!==env.SITE_ENROLLMENT_CLIENT_ID))fail();
     return Object.freeze({actor:Object.freeze({verified:true,tenantId:STAGING.tenant,
       subject:validated.userId,scopes:Object.freeze(['sites:read'])}),clientId:validated.clientId});
   }

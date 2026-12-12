@@ -95,7 +95,6 @@ export function createPinnedSiteTransport({origin,getCredential,resolve4=dnsReso
  * This module deliberately does not create a consent, token, or public route.
  */
 export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dnsResolve4,request=httpsRequest,nativePost,now=Date.now,uuid=()=>crypto.randomUUID(),profile}={}) {
-  const environment=readProfile(profile).environment;
   if(typeof loadConsent!=='function'||typeof loadCredential!=='function'||typeof resolve4!=='function'||
       typeof request!=='function'||typeof now!=='function'||typeof uuid!=='function')fail();
   const keys=['site_id','tenant_id','subject','origin','challenge_sha256','expires_at'];
@@ -138,15 +137,15 @@ export function createSiteOwnerVerifier({loadConsent,loadCredential,resolve4=dns
         await current();
         return credential;
       }});
-    await callNativeRead({approval,transport,action:'connector.discover',signal,now,uuid,profile});
+    const discovery=await callNativeRead({approval,transport,action:'connector.discover',signal,now,uuid,profile});
     await current();
     await callNativeRead({approval,transport,action:'site.identity.inspect',signal,now,uuid,profile});
     await current();
-    // The canonical native reader verified actual origin, staging
-    // environment, request correlation and authenticated identity response.
+    // The canonical reader verified exact origin, actual environment,
+    // request correlation and authenticated identity response.
     // No WordPress fields, token, consent ID or raw challenge leave this layer.
     return Object.freeze({...binding,administrator_approved:true,origin_verified:true,
-      read_verified:true,environment,scope:WP_SCOPE,verified_at:Math.floor(now()/1000)});
+      read_verified:true,environment:discovery.environment,scope:WP_SCOPE,verified_at:Math.floor(now()/1000)});
   };
 }
 
