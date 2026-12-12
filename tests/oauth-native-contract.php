@@ -688,7 +688,7 @@ $GLOBALS['transient_expires'] = array();
 $GLOBALS['environment'] = 'production';
 $managed = array_merge( $params, array(
     'client_id' => 'webactueel-central-mcp-managed-read',
-    'redirect_uri' => 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/managed-callback',
+    'redirect_uri' => \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/managed-callback',
 ) );
 must( ! defined( 'WPCONNECTOR_CENTRAL_STAGING_ORIGIN' ) && ! defined( 'WPCONNECTOR_CENTRAL_PRODUCTION_READ_ORIGIN' ), 'Managed fixture uses neither server origin pin' );
 must( ! NativeOAuthServer::is_enabled(), 'Fresh installation does not grant access' );
@@ -770,7 +770,7 @@ $GLOBALS['environment'] = 'staging';
 $GLOBALS['file_edit_allowed'] = true;
 $central = $params;
 $central['client_id'] = 'webactueel-central-mcp-staging';
-$central['redirect_uri'] = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
+$central['redirect_uri'] = \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/callback';
 must( null === internal( 'authorization_params', array( $central ) ), 'Central client disabled by default even on staging' );
 must( '' === NativeOAuthServer::central_connection_url(), 'No setup link before explicit staging pin' );
 define( 'WPCONNECTOR_CENTRAL_STAGING_ORIGIN', 'https://example.invalid' );
@@ -812,7 +812,7 @@ $GLOBALS['environment'] = 'staging';
 $GLOBALS['options'] = $legacy_options;
 must( ! NativeOAuthServer::central_only_profile(), 'Existing standalone grants retain their prior profile' );
 must( internal( 'authorization_params', array( $central ) ) === $central, 'Owner-pinned staging client accepted' );
-must( 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/connect?origin=https%3A%2F%2Fexample.invalid' === NativeOAuthServer::central_connection_url(),
+must( ( \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/connect?origin=https%3A%2F%2Fexample.invalid' ) === NativeOAuthServer::central_connection_url(),
     'Administrator sees only the fixed existing central enrollment link' );
 $GLOBALS['user_allowed'] = false;
 must( '' === NativeOAuthServer::central_connection_url(), 'Non-administrator does not receive central setup link' );
@@ -974,7 +974,7 @@ must( null === NativeOAuthServer::central_draft_title_binding(), 'Configured dra
 // Production is never implemented by changing the staging environment label.
 $production = array_merge( $central, array(
     'client_id' => 'webactueel-central-mcp-production-read',
-    'redirect_uri' => 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/production-callback',
+    'redirect_uri' => \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/production-callback',
 ) );
 $GLOBALS['options'] = array();
 must( null === internal( 'authorization_params', array( $production, true ) ), 'Production opt-in absent by default' );
@@ -994,7 +994,7 @@ must( 404 === $server->token( token_request( array() ) )->get_status(), 'No prod
 must( $production === internal( 'authorization_params', array( $production, true ) ), 'Production consent accepts the pinned live client only' );
 must( null === internal( 'authorization_params', array( $central, true ) ), 'Staging consent is denied by the live profile' );
 must( null === internal( 'authorization_params', array( $params, true ) ), 'Existing standalone client cannot enroll onto the production profile' );
-must( 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/production-connect?origin=https%3A%2F%2Fexample.invalid' === NativeOAuthServer::central_connection_url(),
+must( ( \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/production-connect?origin=https%3A%2F%2Fexample.invalid' ) === NativeOAuthServer::central_connection_url(),
     'Production start route stays on the existing issuer, distinct from staging' );
 NativeOAuthServer::queue_central_activation( false );
 must( '' === NativeOAuthServer::take_central_activation(), 'Fresh production activation never redirects or grants access' );

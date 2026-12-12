@@ -9,21 +9,20 @@ declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Security;
 
+require_once __DIR__ . '/class-centralservice.php';
+
 /** Native OAuth authorization server with grant-bound token lifecycle. */
 final class NativeOAuthServer {
 	private const NAMESPACE        = 'webactueel-wordpress-connector/v1';
 	private const CLIENT_ID        = 'https://chatgpt.com/oauth/client.json';
 	private const REDIRECT         = 'https://chatgpt.com/connector_platform_oauth_redirect';
 	private const CENTRAL_CLIENT   = 'webactueel-central-mcp-staging';
-	private const CENTRAL_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback';
 
 	private const PRODUCTION_CLIENT   = 'webactueel-central-mcp-production-read';
-	private const PRODUCTION_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/production-callback';
 	private const PRODUCTION_MODE     = 'central-production-read';
 	private const PRODUCTION_DISABLED = 'central-production-read-disabled';
 
 	private const MANAGED_CLIENT   = 'webactueel-central-mcp-managed-read';
-	private const MANAGED_REDIRECT = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/managed-callback';
 	private const MANAGED_MODE     = 'central-managed-read';
 	private const MANAGED_DISABLED = 'central-managed-read-disabled';
 
@@ -349,12 +348,12 @@ final class NativeOAuthServer {
 	 */
 	private static function central_redirect( string $client_id ): string {
 		if ( self::PRODUCTION_CLIENT === $client_id ) {
-			return self::PRODUCTION_REDIRECT;
+			return ( CentralService::staging_issuer() . '/wordpress/production-callback' );
 		}
 		if ( self::MANAGED_CLIENT === $client_id ) {
-			return self::MANAGED_REDIRECT;
+			return ( CentralService::staging_issuer() . '/wordpress/managed-callback' );
 		}
-		return self::CENTRAL_CLIENT === $client_id ? self::CENTRAL_REDIRECT : '';
+		return self::CENTRAL_CLIENT === $client_id ? ( CentralService::staging_issuer() . '/wordpress/callback' ) : '';
 	}
 
 	/** The centrally managed installation has exactly one enrollment route. */
@@ -407,7 +406,7 @@ final class NativeOAuthServer {
 		if ( self::MANAGED_CLIENT === $client_id ) {
 			// No existing native approval can be overwritten. A legacy GitHub
 			// pairing is independent and remains visible and revocable.
-			return self::MANAGED_REDIRECT === $redirect
+			return ( CentralService::staging_issuer() . '/wordpress/managed-callback' ) === $redirect
 				&& self::managed_setup_available()
 				&& ! self::has_prior_approval()
 				&& in_array( get_option( self::OPT_ENABLED, null ), array( null, '0', self::MANAGED_DISABLED ), true );
@@ -472,14 +471,14 @@ final class NativeOAuthServer {
 		}
 		$client_id = self::production_setup_available() ? self::PRODUCTION_CLIENT : self::CENTRAL_CLIENT;
 		if ( self::managed_setup_available() && ( self::central_client_enabled( self::MANAGED_CLIENT )
-			|| self::central_setup_request( self::MANAGED_CLIENT, self::MANAGED_REDIRECT ) ) ) {
-			return 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/managed-connect?origin=' . rawurlencode( self::issuer() );
+			|| self::central_setup_request( self::MANAGED_CLIENT, ( CentralService::staging_issuer() . '/wordpress/managed-callback' ) ) ) ) {
+			return CentralService::staging_issuer() . '/wordpress/managed-connect?origin=' . rawurlencode( self::issuer() );
 		}
 		if ( ! self::central_client_enabled( $client_id ) && ! self::central_setup_request( $client_id, self::central_redirect( $client_id ) ) ) {
 			return '';
 		}
 		$path = self::PRODUCTION_CLIENT === $client_id ? '/wordpress/production-connect' : '/wordpress/connect';
-		return 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev' . $path . '?origin=' . rawurlencode( self::issuer() );
+		return CentralService::staging_issuer() . $path . '?origin=' . rawurlencode( self::issuer() );
 	}
 
 	/**

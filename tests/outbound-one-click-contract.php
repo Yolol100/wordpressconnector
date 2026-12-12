@@ -70,6 +70,7 @@ namespace {
 	function wp_verify_nonce( $nonce, $action ): bool { return hash_equals( wp_create_nonce( $action ), $nonce ); }
 	function esc_html( $value ): string { return htmlspecialchars( $value, ENT_QUOTES, 'UTF-8' ); }
 	function esc_url( $value ): string { return esc_html( $value ); }
+	function wp_parse_url( $value, $component = -1 ) { return parse_url( $value, $component ); }
 	function add_action( $hook, $cb ): void {}
 	function add_filter( $hook, $cb ): void {}
 	function remove_filter( $hook, $cb ): void {}
@@ -84,7 +85,7 @@ namespace {
 		$GLOBALS['requests']++;
 		check( 0 === $args['redirection'] && true === $args['sslverify'], 'Fixed TLS request with no redirect' );
 		$payload = json_decode( $args['body'], true );
-		$auth = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/outbound-configure/';
+		$auth = \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/outbound-configure/';
 		if ( $auth . 'exchange' === $url || $auth . 'finish' === $url ) {
 			check( 4096 === $args['limit_response_size'] && 'https://fixture.example.org' === $payload['site'], 'Bounded local origin exchange' );
 			check( hash( 'sha256', $payload['verifier'] ) === $GLOBALS['challenge'], 'Verifier matches originating browser session' );
@@ -93,7 +94,7 @@ namespace {
 				check( $payload['code'] === str_repeat( 'c', 64 ), 'Exact one-use code' );
 				$claim = array(
 					'id' => str_repeat( 'd', 32 ), 'challenge' => str_repeat( 'e', 64 ), 'expires_at' => time() + 120,
-					'origin' => $payload['site'], 'audience' => Protocol::AUDIENCE,
+					'origin' => $payload['site'], 'audience' => Protocol::audience(),
 					'server_public_key' => sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ),
 				);
 				$GLOBALS['claim'] = $claim;
@@ -108,7 +109,7 @@ namespace {
 				'site_id' => 'site-' . str_repeat( '1', 32 ), 'binding_id' => $GLOBALS['binding'], 'origin' => $payload['site'], 'access' => 'read',
 			) ) );
 		}
-		check( in_array( $url, array( Protocol::AUDIENCE . '/wordpress/outbound/read/poll', Protocol::AUDIENCE . '/wordpress/outbound/read/revoke' ), true ), 'No arbitrary HTTP action' );
+		check( in_array( $url, array( Protocol::audience() . '/wordpress/outbound/read/poll', Protocol::audience() . '/wordpress/outbound/read/revoke' ), true ), 'No arbitrary HTTP action' );
 		check( $payload['grant'] === $GLOBALS['binding'], 'Saved exact binding' );
 		return array( 'status' => $GLOBALS['status'] );
 	}

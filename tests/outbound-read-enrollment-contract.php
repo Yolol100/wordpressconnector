@@ -102,7 +102,7 @@ namespace {
 		return 1;
 	}
 	function wp_safe_remote_post( $url, $args ): array {
-		check_enrollment( OutboundReadProtocol::AUDIENCE . '/wordpress/outbound/read/poll' === $url, 'Only fixed app poll' );
+		check_enrollment( OutboundReadProtocol::audience() . '/wordpress/outbound/read/poll' === $url, 'Only fixed app poll' );
 		check_enrollment( 0 === $args['redirection'] && true === $args['sslverify'], 'Verified HTTPS without redirect' );
 		$GLOBALS['fixture_requests']++;
 		$body = json_decode( $args['body'], true );
@@ -160,7 +160,7 @@ namespace {
 		'challenge'         => str_repeat( 'b', 64 ),
 		'expires_at'        => time() + 120,
 		'origin'            => 'https://first.example.org',
-		'audience'          => OutboundReadProtocol::AUDIENCE,
+		'audience'          => OutboundReadProtocol::audience(),
 		'server_public_key' => sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ),
 	);
 	$local = str_repeat( 'c', 32 );

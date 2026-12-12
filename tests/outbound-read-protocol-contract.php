@@ -24,7 +24,7 @@ function assert_outbound_read( bool $condition, string $message ): void {
 }
 
 $now = 1720000000;
-$scope = array( 'aud' => Protocol::AUDIENCE, 'site' => 'https://first.example.org', 'grant' => str_repeat( '1', 32 ) );
+$scope = array( 'aud' => Protocol::audience(), 'site' => 'https://first.example.org', 'grant' => str_repeat( '1', 32 ) );
 $nonce = str_repeat( '2', 32 );
 if ( ! function_exists( 'sodium_crypto_sign_keypair' ) ) {
 	assert_outbound_read( null === Protocol::sign_site_message( $scope, 'poll', array( 'nonce' => $nonce ), str_repeat( 'z', 64 ), $now ), 'no sodium must fail closed' );

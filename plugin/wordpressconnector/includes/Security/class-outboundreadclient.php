@@ -429,7 +429,7 @@ final class OutboundReadClient {
 			return 'disabled';
 		}
 		$scope = array(
-			'aud'   => OutboundReadProtocol::AUDIENCE,
+			'aud'   => OutboundReadProtocol::audience(),
 			'site'  => $site,
 			'grant' => $binding,
 		);
@@ -502,7 +502,7 @@ final class OutboundReadClient {
 		try {
 			$packet = OutboundReadProtocol::sign_site_message(
 				array(
-					'aud'   => OutboundReadProtocol::AUDIENCE,
+					'aud'   => OutboundReadProtocol::audience(),
 					'site'  => $site,
 					'grant' => $binding,
 				),
@@ -531,7 +531,7 @@ final class OutboundReadClient {
 	 */
 	private static function send( string $path, string $binding, array $packet ) {
 		return wp_safe_remote_post(
-			OutboundReadProtocol::AUDIENCE . $path,
+			OutboundReadProtocol::audience() . $path,
 			array(
 				'headers'             => array(
 					'Content-Type'        => 'application/json',

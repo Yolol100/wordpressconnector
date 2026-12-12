@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector\Admin;
 
 use Throwable;
+use Webactueel\WordPressConnector\Security\CentralService;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
@@ -22,10 +23,7 @@ final class OutboundReadAdmin {
 	private const PAGE      = 'wpconnector-outbound-read';
 	private const CONNECT   = 'wpconnector_outbound_connect';
 	private const RETURN_TO = 'wpconnector_outbound_return';
-	private const AUTH      = 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev';
 	private const SETUP     = '/wordpress/outbound-configure';
-	// Public release pin for the existing isolated app, not a secret.
-	private const APP_KEY = '6cBVpRBug_5Mwwa8iOTujAErmkv3tOlFguKidY2UpFM';
 
 	public const PENDING_OPTION = 'wpconnector_outbound_connect_pending';
 
@@ -140,12 +138,12 @@ final class OutboundReadAdmin {
 	private static function keys_for_connection(): array {
 		list( $site, $server ) = OutboundReadClient::configured_keys();
 		if ( '' === $site && '' === $server && OutboundReadClient::can_prepare_keys() ) {
-			OutboundReadClient::prepare_keys( self::APP_KEY );
+			OutboundReadClient::prepare_keys( CentralService::staging_public_key() );
 			list( $site, $server ) = OutboundReadClient::configured_keys();
 		}
 		if ( 64 !== strlen( $site ) || 32 !== strlen( $server ) ||
 			! function_exists( 'sodium_bin2base64' ) || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ||
-			! hash_equals( self::APP_KEY, sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ) ) {
+			! hash_equals( CentralService::staging_public_key(), sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ) ) {
 			return array( '', '' );
 		}
 		return array( $site, $server );
@@ -216,7 +214,7 @@ final class OutboundReadAdmin {
 			if ( ! add_option( self::PENDING_OPTION, $pending, '', false ) || self::pending() !== $pending ) {
 				self::back( 'pending' );
 			}
-			$url = self::AUTH . self::SETUP . '?' . http_build_query(
+			$url = CentralService::staging_issuer() . self::SETUP . '?' . http_build_query(
 				array(
 					'site'           => $origin,
 					'site_key'       => self::public_key( $site_key ),
@@ -229,7 +227,7 @@ final class OutboundReadAdmin {
 			);
 			// The sole cross-origin redirect is to the compiled trusted app host.
 			$allow = static function ( array $hosts ): array {
-				$hosts[] = 'webactueel-central-auth-staging.andrew-baeten.workers.dev';
+				$hosts[] = (string) wp_parse_url( CentralService::staging_issuer(), PHP_URL_HOST );
 				return $hosts;
 			};
 			add_filter( 'allowed_redirect_hosts', $allow );
@@ -268,7 +266,7 @@ final class OutboundReadAdmin {
 			return null;
 		}
 		$response = wp_safe_remote_post(
-			self::AUTH . self::SETUP . '/' . $step,
+			CentralService::staging_issuer() . self::SETUP . '/' . $step,
 			array(
 				'headers'             => array(
 					'Content-Type'  => 'application/json',

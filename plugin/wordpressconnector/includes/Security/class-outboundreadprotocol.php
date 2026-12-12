@@ -9,13 +9,19 @@ declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Security;
 
+require_once __DIR__ . '/class-centralservice.php';
+
 /**
  * Encodes and validates the fixed, site-originated read messages.
  */
 final class OutboundReadProtocol {
-	public const AUDIENCE = 'https://webactueel-central-mcp-staging.andrew-baeten.workers.dev';
 	public const ACTION   = 'site.identity.inspect';
-	private const DOMAIN  = 'webactueel/wordpress-outbound-read/v1';
+	private const DOMAIN = 'webactueel/wordpress-outbound-read/v1';
+
+	/** The service identity is shared by all independently authorized sites. */
+	public static function audience(): string {
+		return CentralService::staging_audience();
+	}
 
 	/**
 	 * Encode the Sodium signature in canonical URL-safe form.
@@ -68,7 +74,7 @@ final class OutboundReadProtocol {
 	 */
 	private static function scope_valid( array $scope ): bool {
 		return self::exact( $scope, array( 'aud', 'site', 'grant' ) ) &&
-			self::AUDIENCE === $scope['aud'] && self::hex( $scope['grant'] ) &&
+			self::audience() === $scope['aud'] && self::hex( $scope['grant'] ) &&
 			self::valid_origin( $scope['site'] );
 	}
 

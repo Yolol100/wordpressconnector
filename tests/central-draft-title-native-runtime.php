@@ -108,7 +108,7 @@ function native_pair( string $scope, ?array $binding, int $owner_id ): array {
 	$code_record = array(
 		'user_id' => $owner_id,
 		'client_id' => 'webactueel-central-mcp-staging',
-		'redirect_uri' => 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev/wordpress/callback',
+		'redirect_uri' => \Webactueel\WordPressConnector\Security\CentralService::staging_issuer() . '/wordpress/callback',
 		'code_challenge' => rtrim( strtr( base64_encode( hash( 'sha256', $verifier, true ) ), '+/', '-_' ), '=' ),
 		'resource' => OAuthResourceServer::resource(),
 		'scope' => $scope,

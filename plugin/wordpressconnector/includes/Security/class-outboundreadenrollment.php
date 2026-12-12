@@ -37,7 +37,7 @@ final class OutboundReadEnrollment {
 			! is_string( $claim['id'] ) || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $claim['id'] ) ||
 			! is_string( $claim['challenge'] ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $claim['challenge'] ) ||
 			! is_int( $claim['expires_at'] ) || $claim['expires_at'] <= $now || $claim['expires_at'] > $now + 300 ||
-			'' === $site || $site !== $claim['origin'] || OutboundReadProtocol::AUDIENCE !== $claim['audience'] ||
+			'' === $site || $site !== $claim['origin'] || OutboundReadProtocol::audience() !== $claim['audience'] ||
 			sodium_bin2base64( $server_key, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) !== $claim['server_public_key'] ||
 			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 			return null;
@@ -46,7 +46,7 @@ final class OutboundReadEnrollment {
 			"\n",
 			array(
 				self::DOMAIN,
-				OutboundReadProtocol::AUDIENCE,
+				OutboundReadProtocol::audience(),
 				$site,
 				$claim['id'],
 				$claim['challenge'],
