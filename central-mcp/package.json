@@ -9,7 +9,7 @@
     "build:auth": "cd auth && cf build",
     "dry-run": "cf deploy --dry-run --no-provision",
     "dry-run:auth": "cd auth && cf deploy --dry-run --no-provision",
-    "test:outbound-runtime": "node outbound-read-queue-runtime.mjs",
+    "test:outbound-runtime": "node outbound-read-queue-runtime.mjs && node runtime-integration.mjs --staging --outbound",
     "test:runtime": "node runtime-integration.mjs",
     "test:enrollment-runtime": "node runtime-enrollment.mjs",
     "test:enrollment-profiles": "npm run test:enrollment-runtime -- --multi-site --vpc-egress && npm run test:enrollment-runtime -- --managed-read --multi-site --vpc-egress && npm run test:enrollment-runtime -- --production-read --vpc-egress",

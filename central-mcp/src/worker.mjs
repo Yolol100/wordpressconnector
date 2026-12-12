@@ -55,6 +55,7 @@ function createServer() {
     server.registerTool('wordpress_site_configuration',{
       description:'Open the existing Webactueel WordPress Connector browser setup for an already approved WordPress site. Returns a fixed URL; the user must sign in and independently grant WordPress read access in the browser. Does not enroll, approve or modify a site.',
       annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+      _meta:{securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE]}]},
       inputSchema:{},
     },async (_input,context)=>{
       try{
@@ -67,8 +68,9 @@ function createServer() {
 
   if (outboundReady(bindings)) {
     server.registerTool('wordpress_site_identity_read_queued', {
-      description: 'Queue an approved read of the WordPress site identity. Provide exactly one of site_url (the exact HTTPS website root) or site_id (from the approved site list). Collect using the returned site_id and job_id, or the same site_url and job_id. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. Never changes WordPress or reads posts, files or plugins.',
-      annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      description: 'Queue an approved read of the WordPress site identity in the central service, or collect its one-use result. Provide exactly one of site_url (the exact HTTPS website root) or site_id (from the approved site list). Collect using the returned site_id and job_id, or the same site_url and job_id. This creates a temporary job or consumes its result; do not retry blindly. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. Never changes WordPress or reads posts, files or plugins.',
+      annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      _meta: {securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE]}]},
       inputSchema: {
         site_id:z.string().min(3).max(80).optional(),
         site_url:z.string().max(253).optional(),

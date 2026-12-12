@@ -21,6 +21,7 @@ export function createCentralServer({registry, broker, requestActor, profile}) {
   server.registerTool('wordpress_sites_list', {
     description: 'Find the exact approved WordPress website by its HTTPS root site_url when the user names a website. Without site_url, list up to 100 approved sites; pass next_cursor as cursor for the next page. Use only one of site_url or cursor. Installation alone grants no access.',
     annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+    _meta: {securitySchemes: [{type: 'oauth2', scopes: ['sites:read']}]},
     inputSchema: {
       cursor: z.string().refine(isIdentifier).optional().describe('Next cursor from the preceding page; omit for the first page.'),
       site_url: z.string().max(253).optional().describe('Exact HTTPS website root, without paths, query or credentials. Omit cursor.'),
@@ -41,6 +42,7 @@ export function createCentralServer({registry, broker, requestActor, profile}) {
   server.registerTool('wordpress_site_read_plan', {
     description: 'Prepare a read-only inspection plan for a site already in your approved list. This does not contact or modify WordPress.',
     annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+    _meta: {securitySchemes: [{type: 'oauth2', scopes: ['sites:read']}]},
     inputSchema: {
       site_id: z.string().min(3).max(80),
       action: z.enum(READ_ACTIONS),
@@ -61,6 +63,7 @@ export function createCentralServer({registry, broker, requestActor, profile}) {
     server.registerTool('wordpress_site_read_execute', {
       description: 'Execute one approved, empty-payload WordPress read through the private site delegation service. Never modifies WordPress.',
       annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+      _meta: {securitySchemes: [{type: 'oauth2', scopes: ['sites:read']}]},
       inputSchema: {
         site_id: z.string().min(3).max(80),
         action: z.enum(READ_ACTIONS),

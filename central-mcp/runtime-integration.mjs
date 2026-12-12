@@ -14,6 +14,8 @@ const withHosting=process.argv.includes('--hosting');
 if(withHosting&&!staging)throw new Error('Hosting fixture requires staging');
 // This flag only injects a synthetic private binding into local Miniflare.
 const withBroker = process.argv.includes('--broker');
+const withOutbound = process.argv.includes('--outbound');
+if(withOutbound&&(!staging||withBroker))throw new Error('Outbound fixture requires isolated staging without broker');
 const AUTH=staging ? STAGING.issuer : PRODUCTION.issuer;
 const MCP=staging ? STAGING.resource : PRODUCTION.resource;
 const SUBJECT='123456789';
@@ -21,6 +23,10 @@ const TENANT=staging ? STAGING.tenant : 'fixture-tenant';
 const FAKE='fixture-secret-not-real-0123456789';
 const UPSTREAM_TOKEN='fixture-upstream-token-not-real-0123456789';
 const cb='https://client.example/callback';
+// Ephemeral synthetic signer and encryption key, never live credentials.
+const fixtureSigner=withOutbound?await crypto.subtle.generateKey('Ed25519',true,['sign','verify']):null;
+const fixtureJwk=fixtureSigner?await crypto.subtle.exportKey('jwk',fixtureSigner.privateKey):null;
+const outboundKey=withOutbound?randomBytes(32).toString('base64url'):null;
 const common={modules:true,compatibilityDate:'2026-11-22',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public']};
 const denied=[];
 let outboundCalls=0;
@@ -72,7 +78,7 @@ async function fixtureBroker(request){
 }
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
 {...common,name:'driver',script:`export default { async fetch(req,env){if(new URL(req.url).pathname==='/__fixture_enrollment'){if(req.method!=='POST')return new Response(null,{status:405});try{const auth=req.headers.get('authorization')||'';const body=await req.json();if(!auth.startsWith('Bearer ')||!['reserve','complete'].includes(body.operation))return new Response(null,{status:400});const token=auth.slice(7);const result=body.operation==='reserve'?await env.ENROLLMENT.reserve(token,body.input):await env.ENROLLMENT.complete(token,body.input);return Response.json(result);}catch{return new Response(null,{status:403});}}const url=${JSON.stringify(MCP)}; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource',ENROLLMENT:{name:'resource',entrypoint:'SiteEnrollment'}},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
-{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(staging&&withBroker?{SITE_ENROLLMENT_ENABLED:'1'}:{})},serviceBindings:{AUTH_SERVER:'auth',...(withBroker?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
+{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(staging&&withBroker?{SITE_ENROLLMENT_ENABLED:'1'}:{}),...(withOutbound?{OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:fixtureJwk.x,OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:TENANT,OUTBOUND_FIRST_OWNER:SUBJECT,OUTBOUND_FIRST_BROWSER_CLIENT_ID:'FixtureOutboundClient01'}:{})},...(withOutbound?{ratelimits:{OUTBOUND_READ_LIMIT:{namespace_id:'1001',simple:{limit:20,period:60}}},secretsStoreSecrets:{OUTBOUND_READ_JOB_SIGNER:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-signer'},OUTBOUND_READ_RESULT_KEY:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-result'}}}:{}),serviceBindings:{AUTH_SERVER:'auth',...(withBroker?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
 {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',...(withHosting?{HMP_ENABLE_HOSTING_RESOURCE:'true',HMP_HOSTING_RESOURCE:HOSTING_STAGING_RESOURCE}:{})},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
   outboundCalls++;
   if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
@@ -153,18 +159,35 @@ try{
   r=await fetchLocal(meta.token_endpoint,form({grant_type:'authorization_code',code:authCode,client_id:clientId,redirect_uri:cb,code_verifier:verifier,resource:MCP}));if(r.status!==200)throw new Error('Code exchange failed '+r.status+' '+(await r.json()).error);const tokens=await r.json();accessToken=tokens.access_token;refreshToken=tokens.refresh_token;assert.ok(accessToken&&refreshToken);assert.notEqual(accessToken,UPSTREAM_TOKEN);pass('code exchange; distinct downstream tokens');
   const db=await mf.getD1Database('REGISTRY','resource');localDb=db;
   const sql=await readFile('schema.sql','utf8');await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+  if(withOutbound){
+    for(const name of ['schema-outbound-read.sql','schema-outbound-read-pins.sql']){
+      for(const statement of (await readFile(name,'utf8')).split('-- @statement'))await db.prepare(statement.trim()).run();
+    }
+    const {kty,crv,x,d}=fixtureJwk;
+    await (await mf.getSecretsStoreSecretAPI('OUTBOUND_READ_JOB_SIGNER','resource'))().create(JSON.stringify({kty,crv,x,d}));
+    await (await mf.getSecretsStoreSecretAPI('OUTBOUND_READ_RESULT_KEY','resource'))().create(outboundKey);
+  }
   const discovery=result(await rpc(accessToken,'server/discover',{}));assert.ok(discovery.supportedVersions.includes('2026-07-28'));pass('actual auth-to-resource RPC and modern MCP discovery');
   const listed=result(await rpc(accessToken,'tools/list'));
   const expected=['wordpress_site_read_plan','wordpress_sites_list'];
   if(withBroker)expected.push('wordpress_site_read_execute');
-  if(staging&&withBroker)expected.push('wordpress_site_configuration');
-  assert.deepEqual(listed.tools.map(t=>t.name).sort(),expected.sort());pass('exact read-only MCP tools for current binding');
+  if(staging&&withBroker||withOutbound)expected.push('wordpress_site_configuration');
+  if(withOutbound)expected.push('wordpress_site_identity_read_queued');
+  assert.deepEqual(listed.tools.map(t=>t.name).sort(),expected.sort());pass('exact MCP tools for current binding');
   if(staging&&withBroker){
     assert.deepEqual(toolData(await rpc(accessToken,'tools/call',{name:'wordpress_site_configuration',arguments:{}})),
       {configuration_url:AUTH+'/wordpress/configure',access:'read-only',status:'requires-browser-admin-consent'});
     pass('same app exposes only the fixed staging configuration link');
   }
-  for(const tool of listed.tools){assert.equal(tool.annotations?.readOnlyHint,true,tool.name);assert.equal(tool.annotations?.destructiveHint,false,tool.name);assert.equal(tool.annotations?.idempotentHint,true,tool.name);assert.equal(tool.annotations?.openWorldHint,false,tool.name);}pass('explicit read-only tool safety annotations');
+  for(const tool of listed.tools){
+    const queues=tool.name==='wordpress_site_identity_read_queued';
+    assert.equal(tool.annotations?.readOnlyHint,!queues,tool.name);
+    assert.equal(tool.annotations?.destructiveHint,false,tool.name);
+    assert.equal(tool.annotations?.idempotentHint,!queues,tool.name);
+    assert.equal(tool.annotations?.openWorldHint,false,tool.name);
+    assert.deepEqual(tool._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read']}],tool.name);
+  }
+  pass('wire metadata: read-only versus temporary queue state, explicit existing OAuth scope');
   const list=(cursor)=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:cursor===undefined?{}:{cursor}});
   assert.deepEqual(toolData(await list()),{sites:[]});pass('no membership yields empty site list');
   await db.batch([
@@ -183,6 +206,25 @@ try{
   assert.equal(result(await findSite('https://example.com',{cursor:'fixture-site'})).isError,true);
   assert.equal(result(await findSite('https://example.com/path')).isError,true);
   pass('exact HTTPS website lookup is tenant scoped, read only and mutually exclusive with cursor');
+  if(withOutbound){
+    const queued=arguments_=>rpc(accessToken,'tools/call',{name:'wordpress_site_identity_read_queued',arguments:arguments_});
+    assert.equal(result(await queued({site_url:fixtureOrigin})).isError,true); // No signed binding.
+    assert.equal(result(await queued({site_url:'https://example.org'})).isError,true);
+    const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+    const publicKey=(await crypto.subtle.exportKey('jwk',keys.publicKey)).x;
+    const binding='a'.repeat(32);
+    await db.batch([
+      db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind('b'.repeat(32),TENANT,fixtureOrigin,publicKey),
+      db.prepare('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)').bind(binding,TENANT,'fixture-site',SUBJECT,fixtureOrigin,publicKey),
+    ]);
+    assert.equal(result(await queued({site_url:fixtureOrigin,site_id:'fixture-site'})).isError,true);
+    const job=toolData(await queued({site_url:fixtureOrigin}));
+    assert.equal(job.site_id,'fixture-site');assert.equal(job.status,'queued');assert.equal(job.executed,false);
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM outbound_read_jobs WHERE id=? AND binding_id=?').bind(job.job_id,binding).first()).n,1);
+    assert.equal((await db.prepare('SELECT write_granted FROM central_site_grants WHERE site_id=?').bind('fixture-site').first()).write_granted,0);
+    assert.equal(toolData(await queued({site_url:fixtureOrigin,job_id:job.job_id})).executed,false);
+    pass('authenticated queue via exact URL and existing read grant; no WordPress write permission');
+  }
 
   // The synthetic driver dispatches asynchronously, allowing the Node-hosted
   // broker callback to run before the Worker deadline. Never deploy this route.
