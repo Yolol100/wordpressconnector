@@ -8,7 +8,7 @@ import { AccessDenied } from './site-policy.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { outboundReady, outboundConfigurationReady, outboundConfigurationUrl, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
 import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
-import {fileCanaryReady,fileCanaryTool,isFileCanaryRoute,handleFileCanaryHttp} from './outbound-file-canary.mjs';
+import {fileCanaryReady,fileCanaryTool,fileCanaryScopeChallenge,isFileCanaryRoute,handleFileCanaryHttp} from './outbound-file-canary.mjs';
 import {FILE_CANARY_SCOPE} from './outbound-file-canary-policy.mjs';
 import {STAGING} from '../staging-config.mjs';
 import { delegateDraftTitle, draftTitleAvailable, DRAFT_TITLE_SCOPE } from './draft-title-delegation.mjs';
@@ -97,8 +97,11 @@ function createServer() {
       _meta:scopedSchemes([FILE_CANARY_SCOPE]),
       inputSchema:{site_url:z.string().max(253),job_id:z.string().length(32).regex(/^[a-f0-9]+$/).optional()},
     },async({site_url,job_id},context)=>{
-      try{return toolResponse(await fileCanaryTool(bindings,requestActor(context),site_url,job_id));}
-      catch{return {isError:true,content:[{type:'text',text:'File canary unavailable. Do not enqueue a duplicate or retry an unknown outcome.'}]};}
+      try{
+        const actor=requestActor(context);
+        if(!actor.scopes.includes(FILE_CANARY_SCOPE))return await fileCanaryScopeChallenge(bindings,actor,site_url);
+        return toolResponse(await fileCanaryTool(bindings,actor,site_url,job_id));
+      }catch{return {isError:true,content:[{type:'text',text:'File canary unavailable. Do not enqueue a duplicate or retry an unknown outcome.'}]};}
     });
   }
 
@@ -247,6 +250,8 @@ const oauthResource = new OAuthResourceServer({
   resourceMetadata: {
     resource: bindings.MCP_SERVER_URL,
     authorization_servers: [bindings.AUTH_SERVER_URL],
+    // Advertise the optional capability without making it mandatory for reads.
+    ...(fileCanaryReady(bindings)?{scopes_supported:[READ_SCOPE,FILE_CANARY_SCOPE]}:{}),
   },
   requiredScopes: [READ_SCOPE],
   validateToken: (env) => env.AUTH_SERVER.validateToken,

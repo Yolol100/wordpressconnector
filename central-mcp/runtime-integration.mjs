@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { createHash, randomBytes } from 'node:crypto';
 import {STAGING, PRODUCTION } from './staging-config.mjs';
+import {FILE_CANARY_SCOPE} from './src/outbound-file-canary-policy.mjs';
 import {HOSTING_STAGING_RESOURCE} from './auth/src/hosting-resource-policy.mjs';
 import { createSiteReadBroker, createPrivateOwnerProofHandler, OWNER_PROOF_INGRESS } from './src/site-read-broker.mjs';
 import { createSiteOwnerVerifier } from './src/pinned-site-transport.mjs';
@@ -78,7 +79,7 @@ async function fixtureBroker(request){
 }
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
 {...common,name:'driver',script:`export default { async fetch(req,env){if(new URL(req.url).pathname==='/__fixture_enrollment'){if(req.method!=='POST')return new Response(null,{status:405});try{const auth=req.headers.get('authorization')||'';const body=await req.json();if(!auth.startsWith('Bearer ')||!['reserve','complete'].includes(body.operation))return new Response(null,{status:400});const token=auth.slice(7);const result=body.operation==='reserve'?await env.ENROLLMENT.reserve(token,body.input):await env.ENROLLMENT.complete(token,body.input);return Response.json(result);}catch{return new Response(null,{status:403});}}const url=${JSON.stringify(MCP)}; const headers=new Headers(req.headers); headers.set('host',new URL(url).host); return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource',ENROLLMENT:{name:'resource',entrypoint:'SiteEnrollment'}},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('blocked',{status:403});}},
-{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(staging&&withBroker?{SITE_ENROLLMENT_ENABLED:'1'}:{}),...(withOutbound?{OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:fixtureJwk.x,OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:TENANT,OUTBOUND_FIRST_OWNER:SUBJECT,OUTBOUND_FIRST_BROWSER_CLIENT_ID:'FixtureOutboundClient01'}:{})},...(withOutbound?{ratelimits:{OUTBOUND_READ_LIMIT:{namespace_id:'1001',simple:{limit:20,period:60}}},secretsStoreSecrets:{OUTBOUND_READ_JOB_SIGNER:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-signer'},OUTBOUND_READ_RESULT_KEY:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-result'}}}:{}),serviceBindings:{AUTH_SERVER:'auth',...(withBroker?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
+{...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...(staging&&withBroker?{SITE_ENROLLMENT_ENABLED:'1'}:{}),...(withOutbound?{OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:fixtureJwk.x,OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:TENANT,OUTBOUND_FIRST_OWNER:SUBJECT,OUTBOUND_FIRST_BROWSER_CLIENT_ID:'FixtureOutboundClient01',DEPLOYMENT_MODE:'staging',OUTBOUND_FILE_CANARY_ENABLED:'1',OUTBOUND_FILE_CANARY_ORIGIN:fixtureOrigin}:{})},...(withOutbound?{ratelimits:{OUTBOUND_READ_LIMIT:{namespace_id:'1001',simple:{limit:20,period:60}}},secretsStoreSecrets:{OUTBOUND_READ_JOB_SIGNER:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-signer'},OUTBOUND_READ_RESULT_KEY:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-result'}}}:{}),serviceBindings:{AUTH_SERVER:'auth',...(withBroker?{SITE_READ_BROKER:fixtureBroker}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:async req=>{denied.push(new URL(req.url).hostname);return new Response('Outbound blocked',{status:403});}},
 {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:staging?'staging':'production',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',...(withHosting?{HMP_ENABLE_HOSTING_RESOURCE:'true',HMP_HOSTING_RESOURCE:HOSTING_STAGING_RESOURCE}:{})},kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},outboundService:async req=>{
   outboundCalls++;
   if(req.url==='https://github.com/login/oauth/access_token'&&req.method==='POST'){
@@ -154,7 +155,7 @@ try{
   const adminFactory=await mf.getSecretsStoreSecretAPI('GITHUB_CLIENT_SECRET','auth');
   await adminFactory().create(FAKE);
   r=await fetchLocal(MCP);assert.equal(r.status,401);assert.match(r.headers.get('www-authenticate'),/sites:read/);pass('unauthenticated MCP challenge');
-  r=await fetchLocal(new URL(MCP).origin+'/.well-known/oauth-protected-resource/mcp');assert.equal(r.status,200);assert.equal((await r.json()).resource,MCP);pass('protected resource metadata');
+  r=await fetchLocal(new URL(MCP).origin+'/.well-known/oauth-protected-resource/mcp');assert.equal(r.status,200);const resourceMetadata=await r.json();assert.equal(resourceMetadata.resource,MCP);assert.ok(resourceMetadata.scopes_supported.includes('sites:read'));assert.equal(resourceMetadata.scopes_supported.includes(FILE_CANARY_SCOPE),withOutbound);pass('protected resource metadata advertises only enabled optional scope');
   r=await fetchLocal(AUTH+'/.well-known/oauth-authorization-server');assert.equal(r.status,200);const meta=await r.json();assert.equal(meta.issuer,AUTH);assert.ok(meta.code_challenge_methods_supported.includes('S256'));pass('authorization metadata with synthetic secret');
   r=await fetchLocal(meta.registration_endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({client_name:'Local fixture',redirect_uris:[cb],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']})});assert.equal(r.status,201);clientId=(await r.json()).client_id;assert.ok(clientId);pass('DCR public test client');
   await authorize('deny',true);assert.equal(outboundCalls,0);pass('consent denial never calls upstream');
@@ -168,6 +169,7 @@ try{
     for(const name of ['schema-outbound-read.sql','schema-outbound-read-pins.sql']){
       for(const statement of (await readFile(name,'utf8')).split('-- @statement'))await db.prepare(statement.trim()).run();
     }
+    await db.prepare((await readFile('schema-outbound-file-canary.sql','utf8')).replace(/^--.*$/gm,'').trim()).run();
     const {kty,crv,x,d}=fixtureJwk;
     await (await mf.getSecretsStoreSecretAPI('OUTBOUND_READ_JOB_SIGNER','resource'))().create(JSON.stringify({kty,crv,x,d}));
     await (await mf.getSecretsStoreSecretAPI('OUTBOUND_READ_RESULT_KEY','resource'))().create(outboundKey);
@@ -177,7 +179,7 @@ try{
   const expected=['wordpress_site_read_plan','wordpress_sites_list'];
   if(withBroker)expected.push('wordpress_site_read_execute');
   if(staging&&withBroker||withOutbound)expected.push('wordpress_site_configuration');
-  if(withOutbound)expected.push('wordpress_site_identity_read_queued');
+  if(withOutbound)expected.push('wordpress_site_identity_read_queued','wordpress_file_canary_queued');
   assert.deepEqual(listed.tools.map(t=>t.name).sort(),expected.sort());pass('exact MCP tools for current binding');
   if(staging&&withBroker){
     assert.deepEqual(toolData(await rpc(accessToken,'tools/call',{name:'wordpress_site_configuration',arguments:{}})),
@@ -185,12 +187,13 @@ try{
     pass('same app exposes only the fixed staging configuration link');
   }
   for(const tool of listed.tools){
-    const queues=tool.name==='wordpress_site_identity_read_queued';
+    const canary=tool.name==='wordpress_file_canary_queued';
+    const queues=canary||tool.name==='wordpress_site_identity_read_queued';
     assert.equal(tool.annotations?.readOnlyHint,!queues,tool.name);
-    assert.equal(tool.annotations?.destructiveHint,false,tool.name);
+    assert.equal(tool.annotations?.destructiveHint,canary,tool.name);
     assert.equal(tool.annotations?.idempotentHint,!queues,tool.name);
     assert.equal(tool.annotations?.openWorldHint,false,tool.name);
-    assert.deepEqual(tool._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read']}],tool.name);
+    assert.deepEqual(tool._meta?.securitySchemes,[{type:'oauth2',scopes:canary?['sites:read',FILE_CANARY_SCOPE]:['sites:read']}],tool.name);
   }
   pass('wire metadata: read-only versus temporary queue state, explicit existing OAuth scope');
   const legacyInit={capabilities:{},clientInfo:{name:'isolated-compatibility-test',version:'1.0'}};
@@ -248,6 +251,8 @@ try{
   }
   if(withOutbound){
     const queued=arguments_=>rpc(accessToken,'tools/call',{name:'wordpress_site_identity_read_queued',arguments:arguments_});
+    const canary=site_url=>rpc(accessToken,'tools/call',{name:'wordpress_file_canary_queued',arguments:{site_url}});
+    const unbound=result(await canary(fixtureOrigin));assert.equal(unbound.isError,true);assert.equal(unbound._meta?.['mcp/www_authenticate'],undefined);
     assert.equal(result(await queued({site_url:fixtureOrigin})).isError,true); // No signed binding.
     assert.equal(result(await queued({site_url:'https://example.org'})).isError,true);
     const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
@@ -257,6 +262,18 @@ try{
       db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind('b'.repeat(32),TENANT,fixtureOrigin,publicKey),
       db.prepare('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)').bind(binding,TENANT,'fixture-site',SUBJECT,fixtureOrigin,publicKey),
     ]);
+    function verifyChallenge(r){
+      const answer=result(r);
+      assert.equal(answer.isError,true);
+      const challenge=answer._meta?.['mcp/www_authenticate'];
+      assert.deepEqual(challenge,['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',MCP).href+'", error="insufficient_scope", error_description="Consent is required for the staging file canary", scope="sites:read '+FILE_CANARY_SCOPE+'"']);
+    }
+    verifyChallenge(await canary(fixtureOrigin));
+    const foreign=result(await canary('https://example.org'));assert.equal(foreign.isError,true);assert.equal(foreign._meta?.['mcp/www_authenticate'],undefined);
+    for(const protocol of legacyProtocols)verifyChallenge(await legacyRpc(accessToken,protocol,'tools/call',{name:'wordpress_file_canary_queued',arguments:{site_url:fixtureOrigin}}));
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM outbound_file_canary_jobs').first()).n,0);
+    assert.equal((await db.prepare('SELECT write_granted FROM central_site_grants WHERE site_id=?').bind('fixture-site').first()).write_granted,0);
+    pass('actual modern and legacy MCP insufficient-scope challenge; zero jobs, no widened grants');
     assert.equal(result(await queued({site_url:fixtureOrigin,site_id:'fixture-site'})).isError,true);
     const job=toolData(await queued({site_url:fixtureOrigin}));
     assert.equal(job.site_id,'fixture-site');assert.equal(job.status,'queued');assert.equal(job.executed,false);

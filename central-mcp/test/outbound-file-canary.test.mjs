@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {STAGING} from '../staging-config.mjs';
-import {fileCanaryReady,fileCanaryTool,handleFileCanaryHttp} from '../src/outbound-file-canary.mjs';
+import {fileCanaryReady,fileCanaryTool,fileCanaryScopeChallenge,handleFileCanaryHttp} from '../src/outbound-file-canary.mjs';
 import {FILE_CANARY_SCOPE,FILE_CANARY_ACTION,FILE_CANARY_DOMAIN,FILE_CANARY_ORIGINAL,FILE_CANARY_CHANGED} from '../src/outbound-file-canary-policy.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
 import {hostingResourcePolicy} from '../auth/src/hosting-resource-policy.mjs';
@@ -88,6 +88,26 @@ test('exact staging scope, signed independent consent, one dispatch, verified re
   assert.equal(done.executed,true);assert.deepEqual(done.result,proof);
   assert.equal(db.prepare('SELECT write_granted FROM central_site_grants').get().write_granted,0);
   assert.equal(db.prepare('SELECT count(*) n FROM outbound_current_bindings').get().n,1);
+});
+
+test('OAuth reauthorization is limited to the already authorized pinned origin and creates no job',async t=>{
+  const {env,db}=await fixture(t);
+  const readActor={...actor,scopes:['sites:read']};
+  const answer=await fileCanaryScopeChallenge(env,readActor,origin);
+  assert.equal(answer.isError,true);
+  assert.deepEqual(answer._meta['mcp/www_authenticate'],['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href+'", error="insufficient_scope", error_description="Consent is required for the staging file canary", scope="sites:read '+FILE_CANARY_SCOPE+'"']);
+  for(const invalid of [
+    [env,actor,origin],
+    [env,{...readActor,tenantId:'foreign-tenant'},origin],
+    [env,{...readActor,subject:'123456788'},origin],
+    [env,readActor,'https://other.example.org'],
+    [{...env,DEPLOYMENT_MODE:'production'},readActor,origin],
+    [{...env,OUTBOUND_FILE_CANARY_ENABLED:'0'},readActor,origin]
+  ])await assert.rejects(fileCanaryScopeChallenge(...invalid));
+  db.prepare('UPDATE outbound_read_bindings SET active=0 WHERE id=?').run(binding);
+  await assert.rejects(fileCanaryScopeChallenge(env,readActor,origin));
+  assert.equal(db.prepare('SELECT count(*) n FROM outbound_file_canary_jobs').get().n,0);
+  assert.equal(db.prepare('SELECT write_granted FROM central_site_grants').get().write_granted,0);
 });
 
 test('expired dispatch is unknown, never renewed; revoked binding cannot disclose or re-enqueue',async t=>{

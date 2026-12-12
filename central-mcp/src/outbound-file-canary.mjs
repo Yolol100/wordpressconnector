@@ -28,17 +28,39 @@ export function fileCanaryReady(env){
 // The operator pins exactly one approved staging origin. The separate OAuth
 // scope permits requesting a test, not creating consent or a general write grant.
 // A signed local administrator consent is still mandatory before dispatch.
-export async function fileCanaryTool(env,actor,siteUrl,jobId){
+async function resolveFileCanaryTarget(env,actor,siteUrl){
   if(!fileCanaryReady(env))throw unavailable();
   assertReadPrincipal(actor);
-  if(actor.tenantId!==STAGING.tenant||!actor.scopes.includes(FILE_CANARY_SCOPE)||
-    siteUrl!==env.OUTBOUND_FILE_CANARY_ORIGIN)throw unavailable();
+  if(actor.tenantId!==STAGING.tenant||siteUrl!==env.OUTBOUND_FILE_CANARY_ORIGIN)throw unavailable();
   const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,siteUrl);
   if(sites.length!==1)throw unavailable();
   const db=env.REGISTRY,site=sites[0].site_id;
   const binding=await db.prepare('SELECT id FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=?')
     .bind(actor.tenantId,actor.subject,site,siteUrl).first();
   if(!binding)throw unavailable();
+  return {db,site,binding};
+}
+
+// A missing capability scope is an OAuth negotiation, not a grant.
+// Never challenge an unknown, revoked, cross-tenant or non-pinned target.
+export async function fileCanaryScopeChallenge(env,actor,siteUrl){
+  assertReadPrincipal(actor);
+  if(actor.scopes.includes(FILE_CANARY_SCOPE))throw unavailable();
+  await resolveFileCanaryTarget(env,actor,siteUrl);
+  const metadata=new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href;
+  return {
+    isError:true,
+    content:[{type:'text',text:'Additional OAuth consent is required for the one-time staging TXT-file test. No job was created or executed.'}],
+    _meta:{'mcp/www_authenticate':[
+      'Bearer resource_metadata="'+metadata+'", error="insufficient_scope", error_description="Consent is required for the staging file canary", scope="sites:read '+FILE_CANARY_SCOPE+'"'
+    ]}
+  };
+}
+
+export async function fileCanaryTool(env,actor,siteUrl,jobId){
+  assertReadPrincipal(actor);
+  if(!actor.scopes.includes(FILE_CANARY_SCOPE))throw unavailable();
+  const {db,site,binding}=await resolveFileCanaryTarget(env,actor,siteUrl);
   const t=time();
   if(jobId===undefined){
     const job=id();
