@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.23
+Stable tag: 1.20.24
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,10 @@ For full historic release notes and security boundaries, see https://github.com/
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
 == Changelog ==
+
+= 1.20.24 =
+* Unpublished staging candidate: administrator-only preparation generates and encrypts an independent site signing key locally. No private key is displayed, no consent is implied, existing server key settings remain authoritative and an explicit opt-out blocks setup.
+* Local read consent, central verified public site pin, signed enrollment and separate automatic polling approval are still required. No file, write or production grant is added.
 
 = 1.20.23 =
 * Release candidate: replaces the fixed outbound pilot site with one shared, independently approved site registry and one signed read-only enrollment, renewal and revocation flow. Optional native WordPress Cron processing is disabled until explicitly configured and approved.
