@@ -55,10 +55,8 @@ final class OutboundReadAdmin {
 
 	/** Keep old bookmarks working without a second menu or renderer. */
 	public static function redirect_legacy_page(): void {
-		global $pagenow;
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect from an exact legacy settings bookmark; no state changes.
-		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
-		if ( 'options-general.php' !== $pagenow || 'GET' !== self::method() || self::LEGACY_PAGE !== $page || ! current_user_can( 'manage_options' ) ) {
+		global $pagenow, $plugin_page;
+		if ( 'options-general.php' !== $pagenow || 'GET' !== self::method() || self::LEGACY_PAGE !== $plugin_page || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		self::private_headers();
@@ -112,7 +110,9 @@ final class OutboundReadAdmin {
 	 * @param string $status Fixed internal result code.
 	 */
 	private static function back( string $status ): void {
-		wp_safe_redirect( add_query_arg( 'wpconnector_outbound_status', $status, self::page_url() ), 303, 'WordPress Connector' );
+		$url = add_query_arg( 'wpconnector_outbound_status', $status, self::page_url() );
+		$url = add_query_arg( '_wpnonce', wp_create_nonce( 'wpconnector_outbound_notice:' . $status ), $url );
+		wp_safe_redirect( $url, 303, 'WordPress Connector' );
 		exit;
 	}
 
@@ -455,8 +455,13 @@ final class OutboundReadAdmin {
 
 	/** Explain only known local outcomes; never infer a remote read or write. */
 	private static function render_status(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Whitelisted advisory notice only; authorization state is read independently.
-		$status   = isset( $_GET['wpconnector_outbound_status'] ) && is_string( $_GET['wpconnector_outbound_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_outbound_status'] ) ) : '';
+		if ( ! isset( $_GET['_wpnonce'] ) || ! is_string( $_GET['_wpnonce'] ) || ! isset( $_GET['wpconnector_outbound_status'] ) || ! is_string( $_GET['wpconnector_outbound_status'] ) ) {
+			return;
+		}
+		$status = sanitize_key( wp_unslash( $_GET['wpconnector_outbound_status'] ) );
+		if ( ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'wpconnector_outbound_notice:' . $status ) ) {
+			return;
+		}
 		$messages = array(
 			'connected'          => __( 'Controleer de lokale status hieronder en laat ChatGPT een leesopdracht uitvoeren.', 'wordpressconnector' ),
 			'disconnected'       => __( 'Controleer hieronder of de lokale verbinding is ingetrokken.', 'wordpressconnector' ),
