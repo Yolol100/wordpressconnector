@@ -1,6 +1,6 @@
 // Opt-in WordPress sender boundary. OAuth actor tokens are never accepted here.
 import { OUTBOUND_ACTION, OUTBOUND_AUDIENCE, OUTBOUND_CONFIGURE_PATH } from './outbound-read-protocol.mjs';
-import { createOutboundReadQueue } from './outbound-read-queue.mjs';
+import { createOutboundReadQueue, OUTBOUND_JOB_TTL } from './outbound-read-queue.mjs';
 import { STAGING } from '../staging-config.mjs';
 import {outboundPublicKey} from './outbound-sites.mjs';
 
@@ -99,7 +99,7 @@ export async function queueTool(env,actor,site,trackingId) {
   const q=await outwardQueue(env);
   if(trackingId===undefined) {
     const id=await q.enqueue(actor,site,OUTBOUND_ACTION);
-    return {site_id:site,job_id:id,status:'queued',executed:false,expires_in_seconds:120};
+    return {site_id:site,job_id:id,status:'queued',executed:false,expires_in_seconds:OUTBOUND_JOB_TTL};
   }
   const data=await q.take(actor,site,trackingId);
   return data===null

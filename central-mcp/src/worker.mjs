@@ -67,7 +67,7 @@ function createServer() {
 
   if (outboundReady(bindings)) {
     server.registerTool('wordpress_site_identity_read_queued', {
-      description: 'Queue an approved read of the WordPress site identity. Poll using the returned job_id. It never changes WordPress, and cannot read posts, files or plugins.',
+      description: 'Queue an approved read of the WordPress site identity. Collect using the returned job_id. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. It never changes WordPress, and cannot read posts, files or plugins.',
       annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false},
       inputSchema: {site_id:z.string().min(3).max(80),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
     },async ({site_id,job_id},context)=>{

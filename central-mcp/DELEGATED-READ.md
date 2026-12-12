@@ -274,12 +274,13 @@ Workers. It uses real local Miniflare Workers, D1 and SQLite Durable Object
 storage, with synthetic GitHub, WordPress and private VPC endpoints. It
 does not authenticate a real WordPress site or call the actual ChatGPT app.
 
-### Site-originated reader: disabled protocol draft
+### Site-originated reader: disabled-by-default candidate
 
 The optional, tunnel-free design has an isolated Ed25519 interoperability
-layer for one existing semantic action, `site.identity.inspect`. It adds
-no tool, public route, job scheduler, grant, deploy flag or credential. It is
-not a fallback to the private VPC profile. Both halves bind each message to
+layer for one existing semantic action, `site.identity.inspect`. The existing opt-in MCP and signed HTTP routes, native cron event and
+enrollment require independently approved deployment and local consent.
+They are not enabled by default, nor an automatic fallback to the private
+VPC profile. Both halves bind each message to
 the exact existing app audience, site, grant, purpose and a bounded timestamp.
 The allowed response matches the existing site-identity projection.
 
@@ -301,9 +302,10 @@ receipts; reapproval requires a newly provisioned binding. Job data is limited
 to the site-identity projection, encrypted with a dedicated nonextractable
 AES-256-GCM key, and logically deleted after one authorized delivery. Logical
 deletion is not a guarantee of physical deletion from backups; do not deploy
-until retention is reviewed. A bounded cleanup call is provided but not
-scheduled. No production binding or scheduler is configured. Provide provisioning,
-quality assurance and a payment-free measured timer before any activation.
+until retention is reviewed. Bounded expiry cleanup is performed on authorized enqueue and per-binding
+poll. No production binding or central cleanup trigger is configured.
+Provide secure provisioning, quality assurance and a measured timer within
+the account budget before any activation.
 Run the isolated, synthetic Cloudflare D1 runtime tests with
 `npm run test:outbound-runtime`. No Cloudflare account is accessed.
 
@@ -354,9 +356,7 @@ consent and a newly approved binding.
 The existing MCP tool queues one site identity read and collects the result
 once by job ID. The queue verifies current membership, site/grant, pin,
 signature, lease, nonce and exact result projection. Results remain
-encrypted, and are released only while all current checks pass. The local
-one-cycle client is still manual; no scheduler or automatic provisioning is
-enabled. Do not weaken the HTTPS guard for scheduling.
+encrypted, and are released only while all current checks pass. The existing one-cycle client now also supports an explicitly approved native WordPress Cron event, every 15 minutes with a per-origin distributed initial phase. It creates no schedule on activation, stores only the binding, origin and local consent identifier, rechecks owner consent and HTTPS on every tick, and retains no extra private key. Manual and scheduled pulls share one client. Revocation and deactivation stop the local schedule; a failed central retirement retains its binding for an explicit retry. Uninstall removes the option and event. WP-Cron depends on actual hosting loopbacks/traffic; a configured event is not proof of execution. Do not weaken the HTTPS guard for CLI or HTTP cron. The queue expires pending jobs after 30 minutes, leases after at most 25 seconds, and results after at most five minutes. Poll replay protection is a single monotonic signed timestamp per binding, while result/revoke retain nonce receipts. Expired work is purged in bounded authorized enqueue and per-binding poll paths; no separate scheduled central cleanup or deployment is implied.
 
 #### Opt-in deploy profile (operator preflight)
 
@@ -380,8 +380,7 @@ silently grant rights to existing sites. Both Worker dry runs require
 ChatGPT app read, renewal and revocation. Other routes remain intact until
 equivalent live functionality and recovery are demonstrated.
 
-Automatic polling requires measured HTTPS scheduling and a fleet-wide
-budget. Cloudflare Free has 100,000 Worker requests and 100,000 D1 rows
+At 220 enrolled sites, a 15-minute cadence estimates 21,120 idle polls and the same number of primary poll-clock row writes per day, before job/result traffic and other account workloads. This is a capacity estimate, not a measured invoice or a guarantee. Automatic polling still requires measured HTTPS scheduling and a fleet-wide budget. Cloudflare Free has 100,000 Worker requests and 100,000 D1 rows
 written per day across the account, including other workloads and index
 writes. Do not enable frequent polling on the fleet without verifying
 actual usage, idle-write cost, job expiry and rate limits. See

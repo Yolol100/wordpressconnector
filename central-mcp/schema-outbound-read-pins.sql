@@ -61,3 +61,13 @@ CREATE TRIGGER IF NOT EXISTS outbound_pin_retire_cleanup
    DELETE FROM outbound_read_enrollment WHERE tenant_id=OLD.tenant_id AND origin=OLD.origin AND site_key=OLD.public_key;
    DELETE FROM outbound_first_claims WHERE tenant_id=OLD.tenant_id AND origin=OLD.origin AND site_key=OLD.public_key;
  END;
+-- @statement
+CREATE TABLE IF NOT EXISTS outbound_poll_clock (
+ binding_id TEXT PRIMARY KEY NOT NULL REFERENCES outbound_read_bindings(id) ON DELETE CASCADE,
+ last_ts INTEGER NOT NULL CHECK(last_ts>0),
+ attempt TEXT NOT NULL CHECK(length(attempt)=32)
+) WITHOUT ROWID;
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_poll_clock_retire
+ AFTER UPDATE OF active ON outbound_read_bindings WHEN OLD.active=1 AND NEW.active=0
+ BEGIN DELETE FROM outbound_poll_clock WHERE binding_id=OLD.id; END;

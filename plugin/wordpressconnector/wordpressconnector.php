@@ -104,3 +104,8 @@ register_activation_hook(
 		\Webactueel\WordPressConnector\Security\SitePairing::approveOnActivation( (bool) $network_wide );
 	}
 );
+
+register_deactivation_hook(
+	WPCONNECTOR_FILE,
+	array( \Webactueel\WordPressConnector\Security\OutboundReadClient::class, 'stop' )
+);

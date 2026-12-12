@@ -13,6 +13,8 @@ const b64 = a => btoa(String.fromCharCode(...new Uint8Array(a)));
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const unavailable = () => new AccessDenied('Outbound site read unavailable');
 const current = 'SELECT 1 FROM outbound_current_bindings b WHERE b.id=outbound_read_jobs.binding_id';
+export const OUTBOUND_JOB_TTL=1800;
+const OUTBOUND_RESULT_TTL=300;
 const receipt = `EXISTS(SELECT 1 FROM outbound_read_receipts n
  WHERE n.binding_id=outbound_read_jobs.binding_id AND n.nonce=? AND n.attempt=?)`;
 
@@ -37,21 +39,23 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
     return {scope,m:await verifySiteMessage(key,kind,body,signature,scope,time())};
   }
 
+  const purgeExpired=async()=>{
+    const t=time();
+    return db.batch([
+      st('DELETE FROM outbound_read_jobs WHERE id IN (SELECT id FROM outbound_read_jobs WHERE expires_at<=? ORDER BY expires_at LIMIT 100)',t),
+      st(`DELETE FROM outbound_read_receipts WHERE (binding_id,nonce) IN
+        (SELECT binding_id,nonce FROM outbound_read_receipts WHERE expires_at<=? ORDER BY expires_at LIMIT 100)`,t),
+    ]);
+  };
   return {
-    // Requires an explicit scheduler at rollout; do not expose as a route.
-    async purgeExpired() {
-      const t=time();
-      return db.batch([
-        st('DELETE FROM outbound_read_jobs WHERE id IN (SELECT id FROM outbound_read_jobs WHERE expires_at<=? ORDER BY expires_at LIMIT 100)',t),
-        st(`DELETE FROM outbound_read_receipts WHERE (binding_id,nonce) IN
-          (SELECT binding_id,nonce FROM outbound_read_receipts WHERE expires_at<=? ORDER BY expires_at LIMIT 100)`,t),
-      ]);
-    },
+    purgeExpired,
     async enqueue(actor,site,action) {
       author(actor,site);
       if(action!==OUTBOUND_ACTION)throw unavailable();
       const {origin}=await loadAuthorizedSiteRead(db,actor,site,action);
       const siteKey=await outboundSiteKey(db,actor.tenantId,origin,serverPublicKey);
+      // Bounded cleanup after authorization; expired results of offline sites cannot be disclosed.
+      await purgeExpired();
       const t=time(),job=id();
       const res=await db.batch([
         st(`DELETE FROM outbound_read_jobs WHERE expires_at<=? AND binding_id IN
@@ -59,7 +63,7 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
           t,actor.tenantId,actor.subject,site,origin),
         st(`INSERT INTO outbound_read_jobs(id,binding_id,expires_at,state)
           SELECT ?,id,?,'queued' FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=? AND public_key=?
-          ON CONFLICT(binding_id) DO NOTHING RETURNING id`,job,t+120,actor.tenantId,actor.subject,site,origin,siteKey),
+          ON CONFLICT(binding_id) DO NOTHING RETURNING id`,job,t+OUTBOUND_JOB_TTL,actor.tenantId,actor.subject,site,origin,siteKey),
       ]);
       if(res[1]?.results?.[0]?.id!==job)throw unavailable();
       return job;
@@ -67,14 +71,23 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
     async poll(binding,body,signature) {
       const {scope,m}=await bindingForPoll(binding,'poll',body,signature);
       const t=time(),attempt=id(),lease=id();
+      // A signed poll timestamp is a monotonic, durable per-binding replay
+      // barrier. One row is updated even when there is no job; no idle nonce
+      // log or expiry-index churn. Result/revoke retain their nonce receipts.
       const res=await db.batch([
-        prune(binding,t), receiptStmt(binding,m,attempt,t),
+        st(`INSERT INTO outbound_poll_clock(binding_id,last_ts,attempt)
+          SELECT id,?,? FROM outbound_current_bindings WHERE id=? AND ? BETWEEN ? AND ?
+          ON CONFLICT(binding_id) DO UPDATE SET last_ts=excluded.last_ts,attempt=excluded.attempt
+          WHERE excluded.last_ts>outbound_poll_clock.last_ts RETURNING binding_id`,m.ts,attempt,binding,m.ts,t-30,t+5),
+        prune(binding,t),
+        st('DELETE FROM outbound_read_jobs WHERE binding_id=? AND expires_at<=?',binding,t),
         st(`UPDATE outbound_read_jobs SET state='leased',lease=?,lease_until=MIN(expires_at,?)
           WHERE binding_id=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?))
-          AND EXISTS(${current}) AND ${receipt}
-          RETURNING id,lease_until`,lease,t+25,binding,t,t,m.nonce,attempt),
+          AND EXISTS(${current}) AND EXISTS(SELECT 1 FROM outbound_poll_clock c
+            WHERE c.binding_id=outbound_read_jobs.binding_id AND c.attempt=?)
+          RETURNING id,lease_until`,lease,t+25,binding,t,t,attempt),
       ]);
-      const row=res[2]?.results?.[0];
+      const row=res[3]?.results?.[0];
       if(!row)return null;
       const after=time();
       if(row.lease_until<=after||!await st('SELECT id FROM outbound_current_bindings WHERE id=?',binding).first())throw unavailable();
@@ -88,10 +101,10 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
       const t=time(),attempt=id();
       const res=await db.batch([
         prune(binding,t),receiptStmt(binding,m,attempt,t),
-        st(`UPDATE outbound_read_jobs SET state='ready',ciphertext=?,lease=NULL,lease_until=NULL
+        st(`UPDATE outbound_read_jobs SET state='ready',ciphertext=?,expires_at=MIN(expires_at,?),lease=NULL,lease_until=NULL
           WHERE id=? AND binding_id=? AND state='leased' AND lease=? AND lease_until>? AND expires_at>?
           AND EXISTS(${current}) AND ${receipt} RETURNING id`,
-          value,m.job,binding,m.lease,t,t,m.nonce,attempt),
+          value,t+OUTBOUND_RESULT_TTL,m.job,binding,m.lease,t,t,m.nonce,attempt),
       ]);
       return res[2]?.results?.[0]?.id===m.job;
     },

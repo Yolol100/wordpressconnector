@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Admin;
 
-use Throwable;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
@@ -36,29 +35,6 @@ final class OutboundReadAdmin {
 		add_options_page( 'Webactueel leestoegang', 'Webactueel leestoegang', 'manage_options', self::PAGE, array( self::class, 'render' ) );
 	}
 
-	/**
-	 * Read a key from explicitly configured local server settings.
-	 *
-	 * @param string $name Fixed server constant name.
-	 * @param int    $length Required key length in bytes.
-	 * @return string Empty string for missing or invalid key.
-	 */
-	private static function configured_key( string $name, int $length ): string {
-		if ( ! defined( $name ) || ! function_exists( 'sodium_base642bin' ) || ! function_exists( 'sodium_bin2base64' ) ) {
-			return '';
-		}
-		$value = constant( $name );
-		if ( ! is_string( $value ) || 1 !== preg_match( '/^[a-zA-Z0-9_-]{43,86}$/D', $value ) ) {
-			return '';
-		}
-		try {
-			$raw = sodium_base642bin( $value, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
-			return strlen( $raw ) === $length && sodium_bin2base64( $raw, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) === $value ? $raw : '';
-		} catch ( Throwable $error ) {
-			return '';
-		}
-	}
-
 	/** Render the fixed host's owner-approved handoff, without exposing local keys. */
 	public static function render(): void {
 		nocache_headers();
@@ -67,8 +43,7 @@ final class OutboundReadAdmin {
 			! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ) {
 			wp_die( 'Geen toegang.' );
 		}
-		$site_key   = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET', 64 );
-		$server_key = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', 32 );
+		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		echo '<div class="wrap"><h1>Webactueel: ' . esc_html( $site ) . ' alleen lezen</h1>';
 		$decision = isset( $_POST['wpconnector_outbound_decision'] ) && is_string( $_POST['wpconnector_outbound_decision'] )
 			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
@@ -77,12 +52,20 @@ final class OutboundReadAdmin {
 			if ( 'revoke' === $decision ) {
 				$binding = isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] )
 					? sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) ) : '';
+				$saved = OutboundReadClient::saved_binding();
+				if ( '' !== $saved ) {
+					$binding = $saved;
+				}
 				if ( ! OutboundLocalAuthorization::revoke() ) {
 					echo '<p>Lokale intrekking kon niet worden bevestigd.</p>';
-				} elseif ( '' !== $binding && OutboundReadClient::revoke_central( $binding, $site_key ) ) {
-					echo '<p>WordPress en Cloudflare hebben de leestoegang ingetrokken.</p>';
 				} else {
-					echo '<p>WordPress geeft geen leestoegang meer. Intrekking in Cloudflare is niet bevestigd.</p>';
+					OutboundReadClient::pause();
+					if ( '' !== $binding && OutboundReadClient::revoke_central( $binding, $site_key ) ) {
+						OutboundReadClient::stop();
+						echo '<p>WordPress en Cloudflare hebben de leestoegang ingetrokken.</p>';
+					} else {
+						echo '<p>WordPress geeft geen leestoegang meer. Intrekking in Cloudflare is niet bevestigd.</p>';
+					}
 				}
 			} elseif ( 'approve' === $decision ) {
 				echo OutboundLocalAuthorization::approve( $site_key, $server_key )
@@ -118,6 +101,12 @@ final class OutboundReadAdmin {
 				echo '<p>Verzoek geweigerd. Er is geen nieuwe toegang verleend.</p>';
 			}
 		}
+		if ( 'schedule' === $decision && isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] ) ) {
+			$binding = sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) );
+			echo OutboundReadClient::start( $grant, $binding, $site_key, $server_key )
+				? '<p>Automatische verwerking ingepland; uitvoering is afhankelijk van WordPress Cron.</p>'
+				: '<p>Automatische verwerking is niet bevestigd. Controleer de koppeling.</p>';
+		}
 		if ( 'poll' === $decision && isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] ) ) {
 			$binding = sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) );
 			$result  = OutboundReadClient::run( $grant, $binding, $site_key, $server_key );
@@ -133,10 +122,14 @@ final class OutboundReadAdmin {
 		wp_nonce_field( self::PAGE );
 		echo '<textarea id="wpconnector-outbound-challenge" name="wpconnector_outbound_challenge" required maxlength="1024" rows="8" cols="55"></textarea>';
 		echo '<p><button name="wpconnector_outbound_decision" value="sign" class="button">Maak eenmalig bewijs</button></p></form>';
-		echo '<form method="post"><p><label for="wpconnector-outbound-binding">Koppelcode voor een eenmalige leesproef</label></p>';
+		$scheduled = OutboundReadClient::scheduled_binding( $site_key, $server_key );
+		if ( '' !== $scheduled && wp_next_scheduled( OutboundReadClient::CRON_HOOK ) ) {
+			echo '<p>Automatische verwerking is ingepland (iedere 15 minuten, afhankelijk van WordPress Cron). Intrekken stopt toekomstige verwerking.</p>';
+		}
+		echo '<form method="post"><p><label for="wpconnector-outbound-binding">Koppelcode voor automatische verwerking of een eenmalige leesproef</label></p>';
 		wp_nonce_field( self::PAGE );
 		echo '<input id="wpconnector-outbound-binding" name="wpconnector_outbound_binding" maxlength="32" required>';
-		echo '<p><button name="wpconnector_outbound_decision" value="poll" class="button">Haal één leesopdracht op</button></p></form></div>';
+		echo '<p><button name="wpconnector_outbound_decision" value="poll" class="button">Haal één leesopdracht op</button> <button name="wpconnector_outbound_decision" value="schedule" class="button button-primary">Verwerk automatisch</button></p></form></div>';
 	}
 	/**
 	 * Offer explicit local approval and revocation actions.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare';
-import { createOutboundReadQueue } from './src/outbound-read-queue.mjs';
+import { createOutboundReadQueue,OUTBOUND_JOB_TTL } from './src/outbound-read-queue.mjs';
 import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './src/outbound-read-protocol.mjs';
 import { handleOutboundReadHttp,queueTool,outboundConfigurationUrl } from './src/outbound-read-http.mjs';
 import { STAGING } from './staging-config.mjs';
@@ -66,12 +66,21 @@ try {
   const reads=await Promise.all(Array.from({length:5},()=>q.take(actor,site,first)));
   assert.deepEqual(reads.filter(Boolean),[draft]);
 
+  t+=1;
+  const idle=await sign('poll',{nonce:nonce()});
+  assert.equal(await q.poll(grant,...idle),null);
+  assert.equal((await get('SELECT count(*) AS n FROM outbound_poll_clock')).n,1);
+  const receiptCount=(await get('SELECT count(*) AS n FROM outbound_read_receipts')).n;
   const second=await q.enqueue(actor,site,OUTBOUND_ACTION);
+  assert.equal(await q.poll(grant,...idle),null); // An idle replay cannot claim newly queued work.
+  assert.equal((await get('SELECT count(*) AS n FROM outbound_read_receipts')).n,receiptCount);
+  t+=1;
   const p2=JSON.parse((await q.poll(grant,...await sign('poll',{nonce:nonce()}))).body);
   await run('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?',site);
   await run('UPDATE central_site_grants SET read_granted=1 WHERE site_id=?',site);
   await assert.rejects(q.submit(grant,...await sign('result',{job:second,lease:p2.lease,nonce:nonce(),identity:draft})));
   assert.equal(await q.take(actor,site,second),null);
+  assert.equal((await get('SELECT count(*) AS n FROM outbound_poll_clock')).n,0);
   await assert.rejects(run('UPDATE outbound_read_bindings SET active=1 WHERE id=?',grant));
   const newGrant='b'.repeat(32);
   await bind(newGrant);
@@ -90,7 +99,7 @@ try {
   assert.equal(await q.submit(g4,...await sign('result',{job:expiring,lease:e.lease,nonce:nonce(),identity:draft},g4)),false);
   const renewed=JSON.parse((await q.poll(g4,...await sign('poll',{nonce:nonce()},g4))).body);
   assert.notEqual(renewed.lease,e.lease);
-  t+=120;
+  t+=OUTBOUND_JOB_TTL;
   await q.purgeExpired();
   assert.equal((await get('SELECT count(*) AS n FROM outbound_read_jobs')).n,0);
   assert.equal((await get('SELECT count(*) AS n FROM outbound_read_receipts')).n,0);
@@ -132,6 +141,7 @@ try {
   await assert.rejects(queueTool(env,actor,site)); // pilot must not act on any other site
   const pending=await queueTool(env,actor,pilot);
   assert.equal(pending.executed,false);
+  assert.equal(pending.expires_in_seconds,OUTBOUND_JOB_TTL);
   assert.equal((await queueTool(env,actor,pilot,pending.job_id)).status,'pending_or_unavailable');
   const httpPoll=await handleOutboundReadHttp(req('poll',pollRequest),env);
   assert.equal(httpPoll.status,200);
