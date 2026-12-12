@@ -1,5 +1,5 @@
 import { bindings, defineConfig, exports as workerExports } from "cf/config";
-import { STAGING, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
+import {STAGING, PRODUCTION, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
 
 import { outboundPilot } from "./outbound-pilot-config.mjs";
 
@@ -37,10 +37,9 @@ export default defineConfig(({ mode, isPreview }) => {
       ...(pilot?{
         OUTBOUND_READ_ENABLED:bindings.text('1'),
         OUTBOUND_FIRST_SETUP_ENABLED:bindings.text('1'),
-        OUTBOUND_READ_SITE:bindings.text(pilot.site),
+        OUTBOUND_FIRST_BROWSER_CLIENT_ID:bindings.text(pilot.client),
         OUTBOUND_FIRST_TENANT:bindings.text(STAGING.tenant),
         OUTBOUND_FIRST_OWNER:bindings.text(pilot.owner),
-        OUTBOUND_FIRST_SITE_PUBLIC_KEY:bindings.text(pilot.siteKey),
         OUTBOUND_FIRST_SERVER_PUBLIC_KEY:bindings.text(pilot.serverKey),
         OUTBOUND_READ_LIMIT:bindings.rateLimit({namespace:String(pilot.rate),simple:{limit:20,period:60}}),
         OUTBOUND_READ_JOB_SIGNER:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.signer}),
@@ -57,8 +56,8 @@ export default defineConfig(({ mode, isPreview }) => {
         SITE_PRIVATE_VAULT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.vault}),
         SITE_PRIVATE_EGRESS_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.egress}),
       }:{}),
-      AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : "https://webactueel-central-auth.andrew-baeten.workers.dev"),
-      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : "https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp"),
+      AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
+      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),
       REGISTRY: bindings.d1({
         name: (pilot || vpc?.registryId) ? "webactueel-wordpress-live-read" : staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",

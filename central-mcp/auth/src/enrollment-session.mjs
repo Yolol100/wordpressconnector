@@ -17,6 +17,22 @@ export async function createEnrollmentSessionStore({db,keyHex,now=Date.now,crypt
     if(typeof state!=='string'||!HEX.test(state)||typeof browser!=='string'||!HEX.test(browser)||!phases.includes(phase))fail();
     return [await digestHex(state,cryptoProvider),await digestHex(browser,cryptoProvider)];
   }
+  async function read(state,browser,phase,consume){
+      const [s,b]=await hashes(state,browser,phase);
+      // One atomic delete; never get/delete across eventually consistent KV.
+      const row=await db.prepare(consume?`DELETE FROM central_enrollment_sessions
+        WHERE state_hash=? AND browser_hash=? AND phase=? AND expires_at>?
+        RETURNING state_hash,browser_hash,phase,expires_at,iv,encrypted`:`SELECT state_hash,browser_hash,phase,expires_at,iv,encrypted FROM central_enrollment_sessions
+        WHERE state_hash=? AND browser_hash=? AND phase=? AND expires_at>?`).bind(s,b,phase,now()).first();
+      if(!row||row.state_hash!==s||row.browser_hash!==b||row.phase!==phase||!Number.isSafeInteger(row.expires_at)||
+          row.expires_at<=now()||typeof row.iv!=='string'||!/^[a-f0-9]{24}$/.test(row.iv)||
+          typeof row.encrypted!=='string'||row.encrypted.length>32768)fail();
+      try{
+        const plain=new Uint8Array(await cryptoProvider.subtle.decrypt({name:'AES-GCM',iv:unhex(row.iv),additionalData:aad(s,b,phase,row.expires_at)},key,decode(row.encrypted)));
+        const value=JSON.parse(decoder.decode(plain));plain.fill(0);
+        return value;
+      }catch{fail();}
+  }
   return Object.freeze({
     async put(state,browser,phase,expiry,value){
       const [s,b]=await hashes(state,browser,phase);
@@ -33,20 +49,7 @@ export async function createEnrollmentSessionStore({db,keyHex,now=Date.now,crypt
         RETURNING state_hash`).bind(s,b,phase,expiry,hex(iv),b64(encrypted)).first();
       if(row?.state_hash!==s)fail();
     },
-    async take(state,browser,phase){
-      const [s,b]=await hashes(state,browser,phase);
-      // One atomic delete; never get/delete across eventually consistent KV.
-      const row=await db.prepare(`DELETE FROM central_enrollment_sessions
-        WHERE state_hash=? AND browser_hash=? AND phase=? AND expires_at>?
-        RETURNING state_hash,browser_hash,phase,expires_at,iv,encrypted`).bind(s,b,phase,now()).first();
-      if(!row||row.state_hash!==s||row.browser_hash!==b||row.phase!==phase||!Number.isSafeInteger(row.expires_at)||
-          row.expires_at<=now()||typeof row.iv!=='string'||!/^[a-f0-9]{24}$/.test(row.iv)||
-          typeof row.encrypted!=='string'||row.encrypted.length>32768)fail();
-      try{
-        const plain=new Uint8Array(await cryptoProvider.subtle.decrypt({name:'AES-GCM',iv:unhex(row.iv),additionalData:aad(s,b,phase,row.expires_at)},key,decode(row.encrypted)));
-        const value=JSON.parse(decoder.decode(plain));plain.fill(0);
-        return value;
-      }catch{fail();}
-    },
+    async take(state,browser,phase){return read(state,browser,phase,true);},
+    async peekCentral(state,browser){return read(state,browser,'central',false);},
   });
 }

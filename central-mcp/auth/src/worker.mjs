@@ -10,13 +10,14 @@ import {
   READ_SCOPE,
 } from './github-identity.mjs';
 import {readConsentForm} from './consent-form.mjs';
-import {createOutboundFirstBrowser,firstBrowserPaths,firstBrowserReady} from './outbound-first-browser.mjs';
+import {createOutboundFirstBrowser,firstBrowserPaths,firstBrowserReady,outboundConsentOrigin} from './outbound-first-browser.mjs';
 import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
 import {CONFIGURATION_PATH,configurationRequest,configurationPage} from './site-configuration.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
 import {STAGING} from '../../staging-config.mjs';
 import {hostingResourcePolicy} from './hosting-resource-policy.mjs';
 import {directTitleOAuthPolicy} from './direct-title-oauth-policy.mjs';
+import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 
 const hostingPolicy=hostingResourcePolicy(workerBindings);
 const resourcePolicy=directTitleOAuthPolicy(workerBindings,hostingPolicy);
@@ -34,8 +35,7 @@ const provider = new OAuthAuthorizationServer({
         (hostingPolicy.enabled&&(!resourcePolicy.accept({resource,scope,clientId})||!resourcePolicy.accept({resource,scope:requestedScope,clientId})))){
       throw new OAuthError('invalid_scope',{description:'Resource scope unavailable'});
     }
-    const retired=env?.SITE_RETIRED_ENROLLMENT_CLIENT_ID;
-    if(typeof retired==='string'&&retired&&(clientId===retired||subjectClientId===retired)){
+    if(isRetiredEnrollmentClient(env,clientId)||isRetiredEnrollmentClient(env,subjectClientId)){
       throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
     }
     const first=env?.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
@@ -66,7 +66,7 @@ function escapeHtml(value) {
   })[c]);
 }
 
-function consentPage(details, authRequest, handle) {
+function consentPage(details, authRequest, handle,site) {
   const name = escapeHtml(details.clientName || details.clientId || 'MCP client');
   const host = escapeHtml(details.redirectHost || 'unknown');
   const scopes = authRequest.scope.map(escapeHtml).join(', ');
@@ -78,7 +78,7 @@ function consentPage(details, authRequest, handle) {
     '<p>Client: <strong>', name, '</strong></p>',
     '<p>Access is returned to: <strong>', host, '</strong></p>',
     '<p>Requested permissions: <strong>', scopes, '</strong></p>',
-    '<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>',
+    ...(site?['<p>Connect this exact WordPress site (read only): <strong>',escapeHtml(site),'</strong></p>','<p>The independent WordPress administrator authorization and signed site proof are still required. No content or write access.</p>']:['<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>']),
     ...(authRequest.scope.some(scope=>['sites:files-text:direct','sites:elementor-heading:direct','sites:woocommerce-draft-name:direct'].includes(scope))?['<p>Direct management requires separate revocable standing website-owner grants for the specific approved files, draft headings or draft product names. No arbitrary code or publication access.</p>']:[]),
     ...(authRequest.scope.includes('sites:draft-title:direct')?['<p>Direct draft-title editing requires a separate, revocable website-owner grant for each approved post. It never publishes or grants other write access.</p>']:[]),
     '<form method="post" action="/authorize">',
@@ -90,6 +90,7 @@ function consentPage(details, authRequest, handle) {
 }
 
 function firstBrowserAuthorization(r,env) {
+  if(isRetiredEnrollmentClient(env,r.clientId))return false;
   const redirect=STAGING.issuer+firstBrowserPaths.callback;
   const browser=r.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
   if(!browser&&r.redirectUri!==redirect)return true;
@@ -102,12 +103,13 @@ async function consent(request, env) {
   if (request.method === 'GET') {
     const authRequest = await oauth.parseAuthRequest(request);
     if(!firstBrowserAuthorization(authRequest,env)||!resourcePolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
+    const site=authRequest.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID?await outboundConsentOrigin(env,request,authRequest.state):undefined;
     const details = await oauth.describeConsent(authRequest);
     const begun = await oauth.beginConsent(authRequest);
     const headers = new Headers(begun.headers);
     headers.set('Content-Type', 'text/html; charset=utf-8');
     headers.set('Referrer-Policy', 'no-referrer');
-    return new Response(consentPage(details, authRequest, begun.handle), {
+    return new Response(consentPage(details, authRequest, begun.handle,site), {
       status: 200, headers,
     });
   }
@@ -120,6 +122,7 @@ async function consent(request, env) {
   }
   const approved = await oauth.approveConsent(request, handle);
   if(!firstBrowserAuthorization(approved.request,env)||!resourcePolicy.accept(approved.request))return new Response('Resource scope unavailable',{status:400});
+  if(approved.request.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID)await outboundConsentOrigin(env,request,approved.request.state);
   const verifier = newPkceVerifier();
   const pending = await oauth.beginUpstream(approved.request, {
     data: {verifier},
@@ -135,6 +138,7 @@ async function finishGithub(request, env) {
   const oauth = provider.getOAuthApi(env);
   const pending = await oauth.finishUpstream(request);
   const original = pending.request;
+  if(original.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID)await outboundConsentOrigin(env,request,original.state);
   if(!firstBrowserAuthorization(original,env))return new Response(null,{status:400});
   if(!resourcePolicy.accept(original)){
     pending.headers.set('Location', authorizationErrorRedirect(original, 'access_denied'));
@@ -224,7 +228,7 @@ export default class AuthServer extends WorkerEntrypoint {
     const claims=await provider.validateToken(resource, token, this.env);
     if(claims?.clientId&&claims.clientId===this.env.OUTBOUND_FIRST_BROWSER_CLIENT_ID&&!firstBrowserReady(this.env))return null;
     if(!claims||claims.audience!==resource||
-      (this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&claims.clientId===this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID)||!resourcePolicy.accept({resource,scope:claims.scope,clientId:claims.clientId}))return null;
+      isRetiredEnrollmentClient(this.env,claims.clientId)||!resourcePolicy.accept({resource,scope:claims.scope,clientId:claims.clientId}))return null;
     return claims;
   }
 }

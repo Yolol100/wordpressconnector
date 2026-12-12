@@ -14,7 +14,6 @@ namespace Webactueel\WordPressConnector\Security;
  * Registers no route and stores or transmits no credential.
  */
 final class OutboundReadEnrollment {
-	private const SITE   = 'https://andrewbaeten.nl';
 	private const DOMAIN = 'webactueel/wordpress-outbound-enrollment/v1';
 
 	/**
@@ -29,15 +28,16 @@ final class OutboundReadEnrollment {
 	public static function proof( array $claim, string $local_grant, string $site_key, string $server_key ): ?array {
 		$keys = array( 'id', 'challenge', 'expires_at', 'origin', 'audience', 'server_public_key' );
 		$now  = time();
+		$site = OutboundLocalAuthorization::origin();
 		if ( ! is_admin() || ! current_user_can( 'manage_options' ) ||
-			! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ||
+			! OutboundReadClient::keys_enabled( $site_key, $server_key ) ||
 			! function_exists( 'sodium_bin2base64' ) || ! function_exists( 'sodium_crypto_sign_detached' ) ||
 			64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ||
 			count( $claim ) !== count( $keys ) || array_diff( $keys, array_keys( $claim ) ) ||
 			! is_string( $claim['id'] ) || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $claim['id'] ) ||
 			! is_string( $claim['challenge'] ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $claim['challenge'] ) ||
 			! is_int( $claim['expires_at'] ) || $claim['expires_at'] <= $now || $claim['expires_at'] > $now + 300 ||
-			self::SITE !== $claim['origin'] || OutboundReadProtocol::AUDIENCE !== $claim['audience'] ||
+			'' === $site || $site !== $claim['origin'] || OutboundReadProtocol::audience() !== $claim['audience'] ||
 			sodium_bin2base64( $server_key, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) !== $claim['server_public_key'] ||
 			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 			return null;
@@ -46,8 +46,8 @@ final class OutboundReadEnrollment {
 			"\n",
 			array(
 				self::DOMAIN,
-				OutboundReadProtocol::AUDIENCE,
-				self::SITE,
+				OutboundReadProtocol::audience(),
+				$site,
 				$claim['id'],
 				$claim['challenge'],
 				$claim['server_public_key'],

@@ -1,5 +1,5 @@
 import {bindings, defineConfig} from 'cf/config';
-import {STAGING, isStagingMode, stagingAuth, stagingRegistry, privateVpcForExistingApp} from '../staging-config.mjs';
+import {STAGING, PRODUCTION, isStagingMode, stagingAuth, stagingRegistry, privateVpcForExistingApp} from '../staging-config.mjs';
 import {HOSTING_STAGING_RESOURCE} from './src/hosting-resource-policy.mjs';
 
 import {outboundPilot} from "../outbound-pilot-config.mjs";
@@ -43,9 +43,11 @@ export default defineConfig(({mode, isPreview}) => {
     env: {
       ...(pilot?{
         OUTBOUND_FIRST_BROWSER_ENABLED:bindings.text('1'),
-        OUTBOUND_READ_SITE:bindings.text(pilot.site),
+        OUTBOUND_FIRST_SERVER_PUBLIC_KEY:bindings.text(pilot.serverKey),
         OUTBOUND_FIRST_BROWSER_CLIENT_ID:bindings.text(pilot.client),
+        SITE_RETIRED_ENROLLMENT_CLIENT_IDS:bindings.text(JSON.stringify(pilot.retiredClients)),
         OUTBOUND_FIRST_BROWSER_SESSIONS:bindings.d1({name:'webactueel-wordpress-live-read',id:pilot.registry}),
+        OUTBOUND_FIRST_BROWSER_LIMIT:bindings.rateLimit({namespace:String(pilot.rate),simple:{limit:20,period:60}}),
         OUTBOUND_FIRST_BROWSER_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.browser}),
         OUTBOUND_FIRST_SETUP:bindings.worker({worker:STAGING.resourceName,exportName:'OutboundFirstSetup'}),
       }:{}),
@@ -62,8 +64,8 @@ export default defineConfig(({mode, isPreview}) => {
           id:vpc.registryId??stagingRegistry(process.env,protectedRegistryId)}),
       }:{}),
       OAUTH_KV: bindings.kv({id: selected.kvId}),
-      ISSUER: bindings.text(staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev'),
-      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp'),
+      ISSUER: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
+      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
       ...(hostingEnabled?{HMP_ENABLE_HOSTING_RESOURCE:bindings.text('true'),HMP_HOSTING_RESOURCE:bindings.text(HOSTING_STAGING_RESOURCE)}:{}),
       TENANT_ID: bindings.text(staging ? STAGING.tenant : 'team-webactueel'),

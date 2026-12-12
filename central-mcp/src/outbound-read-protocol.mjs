@@ -1,10 +1,12 @@
 // Internal, disabled-by-default protocol. This is not a grant store or an HTTP route.
 import { canonicalSiteOrigin } from './site-policy.mjs';
 import { IDENTITY_FIELDS } from './site-read-broker.mjs';
+import { STAGING } from '../staging-config.mjs';
 
 const domain='webactueel/wordpress-outbound-read/v1';
 export const OUTBOUND_ACTION='site.identity.inspect';
-export const OUTBOUND_AUDIENCE='https://webactueel-central-mcp-staging.andrew-baeten.workers.dev';
+export const OUTBOUND_CONFIGURE_PATH='/wordpress/outbound-configure';
+export const OUTBOUND_AUDIENCE=new URL(STAGING.resource).origin;
 const hex=/^[a-f0-9]{32}$/;
 const b64=/^[A-Za-z0-9_-]{86}$/;
 const encoder=new TextEncoder();
@@ -51,7 +53,7 @@ export async function verifySiteMessage(key,kind,body,signature,scope,now) {
     !Object.values(v.identity.fields).every(x=>typeof x==='string'&&encoder.encode(x).byteLength<=1024)||
     typeof v.identity.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(v.identity.fingerprint)))throw new Error('Invalid result projection');
   if(!await crypto.subtle.verify('Ed25519',key,decodeSignature(signature),frame(kind,body)))throw new Error('Invalid site signature');
-  // The caller must atomically claim the nonce under the current active grant;
+  // The caller must atomically claim the poll clock or nonce under the current active grant;
   // a verified signature alone never authorizes an operation or releases data.
   return v;
 }

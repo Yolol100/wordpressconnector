@@ -3,7 +3,9 @@ import { AccessDenied, assertReadPrincipal, isIdentifier } from './site-policy.m
 import { loadAuthorizedSiteRead } from './registry.mjs';
 import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './outbound-read-protocol.mjs';
 
-const enc=new TextEncoder(), origin='https://andrewbaeten.nl', domain='webactueel/wordpress-outbound-enrollment/v1';
+import {outboundSiteKey} from './outbound-sites.mjs';
+
+const enc=new TextEncoder(), domain='webactueel/wordpress-outbound-enrollment/v1';
 const h32=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
 const h64=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const b64=x=>btoa(String.fromCharCode(...x)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -36,7 +38,8 @@ export function createOutboundEnrollment({db,serverPublicKey,now=()=>Math.floor(
     assertReadPrincipal(actor);
     if(!isIdentifier(site))throw unavailable();
     const p={verified:true,tenantId:actor.tenantId,subject:actor.subject,scopes:['sites:read']};
-    if((await loadAuthorizedSiteRead(db,p,site,OUTBOUND_ACTION)).origin!==origin)throw unavailable();
+    const {origin}=await loadAuthorizedSiteRead(db,p,site,OUTBOUND_ACTION);
+    await outboundSiteKey(db,p.tenantId,origin,serverPublicKey);
     return [site,p.tenantId,p.subject,origin];
   }
   return {
@@ -44,14 +47,16 @@ export function createOutboundEnrollment({db,serverPublicKey,now=()=>Math.floor(
     // in verified wp-admin. A browser controller must enforce that confirmation.
     async prepare(actor,site,expectedPublicKey) {
       decode(expectedPublicKey,32);
-      const args=await owner(actor,site);
+      const args=await owner(actor,site), origin=args[3];
+      if(expectedPublicKey!==await outboundSiteKey(db,actor.tenantId,origin,serverPublicKey))throw unavailable();
       const t=clock(), id=rand(16), challenge=rand(32), hash=await digest(challenge);
       const res=await db.batch([
         st('DELETE FROM outbound_read_enrollment WHERE site_id=? AND tenant_id=? AND subject=? AND origin=? AND expires_at<=?',...args,t),
         st(`INSERT INTO outbound_read_enrollment(id,tenant_id,site_id,subject,origin,site_key,challenge_hash,expires_at)
           SELECT ?,s.tenant_id,s.id,s.subject,s.canonical_origin,?,?,? FROM (${active}) s
-          WHERE NOT EXISTS(SELECT 1 FROM outbound_current_bindings b WHERE b.tenant_id=s.tenant_id AND b.site_id=s.id AND b.subject=s.subject)
-          ON CONFLICT(tenant_id,site_id,subject) DO NOTHING RETURNING id`,id,expectedPublicKey,hash,t+300,...args),
+          WHERE EXISTS(SELECT 1 FROM outbound_site_pins p WHERE p.tenant_id=s.tenant_id AND p.origin=s.canonical_origin AND p.public_key=? AND p.active=1)
+          AND NOT EXISTS(SELECT 1 FROM outbound_current_bindings b WHERE b.tenant_id=s.tenant_id AND b.site_id=s.id AND b.subject=s.subject)
+          ON CONFLICT(tenant_id,site_id,subject) DO NOTHING RETURNING id`,id,expectedPublicKey,hash,t+300,...args,expectedPublicKey),
       ]);
       if(res[1]?.results?.[0]?.id!==id)throw unavailable();
       return {id,challenge,expires_at:t+300,origin,audience:OUTBOUND_AUDIENCE,server_public_key:serverPublicKey};
@@ -59,11 +64,11 @@ export function createOutboundEnrollment({db,serverPublicKey,now=()=>Math.floor(
     async complete(actor,site,proof) {
       if(!exact(proof,scopeKeys)||!h32(proof.id)||!h64(proof.challenge))throw unavailable();
       const signature=decode(proof.signature,64);
-      const args=await owner(actor,site), hash=await digest(proof.challenge);
+      const args=await owner(actor,site), origin=args[3], hash=await digest(proof.challenge);
       const where='id=? AND site_id=? AND tenant_id=? AND subject=? AND origin=? AND challenge_hash=? AND expires_at>?';
       const evidence=[proof.id,...args,hash];
       const record=await st(`SELECT site_key,expires_at FROM outbound_read_enrollment WHERE ${where}`,...evidence,clock()).first();
-      if(!record)throw unavailable();
+      if(!record||record.site_key!==await outboundSiteKey(db,actor.tenantId,origin,serverPublicKey))throw unavailable();
       const key=await crypto.subtle.importKey('raw',decode(record.site_key,32),'Ed25519',false,['verify']);
       const signed=enc.encode([domain,OUTBOUND_AUDIENCE,origin,proof.id,proof.challenge,serverPublicKey,record.expires_at].join('\n'));
       if(!await crypto.subtle.verify('Ed25519',key,signature,signed))throw unavailable();
@@ -71,7 +76,7 @@ export function createOutboundEnrollment({db,serverPublicKey,now=()=>Math.floor(
       const res=await db.batch([
         st(`INSERT INTO outbound_read_bindings(id,tenant_id,site_id,subject,origin,public_key,active)
           SELECT ?,c.tenant_id,c.site_id,c.subject,c.origin,c.site_key,1
-          FROM outbound_read_enrollment c WHERE ${where} AND c.site_key=? AND c.expires_at=? AND EXISTS(${active})
+          FROM outbound_read_enrollment c WHERE ${where} AND c.site_key=? AND c.expires_at=? AND EXISTS(SELECT 1 FROM outbound_site_pins p WHERE p.tenant_id=c.tenant_id AND p.origin=c.origin AND p.public_key=c.site_key AND p.active=1) AND EXISTS(${active})
           ON CONFLICT DO NOTHING RETURNING id`,next,...evidence,clock(),record.site_key,record.expires_at,...args),
         st('DELETE FROM outbound_read_enrollment WHERE id=? AND EXISTS(SELECT 1 FROM outbound_read_bindings WHERE id=?)',proof.id,next),
       ]);

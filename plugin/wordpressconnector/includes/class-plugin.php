@@ -53,6 +53,7 @@ use Webactueel\WordPressConnector\REST\Controller;
 use Webactueel\WordPressConnector\MCP\Controller as McpController;
 use Webactueel\WordPressConnector\Security\OAuthResourceServer;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
+use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\ReleaseApproval;
 use Webactueel\WordPressConnector\Runtime\ProcessedStore;
 use Webactueel\WordPressConnector\Runtime\Registry;
@@ -68,6 +69,7 @@ final class Plugin {
 	 */
 	public static function boot(): void {
 		OutboundReadAdmin::register();
+		OutboundReadClient::register();
 		add_action(
 			'before_woocommerce_init',
 			static function (): void {

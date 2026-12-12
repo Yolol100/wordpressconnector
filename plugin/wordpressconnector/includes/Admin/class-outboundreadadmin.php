@@ -1,6 +1,6 @@
 <?php
 /**
- * Private WordPress handoff for the optional outbound read setup.
+ * Single private WordPress connection action, with an automatic browser return.
  *
  * @package WordPressConnector
  */
@@ -10,147 +10,406 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector\Admin;
 
 use Throwable;
-use Webactueel\WordPressConnector\Security\NativeOAuthServer;
+use Webactueel\WordPressConnector\Security\CentralService;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
 
 /**
- * Administrator-only, nonce-checked enrollment proof screen.
+ * The owner approves the exact site and read-only automatic processing.
+ * No private key, proof, registration form or binding code is exposed.
  */
 final class OutboundReadAdmin {
-	private const SITE = 'https://andrewbaeten.nl';
-	private const PAGE = 'wpconnector-outbound-read';
+	private const PAGE      = 'wpconnector-outbound-read';
+	private const CONNECT   = 'wpconnector_outbound_connect';
+	private const RETURN_TO = 'wpconnector_outbound_return';
+	private const SETUP     = '/wordpress/outbound-configure';
 
-	/** Register the optional private screen only on the explicitly enabled site. */
+	public const PENDING_OPTION = 'wpconnector_outbound_connect_pending';
+
+	/** Register only native authenticated admin handlers and the existing settings screen. */
 	public static function register(): void {
-		if ( ! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ) {
-			return;
-		}
 		add_action( 'admin_menu', array( self::class, 'add_page' ) );
+		add_action( 'admin_post_' . self::CONNECT, array( self::class, 'connect' ) );
+		add_action( 'admin_post_' . self::RETURN_TO, array( self::class, 'return_from_app' ) );
+		if ( defined( 'WPCONNECTOR_FILE' ) ) {
+			add_filter( 'plugin_action_links_' . plugin_basename( WPCONNECTOR_FILE ), array( self::class, 'plugin_link' ) );
+		}
+	}
+
+	/**
+	 * Add the connection link to this plugin's existing native Plugins row.
+	 *
+	 * @param array $links Existing plugin action links.
+	 * @return array The same links plus the private setup link.
+	 */
+	public static function plugin_link( array $links ): array {
+		if ( '' !== self::owner_session() ) {
+			$links[] = '<a href="' . esc_url( self::page_url() ) . '">Verbinden met Webactueel</a>';
+		}
+		return $links;
 	}
 
 	/** Add the page beneath WordPress Settings. */
 	public static function add_page(): void {
-		if ( self::SITE !== NativeOAuthServer::issuer() ) {
+		if ( ! OutboundReadClient::setup_available() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		add_options_page( 'Webactueel leestoegang', 'Webactueel leestoegang', 'manage_options', self::PAGE, array( self::class, 'render' ) );
 	}
 
-	/**
-	 * Read a key from explicitly configured local server settings.
-	 *
-	 * @param string $name Fixed server constant name.
-	 * @param int    $length Required key length in bytes.
-	 * @return string Empty string for missing or invalid key.
-	 */
-	private static function configured_key( string $name, int $length ): string {
-		if ( ! defined( $name ) || ! function_exists( 'sodium_base642bin' ) || ! function_exists( 'sodium_bin2base64' ) ) {
+	/** Exact authenticated admin browser session; reject alternate admin hosts. */
+	private static function owner_session(): string {
+		$site = OutboundLocalAuthorization::origin();
+		if ( '' === $site || ! OutboundReadClient::setup_available() || ! is_admin() ||
+			! is_user_logged_in() || ! current_user_can( 'manage_options' ) || get_current_user_id() <= 0 ||
+			admin_url( 'admin-post.php' ) !== $site . '/wp-admin/admin-post.php' ||
+			! function_exists( 'wp_get_session_token' ) ) {
 			return '';
 		}
-		$value = constant( $name );
-		if ( ! is_string( $value ) || 1 !== preg_match( '/^[a-zA-Z0-9_-]{43,86}$/D', $value ) ) {
-			return '';
-		}
-		try {
-			$raw = sodium_base642bin( $value, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
-			return strlen( $raw ) === $length && sodium_bin2base64( $raw, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) === $value ? $raw : '';
-		} catch ( Throwable $error ) {
-			return '';
-		}
+		$session = wp_get_session_token();
+		return is_string( $session ) && strlen( $session ) >= 32 && strlen( $session ) <= 256 ? $session : '';
 	}
 
-	/** Render the fixed host's owner-approved handoff, without exposing local keys. */
-	public static function render(): void {
+	/** Native settings URL, never caller supplied. */
+	private static function page_url(): string {
+		return admin_url( 'options-general.php?page=' . self::PAGE );
+	}
+
+	/** Request method from the native admin request. */
+	private static function method(): string {
+		return isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] )
+			? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+	}
+
+	/** Disable caching and referrer disclosure before handling browser state. */
+	private static function private_headers(): void {
 		nocache_headers();
-		if ( ! current_user_can( 'manage_options' ) || self::SITE !== NativeOAuthServer::issuer() || ! is_ssl() ||
-			! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ) {
+		header( 'Referrer-Policy: no-referrer' );
+	}
+
+	/**
+	 * Return a non-secret status to the local settings page.
+	 *
+	 * @param string $status Fixed internal result code.
+	 */
+	private static function back( string $status ): void {
+		wp_safe_redirect( add_query_arg( 'wpconnector_outbound_status', $status, self::page_url() ), 303, 'WordPress Connector' );
+		exit;
+	}
+
+	/**
+	 * Generate a PKCE verifier bound to the original WordPress login session.
+	 * Neither the session token nor the verifier is persisted or sent in a URL.
+	 *
+	 * @param string $state One-use local browser state.
+	 * @param string $session Local WordPress session token.
+	 * @return string Hexadecimal verifier.
+	 */
+	private static function verifier( string $state, string $session ): string {
+		return hash_hmac( 'sha256', "webactueel/outbound-connect/v1\n" . $state, $session );
+	}
+
+	/**
+	 * Read a fresh, fixed pending option.
+	 *
+	 * @return mixed Pending record or false.
+	 */
+	private static function pending() {
+		wp_cache_delete( self::PENDING_OPTION, 'options' );
+		return get_option( self::PENDING_OPTION, false );
+	}
+
+	/**
+	 * Encode the exact local site public key, not a supplied origin or key.
+	 *
+	 * @param string $secret Local site secret bytes.
+	 * @return string Public site key.
+	 */
+	private static function public_key( string $secret ): string {
+		return sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $secret ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+	}
+
+	/**
+	 * Prepare the existing key and local grant only after the Connect form.
+	 *
+	 * @return array Configured keys or an empty pair on failure.
+	 */
+	private static function keys_for_connection(): array {
+		list( $site, $server ) = OutboundReadClient::configured_keys();
+		if ( '' === $site && '' === $server && OutboundReadClient::can_prepare_keys() ) {
+			OutboundReadClient::prepare_keys( CentralService::staging_public_key() );
+			list( $site, $server ) = OutboundReadClient::configured_keys();
+		}
+		if ( 64 !== strlen( $site ) || 32 !== strlen( $server ) ||
+			! function_exists( 'sodium_bin2base64' ) || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ||
+			! hash_equals( CentralService::staging_public_key(), sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ) ) {
+			return array( '', '' );
+		}
+		return array( $site, $server );
+	}
+
+	/** Start or disconnect from the single native owner form. */
+	public static function connect(): void {
+		self::private_headers();
+		$session = self::owner_session();
+		if ( '' === $session || 'POST' !== self::method() ) {
 			wp_die( 'Geen toegang.' );
 		}
-		$site_key   = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET', 64 );
-		$server_key = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', 32 );
-		echo '<div class="wrap"><h1>Webactueel: andrewbaeten.nl alleen lezen</h1>';
+		check_admin_referer( self::CONNECT );
 		$decision = isset( $_POST['wpconnector_outbound_decision'] ) && is_string( $_POST['wpconnector_outbound_decision'] )
 			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
-		if ( '' !== $decision ) {
-			check_admin_referer( self::PAGE );
-			if ( 'revoke' === $decision ) {
-				$binding = isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] )
-					? sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) ) : '';
-				if ( ! OutboundLocalAuthorization::revoke() ) {
-					echo '<p>Lokale intrekking kon niet worden bevestigd.</p>';
-				} elseif ( '' !== $binding && OutboundReadClient::revoke_central( $binding, $site_key ) ) {
-					echo '<p>WordPress en Cloudflare hebben de leestoegang ingetrokken.</p>';
-				} else {
-					echo '<p>WordPress geeft geen leestoegang meer. Intrekking in Cloudflare is niet bevestigd.</p>';
+		if ( 'disconnect' === $decision ) {
+			list( $site_key ) = OutboundReadClient::configured_keys();
+
+			$binding = OutboundReadClient::saved_binding();
+			delete_option( self::PENDING_OPTION );
+			if ( ! OutboundLocalAuthorization::revoke() ) {
+				self::back( 'unconfirmed' );
+			}
+			OutboundReadClient::pause();
+			if ( '' === $binding || OutboundReadClient::revoke_central( $binding, $site_key ) ) {
+				self::back( OutboundReadClient::stop() ? 'disconnected' : 'unconfirmed' );
+			}
+			self::back( 'revocation_pending' );
+		}
+		if ( 'connect' !== $decision ) {
+			self::back( 'unconfirmed' );
+		}
+		try {
+			list( $site_key, $server_key ) = self::keys_for_connection();
+			if ( '' === $site_key || '' === $server_key ) {
+				self::back( 'unavailable' );
+			}
+			$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
+			if ( '' === $grant && OutboundLocalAuthorization::approve( $site_key, $server_key ) ) {
+				$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
+			}
+			if ( '' === $grant ) {
+				self::back( 'consent_required' );
+			}
+			$saved = OutboundReadClient::saved_binding();
+			if ( '' !== $saved ) {
+				$started = OutboundReadClient::start( $grant, $saved, $site_key, $server_key );
+				self::back( $started ? 'connected' : 'unconfirmed' );
+			}
+			$previous = self::pending();
+			if ( false !== $previous ) {
+				if ( ! is_array( $previous ) || ! is_int( $previous['expires'] ?? null ) || $previous['expires'] >= time() ) {
+					self::back( 'pending' );
 				}
-			} elseif ( 'approve' === $decision ) {
-				echo OutboundLocalAuthorization::approve( $site_key, $server_key )
-					? '<p>Lokale toestemming voor alleen lezen vastgelegd. Je website is nog niet centraal gekoppeld.</p>'
-					: '<p>Er is geen nieuwe toestemming vastgelegd. Controleer de lokale sleutels.</p>';
+				delete_option( self::PENDING_OPTION );
 			}
-		}
-		$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
-		if ( '' === $site_key || '' === $server_key || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
-			echo '<p>De lokale sleutels zijn nog niet geconfigureerd. Er is niets gekoppeld.</p>';
-			self::consent_buttons( false );
-			echo '</div>';
-			return;
-		}
-		self::consent_buttons( '' !== $grant );
-		echo '<p>Controleer deze openbare sitesleutel in de vertrouwde app.</p><code>';
-		echo esc_html( sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) );
-		echo '</code>';
-		if ( '' === $grant ) {
-			echo '<p>Geef eerst apart toestemming voor de lokale leesactie.</p></div>';
-			return;
-		}
-		$proof = null;
-		if ( 'sign' === $decision && isset( $_POST['wpconnector_outbound_challenge'] ) && is_string( $_POST['wpconnector_outbound_challenge'] ) ) {
-			$raw = sanitize_textarea_field( wp_unslash( $_POST['wpconnector_outbound_challenge'] ) );
-			if ( strlen( $raw ) <= 1024 ) {
-				$claim = json_decode( $raw, true, 8 );
-				if ( is_array( $claim ) ) {
-					$proof = OutboundReadEnrollment::proof( $claim, $grant, $site_key, $server_key );
-				}
+			$state   = bin2hex( random_bytes( 32 ) );
+			$origin  = OutboundLocalAuthorization::origin();
+			$pending = array(
+				'state'   => hash( 'sha256', $state ),
+				'session' => hash( 'sha256', $session ),
+				'user'    => get_current_user_id(),
+				'origin'  => $origin,
+				'grant'   => $grant,
+				'expires' => time() + 300,
+				'nonce'   => wp_create_nonce( self::RETURN_TO . ':' . hash( 'sha256', $state ) ),
+			);
+			if ( ! add_option( self::PENDING_OPTION, $pending, '', false ) || self::pending() !== $pending ) {
+				self::back( 'pending' );
 			}
-			if ( null === $proof ) {
-				echo '<p>Verzoek geweigerd. Er is geen nieuwe toegang verleend.</p>';
+			$url = CentralService::staging_issuer() . self::SETUP . '?' . http_build_query(
+				array(
+					'site'           => $origin,
+					'site_key'       => self::public_key( $site_key ),
+					'state'          => $state,
+					'code_challenge' => hash( 'sha256', self::verifier( $state, $session ) ),
+				),
+				'',
+				'&',
+				PHP_QUERY_RFC3986
+			);
+			// The sole cross-origin redirect is to the compiled trusted app host.
+			$allow = static function ( array $hosts ): array {
+				$hosts[] = (string) wp_parse_url( CentralService::staging_issuer(), PHP_URL_HOST );
+				return $hosts;
+			};
+			add_filter( 'allowed_redirect_hosts', $allow );
+			$redirected = wp_safe_redirect( $url, 303, 'WordPress Connector' );
+			remove_filter( 'allowed_redirect_hosts', $allow );
+			if ( $redirected ) {
+				exit;
 			}
+		} catch ( Throwable $error ) {
+			// Deliberately omit exception details and secret-bearing inputs.
+			self::back( 'unconfirmed' );
 		}
-		if ( 'poll' === $decision && isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] ) ) {
-			$binding = sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) );
-			$result  = OutboundReadClient::run( $grant, $binding, $site_key, $server_key );
-			echo 'submitted' === $result ? '<p>De aangevraagde site-identiteit is verstuurd.</p>' : '<p>Er is geen leesantwoord verstuurd.</p>';
-		}
-		$proof_json = is_array( $proof ) ? wp_json_encode( $proof ) : false;
-		if ( is_string( $proof_json ) ) {
-			echo '<p>Kopieer dit eenmalige bewijs alleen terug naar de privé-instelpagina.</p><textarea aria-label="Eenmalig WordPress-bewijs" readonly rows="5" cols="55">';
-			echo esc_textarea( $proof_json );
-			echo '</textarea>';
-		}
-		echo '<form method="post"><p><label for="wpconnector-outbound-challenge">Eenmalige registratie uit de privé-instelpagina</label></p>';
-		wp_nonce_field( self::PAGE );
-		echo '<textarea id="wpconnector-outbound-challenge" name="wpconnector_outbound_challenge" required maxlength="1024" rows="8" cols="55"></textarea>';
-		echo '<p><button name="wpconnector_outbound_decision" value="sign" class="button">Maak eenmalig bewijs</button></p></form>';
-		echo '<form method="post"><p><label for="wpconnector-outbound-binding">Koppelcode voor een eenmalige leesproef</label></p>';
-		wp_nonce_field( self::PAGE );
-		echo '<input id="wpconnector-outbound-binding" name="wpconnector_outbound_binding" maxlength="32" required>';
-		echo '<p><button name="wpconnector_outbound_decision" value="poll" class="button">Haal één leesopdracht op</button></p></form></div>';
+		self::back( 'unconfirmed' );
 	}
+
 	/**
-	 * Offer explicit local approval and revocation actions.
+	 * Verify exact response shape.
 	 *
-	 * @param bool $active Whether the current grant is active.
+	 * @param array $value Response object.
+	 * @param array $keys Allowed keys.
+	 * @return bool Whether all keys match.
 	 */
-	private static function consent_buttons( bool $active ): void {
-		echo '<form method="post"><p>Leestoegang is beperkt tot de site-identiteit.</p>';
-		wp_nonce_field( self::PAGE );
-		if ( ! $active ) {
-			echo '<button name="wpconnector_outbound_decision" value="approve" class="button button-primary">Geef WordPress alleen-leestoegang</button> ';
+	private static function exact( array $value, array $keys ): bool {
+		return count( $value ) === count( $keys ) && ! array_diff( $keys, array_keys( $value ) );
+	}
+
+	/**
+	 * A fixed, bounded server-to-server exchange, never a caller-provided URL.
+	 *
+	 * @param string $step Fixed exchange or finish step.
+	 * @param array  $input One-use code, verifier and optional signed proof.
+	 * @return array|null Exact JSON response object or null.
+	 */
+	private static function exchange( string $step, array $input ): ?array {
+		if ( ! in_array( $step, array( 'exchange', 'finish' ), true ) ) {
+			return null;
 		}
-		echo '<p><label for="wpconnector-revoke-binding">Koppelcode (om ook Cloudflare in te trekken)</label><br><input id="wpconnector-revoke-binding" name="wpconnector_outbound_binding" maxlength="32"></p>';
-		echo '<button name="wpconnector_outbound_decision" value="revoke" class="button">Trek leestoegang in</button></form>';
+		$response = wp_safe_remote_post(
+			CentralService::staging_issuer() . self::SETUP . '/' . $step,
+			array(
+				'headers'             => array(
+					'Content-Type'  => 'application/json',
+					'Cache-Control' => 'no-store',
+				),
+				'body'                => wp_json_encode( $input ),
+				'timeout'             => 10,
+				'redirection'         => 0,
+				'sslverify'           => true,
+				'limit_response_size' => 4096,
+			)
+		);
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ||
+			'application/json' !== wp_remote_retrieve_header( $response, 'content-type' ) ) {
+			return null;
+		}
+		$raw = wp_remote_retrieve_body( $response );
+		if ( ! is_string( $raw ) || strlen( $raw ) > 4096 ) {
+			return null;
+		}
+		$value = json_decode( $raw, true, 8 );
+		return is_array( $value ) ? $value : null;
+	}
+
+	/** Complete the one-use app return with the same authenticated WP owner. */
+	public static function return_from_app(): void {
+		self::private_headers();
+		$session = self::owner_session();
+		if ( '' === $session || 'GET' !== self::method() ) {
+			wp_die( 'Geen toegang.' );
+		}
+		$p = self::pending();
+		// Revalidate the initiating native session and nonce before consuming
+		// any callback parameter. The one-use OAuth state is checked below.
+		if ( ! is_array( $p ) || ! is_string( $p['state'] ?? null ) || ! is_string( $p['nonce'] ?? null ) ||
+			! wp_verify_nonce( $p['nonce'], self::RETURN_TO . ':' . $p['state'] ) ) {
+			self::back( 'unconfirmed' );
+		}
+		$state = isset( $_GET['state'] ) && is_string( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
+		$code  = isset( $_GET['code'] ) && is_string( $_GET['code'] ) ? sanitize_text_field( wp_unslash( $_GET['code'] ) ) : '';
+		$site  = OutboundLocalAuthorization::origin();
+		if ( 1 !== preg_match( '/^[a-f0-9]{64}$/D', $state ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $code ) ||
+			! is_array( $p ) || ! self::exact( $p, array( 'state', 'session', 'user', 'origin', 'grant', 'expires', 'nonce' ) ) ||
+			! is_string( $p['state'] ) || ! hash_equals( $p['state'], hash( 'sha256', $state ) ) ||
+			! is_string( $p['session'] ) || ! hash_equals( $p['session'], hash( 'sha256', $session ) ) ||
+			get_current_user_id() !== $p['user'] || $p['origin'] !== $site || ! is_string( $p['grant'] ) ||
+			! is_int( $p['expires'] ) || $p['expires'] <= time() || $p['expires'] > time() + 300 ) {
+			self::back( 'unconfirmed' );
+		}
+		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+
+		$grant = $p['grant'];
+		if ( ! OutboundLocalAuthorization::active( $grant, $site_key, $server_key ) ||
+			! delete_option( self::PENDING_OPTION ) ) {
+			self::back( 'unconfirmed' );
+		}
+		try {
+			$verifier = self::verifier( $state, $session );
+			$exchange = self::exchange(
+				'exchange',
+				array(
+					'code'     => $code,
+					'verifier' => $verifier,
+					'site'     => $site,
+				)
+			);
+			if ( ! is_array( $exchange ) || ! self::exact( $exchange, array( 'code', 'claim' ) ) ||
+				! is_string( $exchange['code'] ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $exchange['code'] ) ||
+				! is_array( $exchange['claim'] ) ) {
+				self::back( 'unconfirmed' );
+			}
+			$proof = OutboundReadEnrollment::proof( $exchange['claim'], $grant, $site_key, $server_key );
+			if ( null === $proof || ! OutboundLocalAuthorization::active( $grant, $site_key, $server_key ) ) {
+				self::back( 'unconfirmed' );
+			}
+			$result = self::exchange(
+				'finish',
+				array(
+					'code'     => $exchange['code'],
+					'verifier' => $verifier,
+					'site'     => $site,
+					'proof'    => $proof,
+				)
+			);
+			if ( ! is_array( $result ) || ! self::exact( $result, array( 'site_id', 'binding_id', 'origin', 'access' ) ) ||
+				$result['origin'] !== $site || 'read' !== $result['access'] || ! is_string( $result['site_id'] ) ||
+				1 !== preg_match( '/^site-[a-f0-9]{32}$/D', $result['site_id'] ) || ! is_string( $result['binding_id'] ) ||
+				1 !== preg_match( '/^[a-f0-9]{32}$/D', $result['binding_id'] ) ) {
+				self::back( 'unconfirmed' );
+			}
+			$binding = $result['binding_id'];
+			if ( ! OutboundReadClient::remember_binding( $grant, $binding, $site_key, $server_key ) ) {
+				// Do not leave an acknowledged central binding when the original
+				// local grant has been revoked during the browser return.
+				if ( ! OutboundLocalAuthorization::active( $grant, $site_key, $server_key ) ) {
+					OutboundReadClient::revoke_central( $binding, $site_key );
+				}
+				self::back( 'unconfirmed' );
+			}
+			self::back( OutboundReadClient::start( $grant, $binding, $site_key, $server_key ) ? 'connected' : 'unconfirmed' );
+		} catch ( Throwable $error ) {
+			// The next explicitly approved connection may recover the exact
+			// existing binding, but no uncertain server request is replayed.
+			self::back( 'unconfirmed' );
+		}
+		self::back( 'unconfirmed' );
+	}
+
+	/** Render only the connection status and native owner approval buttons. */
+	public static function render(): void {
+		self::private_headers();
+		if ( '' === self::owner_session() ) {
+			wp_die( 'Geen toegang.' );
+		}
+		$site = OutboundLocalAuthorization::origin();
+
+		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+
+		$binding   = OutboundReadClient::saved_binding();
+		$scheduled = OutboundReadClient::scheduled_binding( $site_key, $server_key );
+		$connected = '' !== $scheduled && false !== wp_next_scheduled( OutboundReadClient::CRON_HOOK );
+		$grant     = OutboundLocalAuthorization::current( $site_key, $server_key );
+		echo '<div class="wrap"><h1>Verbinden met Webactueel</h1><p>' . esc_html( $site ) . '</p>';
+		if ( $connected ) {
+			echo '<p><strong>Verbonden.</strong> Automatische verwerking is ingepland; een daadwerkelijke leesopdracht bevestigt de werking.</p>';
+		} elseif ( '' !== $binding ) {
+			echo '<p>De koppeling is opgeslagen, maar automatische verwerking is niet bevestigd.</p>';
+		} else {
+			echo '<p>Deze website is nog niet centraal verbonden.</p>';
+		}
+		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() ) ) {
+			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
+		}
+		echo '<p>Je geeft uitsluitend toestemming om de site-identiteit te lezen en automatisch te verwerken. Geen toegang tot bestanden, inhoud of wijzigingen. Je kunt deze toestemming altijd intrekken.</p>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( self::CONNECT );
+		echo '<input type="hidden" name="action" value="wpconnector_outbound_connect">';
+		if ( ! $connected ) {
+			echo '<button name="wpconnector_outbound_decision" value="connect" class="button button-primary">Verbinden met Webactueel</button> ';
+		}
+		if ( '' !== $grant || '' !== $binding || false !== self::pending() ) {
+			echo '<button name="wpconnector_outbound_decision" value="disconnect" class="button">Trek toegang in</button>';
+		}
+		echo '</form></div>';
 	}
 }

@@ -99,7 +99,7 @@ async function options(browserClient,retired){
       serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:brokerService}:{}),...(durable?{SITE_PRIVATE_EGRESS:fixtureVPC}:{})},
       ...(durable?{durableObjects:{SITE_PRIVATE_VAULT:{className:'PrivateSiteReadVault',useSQLite:true}}}:{}),d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
     {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
-      bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,...profileBindings,...(retired?{SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired}:{}),DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
+      bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,...profileBindings,...(retired?(managed?{SITE_RETIRED_ENROLLMENT_CLIENT_IDS:JSON.stringify([retired])}:{SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired}):{}),DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
         ...(enabled?{SITE_ENROLLMENT_ENABLED:'1',...originConfig,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{})},
       kvNamespaces:{OAUTH_KV:'enrollment-kv'},d1Databases:{SITE_ENROLLMENT_SESSIONS:'enrollment-db'},
       secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'enrollment-store',secret_name:'fixture-login'},
@@ -176,9 +176,15 @@ try{
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
   const retired=(production||managed)?await register(readProfile().centralRedirect,'Fixture inactive staging browser',['authorization_code']):null;
   const appClient=await register(appCallback,'Fixture existing MCP client',['authorization_code','refresh_token']);
-  // Miniflare version/option adapters may discard ephemeral KV state across
-  // instances. Carry only the two actual synthetic DCR metadata records,
-  // not grants, tokens or any external account data, into the second fixture.
+  // Issue one genuine synthetic authorization code before retirement, so the
+  // new profile must reject even an otherwise valid in-flight exchange.
+  const retiredVerifier=retired?nonce():null,retiredCallback=readProfile().centralRedirect;
+  const retiredLogin=retired?AUTH+'/authorize?'+new URLSearchParams({client_id:retired,redirect_uri:retiredCallback,
+    response_type:'code',scope:'sites:read',state:nonce(),code_challenge:digest(retiredVerifier),code_challenge_method:'S256',resource:MCP}):null;
+  const retiredCode=retired? (await authenticate(retiredLogin)).searchParams.get('code'):null;
+  cookies.clear();
+  // Preserve the fixture's exact DCR records and that one synthetic pending
+  // authorization across Miniflare restarts. No real account data is involved.
   const initialKv=await mf.getKVNamespace('OAUTH_KV','auth');
   const registrations=await Promise.all([[browserClient,CENTRAL_CALLBACK],[appClient,appCallback],...(retired?[[retired,readProfile().centralRedirect]]:[])].map(async([id,callback])=>{
     const name='client:'+id,raw=await initialKv.get(name);
@@ -186,6 +192,16 @@ try{
     assert.equal(client.clientId,id);assert.deepEqual(client.redirectUris,[callback]);assert.equal(client.tokenEndpointAuthMethod,'none');
     return [name,raw];
   }));
+  if(retired){
+    assert.ok(retiredCode);
+    const [user,grant]=retiredCode.split(':');
+    assert.equal(user,SUBJECT);assert.ok(grant);
+    const name='grant:'+user+':'+grant,raw=await initialKv.get(name);
+    assert.ok(raw);const pending=JSON.parse(raw);
+    assert.equal(pending.clientId,retired);assert.equal(pending.codeChallenge,digest(retiredVerifier));
+    assert.ok(pending.authCodeId&&pending.authCodeWrappedKey);
+    registrations.push([name,raw]);
+  }
   await mf.dispose();mf=null;
   mf=new Miniflare(await options(browserClient,retired));await secret('GITHUB_CLIENT_SECRET',loginSecret);await secret('SITE_ENROLLMENT_KEY',key);
   const nextKv=await mf.getKVNamespace('OAUTH_KV','auth');
@@ -232,13 +248,14 @@ try{
   if(production||managed){
     assert.equal((await fetchLocal(AUTH+STAGING_CONFIGURATION_PATH)).status,404);
     assert.equal((await fetchLocal(AUTH+readProfile().start+'?'+new URLSearchParams({origin}))).status,404);
-    const retiredVerifier=nonce(),retiredCallback=readProfile().centralRedirect;
-    const retiredLogin=AUTH+'/authorize?'+new URLSearchParams({client_id:retired,redirect_uri:retiredCallback,response_type:'code',scope:'sites:read',state:nonce(),code_challenge:digest(retiredVerifier),code_challenge_method:'S256',resource:MCP});
-    const old=await authenticate(retiredLogin);
-    const blockedToken=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:old.searchParams.get('code'),code_verifier:retiredVerifier,client_id:retired,redirect_uri:retiredCallback,resource:MCP}));
+    const retiredPage=await fetchLocal(retiredLogin);
+    assert.equal(retiredPage.status,400);assert.doesNotMatch(await retiredPage.text(),/<form/);
+    const blockedToken=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:retiredCode,code_verifier:retiredVerifier,client_id:retired,redirect_uri:retiredCallback,resource:MCP}));
     assert.equal(blockedToken.status,400);
-    assert.equal((await blockedToken.json()).error,'invalid_grant');
-    cookies.clear();pass('separate profile refuses inactive staging routes and browser client');
+    const blockedGrant=await blockedToken.json();
+    assert.equal(blockedGrant.error,'invalid_grant');
+    assert.equal(blockedGrant.error_description,'Enrollment grant unavailable');
+    cookies.clear();pass('separate profile refuses inactive routes, consent and valid pre-retirement authorization code');
   }
   const page=await browser(AUTH+CONFIGURATION_PATH);
   assert.equal(page.status,200);assert.match(await page.text(),/name="origin"/);

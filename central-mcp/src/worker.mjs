@@ -6,7 +6,7 @@ import { env as bindings, WorkerEntrypoint } from 'cloudflare:workers';
 import { z } from 'zod';
 import { AccessDenied } from './site-policy.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
-import { outboundReady, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
+import { outboundReady, outboundConfigurationReady, outboundConfigurationUrl, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
 import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
 import {STAGING} from '../staging-config.mjs';
 import { delegateDraftTitle, draftTitleAvailable } from './draft-title-delegation.mjs';
@@ -46,9 +46,12 @@ function createServer() {
 
   // Fixed first-party browser entry, offered by the SAME app. This is not
   // an OAuth token, automatic enrollment or an app reconfiguration API.
-  if(bindings.SITE_ENROLLMENT_ENABLED==='1'&&bindings.MCP_SERVER_URL===STAGING.resource&&
-      bindings.AUTH_SERVER_URL===STAGING.issuer&&typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
-      typeof bindings.AUTH_SERVER?.validateToken==='function'){
+  const inboundSetup=bindings.SITE_ENROLLMENT_ENABLED==='1'&&bindings.MCP_SERVER_URL===STAGING.resource&&
+    bindings.AUTH_SERVER_URL===STAGING.issuer&&typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
+    typeof bindings.AUTH_SERVER?.validateToken==='function';
+  const outboundSetup=outboundConfigurationReady(bindings);
+  // Deployment configuration also prohibits mixing these two profiles.
+  if(inboundSetup!==outboundSetup){
     server.registerTool('wordpress_site_configuration',{
       description:'Open the existing Webactueel WordPress Connector browser setup for an already approved WordPress site. Returns a fixed URL; the user must sign in and independently grant WordPress read access in the browser. Does not enroll, approve or modify a site.',
       annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
@@ -57,14 +60,14 @@ function createServer() {
       try{
         const actor=requestActor(context);
         if(actor.tenantId!==STAGING.tenant||!/^[1-9][0-9]{2,19}$/.test(actor.subject))return toolFailure();
-        return toolResponse({configuration_url:STAGING.issuer+selected.configure,access:'read-only',status:'requires-browser-admin-consent'});
+        return toolResponse({configuration_url:outboundSetup?outboundConfigurationUrl(bindings,actor):STAGING.issuer+selected.configure,access:'read-only',status:'requires-browser-admin-consent'});
       }catch{return toolFailure();}
     });
   }
 
   if (outboundReady(bindings)) {
     server.registerTool('wordpress_site_identity_read_queued', {
-      description: 'Queue an approved read of the WordPress site identity. Poll using the returned job_id. It never changes WordPress, and cannot read posts, files or plugins.',
+      description: 'Queue an approved read of the WordPress site identity. Collect using the returned job_id. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. It never changes WordPress, and cannot read posts, files or plugins.',
       annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false},
       inputSchema: {site_id:z.string().min(3).max(80),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
     },async ({site_id,job_id},context)=>{
@@ -197,8 +200,8 @@ export class SiteEnrollment extends WorkerEntrypoint {
 // Bind separately from a reviewed, private browser controller only.
 export class OutboundFirstSetup extends WorkerEntrypoint {
   fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
-  async prepare(accessToken) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken); }
-  async complete(accessToken,proof) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,proof); }
+  async prepare(accessToken,origin,siteKey) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken,origin,siteKey); }
+  async complete(accessToken,origin,proof,siteKey,recovery) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,origin,proof,siteKey,recovery); }
 }
 
 const handler = createMcpHandler(createServer, {

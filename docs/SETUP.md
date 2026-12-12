@@ -23,6 +23,40 @@ Use the same released WordPress Connector plugin on each eligible site and the e
 
 This profile provides only `connector.discover` and `site.identity.inspect`. Content, media, orders, file operations and mutations are not exposed through this central profile. Native plugin activation may separately approve the guarded GitHub transport; it never supplies the central ChatGPT grant. Root HTTPS, matching native WordPress REST/admin URLs and independent consent are required. WordPress multisite and non-root installations are not supported by this enrollment. Production rollout, recovery, additional actions and live ChatGPT acceptance require separate evidence.
 
+## Outbound read (one-click staging candidate)
+
+One package serves every independently approved HTTPS WordPress installation.
+The packaged `central-service.json` is the single public service trust profile,
+shared by the WordPress code and both central Workers. Its endpoints describe
+the control plane, not an authorized customer site. No per-site build, URL
+hardcode, secret, or setup field is needed. Only the private origin approval
+and actual owner consent determine access. A service-domain migration must
+coordinate verified DNS, OAuth callbacks, package trust and existing grants;
+never substitute an unverified address or remove the pinned service identity.
+
+Install and activate the same verified Connector on an independently approved
+staging site. In the WordPress Plugins row or Settings → Webactueel leestoegang,
+choose **Verbinden met Webactueel**. The explicit action approves only the local
+site-identity read and bounded automatic processing. The native administrator
+browser is redirected to the existing central GitHub owner sign-in, which shows
+the exact HTTPS origin; it returns to the same WordPress login session. No
+manual key, proof, registration or binding code is shown.
+
+The existing app's public verification key is a nonsecret release pin; WordPress
+creates and encrypts its own independent key if needed. The operator approves
+exact origins in the private staging registry before enrollment. Existing pins
+must match; an approved new origin receives its unique pin only in the same
+transaction as the verified signed first registration. Expired or retired
+state, different origins, incorrect keys and revoked central access fail closed.
+The PKCE authorization code is short-lived and one-use, and its verifier is
+derived from the initiating authenticated WordPress session. Challenges and
+proofs travel only in bounded HTTPS server requests. The verified binding is
+saved for revocation before the initial signed poll and native 15-minute event.
+A returned or scheduled state alone is not proof of a real read. Select
+**Trek toegang in** to revoke local and central access; a failed central
+retirement preserves the binding for retry. See [DELEGATED-READ](../central-mcp/DELEGATED-READ.md).
+No public release, live deployment, file or write permission is implied.
+
 ## Inspecting private management access
 
 After authenticating as the administrator of the **exact** WordPress installation over HTTPS, invoke `connector.setup.inspect` with an empty payload through private REST/MCP. Its `management.capabilities` map reports the current WordPress user's install/update/delete and theme/file-edit capabilities. `management.server_policy_gates` reports connector policy toggles; `management.wordpress_file_modifications_allowed` reflects WordPress's file-update gate. A missing role permission, disabled server gate or filesystem restriction must be resolved by the site owner; never disable security protections as a workaround. Every `site_write_verified` claim stays false until a separately authorized real test and independent readback succeed. The same inspection does not grant ChatGPT OAuth, create a private website registry, or verify backup/restore.

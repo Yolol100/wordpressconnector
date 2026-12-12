@@ -24,6 +24,9 @@ $wpconnector_cleanup_current_site = static function (): void {
 		'wpconnector_oauth_release_approval_v1',
 		'wpconnector_native_oauth_enabled',
 		'wpconnector_outbound_local_read',
+		'wpconnector_outbound_read_keys',
+		'wpconnector_outbound_connect_pending',
+		'wpconnector_outbound_schedule',
 		'wpconnector_native_oauth_revision',
 		'wpconnector_native_oauth_installation',
 		'wpconnector_native_oauth_registered_redirect',
@@ -34,6 +37,7 @@ $wpconnector_cleanup_current_site = static function (): void {
 	delete_transient( 'wpconnector_github_oidc_jwks_v1' );
 	delete_transient( 'wpconnector_native_oauth_cimd_verified' );
 	wp_clear_scheduled_hook( 'wpconnector_native_oauth_cleanup' );
+	wp_clear_scheduled_hook( 'wpconnector_outbound_read_tick' );
 
 	global $wpdb;
 	foreach ( array(

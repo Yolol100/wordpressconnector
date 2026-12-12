@@ -84,8 +84,8 @@ if ($initial['fields']['company_name'] !== 'Example Driving School' || $initial[
 
 $fields = array(
     'logo_attachment_id' => 7,
-    'company_name' => 'Vroom Rijscholen',
-    'org_description' => 'Persoonlijke rijlessen en theorievoorbereiding.',
+    'company_name' => 'Example Training Centre',
+    'org_description' => 'Independent training and preparation.',
 );
 $dry = $registry->execute('yoast.site_representation.update', array('fields' => $fields), array('dry_run' => true));
 if ($dry['after']['company_logo_id'] !== 7 || $dry['after']['company_logo'] !== 'https://example.test/uploads/logo.png' || $GLOBALS['yoast_org_options']['company_logo_id'] !== 0) {
@@ -93,7 +93,7 @@ if ($dry['after']['company_logo_id'] !== 7 || $dry['after']['company_logo'] !== 
 }
 $apply = $registry->execute('yoast.site_representation.update', array('fields' => $fields), array('dry_run' => false));
 $after = $registry->execute('yoast.site_representation.inspect', array());
-if ($after['fields']['company_name'] !== 'Vroom Rijscholen' || $after['fields']['company_logo_id'] !== 7 || $after['fields']['org_description'] !== $fields['org_description'] || $after['fields']['company_logo_meta'] !== false || $GLOBALS['yoast_org_options']['unrelated_theme_title'] !== 'Keep this unchanged') {
+if ($after['fields']['company_name'] !== 'Example Training Centre' || $after['fields']['company_logo_id'] !== 7 || $after['fields']['org_description'] !== $fields['org_description'] || $after['fields']['company_logo_meta'] !== false || $GLOBALS['yoast_org_options']['unrelated_theme_title'] !== 'Keep this unchanged') {
     throw new RuntimeException('Site representation write lost data or failed readback.');
 }
 if ($apply['_rollback']['action'] !== 'yoast.site_representation.restore') {
