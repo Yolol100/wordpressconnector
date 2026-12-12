@@ -260,6 +260,19 @@ try {
   assert.throws(()=>outboundConfigurationUrl(appSetup,{...browserActor,subject:'67890'}));
   const landing=await ctrl.fetch(web(firstBrowserPaths.setup));
   assert.equal(landing.status,200);assert.doesNotMatch(await landing.text(),/<textarea|<input/);
+  const sessionCount=async()=>Number((await bd.prepare('SELECT COUNT(*) AS n FROM central_enrollment_sessions').first()).n);
+  const beforeAttribution=await sessionCount();
+  const attributed=await ctrl.fetch(web(firstBrowserPaths.setup+'?utm_source=chatgpt.com'));
+  assert.equal(attributed.status,200);
+  assert.equal(attributed.headers.get('set-cookie'),null);
+  assert.equal(attributed.headers.get('location'),null);
+  assert.doesNotMatch(await attributed.text(),/<textarea|<input/);
+  for(const suffix of ['?utm_source=other.example.org','?utm_source=chatgpt.com&utm_source=chatgpt.com','?utm_source=chatgpt.com&site='+encodeURIComponent(pilotOrigin)]){
+    assert.equal((await ctrl.fetch(web(firstBrowserPaths.setup+suffix))).status,403);
+  }
+  assert.equal((await ctrl.fetch(web(firstBrowserPaths.callback+'?utm_source=chatgpt.com'))).status,403);
+  assert.equal(await sessionCount(),beforeAttribution);
+  console.log('PASS: exact public ChatGPT attribution is read-only, all enrollment and callback parameters remain strict.');
   assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:pilotOrigin}))).status,403);
   const unknown=await begin('https://unknown.example.org');
   assert.equal((await ctrl.fetch(web(unknown.url,{headers:{cookie:unknown.session}}))).status,403);
