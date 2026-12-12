@@ -368,6 +368,13 @@ Secret Store roles and dedicated temporary browser client. The historical
 CENTRAL_OUTBOUND_SITE and CENTRAL_OUTBOUND_SITE_PUBLIC_KEY parameters are
 rejected; configure approved site pins in D1, not per-site environment
 variables. This avoids Cloudflare's 5 KB environment variable limit.
+Preserve the previous dedicated enrollment client references and all historical
+retired client IDs when switching profiles. Pass the existing
+CENTRAL_STAGING_ENROLLMENT_CLIENT_ID, CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID
+and any prior CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID; provide any additional
+retired IDs as a JSON array in CENTRAL_OUTBOUND_RETIRED_CLIENT_IDS. The auth
+Worker denies these clients on consent, exchange and token validation. Never
+silently drop existing retirement references or retire the normal MCP client.
 
 Apply no schema or Worker changes to a live registry merely because tests
 pass. Verify exact source CI, attested WordPress package, recovery and

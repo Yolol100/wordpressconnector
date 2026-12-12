@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {outboundPilot} from '../outbound-pilot-config.mjs';
+import {isRetiredEnrollmentClient,parseRetiredEnrollmentClients} from '../auth/src/enrollment-client-retirement.mjs';
 
 const primary='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const env={
@@ -34,4 +35,23 @@ test('outbound pilot uses an independent exact same-app profile',()=>{
     {CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID:env.CENTRAL_OUTBOUND_BROWSER_CLIENT_ID},
     {CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY:'A'.repeat(42)+'B'},
   ]) assert.throws(()=>outboundPilot({...env,...patch},true,primary,null));
+});
+
+test('switching profiles retains every previously dedicated enrollment client exclusion',()=>{
+  const active='PreviousBrowserClient1',retired='PreviousBrowserClient2',historical='OlderBrowserClient03';
+  const old={CENTRAL_STAGING_ENROLLMENT_CLIENT_ID:active,CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID:retired,
+    CENTRAL_OUTBOUND_RETIRED_CLIENT_IDS:JSON.stringify([historical,retired])};
+  const selected=outboundPilot({...env,...old},true,primary,null);
+  assert.deepEqual(selected.retiredClients,[active,retired,historical]);
+  const bindings={SITE_RETIRED_ENROLLMENT_CLIENT_IDS:JSON.stringify(selected.retiredClients)};
+  for(const id of selected.retiredClients)assert.equal(isRetiredEnrollmentClient(bindings,id),true);
+  assert.equal(isRetiredEnrollmentClient(bindings,env.CENTRAL_OUTBOUND_BROWSER_CLIENT_ID),false);
+  assert.equal(isRetiredEnrollmentClient(bindings,'NormalMcpClient123'),false);
+  assert.equal(isRetiredEnrollmentClient({SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired},retired),true);
+  assert.equal(isRetiredEnrollmentClient({SITE_ENROLLMENT_CLIENT_ID:active},active),true);
+  assert.equal(isRetiredEnrollmentClient({SITE_ENROLLMENT_CLIENT_ID:active,SITE_ENROLLMENT_ENABLED:'1'},active),false);
+  for(const value of ['not-json','{}','[null]','["short"]',JSON.stringify([retired,retired])])
+    assert.throws(()=>parseRetiredEnrollmentClients(value));
+  assert.throws(()=>outboundPilot({...env,...old,CENTRAL_OUTBOUND_BROWSER_CLIENT_ID:retired},true,primary,null));
+  assert.throws(()=>outboundPilot({...env,...old,CENTRAL_STAGING_GITHUB_CLIENT_ID:retired},true,primary,null));
 });

@@ -17,6 +17,7 @@ import {boundedJson} from '../../src/site-read-broker.mjs';
 import {STAGING} from '../../staging-config.mjs';
 import {hostingResourcePolicy} from './hosting-resource-policy.mjs';
 import {directTitleOAuthPolicy} from './direct-title-oauth-policy.mjs';
+import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 
 const hostingPolicy=hostingResourcePolicy(workerBindings);
 const resourcePolicy=directTitleOAuthPolicy(workerBindings,hostingPolicy);
@@ -34,8 +35,7 @@ const provider = new OAuthAuthorizationServer({
         (hostingPolicy.enabled&&(!resourcePolicy.accept({resource,scope,clientId})||!resourcePolicy.accept({resource,scope:requestedScope,clientId})))){
       throw new OAuthError('invalid_scope',{description:'Resource scope unavailable'});
     }
-    const retired=env?.SITE_RETIRED_ENROLLMENT_CLIENT_ID;
-    if(typeof retired==='string'&&retired&&(clientId===retired||subjectClientId===retired)){
+    if(isRetiredEnrollmentClient(env,clientId)||isRetiredEnrollmentClient(env,subjectClientId)){
       throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
     }
     const first=env?.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
@@ -90,6 +90,7 @@ function consentPage(details, authRequest, handle) {
 }
 
 function firstBrowserAuthorization(r,env) {
+  if(isRetiredEnrollmentClient(env,r.clientId))return false;
   const redirect=STAGING.issuer+firstBrowserPaths.callback;
   const browser=r.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
   if(!browser&&r.redirectUri!==redirect)return true;
@@ -224,7 +225,7 @@ export default class AuthServer extends WorkerEntrypoint {
     const claims=await provider.validateToken(resource, token, this.env);
     if(claims?.clientId&&claims.clientId===this.env.OUTBOUND_FIRST_BROWSER_CLIENT_ID&&!firstBrowserReady(this.env))return null;
     if(!claims||claims.audience!==resource||
-      (this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&claims.clientId===this.env.SITE_RETIRED_ENROLLMENT_CLIENT_ID)||!resourcePolicy.accept({resource,scope:claims.scope,clientId:claims.clientId}))return null;
+      isRetiredEnrollmentClient(this.env,claims.clientId)||!resourcePolicy.accept({resource,scope:claims.scope,clientId:claims.clientId}))return null;
     return claims;
   }
 }

@@ -1,5 +1,6 @@
 // Opt-in configuration rendering only. No secrets or cloud resources created.
 import { stagingRegistry,STAGING } from './staging-config.mjs';
+import {parseRetiredEnrollmentClients} from './auth/src/enrollment-client-retirement.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const ref=(env,n,p)=>{
   const s=env[n];
@@ -29,10 +30,16 @@ export function outboundPilot(env,staging,protectedRegistryId,vpc) {
     return value;
   });
   const client=ref(env,'CENTRAL_OUTBOUND_BROWSER_CLIENT_ID',/^[A-Za-z0-9_-]{12,128}$/);
-  if([env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID,env.CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID,env.CENTRAL_STAGING_GITHUB_CLIENT_ID].includes(client))
-    throw new Error('Pilot browser client must be dedicated');
+  const prior=[env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID,env.CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID,
+    env.CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID].filter(x=>x!==undefined);
+  const retiredClients=parseRetiredEnrollmentClients(JSON.stringify([...new Set([
+    ...prior,...parseRetiredEnrollmentClients(env.CENTRAL_OUTBOUND_RETIRED_CLIENT_IDS),
+  ])]));
+  if(retiredClients.includes(client)||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID||
+     retiredClients.includes(env.CENTRAL_STAGING_GITHUB_CLIENT_ID))
+    throw new Error('Pilot browser client and retired enrollment clients must be distinct');
   const owner=ref(env,'CENTRAL_STAGING_GITHUB_USER_ID',/^[1-9][0-9]{2,19}$/);
   const serverKey=publicKey(env,'CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY');
   const rate=Number(ref(env,'CENTRAL_OUTBOUND_RATE_NAMESPACE',/^[1-9][0-9]{4,8}$/));
-  return {registry,store,signer,result,browser,client,owner,serverKey,rate};
+  return {registry,store,signer,result,browser,client,owner,serverKey,rate,retiredClients};
 }

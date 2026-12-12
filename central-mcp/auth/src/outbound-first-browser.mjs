@@ -5,6 +5,7 @@ import { challenge, randomHex, exact, HEX } from '../../src/wordpress-oauth-cont
 
 import {outboundOrigin,outboundPublicKey} from '../../src/outbound-sites.mjs';
 import {OUTBOUND_CONFIGURE_PATH} from '../../src/outbound-read-protocol.mjs';
+import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 export const firstBrowserPaths=Object.freeze({
   setup:OUTBOUND_CONFIGURE_PATH,
   callback:OUTBOUND_CONFIGURE_PATH+'/callback',
@@ -53,7 +54,7 @@ export function firstBrowserReady(env) {
   return env?.OUTBOUND_FIRST_BROWSER_ENABLED==='1'&&env.DEPLOYMENT_MODE==='staging'&&env.ISSUER===STAGING.issuer&&
     env.MCP_SERVER_URL===STAGING.resource&&env.TENANT_ID===STAGING.tenant&&outboundPublicKey(env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY)&&
     safeId(env.OUTBOUND_FIRST_BROWSER_CLIENT_ID)&&env.OUTBOUND_FIRST_BROWSER_CLIENT_ID!==env.SITE_ENROLLMENT_CLIENT_ID&&
-    env.OUTBOUND_FIRST_BROWSER_CLIENT_ID!==env.SITE_RETIRED_ENROLLMENT_CLIENT_ID&&
+    !isRetiredEnrollmentClient(env,env.OUTBOUND_FIRST_BROWSER_CLIENT_ID)&&
     /^[1-9][0-9]{2,19}$/.test(env.GITHUB_ALLOWED_USER_ID??'')&&typeof env.OUTBOUND_FIRST_BROWSER_SESSIONS?.prepare==='function'&&
     typeof env.OUTBOUND_FIRST_BROWSER_KEY?.get==='function'&&typeof env.OUTBOUND_FIRST_SETUP?.prepare==='function'&&
     typeof env.OUTBOUND_FIRST_SETUP?.complete==='function';
