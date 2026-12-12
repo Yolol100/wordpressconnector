@@ -8,7 +8,7 @@ try{
   const origin=process.env.WPC_PRIVATE_EGRESS_ORIGIN,key=process.env.WPC_PRIVATE_EGRESS_KEY;
   const raw=process.env.WPC_PRIVATE_EGRESS_PORT??'8788';
   if(!/^[1-9][0-9]{3,4}$/.test(raw)||Number(raw)>65535)throw new Error();
-  const server=await createLocalVPCWordPressListener({origin,key,profile:readProfile(process.env.WPC_PRIVATE_EGRESS_PROFILE).id});
+  const server=await createLocalVPCWordPressListener({origin,originsJson:process.env.WPC_PRIVATE_EGRESS_ORIGINS,key,profile:readProfile(process.env.WPC_PRIVATE_EGRESS_PROFILE).id});
   server.once('error',()=>{console.error('Private WordPress egress could not start');process.exitCode=1;});
   server.listen(Number(raw),'127.0.0.1',()=>console.log('Private WordPress egress listening on loopback only'));
   for(const name of ['SIGINT','SIGTERM'])process.once(name,()=>server.close());

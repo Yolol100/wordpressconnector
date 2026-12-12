@@ -17,21 +17,25 @@ import {WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
 
 import {readProfile,PRODUCTION_READ} from './src/native-read-profile.mjs';
 const production=process.argv.includes('--production-read');
+const multi=process.argv.includes('--multi-site');
+assert.ok(!multi||!production,'multi-site profile is staging only');
 const profile=readProfile(production?PRODUCTION_READ:undefined);
 const {client:WP_CLIENT,wpRedirect:WP_CALLBACK,centralRedirect:CENTRAL_CALLBACK,configure:CONFIGURATION_PATH}=profile;
 let reportedEnvironment=profile.environment;
 const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUBJECT='123456789';
-const origin='https://pairing.example.com',appCallback='https://client.example/callback';
+const origin='https://pairing.example.com',secondOrigin='https://second-pairing.example.com',appCallback='https://client.example/callback';
+const originConfig=multi?{SITE_ENROLLMENT_ORIGINS:JSON.stringify([origin,secondOrigin])}:{SITE_ENROLLMENT_ORIGIN:origin};
 const loginSecret='fixture-secret-not-real-0123456789',upstreamToken='fixture-github-token-not-real-0123456789';
 const key='ab'.repeat(32),wpCode='C'.repeat(43),wpAccess='A'.repeat(43),wpRefresh='R'.repeat(43);
 const vpcMode=process.argv.includes('--vpc-egress');
-const durableMode=production||process.argv.includes('--durable-broker');
+const durableMode=multi||production||process.argv.includes('--durable-broker');
 const relayKey='12'.repeat(32);
+const secondCode='D'.repeat(43),secondAccess='E'.repeat(43),secondRefresh='F'.repeat(43);
 const root=await mkdtemp(join(tmpdir(),'central-enrollment-runtime-'));
 const vaultDb=new DatabaseSync(':memory:');
 let mf,broker,expectedGithub,expectedWp;
 let verified=false;
-const calls=[],unexpected=[];
+const calls=[],unexpected=[],nativeTargets=[];
 const common={modules:true,compatibilityDate:'2026-11-22',compatibilityFlags:['nodejs_compat','global_fetch_strictly_public']};
 const pass=s=>console.log('PASS '+s);
 const digest=x=>createHash('sha256').update(x).digest('base64url');
@@ -45,7 +49,9 @@ async function fixtureBroker(req){
   return new Response(await result.text(),{status:result.status,headers:new Headers(result.headers)});
 }
 const nativeRequest=(url,options,callback)=>{
-  assert.equal(url.origin,origin);assert.equal(options.servername,'pairing.example.com');
+  const siteOrigin=url.origin,isSecond=multi&&siteOrigin===secondOrigin;
+  assert.ok(siteOrigin===origin||isSecond);assert.equal(options.servername,new URL(siteOrigin).hostname);
+  nativeTargets.push(siteOrigin);
   assert.equal(options.rejectUnauthorized,true);assert.equal(options.agent,false);
   options.lookup(url.hostname,{},(err,ip,family)=>{assert.ifError(err);assert.equal(ip,'93.184.216.34');assert.equal(family,4);});
   const req=new EventEmitter();req.destroy=()=>{};
@@ -54,25 +60,25 @@ const nativeRequest=(url,options,callback)=>{
     if(endpoint==='/oauth/token'){
       calls.push('token');const form=new URLSearchParams(body);
       assert.equal(form.get('grant_type'),'authorization_code');assert.equal(form.get('client_id'),WP_CLIENT);
-      assert.equal(form.get('redirect_uri'),WP_CALLBACK);assert.equal(form.get('resource'),origin+WP_NAMESPACE+'/mcp');
-      assert.equal(form.get('code'),wpCode);assert.equal(digest(form.get('code_verifier')),expectedWp);
+      assert.equal(form.get('redirect_uri'),WP_CALLBACK);assert.equal(form.get('resource'),siteOrigin+WP_NAMESPACE+'/mcp');
+      assert.equal(form.get('code'),isSecond?secondCode:wpCode);assert.equal(digest(form.get('code_verifier')),expectedWp);
       assert.equal(options.headers.authorization,undefined);
-      result={access_token:wpAccess,refresh_token:wpRefresh,token_type:'Bearer',expires_in:900,scope:'wpconnector:read'};
+      result={access_token:isSecond?secondAccess:wpAccess,refresh_token:isSecond?secondRefresh:wpRefresh,token_type:'Bearer',expires_in:900,scope:'wpconnector:read'};
     }else if(endpoint==='/oauth/revoke'){
       calls.push('revoke');result=[];
     }else{
-      assert.equal(endpoint,'/mcp');assert.equal(options.headers.authorization,'Bearer '+wpAccess);
+      assert.equal(endpoint,'/mcp');assert.equal(options.headers.authorization,'Bearer '+(isSecond?secondAccess:wpAccess));
       const rpc=JSON.parse(body),args=rpc.params.arguments;calls.push(args.action);
       assert.equal(args.dry_run,true);assert.equal(args.confirm,false);assert.deepEqual(args.payload,{});
-      const data=args.action==='connector.discover'?{wordpress:{site_url:origin,environment_type:reportedEnvironment},builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]))}:
-        {fields:{WPLANG:'nl_NL',blogname:'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
+      const data=args.action==='connector.discover'?{wordpress:{site_url:siteOrigin,environment_type:reportedEnvironment},builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]))}:
+        {fields:{WPLANG:'nl_NL',blogname:isSecond?'Second fixture':'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
       result={jsonrpc:'2.0',id:rpc.id,result:{isError:false,structuredContent:{result:{version:1,ok:true,action:args.action,request_id:args.request_id,dry_run:true,data}}}};
     }
     const res=new EventEmitter();res.statusCode=200;res.headers={'content-type':'application/json'};res.destroy=()=>{};
     queueMicrotask(()=>{callback(res);res.emit('data',Buffer.from(JSON.stringify(result)));res.emit('end');});
   };return req;
 };
-const relayBinding=createPrivateVPCWordPressEndpoint({origin,key:relayKey,profile:profile.id,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
+const relayBinding=createPrivateVPCWordPressEndpoint({...(multi?{originsJson:originConfig.SITE_ENROLLMENT_ORIGINS}:{origin}),key:relayKey,profile:profile.id,resolve4:async()=>['93.184.216.34'],request:nativeRequest});
 async function fixtureVPC(req){
   const result=await relayBinding.fetch(new globalThis.Request(req.url,{method:req.method,
     headers:new globalThis.Headers(req.headers),body:await req.text(),redirect:'manual'}));
@@ -87,12 +93,12 @@ async function options(browserClient,retired){
     {...common,name:'driver',script:`export default {async fetch(req,env){const url=${JSON.stringify(MCP)};const headers=new Headers(req.headers);headers.set('host',new URL(url).host);return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
     {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
       bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...profileBindings,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{}),
-        ...(durable?{SITE_PRIVATE_VPC_ENABLED:'1',SITE_ENROLLMENT_ORIGIN:origin,SITE_PRIVATE_VAULT_KEY:key,SITE_PRIVATE_EGRESS_KEY:relayKey}:{})},
+        ...(durable?{SITE_PRIVATE_VPC_ENABLED:'1',...originConfig,SITE_PRIVATE_VAULT_KEY:key,SITE_PRIVATE_EGRESS_KEY:relayKey}:{})},
       serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:brokerService}:{}),...(durable?{SITE_PRIVATE_EGRESS:fixtureVPC}:{})},
       ...(durable?{durableObjects:{SITE_PRIVATE_VAULT:{className:'PrivateSiteReadVault',useSQLite:true}}}:{}),d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
     {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
       bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,...profileBindings,...(retired?{SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired}:{}),DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
-        ...(enabled?{SITE_ENROLLMENT_ENABLED:'1',SITE_ENROLLMENT_ORIGIN:origin,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{})},
+        ...(enabled?{SITE_ENROLLMENT_ENABLED:'1',...originConfig,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{})},
       kvNamespaces:{OAUTH_KV:'enrollment-kv'},d1Databases:{SITE_ENROLLMENT_SESSIONS:'enrollment-db'},
       secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'enrollment-store',secret_name:'fixture-login'},
         ...(enabled?{SITE_ENROLLMENT_KEY:{store_id:'enrollment-store',secret_name:'fixture-session-key'}}:{})},
@@ -303,6 +309,35 @@ try{
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');
   assert.ok(!JSON.stringify(data).includes(wpAccess));pass('existing MCP app identity discovers paired site and executes only scoped read');
+  let secondSite;
+  if(multi){
+    cookies.clear();
+    const before=calls.length;
+    const foreign=await browser(AUTH+CONFIGURATION_PATH,{...form({origin:'https://not-approved.example.com'}),headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,'sec-fetch-site':'same-origin'}});
+    assert.equal(foreign.status,403);assert.equal(calls.length,before);
+    const secondStart=await browser(AUTH+CONFIGURATION_PATH,{...form({origin:secondOrigin}),headers:{'content-type':'application/x-www-form-urlencoded',origin:AUTH,'sec-fetch-site':'same-origin'}});
+    assert.equal(secondStart.status,302);
+    const secondCentral=await authenticate(secondStart.headers.get('location'));
+    const secondWp=await browser(secondCentral.href);assert.equal(secondWp.status,302);
+    const secondTarget=new URL(secondWp.headers.get('location'));assert.equal(secondTarget.origin,secondOrigin);
+    assert.equal(secondTarget.searchParams.get('scope'),'wpconnector:read');expectedWp=secondTarget.searchParams.get('code_challenge');
+    const secondDone=await browser(WP_CALLBACK+'?'+new URLSearchParams({state:secondTarget.searchParams.get('state'),iss:secondOrigin,code:secondCode}));
+    assert.equal(secondDone.status,200);assert.match(await secondDone.text(),/read-only access/);
+    assert.deepEqual(calls.slice(before),['token','connector.discover','site.identity.inspect']);
+    assert.deepEqual(nativeTargets.slice(before),[secondOrigin,secondOrigin,secondOrigin]);
+    const both=toolData(await rpc(appToken,'wordpress_sites_list',{})).sites;
+    assert.equal(both.length,2);secondSite=both.find(s=>s.site_url===secondOrigin);assert.ok(secondSite);assert.equal(secondSite.access,'read');
+    assert.notEqual(secondSite.site_id,sites[0].site_id);
+    for(const [site,name] of [[sites[0],'Fixture'],[secondSite,'Second fixture']]){
+      const read=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:site.site_id,action:'site.identity.inspect'}));
+      assert.equal(read.result.fields.blogname,name);
+    }
+    assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM central_site_grants WHERE write_granted<>0').first()).n,0);
+    const noDispatch=calls.length;
+    assert.equal((await rpc(appToken,'wordpress_site_read_execute',{site_id:secondSite.site_id,action:'post.update'})).isError,true);
+    assert.equal(calls.length,noDispatch);
+    pass('same real MCP app pairs and reads two sites independently with distinct native credentials; unapproved origin and write denied');
+  }
   if(production){
     reportedEnvironment='staging';const last=calls.length;
     const wrongSite=await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'});
@@ -312,10 +347,15 @@ try{
     pass('production reader rejects staging at native discovery before identity data');
   }
   await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(sites[0].site_id).run();
-  assert.deepEqual(toolData(await rpc(appToken,'wordpress_sites_list',{})),{sites:[]});
+  assert.deepEqual(toolData(await rpc(appToken,'wordpress_sites_list',{})),{sites:multi?[secondSite]:[]});
   const previous=calls.length;
   assert.equal((await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'})).isError,true);
   assert.equal(calls.length,previous);pass('registry revocation prevents subsequent native access');
+  if(multi){
+    const read=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:secondSite.site_id,action:'site.identity.inspect'}));
+    assert.equal(read.result.fields.blogname,'Second fixture');
+    pass('revoking first site does not revoke second site');
+  }
   assert.deepEqual(unexpected,[]);pass('no unexpected external requests');
   verified=true;
 }catch(e){console.error('ENROLLMENT_RUNTIME_FAIL',e.name,e.message,e.stack?.split('\n').slice(1,4).join('\n'));}

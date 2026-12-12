@@ -47,9 +47,9 @@ export function normalizeEgressCall(input,origin,profile){
 
 // Use only from the private broker. The VPC service maps this logical URL to
 // one private host and port. Never replace the service binding with global fetch.
-export function createVPCWordPressPost({binding,origin,key,profile}){
+export function createVPCWordPressPost({binding,origin,key,profile,multiple=false}){
   validateEgressConfig(origin,key);
-  if(typeof binding?.fetch!=='function')fail();
+  if(typeof binding?.fetch!=='function'||(multiple&&profile===PRODUCTION_READ))fail();
   return async (target,{body,headers,signal,limit=65536})=>{
     if(!(target instanceof URL)||target.origin!==origin||target.href!==origin+target.pathname||
       !signal||typeof signal.throwIfAborted!=='function')fail();
@@ -60,7 +60,7 @@ export function createVPCWordPressPost({binding,origin,key,profile}){
     if(limit!==safe.limit)fail();
     signal.throwIfAborted();
     const response=await binding.fetch(new Request(VPC_URL,{method:'POST',redirect:'manual',signal,
-      headers:{'content-type':'application/json',[VPC_AUTH]:key},body:JSON.stringify(input)}));
+      headers:{'content-type':'application/json',[VPC_AUTH]:key},body:JSON.stringify(multiple?{...input,origin}:input)}));
     if(!(response instanceof Response)||response.status!==200||response.redirected||response.headers.has('content-encoding')){
       if(response instanceof Response&&response.body)void response.body.cancel().catch(()=>{});
       fail();

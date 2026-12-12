@@ -1,3 +1,4 @@
+import {approvedOrigins,approvedOrigin} from './staging-origins.mjs';
 import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
 // Private enrollment coordinator. Not an MCP tool or public HTTP endpoint.
 // verifyOwner MUST be supplied by a separately authenticated site-consent and
@@ -200,8 +201,12 @@ export function createPrivateEnrollment(env) {
   const production=selected.id===PRODUCTION_READ;
   if(production&&(typeof env.SITE_ENROLLMENT_CLIENT_ID!=='string'||!env.SITE_ENROLLMENT_CLIENT_ID||
       canonicalSiteOrigin(env.SITE_ENROLLMENT_ORIGIN)!==env.SITE_ENROLLMENT_ORIGIN))fail();
+  const origins=env.SITE_ENROLLMENT_ORIGINS===undefined?null:approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,production);
   function profileInput(input,fields){
-    if(!production)return input;
+    if(!production){
+      if(origins)approvedOrigin(input?.origin,origins);
+      return input;
+    }
     if(!exact(input,[...fields,'profile'])||input.profile!==selected.id||input.origin!==env.SITE_ENROLLMENT_ORIGIN)fail();
     return Object.fromEntries(fields.map(key=>[key,input[key]]));
   }

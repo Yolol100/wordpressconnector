@@ -81,7 +81,7 @@ export async function readConfigurationOrigin(request,approvedOrigin,profile){
     const form=new URLSearchParams(text);
     const value=form.get('origin');
     if([...form.keys()].length!==1||!value||canonicalSiteOrigin(value)!==value||
-       value!==approvedOrigin)throw Error('Unapproved configuration origin');
+       !(Array.isArray(approvedOrigin)?approvedOrigin.includes(value):value===approvedOrigin))throw Error('Unapproved configuration origin');
     return value;
   }finally{
     clearTimeout(timer);request.signal.removeEventListener('abort',abort);

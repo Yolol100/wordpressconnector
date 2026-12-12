@@ -1,3 +1,4 @@
+import {approvedOrigins} from './src/staging-origins.mjs';
 import {canonicalSiteOrigin} from './src/site-policy.mjs';
 // Non-secret references for explicit staging mode only. Never provision here.
 export const CONFIGURATION_PATH='/wordpress/configure';
@@ -57,14 +58,14 @@ export function privateVpcStaging(env,staging) {
   const enable=env.CENTRAL_STAGING_PRIVATE_VPC_ENABLED;
   if(enable===undefined||enable==='false')return null;
   if(enable!=='true'||!staging)throw new Error('Private VPC is staging only');
-  const origin=env.CENTRAL_STAGING_WORDPRESS_ORIGIN;
-  if(canonicalSiteOrigin(origin)!==origin)throw new Error('An exact HTTPS WordPress origin is required');
+  const origins=approvedOrigins(env.CENTRAL_STAGING_WORDPRESS_ORIGIN,env.CENTRAL_STAGING_WORDPRESS_ORIGINS);
+  const target=origins.length===1?{origin:origins[0]}:{origins};
   const storeId=reference(env,'CENTRAL_STAGING_PRIVATE_SECRET_STORE_ID',/^[a-f0-9]{32}$/i);
   const [vault,egress,enrollment]=STAGING_SECRET_REFS.map(key=>reference(env,key,SECRET_NAME));
   const names=[vault,egress,enrollment].map(value=>value.toLowerCase());
   if(new Set(names).size!==3||names.some(name=>name.startsWith(LIVE_SECRET_PREFIX)||name===STAGING.secretName||name==='central-auth-github-oauth-secret'))throw new Error('Dedicated independent staging secret references required');
   return {
-    origin,storeId,vault,egress,enrollment,
+    ...target,storeId,vault,egress,enrollment,
     service:reference(env,'CENTRAL_STAGING_PRIVATE_VPC_SERVICE_ID',/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i),
     client:reference(env,'CENTRAL_STAGING_ENROLLMENT_CLIENT_ID',/^[a-zA-Z0-9_-]{12,128}$/),
   };
@@ -83,7 +84,7 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
     if(!ids.test(retired)||retired===stage.client)throw new Error('Production and staging browser clients must differ');
     return {...stage,retired};
   }
-  if(!staging||stage||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Production reader requires its own existing-app profile');
+  if(!staging||stage||env.CENTRAL_STAGING_WORDPRESS_ORIGINS!==undefined||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Production reader requires its own existing-app profile');
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   const stageRegistry=stagingRegistry(env,protectedRegistryId);
   const registryId=reference(env,'CENTRAL_LIVE_WORDPRESS_D1_ID',uuid,stageRegistry);

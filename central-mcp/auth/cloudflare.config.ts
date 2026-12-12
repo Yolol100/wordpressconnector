@@ -53,7 +53,7 @@ export default defineConfig(({mode, isPreview}) => {
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
         ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile)}:{}),
         ...(vpc.retired?{SITE_RETIRED_ENROLLMENT_CLIENT_ID:bindings.text(vpc.retired)}:{}),
-        SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin),
+        ...(vpc.origins?{SITE_ENROLLMENT_ORIGINS:bindings.text(JSON.stringify(vpc.origins))}:{SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin)}),
         SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client),
         SITE_ENROLLMENT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.enrollment}),
         SITE_ENROLLMENT:bindings.worker({worker:STAGING.resourceName,exportName:'SiteEnrollment'}),
