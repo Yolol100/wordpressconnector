@@ -125,7 +125,13 @@ final class Plugin {
 		do_action( 'wpconnector_register_actions', $registry );
 
 		$runner = new Runner( $registry, new SnapshotStore(), new ProcessedStore() );
-		add_action( OutboundReadClient::CRON_HOOK, static function () use ( $runner ): void { OutboundFileCanary::tick( $runner ); }, 20 );
+		add_action(
+			OutboundReadClient::CRON_HOOK,
+			static function () use ( $runner ): void {
+				OutboundFileCanary::tick( $runner );
+			},
+			20
+		);
 		( new Settings() )->register();
 		( new ElementorJsonExport() )->register();
 		( new ElementorJsonImport() )->register();

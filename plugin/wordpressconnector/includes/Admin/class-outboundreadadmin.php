@@ -438,7 +438,7 @@ final class OutboundReadAdmin {
 
 	/** Render a separate, exact staging-only owner authorization. */
 	private static function render_canary(): void {
-		$path = OutboundFileCanary::approval_path();
+		$path     = OutboundFileCanary::approval_path();
 		$existing = OutboundFileCanary::has_consent();
 		if ( '' === $path && ! $existing ) {
 			return;

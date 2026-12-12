@@ -20,12 +20,12 @@ use Webactueel\WordPressConnector\Runtime\Runner;
  * shares its keys, binding and cron hook but has distinct consent and frames.
  */
 final class OutboundFileCanary {
-	public const OPTION = 'wpconnector_outbound_file_canary';
-	public const ACTION = 'filesystem.canary.roundtrip';
-	private const DOMAIN = 'webactueel/wordpress-outbound-file-canary/v1';
+	public const OPTION    = 'wpconnector_outbound_file_canary';
+	public const ACTION    = 'filesystem.canary.roundtrip';
+	private const DOMAIN   = 'webactueel/wordpress-outbound-file-canary/v1';
 	private const ORIGINAL = "Webactueel connector canary: original\n";
-	private const CHANGED = "Webactueel connector canary: changed\n";
-	private const TTL = 1800;
+	private const CHANGED  = "Webactueel connector canary: changed\n";
+	private const TTL      = 1800;
 
 	/** Require explicit WordPress staging, never infer it from the hostname. */
 	public static function available(): bool {
@@ -58,9 +58,12 @@ final class OutboundFileCanary {
 			1 !== preg_match( '/^[A-Za-z0-9_-]{1,80}\z/', $theme ) ) {
 			return null;
 		}
-		$id = substr( hash( 'sha256', self::DOMAIN . "\n" . $binding . "\n" . $read . "\n" . $theme ), 0, 32 );
+		$id   = substr( hash( 'sha256', self::DOMAIN . "\n" . $binding . "\n" . $read . "\n" . $theme ), 0, 32 );
 		$path = 'wp-content/themes/' . $theme . '/wpconnector-canary-' . $id . '.txt';
-		return array( 'id' => $id, 'path' => $path );
+		return array(
+			'id'   => $id,
+			'path' => $path,
+		);
 	}
 
 	/**
@@ -85,16 +88,16 @@ final class OutboundFileCanary {
 		if ( ! self::available() ) {
 			return null;
 		}
-		$read = OutboundLocalAuthorization::current( $site_key, $server_key );
+		$read    = OutboundLocalAuthorization::current( $site_key, $server_key );
 		$binding = OutboundReadClient::scheduled_binding( $site_key, $server_key );
-		$target = self::target( $binding, $read );
+		$target  = self::target( $binding, $read );
 		if ( null === $target ) {
 			return null;
 		}
 		return $target + array(
 			'binding' => $binding,
-			'read' => $read,
-			'origin' => OutboundLocalAuthorization::origin(),
+			'read'    => $read,
+			'origin'  => OutboundLocalAuthorization::origin(),
 		);
 	}
 
@@ -109,7 +112,7 @@ final class OutboundFileCanary {
 			return '';
 		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
-		$context = self::context( $site_key, $server_key );
+		$context                       = self::context( $site_key, $server_key );
 		if ( null === $context || null !== ( new ProcessedStore() )->get( 'outbound-canary-' . $context['id'] ) ) {
 			return '';
 		}
@@ -127,11 +130,14 @@ final class OutboundFileCanary {
 			return false;
 		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
-		$context = self::context( $site_key, $server_key );
+		$context                       = self::context( $site_key, $server_key );
 		if ( null === $context || $path !== $context['path'] ) {
 			return false;
 		}
-		$record = $context + array( 'owner' => get_current_user_id(), 'expires' => time() + self::TTL );
+		$record = $context + array(
+			'owner'   => get_current_user_id(),
+			'expires' => time() + self::TTL,
+		);
 		return add_option( self::OPTION, $record, '', false ) && self::saved() === $record;
 	}
 
@@ -158,7 +164,7 @@ final class OutboundFileCanary {
 	 */
 	private static function current( string $site_key, string $server_key ): ?array {
 		$context = self::context( $site_key, $server_key );
-		$g = self::saved();
+		$g       = self::saved();
 		if ( null === $context || ! is_array( $g ) || count( $g ) !== count( $context ) + 2 ||
 			! is_int( $g['owner'] ?? null ) || $g['owner'] <= 0 ||
 			! is_int( $g['expires'] ?? null ) || $g['expires'] <= time() || $g['expires'] > time() + self::TTL ||
@@ -198,15 +204,15 @@ final class OutboundFileCanary {
 		} catch ( Throwable $error ) {
 			return null;
 		}
-		$j = json_decode( $body, true, 8 );
+		$j        = json_decode( $body, true, 8 );
 		$expected = array(
-			'aud' => OutboundReadProtocol::audience(),
-			'site' => $grant['origin'],
-			'grant' => $grant['binding'],
-			'nonce' => $nonce,
+			'aud'     => OutboundReadProtocol::audience(),
+			'site'    => $grant['origin'],
+			'grant'   => $grant['binding'],
+			'nonce'   => $nonce,
 			'consent' => $grant['id'],
-			'path' => $grant['path'],
-			'action' => self::ACTION,
+			'path'    => $grant['path'],
+			'action'  => self::ACTION,
 		);
 		if ( ! is_array( $j ) || count( $j ) !== count( $expected ) + 2 || ! self::hex( $j['job'] ?? null ) ||
 			! is_int( $j['exp'] ?? null ) || $j['exp'] <= $now || $j['exp'] > $now + 30 || $j['exp'] > $grant['expires'] ) {
@@ -235,13 +241,13 @@ final class OutboundFileCanary {
 		}
 		$body = wp_json_encode(
 			array(
-				'aud' => OutboundReadProtocol::audience(),
-				'site' => $g['origin'],
-				'grant' => $g['binding'],
-				'nonce' => $fields['nonce'] ?? bin2hex( random_bytes( 16 ) ),
-				'ts' => time(),
+				'aud'     => OutboundReadProtocol::audience(),
+				'site'    => $g['origin'],
+				'grant'   => $g['binding'],
+				'nonce'   => $fields['nonce'] ?? bin2hex( random_bytes( 16 ) ),
+				'ts'      => time(),
 				'consent' => $g['id'],
-				'path' => $g['path'],
+				'path'    => $g['path'],
 			) + $fields,
 			JSON_UNESCAPED_SLASHES
 		);
@@ -252,15 +258,15 @@ final class OutboundFileCanary {
 		return wp_safe_remote_post(
 			OutboundReadProtocol::audience() . '/wordpress/outbound/file-canary/' . $kind,
 			array(
-				'headers' => array(
-					'Content-Type' => 'application/json',
-					'X-WP-Read-Binding' => $g['binding'],
+				'headers'             => array(
+					'Content-Type'        => 'application/json',
+					'X-WP-Read-Binding'   => $g['binding'],
 					'X-WP-Read-Signature' => $proof,
 				),
-				'body' => $body,
-				'redirection' => 0,
-				'sslverify' => true,
-				'timeout' => 5,
+				'body'                => $body,
+				'redirection'         => 0,
+				'sslverify'           => true,
+				'timeout'             => 5,
 				'limit_response_size' => 1024,
 			)
 		);
@@ -279,16 +285,16 @@ final class OutboundFileCanary {
 	 * @throws RuntimeException On any unverified or replayed result.
 	 */
 	private static function run( Runner $runner, string $job, string $step, string $action, array $payload, bool $dry_run ): array {
-		$id = 'file-canary-' . $job . '-' . $step;
+		$id     = 'file-canary-' . $job . '-' . $step;
 		$result = $runner->run(
 			Request::fromArray(
 				array(
-					'version' => 1,
+					'version'    => 1,
 					'request_id' => $id,
-					'action' => $action,
-					'payload' => $payload,
-					'dry_run' => $dry_run,
-					'confirm' => ! $dry_run,
+					'action'     => $action,
+					'payload'    => $payload,
+					'dry_run'    => $dry_run,
+					'confirm'    => ! $dry_run,
 				)
 			)
 		);
@@ -313,7 +319,7 @@ final class OutboundFileCanary {
 	 */
 	private static function read( Runner $runner, string $job, string $step, string $path, string $content ): string {
 		$data = self::run( $runner, $job, $step, 'filesystem.read_text', array( 'path' => $path ), true );
-		$sha = hash( 'sha256', $content );
+		$sha  = hash( 'sha256', $content );
 		if ( ( $data['file']['path'] ?? null ) !== $path || ( $data['file']['sha256'] ?? null ) !== $sha ||
 			( $data['file']['bytes'] ?? null ) !== strlen( $content ) || ( $data['content'] ?? null ) !== $content ) {
 			throw new RuntimeException( 'File canary readback unavailable.' );
@@ -326,13 +332,14 @@ final class OutboundFileCanary {
 	 * reservation precedes every mutation. Unknown outcomes are never retried.
 	 *
 	 * @param Runner $runner Existing Runner from Plugin::boot.
+	 * @throws RuntimeException On a failed native step; caught before submitting the receipt.
 	 */
 	public static function tick( Runner $runner ): void {
 		if ( ! wp_doing_cron() || ! self::available() ) {
 			return;
 		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
-		$g = self::current( $site_key, $server_key );
+		$g                             = self::current( $site_key, $server_key );
 		if ( null === $g ) {
 			return;
 		}
@@ -344,18 +351,26 @@ final class OutboundFileCanary {
 		try {
 			// The nonce is retained only for this synchronous request.
 			$nonce = bin2hex( random_bytes( 16 ) );
-			$reply = self::send( 'poll', $g, array( 'consent_exp' => $g['expires'], 'nonce' => $nonce ), $site_key );
+			$reply = self::send(
+				'poll',
+				$g,
+				array(
+					'consent_exp' => $g['expires'],
+					'nonce'       => $nonce,
+				),
+				$site_key
+			);
 			if ( null === $reply || is_wp_error( $reply ) || 200 !== wp_remote_retrieve_response_code( $reply ) ||
 				'application/json' !== wp_remote_retrieve_header( $reply, 'content-type' ) ) {
 				return;
 			}
-			$body = wp_remote_retrieve_body( $reply );
+			$body  = wp_remote_retrieve_body( $reply );
 			$proof = wp_remote_retrieve_header( $reply, 'x-wp-read-signature' );
-			$j = is_string( $body ) && is_string( $proof ) ? self::verify_job( $g, $nonce, $body, $proof, $server_key, time() ) : null;
+			$j     = is_string( $body ) && is_string( $proof ) ? self::verify_job( $g, $nonce, $body, $proof, $server_key, time() ) : null;
 			if ( null === $j || self::current( $site_key, $server_key ) !== $g ) {
 				return;
 			}
-			$step = 'claim';
+			$step        = 'claim';
 			$fingerprint = hash( 'sha256', $body );
 			// Atomic insert-only reservation, using the existing processed store.
 			$store->begin( $claim, $fingerprint, self::ACTION );
@@ -364,13 +379,19 @@ final class OutboundFileCanary {
 			return;
 		}
 		$prior_user = get_current_user_id();
-		$result = array( 'status' => 'unknown', 'step' => $step );
+		$result     = array(
+			'status' => 'unknown',
+			'step'   => $step,
+		);
 		try {
 			wp_set_current_user( $g['owner'] );
-			$path = $g['path'];
-			$job = $j['job'];
-			$step = 'create';
-			$create = array( 'path' => $path, 'content' => self::ORIGINAL );
+			$path    = $g['path'];
+			$job     = $j['job'];
+			$step    = 'create';
+			$create  = array(
+				'path'    => $path,
+				'content' => self::ORIGINAL,
+			);
 			$preview = self::run( $runner, $job, 'create-preview', 'filesystem.create_text', $create, true );
 			if ( ( $preview['before']['exists'] ?? null ) !== false || $j['exp'] <= time() ||
 				self::current( $site_key, $server_key ) !== $g || ! current_user_can( 'manage_options' ) ||
@@ -380,43 +401,87 @@ final class OutboundFileCanary {
 			// One approved, synchronous transaction. The lease limits the start,
 			// not the already authorized restoration and cleanup.
 			self::run( $runner, $job, 'create', 'filesystem.create_text', $create, false );
-			$step = 'read';
+			$step     = 'read';
 			$original = self::read( $runner, $job, 'read', $path, self::ORIGINAL );
-			$step = 'write';
-			self::run( $runner, $job, 'write', 'filesystem.write_text', array( 'path' => $path, 'content' => self::CHANGED, 'expected_sha256' => $original ), false );
-			$step = 'verify';
+			$step     = 'write';
+			self::run(
+				$runner,
+				$job,
+				'write',
+				'filesystem.write_text',
+				array(
+					'path'            => $path,
+					'content'         => self::CHANGED,
+					'expected_sha256' => $original,
+				),
+				false
+			);
+			$step    = 'verify';
 			$changed = self::read( $runner, $job, 'verify', $path, self::CHANGED );
-			$step = 'restore';
-			self::run( $runner, $job, 'restore', 'filesystem.write_text', array( 'path' => $path, 'content' => self::ORIGINAL, 'expected_sha256' => $changed ), false );
-			$step = 'restore_verify';
+			$step    = 'restore';
+			self::run(
+				$runner,
+				$job,
+				'restore',
+				'filesystem.write_text',
+				array(
+					'path'            => $path,
+					'content'         => self::ORIGINAL,
+					'expected_sha256' => $changed,
+				),
+				false
+			);
+			$step     = 'restore_verify';
 			$restored = self::read( $runner, $job, 'restore-verify', $path, self::ORIGINAL );
-			$step = 'remove';
-			$removed = self::run( $runner, $job, 'remove', 'filesystem.delete_text', array( 'path' => $path, 'expected_sha256' => $restored ), false );
-			$absence = self::run( $runner, $job, 'absence', 'filesystem.create_text', $create, true );
+			$step     = 'remove';
+			$removed  = self::run(
+				$runner,
+				$job,
+				'remove',
+				'filesystem.delete_text',
+				array(
+					'path'            => $path,
+					'expected_sha256' => $restored,
+				),
+				false
+			);
+			$absence  = self::run( $runner, $job, 'absence', 'filesystem.create_text', $create, true );
 			if ( ( $removed['after']['exists'] ?? null ) !== false || ( $absence['before']['exists'] ?? null ) !== false ) {
 				throw new RuntimeException( 'File canary removal unverified.' );
 			}
-			$step = 'finalize';
+			$step     = 'finalize';
 			$complete = array(
-				'status' => 'complete',
+				'status'          => 'complete',
 				'original_sha256' => $original,
-				'changed_sha256' => $changed,
+				'changed_sha256'  => $changed,
 				'restored_sha256' => $restored,
-				'removed' => true,
+				'removed'         => true,
 			);
 			$store->put( $claim, $fingerprint, self::ACTION, hash( 'sha256', (string) wp_json_encode( $complete ) ), true );
 			$result = $complete;
 		} catch ( Throwable $error ) {
 			// Keep the pending claim and native recovery records. Never guess
 			// ownership or retry a failed write/delete after an ambiguous result.
-			$result = array( 'status' => 'unknown', 'step' => $step );
+			$result = array(
+				'status' => 'unknown',
+				'step'   => $step,
+			);
 		} finally {
 			wp_set_current_user( $prior_user );
 		}
 		try {
-			self::send( 'result', $g, array( 'job' => $j['job'], 'result' => $result ), $site_key );
+			self::send(
+				'result',
+				$g,
+				array(
+					'job'    => $j['job'],
+					'result' => $result,
+				),
+				$site_key
+			);
 		} catch ( Throwable $error ) {
 			// The central job stays dispatched/unknown. No new mutation.
+			return;
 		}
 	}
 }
