@@ -8,7 +8,7 @@ import {boundedJson} from '../../src/site-read-broker.mjs';
 import {PREPARE_INGRESS,ABORT_INGRESS,
   ID,HEX,WP_TOKEN,PKCE,exact,record,fail,digestHex,randomHex,challenge,bindingOf,wordpressAuthorizeUrl} from '../../src/wordpress-oauth-contract.mjs';
 import {createEnrollmentSessionStore} from './enrollment-session.mjs';
-import {configurationRequest,configurationPage,readConfigurationOrigin} from './site-configuration.mjs';
+import {configurationRequest,configurationPage,readConfigurationOrigin,publicEntryQuery} from './site-configuration.mjs';
 export const enrollmentPaths=ALL_ENROLLMENT_PATHS;
 const safeToken=x=>typeof x==='string'&&x.length>=20&&x.length<=4096&&!/[\s\x00-\x1f\x7f]/.test(x);
 const safeId=x=>typeof x==='string'&&x.length>=3&&x.length<=2048&&!/[\s\x00-\x1f\x7f]/.test(x);
@@ -82,7 +82,7 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
     }
   }
   async function start(url){
-    if(url.search.length>512||[...url.searchParams.keys()].length!==1)fail();
+    if(!publicEntryQuery(url,true))fail();
     return startApproved(approvedOrigin(url.searchParams.get('origin'),origins));
   }
   async function startApproved(origin,signal){

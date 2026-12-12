@@ -9,11 +9,22 @@ const LIMIT=1024;
 const STYLE=':root{color-scheme:light; font-family:system-ui,sans-serif;color:#15243b;background:#f3f6fb}body{margin:0}main{box-sizing:border-box;max-width:40rem;margin:clamp(1rem,7vw,5rem) auto;padding:clamp(1.25rem,5vw,3rem);background:#fff;border:1px solid #d8e1ee;border-radius:1rem}h1{font-size:1.75rem;line-height:1.2}p,li{line-height:1.6}label{display:block;font-weight:600;margin-top:1.5rem}input,button{box-sizing:border-box;width:100%;font:inherit;padding:.8rem;margin:.6rem 0;border-radius:.45rem}input{border:1px solid #526582}button{border:1px solid #164cb0;background:#164cb0;color:white;font-weight:600;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #072b70;outline-offset:3px}.eyebrow{color:#285291;font-size:.85rem;font-weight:700;letter-spacing:.06em}.notice{padding:1rem;background:#eef3fb;border-radius:.5rem}small{color:#42556f}';
 const b64=bytes=>btoa(String.fromCharCode(...bytes));
 
+// Ignore only the known ChatGPT link marker on the public entry GETs.
+// Never pass it into OAuth state, callbacks, token requests or form POSTs.
+export function publicEntryQuery(url,expectsOrigin=false){
+  if(url.search.length>512)return false;
+  const q=url.searchParams;
+  const names=[...q.keys()];
+  if(names.some(k=>q.getAll(k).length!==1))return false;
+  if(expectsOrigin&&!q.has('origin'))return false;
+  return names.every(k=>(expectsOrigin&&k==='origin')||(k==='utm_source'&&q.get(k)==='chatgpt.com'));
+}
+
 export function configurationRequest(request,profile){
   const selected=readProfile(profile);
   const url=new URL(request.url);
   return url.origin===STAGING.issuer&&url.pathname===selected.configure&&
-    url.search===''&&!request.headers.has('authorization');
+    (url.search===''||(request.method==='GET'&&publicEntryQuery(url)))&&!request.headers.has('authorization');
 }
 
 export async function configurationPage(status=200,profile){
