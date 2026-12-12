@@ -88,7 +88,11 @@ final class OutboundReadClient {
 		return hash_hkdf( 'sha256', implode( "\0", $parts ), 32, 'webactueel/wordpress-outbound-key-storage/v1', $origin );
 	}
 
-	/** Read an uncached encrypted configuration, never an arbitrary option. */
+	/**
+	 * Read an uncached encrypted configuration, never an arbitrary option.
+	 *
+	 * @return mixed Stored option or false.
+	 */
 	private static function key_record() {
 		wp_cache_delete( self::KEY_OPTION, 'options' );
 		return get_option( self::KEY_OPTION, false );
@@ -206,10 +210,6 @@ final class OutboundReadClient {
 	public static function keys_enabled( string $site_key, string $server_key ): bool {
 		if ( ! self::setup_available() ) {
 			return false;
-		}
-		if ( defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) && false === self::key_record() ) {
-			// Backward-compatible explicit operator-managed server configuration.
-			return true;
 		}
 		list( $site, $server ) = self::configured_keys();
 		return '' !== $site && '' !== $server && hash_equals( $site, $site_key ) && hash_equals( $server, $server_key );

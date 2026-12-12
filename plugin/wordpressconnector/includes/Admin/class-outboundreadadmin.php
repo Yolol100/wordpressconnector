@@ -48,7 +48,7 @@ final class OutboundReadAdmin {
 			check_admin_referer( self::PAGE );
 			if ( 'prepare_keys' === $decision ) {
 				$public = isset( $_POST['wpconnector_outbound_server_public'] ) && is_string( $_POST['wpconnector_outbound_server_public'] )
-					? wp_unslash( $_POST['wpconnector_outbound_server_public'] ) : '';
+					? sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_server_public'] ) ) : '';
 				$ready  = OutboundReadClient::prepare_keys( $public );
 				echo $ready
 					? '<p>De lokale sleutels zijn veilig opgeslagen. Er is nog geen leestoegang verleend.</p>'

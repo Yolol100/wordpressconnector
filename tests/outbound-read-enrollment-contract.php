@@ -20,11 +20,13 @@ namespace {
 	use Webactueel\WordPressConnector\Security\OutboundReadProtocol;
 	use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization as Authorization;
 	use Webactueel\WordPressConnector\Security\OutboundReadClient as Client;
+	use Webactueel\WordPressConnector\Admin\OutboundReadAdmin as Admin;
 
 	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundreadprotocol.php';
 	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundreadenrollment.php';
 	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundlocalauthorization.php';
 	require __DIR__ . '/../plugin/wordpressconnector/includes/Security/class-outboundreadclient.php';
+	require __DIR__ . '/../plugin/wordpressconnector/includes/Admin/class-outboundreadadmin.php';
 
 	function is_admin(): bool {
 		return $GLOBALS['fixture_admin'];
@@ -54,6 +56,35 @@ namespace {
 		return true;
 	}
 
+	// The same private admin controller is exercised with only core-function fixtures.
+	function nocache_headers(): void {}
+	function wp_die( $message ): void { throw new RuntimeException( $message ); }
+	function esc_html( $value ): string { return htmlspecialchars( $value, ENT_QUOTES, 'UTF-8' ); }
+	function esc_textarea( $value ): string { return esc_html( $value ); }
+	function sanitize_key( $value ): string { return preg_replace( '/[^a-z0-9_-]/', '', strtolower( $value ) ); }
+	function sanitize_text_field( $value ): string { return trim( strip_tags( $value ) ); }
+	function sanitize_textarea_field( $value ): string { return sanitize_text_field( $value ); }
+	function wp_unslash( $value ) { return stripslashes( $value ); }
+	function wp_nonce_field( $action ): void { echo '<input name="_wpnonce" type="hidden" value="fixture">'; }
+	function check_admin_referer( $action ): void {
+		if ( 'wpconnector-outbound-read' !== $action || ( $_POST['_wpnonce'] ?? null ) !== 'fixture' ) {
+			throw new RuntimeException( 'Invalid fixture nonce' );
+		}
+	}
+	function add_options_page( ...$args ): void { $GLOBALS['fixture_page'] = $args[3]; }
+	function admin_page( array $post = array() ): string {
+		$_POST = $post;
+		ob_start();
+		try {
+			Admin::render();
+			return ob_get_clean();
+		} catch ( Throwable $error ) {
+			ob_end_clean();
+			throw $error;
+		} finally {
+			$_POST = array();
+		}
+	}
 	function add_action( $hook, $callback ): void { $GLOBALS['fixture_actions'][$hook] = $callback; }
 	function wp_doing_cron(): bool { return $GLOBALS['fixture_cron']; }
 	function wp_next_scheduled( $hook ) { return $GLOBALS['fixture_events'][$hook]['time'] ?? false; }
@@ -98,6 +129,24 @@ namespace {
 	$GLOBALS['fixture_ssl']     = true;
 	$GLOBALS['fixture_site']    = 'https://first.example.org';
 	$GLOBALS['fixture_options'] = array();
+	$GLOBALS['fixture_events']  = array();
+	$GLOBALS['fixture_actions'] = array();
+	if ( '--opt-out' === ( $argv[1] ?? '' ) ) {
+		define( 'WPCONNECTOR_OUTBOUND_READ_ENABLED', false );
+		$key = sodium_bin2base64( sodium_crypto_sign_publickey( sodium_crypto_sign_keypair() ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+		check_enrollment( ! Client::setup_available() && ! Client::prepare_keys( $key ), 'Explicit server opt-out denies setup' );
+		check_enrollment( array( '', '' ) === Client::configured_keys() && false === get_option( Client::KEY_OPTION, false ), 'Opt-out stores no keys' );
+		Admin::add_page();
+		check_enrollment( ! isset( $GLOBALS['fixture_page'] ), 'Opt-out hides admin menu' );
+		try {
+			admin_page();
+			check_enrollment( false, 'Opt-out must deny render' );
+		} catch ( RuntimeException $error ) {
+			check_enrollment( 'Geen toegang.' === $error->getMessage(), 'Direct admin page denied by opt-out' );
+		}
+		echo "PASS: explicit server opt-out blocks preparation and admin UI\n";
+		exit;
+	}
 	$site_keys   = sodium_crypto_sign_keypair();
 	$site_secret = sodium_crypto_sign_secretkey( $site_keys );
 	$site_public = sodium_crypto_sign_publickey( $site_keys );
@@ -128,16 +177,32 @@ namespace {
 	$GLOBALS['fixture_ssl'] = true;
 	check_enrollment( ! Client::prepare_keys( str_repeat( 'A', 42 ) . 'B' ), 'Reject noncanonical app verification key' );
 	check_enrollment( false === get_option( Client::KEY_OPTION, false ), 'Rejected provisioning is read-only' );
-	check_enrollment( Client::prepare_keys( $public_key ), 'Prepare and read back independent encrypted local keys' );
+	Admin::register();
+	check_enrollment( isset( $GLOBALS['fixture_actions']['admin_menu'] ), 'Private admin menu registered' );
+	Admin::add_page();
+	check_enrollment( 'wpconnector-outbound-read' === $GLOBALS['fixture_page'], 'Owner-only settings screen available' );
+	$screen = admin_page();
+	check_enrollment( false !== strpos( $screen, 'Bereid lokale sleutels voor' ) && false === get_option( Client::KEY_OPTION, false ), 'Page view performs no writes' );
+	try {
+		admin_page( array( 'wpconnector_outbound_decision' => 'prepare_keys', 'wpconnector_outbound_server_public' => $public_key ) );
+		check_enrollment( false, 'Missing nonce must deny preparation' );
+	} catch ( RuntimeException $error ) {
+		check_enrollment( 'Invalid fixture nonce' === $error->getMessage(), 'CSRF rejected before write' );
+	}
+	check_enrollment( false === get_option( Client::KEY_OPTION, false ), 'Failed nonce created no keys' );
+	$screen = admin_page( array( '_wpnonce' => 'fixture', 'wpconnector_outbound_decision' => 'prepare_keys', 'wpconnector_outbound_server_public' => $public_key ) );
+	check_enrollment( false !== strpos( $screen, 'De lokale sleutels zijn veilig opgeslagen' ), 'Owner admin form prepared and read back encrypted keys' );
 	list( $managed_site, $managed_server ) = Client::configured_keys();
 	check_enrollment( 64 === strlen( $managed_site ) && $managed_server === $server && $managed_site !== $site_secret, 'Site key generated locally and independently' );
 	$record = get_option( Client::KEY_OPTION, false );
 	check_enrollment( array_keys( $record ) === array( 'v', 'origin', 'nonce', 'sealed' ), 'Only encrypted record persisted, no raw private key' );
-	check_enrollment( false === strpos( serialize( $record ), sodium_bin2base64( $managed_site, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'Plaintext private key absent from stored option' );
+	check_enrollment( false === strpos( serialize( $record ) . $screen, sodium_bin2base64( $managed_site, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'Plaintext private key absent from stored option and HTML' );
+	check_enrollment( false !== strpos( $screen, sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $managed_site ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'Only public site key shown for independent pin verification' );
 	check_enrollment( false === get_option( Authorization::OPTION, false ) && false === wp_next_scheduled( Client::CRON_HOOK ), 'Preparation does not approve or schedule' );
 	check_enrollment( ! Client::prepare_keys( $public_key ) && get_option( Client::KEY_OPTION, false ) === $record, 'Duplicate preparation cannot rotate keys' );
 	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Unconfigured key cannot obtain managed consent' );
-	check_enrollment( Authorization::approve( $managed_site, $managed_server ), 'Independent explicit managed read approval' );
+	$approved = admin_page( array( '_wpnonce' => 'fixture', 'wpconnector_outbound_decision' => 'approve' ) );
+	check_enrollment( false !== strpos( $approved, 'Lokale toestemming voor alleen lezen vastgelegd' ), 'Independent explicit managed read approval' );
 	$managed_grant = Authorization::current( $managed_site, $managed_server );
 	check_enrollment( '' !== $managed_grant && is_array( OutboundReadEnrollment::proof( $claim, $managed_grant, $managed_site, $managed_server ) ), 'Managed keys sign only after consent' );
 	$GLOBALS['fixture_site'] = 'https://copied.example.org';
@@ -149,9 +214,9 @@ namespace {
 	$GLOBALS['fixture_options'][Client::KEY_OPTION] = $record;
 	check_enrollment( Authorization::revoke() && ! Authorization::active( $managed_grant, $managed_site, $managed_server ), 'Revocation stops managed reads; key remains for explicit retirement' );
 	check_enrollment( get_option( Client::KEY_OPTION, false ) === $record, 'Revocation does not silently rotate site key' );
-	delete_option( Client::KEY_OPTION ); // Disposable test fixture only; exercise legacy compatibility below.
-	echo "PASS: owner-only local encrypted key preparation, tamper/clone denial, no implicit consent, no rotation\n";
-	define( 'WPCONNECTOR_OUTBOUND_READ_ENABLED', true );
+	$site_secret = $managed_site;
+	$site_public = sodium_crypto_sign_publickey_from_secretkey( $site_secret );
+	echo "PASS: owner-only local encrypted key preparation, private nonce-checked UI, tamper/clone denial, no implicit consent, no rotation\n";
 	check_enrollment( '' === Authorization::current( $site_secret, $server ), 'No implicit local consent' );
 	$GLOBALS['fixture_admin'] = false;
 	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Approval requires administrator' );
@@ -194,7 +259,10 @@ namespace {
 	check_enrollment( Authorization::revoke(), 'First site consent removed' );
 	$GLOBALS['fixture_site'] = 'https://second.example.org';
 	check_enrollment( ! Authorization::approve( $site_secret, $site_public ), 'Site and app key must differ' );
-	$second_secret = sodium_crypto_sign_secretkey( sodium_crypto_sign_keypair() );
+	delete_option( Client::KEY_OPTION ); // Separate disposable installation.
+	check_enrollment( Client::prepare_keys( $public_key ), 'Second independent origin prepares a unique key' );
+	list( $second_secret, $second_server ) = Client::configured_keys();
+	check_enrollment( $second_secret !== $site_secret && $second_server === $server, 'Independent key on second origin' );
 	check_enrollment( Authorization::approve( $second_secret, $server ), 'Second independent origin may approve' );
 	$second_local = Authorization::current( $second_secret, $server );
 	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $second_local, $second_secret, $server ), 'First site challenge denied on second site' );
@@ -206,8 +274,13 @@ namespace {
 	$GLOBALS['fixture_requests'] = 0;
 	$GLOBALS['fixture_http'] = 204;
 	$GLOBALS['fixture_public'] = sodium_crypto_sign_publickey_from_secretkey( $second_secret );
+	// Legacy server-controlled mode remains supported and authoritative.
+	delete_option( Client::KEY_OPTION ); // Disposable fixture only.
+	define( 'WPCONNECTOR_OUTBOUND_READ_ENABLED', true );
 	define( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET', sodium_bin2base64( $second_secret, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) );
 	define( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) );
+	check_enrollment( Client::configured_keys() === array( $second_secret, $server ), 'Explicit legacy constants remain authoritative' );
+	check_enrollment( ! Client::can_prepare_keys() && ! Client::keys_enabled( $site_secret, $server ), 'Legacy keys cannot be shadowed or substituted' );
 	Client::register();
 	check_enrollment( isset( $GLOBALS['fixture_actions'][Client::CRON_HOOK] ), 'One native cron callback registered' );
 	$binding = str_repeat( 'e', 32 );
