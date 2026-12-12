@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.21
+Stable tag: 1.20.22
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,10 @@ For full historic release notes and security boundaries, see https://github.com/
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
 == Changelog ==
+
+= 1.20.22 =
+* Adds a uniform, explicitly administrator-approved read-only connection through the existing central WordPress Connector. Exact site approval, independent consent, HTTPS and revocation remain required. No file or write scope, automatic production authorization, or automatic rollout is enabled.
+* Release candidate: public publication, verified recovery, real site enrollment and ChatGPT read acceptance remain separate gates.
 
 = 1.20.21 =
 * Add an opt-in, read-only site identity connection through the existing Webactueel WordPress Connector. It remains disabled unless explicitly configured and independently approved.
