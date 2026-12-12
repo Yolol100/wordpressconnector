@@ -8,6 +8,8 @@ import { AccessDenied } from './site-policy.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { outboundReady, outboundConfigurationReady, outboundConfigurationUrl, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
 import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
+import {fileCanaryReady,fileCanaryTool,isFileCanaryRoute,handleFileCanaryHttp} from './outbound-file-canary.mjs';
+import {FILE_CANARY_SCOPE} from './outbound-file-canary-policy.mjs';
 import {STAGING} from '../staging-config.mjs';
 import { delegateDraftTitle, draftTitleAvailable, DRAFT_TITLE_SCOPE } from './draft-title-delegation.mjs';
 import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
@@ -83,6 +85,20 @@ function createServer() {
     },async ({site_id,site_url,job_id},context)=>{
       try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id,site_url));}
       catch{return toolFailure();}
+    });
+  }
+
+  // One isolated file roundtrip. No arbitrary path, file contents or action
+  // can be supplied by the MCP caller. Separate owner consent is signed by WP.
+  if(fileCanaryReady(bindings)){
+    server.registerTool('wordpress_file_canary_queued',{
+      description:'Request one disposable inert TXT-file roundtrip on the exact operator-approved staging site, or inspect the existing job by ID. The WordPress administrator must separately approve the generated file in the existing settings screen. Creates, reads, changes, verifies, restores and removes only that file. No existing files, active code, production or general write access. Never retry an unknown outcome.',
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      _meta:scopedSchemes([FILE_CANARY_SCOPE]),
+      inputSchema:{site_url:z.string().max(253),job_id:z.string().length(32).regex(/^[a-f0-9]+$/).optional()},
+    },async({site_url,job_id},context)=>{
+      try{return toolResponse(await fileCanaryTool(bindings,requestActor(context),site_url,job_id));}
+      catch{return {isError:true,content:[{type:'text',text:'File canary unavailable. Do not enqueue a duplicate or retry an unknown outcome.'}]};}
     });
   }
 
@@ -247,6 +263,7 @@ const oauthResource = new OAuthResourceServer({
 export default {
   fetch(request,env,context) {
     if(isOutboundReadRoute(request))return handleOutboundReadHttp(request,env);
+    if(isFileCanaryRoute(request))return handleFileCanaryHttp(request,env);
     return oauthResource.fetch(request,env,context);
   },
 };

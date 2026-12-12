@@ -32,7 +32,7 @@ export function outboundConfigurationUrl(env,actor){
   return STAGING.issuer+OUTBOUND_CONFIGURE_PATH;
 }
 
-export async function outwardQueue(env,verifySigner=false) {
+export async function loadOutboundKeys(env,verifySigner=false) {
   if(!outboundReady(env))throw new Error('Outbound read disabled');
   const [signer,storage]=await Promise.all([env.OUTBOUND_READ_JOB_SIGNER.get(),env.OUTBOUND_READ_RESULT_KEY.get()]);
   const raw=JSON.parse(signer);
@@ -48,6 +48,11 @@ export async function outwardQueue(env,verifySigner=false) {
     const probe=new TextEncoder().encode('webactueel/outbound-key-verification/v1');
     if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',jobKey,probe),probe))throw new Error('Outbound signing proof failed');
   }
+  return {jobKey,resultKey};
+}
+
+export async function outwardQueue(env,verifySigner=false) {
+  const {jobKey,resultKey}=await loadOutboundKeys(env,verifySigner);
   return createOutboundReadQueue({db:env.REGISTRY,jobKey,resultKey,now:()=>Math.floor(Date.now()/1000),
     serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY});
 }
@@ -56,7 +61,7 @@ export function isOutboundReadRoute(request) {
   return routes.has(new URL(request.url).pathname);
 }
 
-async function limitedBody(request,limit) {
+export async function limitedBody(request,limit) {
   const reader=request.body?.getReader();
   if(!reader)throw new Error('Missing body');
   const chunks=[];let length=0,finished=false;

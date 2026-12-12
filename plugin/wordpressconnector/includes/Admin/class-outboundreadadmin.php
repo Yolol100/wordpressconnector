@@ -14,6 +14,7 @@ use Webactueel\WordPressConnector\Security\CentralService;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
+use Webactueel\WordPressConnector\Security\OutboundFileCanary;
 
 /**
  * The owner approves the exact site and read-only automatic processing.
@@ -156,10 +157,28 @@ final class OutboundReadAdmin {
 		if ( '' === $session || 'POST' !== self::method() ) {
 			wp_die( 'Geen toegang.' );
 		}
-		check_admin_referer( self::CONNECT );
 		$decision = isset( $_POST['wpconnector_outbound_decision'] ) && is_string( $_POST['wpconnector_outbound_decision'] )
 			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
+		// Distinct local consent. The normal read approval cannot authorize this.
+		if ( in_array( $decision, array( 'canary_approve', 'canary_revoke' ), true ) ) {
+			check_admin_referer( 'wpconnector_outbound_file_canary' );
+			if ( ! class_exists( OutboundFileCanary::class ) ) {
+				self::back( 'canary_unavailable' );
+			}
+			if ( 'canary_revoke' === $decision ) {
+				self::back( OutboundFileCanary::revoke() ? 'canary_revoked' : 'canary_unavailable' );
+			}
+			$path = isset( $_POST['wpconnector_canary_path'] ) && is_string( $_POST['wpconnector_canary_path'] )
+				? sanitize_text_field( wp_unslash( $_POST['wpconnector_canary_path'] ) ) : '';
+			// The sanitized path is not a free-form target. It must also match
+			// the exact locally derived path shown by this form.
+			self::back( OutboundFileCanary::approve( $path ) ? 'canary_approved' : 'canary_unavailable' );
+		}
+		check_admin_referer( self::CONNECT );
 		if ( 'disconnect' === $decision ) {
+			if ( class_exists( OutboundFileCanary::class ) && ! OutboundFileCanary::revoke() ) {
+				self::back( 'unconfirmed' );
+			}
 			list( $site_key ) = OutboundReadClient::configured_keys();
 
 			$binding = OutboundReadClient::saved_binding();
@@ -410,6 +429,34 @@ final class OutboundReadAdmin {
 		if ( '' !== $grant || '' !== $binding || false !== self::pending() ) {
 			echo '<button name="wpconnector_outbound_decision" value="disconnect" class="button">Trek toegang in</button>';
 		}
-		echo '</form></div>';
+		echo '</form>';
+		if ( class_exists( OutboundFileCanary::class ) && OutboundFileCanary::available() ) {
+			self::render_canary();
+		}
+		echo '</div>';
+	}
+
+	/** Render a separate, exact staging-only owner authorization. */
+	private static function render_canary(): void {
+		$path = OutboundFileCanary::approval_path();
+		$existing = OutboundFileCanary::has_consent();
+		if ( '' === $path && ! $existing ) {
+			return;
+		}
+		echo '<hr><h2>Eenmalige staging-bestandstest</h2>';
+		echo '<p>Dit is aparte toestemming voor één tijdelijk TXT-bestand. De test maakt het bestand aan, leest het terug, wijzigt het, controleert de wijziging, herstelt de originele inhoud en verwijdert alleen dit eigen bestand. Geen bestaande bestanden of code worden aangepast. De toestemming vervalt na 30 minuten. Intrekken stopt nieuwe opdrachten; een al gestarte test mag alleen de afgesproken cyclus afronden. Bij een onzekere uitkomst is handmatige controle nodig.</p>';
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( 'wpconnector_outbound_file_canary' );
+		echo '<input type="hidden" name="action" value="wpconnector_outbound_connect">';
+		if ( '' !== $path ) {
+			echo '<p>Exact testbestand: <code>' . esc_html( $path ) . '</code></p>';
+			echo '<input type="hidden" name="wpconnector_canary_path" value="' . esc_attr( $path ) . '">';
+			echo '<button name="wpconnector_outbound_decision" value="canary_approve" class="button">Sta eenmalige bestandstest toe</button>';
+		}
+		if ( $existing ) {
+			echo '<p>De afzonderlijke toestemming is opgeslagen. Dit bewijst nog geen uitgevoerde test.</p>';
+			echo '<button name="wpconnector_outbound_decision" value="canary_revoke" class="button">Trek toestemming voor bestandstest in</button>';
+		}
+		echo '</form>';
 	}
 }

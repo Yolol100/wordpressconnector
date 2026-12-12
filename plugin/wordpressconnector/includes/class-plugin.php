@@ -54,6 +54,7 @@ use Webactueel\WordPressConnector\MCP\Controller as McpController;
 use Webactueel\WordPressConnector\Security\OAuthResourceServer;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
+use Webactueel\WordPressConnector\Security\OutboundFileCanary;
 use Webactueel\WordPressConnector\Security\ReleaseApproval;
 use Webactueel\WordPressConnector\Runtime\ProcessedStore;
 use Webactueel\WordPressConnector\Runtime\Registry;
@@ -124,6 +125,7 @@ final class Plugin {
 		do_action( 'wpconnector_register_actions', $registry );
 
 		$runner = new Runner( $registry, new SnapshotStore(), new ProcessedStore() );
+		add_action( OutboundReadClient::CRON_HOOK, static function () use ( $runner ): void { OutboundFileCanary::tick( $runner ); }, 20 );
 		( new Settings() )->register();
 		( new ElementorJsonExport() )->register();
 		( new ElementorJsonImport() )->register();

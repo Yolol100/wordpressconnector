@@ -5,7 +5,8 @@ import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 import {DIRECT_DRAFT_TITLE_SCOPE} from '../../src/direct-draft-title-broker.mjs';
 import {DIRECT_MANAGEMENT_SCOPES} from '../../src/management-policy.mjs';
 const managementScopes=Object.values(DIRECT_MANAGEMENT_SCOPES);
-const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes];
+import {FILE_CANARY_SCOPE} from '../../src/outbound-file-canary-policy.mjs';
+const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes,FILE_CANARY_SCOPE];
 const direct=s=>Array.isArray(s)?s.filter(x=>allDirect.includes(x)):[];
 export function directTitleOAuthPolicy(env,base){
   const pins=new Map();
@@ -21,6 +22,7 @@ export function directTitleOAuthPolicy(env,base){
   }
   const enabled=enable(env.SITE_DIRECT_DRAFT_TITLE_ENABLED,env.SITE_DIRECT_DRAFT_TITLE_CLIENT_ID,[DIRECT_DRAFT_TITLE_SCOPE]);
   enable(env.SITE_DIRECT_MANAGEMENT_ENABLED,env.SITE_DIRECT_MANAGEMENT_CLIENT_ID,managementScopes);
+  enable(env.OUTBOUND_FILE_CANARY_ENABLED,env.OUTBOUND_FILE_CANARY_CLIENT_ID,[FILE_CANARY_SCOPE]);
   // One existing app, not another OAuth identity with overlapping privileges.
   if(new Set(pins.values()).size>1)throw Error('Direct capabilities must use the same approved client');
   function accept(request){

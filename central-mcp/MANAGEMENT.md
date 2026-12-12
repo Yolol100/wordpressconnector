@@ -201,3 +201,43 @@ scope rollout must pass separate acceptance before live enablement.
 The existing signed outbound identity reader and conditional management tools now have a combined isolated MCP/OAuth/D1 regression. The same registered app first obtains only `sites:read`, completes signed identity jobs for two synthetic origins, and cannot retrieve another site's result or reuse a consumed result. A write attempt remains denied before any native preparation. The conditional management tools explicitly advertise their existing OAuth scopes as alternatives paired with `sites:read`; the selected capability and its independent exact site/target grant are still checked at dispatch. A write scope without the separate central write grant is denied while the read binding remains active. The direct fixture then reads, prepares, changes, independently verifies and restores each approved synthetic target; grant revocation and replay remain denied. The existing direct draft-title runtime also checks its exact scope metadata. Both scripts are included in the existing Central MCP CI workflow.
 
 This is a fixture composition only, using the existing outbound read contract and the existing private management broker with synthetic native objects. It does not attach a native write port to the live signed outbound reader, and it must not be deployed as a combined profile. The current outbound local consent and v1 envelope authorize only `site.identity.inspect`; do not widen that grant, reuse a read lease for mutation, or substitute a different live transport. The next real integration must separately authorize a single exact staging draft or disposable asset at WordPress and the central registry, adapt the existing broker's durable recovery and verified transaction to an explicitly versioned signed job (including terminal/unknown-outcome reconciliation), and prove the native write and restoration before enabling it in the existing app. Existing read-only sites and old clients remain unchanged.
+
+## First signed outbound file canary (candidate, default off)
+
+The single existing app conditionally exposes `wordpress_file_canary_queued`.
+It accepts only the exact pinned HTTPS staging origin and optional existing job
+identifier. A distinct OAuth scope `sites:file-canary` is pinned to the same
+approved MCP OAuth client. The central resource additionally requires its
+own explicit staging flag and one exact operator-approved origin. Existing
+read-only grants do not enable this tool; general site write grants remain
+unchanged. The native WordPress environment must explicitly be staging,
+and the local authenticated administrator must give a separate nonce-protected
+approval for the generated TXT path in the existing connection screen. No
+client domain is hardcoded in the repository.
+
+The poll and job are signed in a separate protocol domain using the existing
+site and pinned service keys. The signed approval identifies exactly one
+binding, current local read enrollment, inert path and bounded deadline.
+The server never issues a second dispatch for the same origin, even after
+re-enrollment. A durable local insert-only claim precedes native operations.
+All file operations use the existing Runner, FilesystemAdapter, policy,
+per-operation mutation lock, checksum guards and rollback snapshots. The
+only possible sequence is exclusive creation of fixed synthetic bytes in the
+approved theme directory, independent readback, replacement with fixed
+synthetic bytes, independent readback, restoration, independent readback
+and checksum-guarded removal of that temporary file. An existing path is
+refused. No arbitrary path, contents, published content or executable file
+is accepted. A missing receipt or interrupted operation is unknown, not proof
+of no change. The original durable claim and native recovery records remain
+for reconciliation; there is no automatic retry or reset. The cleanup is
+only for the newly created fixture file, not any existing site asset.
+
+The new SQL schema is opt-in, not a deployment migration. Do not enable the
+feature until both gateway and auth deployment pins, the exact staging
+environment, independently approved local consent and real native file
+roundtrip are verified. The Node test covers signed dispatch, replay,
+revocation and exact scope. The PHP contract uses synthetic core functions
+and Runner state, but real Sodium and the actual canary implementation.
+It does not establish real WordPress, live MCP OAuth consent, or filesystem
+integration. Before a live test verify both Worker versions and the installed
+signed plugin release; preserve existing bindings and read functionality.
