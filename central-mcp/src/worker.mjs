@@ -67,11 +67,15 @@ function createServer() {
 
   if (outboundReady(bindings)) {
     server.registerTool('wordpress_site_identity_read_queued', {
-      description: 'Queue an approved read of the WordPress site identity. Collect using the returned job_id. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. It never changes WordPress, and cannot read posts, files or plugins.',
+      description: 'Queue an approved read of the WordPress site identity. Provide exactly one of site_url (the exact HTTPS website root) or site_id (from the approved site list). Collect using the returned site_id and job_id, or the same site_url and job_id. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. Never changes WordPress or reads posts, files or plugins.',
       annotations: {readOnlyHint:true,destructiveHint:false,idempotentHint:false,openWorldHint:false},
-      inputSchema: {site_id:z.string().min(3).max(80),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
-    },async ({site_id,job_id},context)=>{
-      try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id));}
+      inputSchema: {
+        site_id:z.string().min(3).max(80).optional(),
+        site_url:z.string().max(253).optional(),
+        job_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),
+      },
+    },async ({site_id,site_url,job_id},context)=>{
+      try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id,site_url));}
       catch{return toolFailure();}
     });
   }
