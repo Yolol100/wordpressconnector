@@ -17,7 +17,7 @@ use Webactueel\WordPressConnector\Runtime\Registry;
  * The signed transport must also enforce central scope, site and target grants.
  */
 final class OutboundManagementAuthorization {
-	public const OPTION = 'wpconnector_outbound_management';
+	public const OPTION = 'wpconnector_outbound_management_authorization';
 	private const TTL   = 2592000;
 
 	/**
@@ -167,7 +167,8 @@ final class OutboundManagementAuthorization {
 			! is_int( $record['owner'] ?? null ) || ! is_int( $record['expires_at'] ?? null ) ||
 			$record['expires_at'] <= time() || $record['expires_at'] > time() + self::TTL ||
 			! is_string( $record['epoch'] ?? null ) || 1 !== preg_match( '/^[a-f0-9]{64}\z/', $record['epoch'] ) ||
-			! is_array( $record['actions'] ?? null ) || ! is_string( $record['actions'][ $name ] ?? null ) ) {
+			! is_array( $record['actions'] ?? null ) || ! is_string( $record['actions'][ $name ] ?? null ) ||
+			1 !== preg_match( '/^[a-f0-9]{64}\z/', $record['actions'][ $name ] ) ) {
 			return null;
 		}
 		foreach ( $context as $key => $value ) {

@@ -65,6 +65,9 @@ namespace {
 	$GLOBALS['binding'] = str_repeat( 'b', 32 );
 	Policy::setPublicRepositoryContext( false );
 	$r = fixture_registry();
+	$blocked = false;
+	try { Policy::assertOptionKeyAllowed( Grant::OPTION ); } catch ( RuntimeException $e ) { $blocked = true; }
+	check_grant( $blocked, 'Generic option access cannot modify owner authorization' );
 	check_grant( null === Grant::authorization( $r, 'post.list' ), 'Existing read grant never implies management' );
 	$catalog = Grant::catalog( $r );
 	check_grant( count( $catalog ) === 5 && $catalog['post.update']['eligible'] && ! $catalog['secret.read']['eligible'] && ! $catalog['system.update']['eligible'] && ! isset( $catalog['post.update']['handler'] ), 'Actual registry projection, no handler export, separate high risk' );

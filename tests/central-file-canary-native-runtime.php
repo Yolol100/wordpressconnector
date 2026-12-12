@@ -64,6 +64,9 @@ use Webactueel\WordPressConnector\Security\OutboundReadClient as Client;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization as ReadGrant;
 use Webactueel\WordPressConnector\Security\OutboundReadProtocol as Protocol;
 use Webactueel\WordPressConnector\Security\OutboundFileCanary as Canary;
+use Webactueel\WordPressConnector\Security\OutboundManagementAuthorization as ManagementGrant;
+use Webactueel\WordPressConnector\Runtime\Registry;
+use Webactueel\WordPressConnector\Adapters\FilesystemAdapter;
 use Webactueel\WordPressConnector\Runtime\ProcessedStore;
 use Webactueel\WordPressConnector\Runtime\SnapshotStore;
 function require_canary( bool $value, string $label ): void {
@@ -126,6 +129,22 @@ wp_set_current_user( 0 );
 do_action( Client::CRON_HOOK );
 require_canary( 0 === $polls, 'existing read consent alone does not send write poll' );
 wp_set_current_user( (int) $owner->ID );
+// Exercise the new grant against real registered native adapter metadata,
+// real WordPress user capabilities, non-autoloaded options and the read binding.
+$management_registry = new Registry();
+( new FilesystemAdapter() )->register( $management_registry );
+require_canary( null === ManagementGrant::authorization( $management_registry, 'filesystem.read_text' ), 'read pairing is not standing management consent' );
+$management_catalog = ManagementGrant::catalog( $management_registry );
+require_canary( isset( $management_catalog['filesystem.read_text'] ) && $management_catalog['filesystem.read_text']['eligible'] && ! isset( $management_catalog['filesystem.read_text']['handler'] ), 'native registry metadata projects into local management policy' );
+require_canary( ManagementGrant::approve( $management_registry, array( 'filesystem.read_text' ) ), 'independent local standing management grant saved' );
+require_canary( is_array( ManagementGrant::authorization( $management_registry, 'filesystem.read_text' ) ) && null === ManagementGrant::authorization( $management_registry, 'filesystem.write_text' ), 'standing permission does not authorize another native action' );
+$deny_owner = static function ( array $caps, string $cap ): array {
+	return 'manage_options' === $cap ? array( 'do_not_allow' ) : $caps;
+};
+add_filter( 'map_meta_cap', $deny_owner, 99, 2 );
+require_canary( null === ManagementGrant::authorization( $management_registry, 'filesystem.read_text' ), 'real owner capability downgrade invalidates management permission' );
+remove_filter( 'map_meta_cap', $deny_owner, 99 );
+require_canary( ManagementGrant::revoke() && null === ManagementGrant::authorization( $management_registry, 'filesystem.read_text' ), 'native standing management consent independently revoked' );
 $path = Canary::approval_path();
 require_canary( '' !== $path && ! file_exists( ABSPATH . $path ), 'unique test file absent initially' );
 $deny_theme = static function ( array $caps, string $cap ): array {
