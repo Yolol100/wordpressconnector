@@ -3,6 +3,8 @@ import { OUTBOUND_ACTION, OUTBOUND_AUDIENCE, OUTBOUND_CONFIGURE_PATH } from './o
 import { createOutboundReadQueue, OUTBOUND_JOB_TTL } from './outbound-read-queue.mjs';
 import { STAGING } from '../staging-config.mjs';
 import {outboundPublicKey} from './outbound-sites.mjs';
+import {AccessDenied} from './site-policy.mjs';
+import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 
 const routes=new Map([['/wordpress/outbound/read/poll','poll'],['/wordpress/outbound/read/result','result'],['/wordpress/outbound/read/revoke','revoke']]);
 const noStore={'cache-control':'no-store','x-content-type-options':'nosniff'};
@@ -100,8 +102,16 @@ export async function handleOutboundReadHttp(request,env) {
   }catch{return response(403);}
 }
 
-export async function queueTool(env,actor,site,trackingId) {
+export async function queueTool(env,actor,site,trackingId,siteUrl) {
+  if ((site===undefined)===(siteUrl===undefined)) throw new AccessDenied('Select exactly one site identifier or HTTPS origin');
   const q=await outwardQueue(env);
+  if(siteUrl!==undefined) {
+    const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,siteUrl);
+    if(sites.length!==1) throw new AccessDenied('Site unavailable');
+    site=sites[0].site_id;
+  }
+  // Both selectors still require the current signed outbound binding and grant.
+
   if(trackingId===undefined) {
     const id=await q.enqueue(actor,site,OUTBOUND_ACTION);
     return {site_id:site,job_id:id,status:'queued',executed:false,expires_in_seconds:OUTBOUND_JOB_TTL};
