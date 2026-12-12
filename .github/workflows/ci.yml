@@ -90,6 +90,28 @@ jobs:
           sha256sum "$RUNNER_TEMP/wordpressconnector-a.zip"
           sha256sum "$RUNNER_TEMP/wordpressconnector-a.spdx.json"
 
+      # An unpublished package for the explicitly selected staging candidate.
+      # Never promote a PR build to the canonical GitHub release or auto-update.
+      - name: Prepare verified staging candidate download
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'refactor/central-connector-simple-site-selection'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/staging-candidate"
+          cp "$RUNNER_TEMP/wordpressconnector-a.zip" "$RUNNER_TEMP/staging-candidate/wordpressconnector.zip"
+          cp "$RUNNER_TEMP/wordpressconnector-a.spdx.json" "$RUNNER_TEMP/staging-candidate/wordpressconnector.spdx.json"
+          cd "$RUNNER_TEMP/staging-candidate"
+          sha256sum wordpressconnector.zip > wordpressconnector.zip.sha256
+
+      - name: Upload staging candidate only (not a release)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'refactor/central-connector-simple-site-selection'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: wordpressconnector-staging-candidate
+          path: ${{ runner.temp }}/staging-candidate/
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Reject dangerous execution primitives
         shell: bash
         run: |
