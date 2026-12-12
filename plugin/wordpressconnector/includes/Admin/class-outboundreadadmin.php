@@ -163,6 +163,7 @@ final class OutboundReadAdmin {
 			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
 		if ( 'disconnect' === $decision ) {
 			list( $site_key ) = OutboundReadClient::configured_keys();
+
 			$binding = OutboundReadClient::saved_binding();
 			delete_option( self::PENDING_OPTION );
 			if ( ! OutboundLocalAuthorization::revoke() ) {
@@ -201,15 +202,16 @@ final class OutboundReadAdmin {
 				}
 				delete_option( self::PENDING_OPTION );
 			}
-			$state    = bin2hex( random_bytes( 32 ) );
-			$origin   = OutboundLocalAuthorization::origin();
-			$pending  = array(
+			$state   = bin2hex( random_bytes( 32 ) );
+			$origin  = OutboundLocalAuthorization::origin();
+			$pending = array(
 				'state'   => hash( 'sha256', $state ),
 				'session' => hash( 'sha256', $session ),
 				'user'    => get_current_user_id(),
 				'origin'  => $origin,
 				'grant'   => $grant,
 				'expires' => time() + 300,
+				'nonce'   => wp_create_nonce( self::RETURN_TO . ':' . hash( 'sha256', $state ) ),
 			);
 			if ( ! add_option( self::PENDING_OPTION, $pending, '', false ) || self::pending() !== $pending ) {
 				self::back( 'pending' );
@@ -238,6 +240,7 @@ final class OutboundReadAdmin {
 			}
 		} catch ( Throwable $error ) {
 			// Deliberately omit exception details and secret-bearing inputs.
+			self::back( 'unconfirmed' );
 		}
 		self::back( 'unconfirmed' );
 	}
@@ -267,7 +270,10 @@ final class OutboundReadAdmin {
 		$response = wp_safe_remote_post(
 			self::AUTH . self::SETUP . '/' . $step,
 			array(
-				'headers'             => array( 'Content-Type' => 'application/json', 'Cache-Control' => 'no-store' ),
+				'headers'             => array(
+					'Content-Type'  => 'application/json',
+					'Cache-Control' => 'no-store',
+				),
 				'body'                => wp_json_encode( $input ),
 				'timeout'             => 10,
 				'redirection'         => 0,
@@ -294,12 +300,18 @@ final class OutboundReadAdmin {
 		if ( '' === $session || 'GET' !== self::method() ) {
 			wp_die( 'Geen toegang.' );
 		}
+		$p = self::pending();
+		// Revalidate the initiating native session and nonce before consuming
+		// any callback parameter. The one-use OAuth state is checked below.
+		if ( ! is_array( $p ) || ! is_string( $p['state'] ?? null ) || ! is_string( $p['nonce'] ?? null ) ||
+			! wp_verify_nonce( $p['nonce'], self::RETURN_TO . ':' . $p['state'] ) ) {
+			self::back( 'unconfirmed' );
+		}
 		$state = isset( $_GET['state'] ) && is_string( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
 		$code  = isset( $_GET['code'] ) && is_string( $_GET['code'] ) ? sanitize_text_field( wp_unslash( $_GET['code'] ) ) : '';
-		$p     = self::pending();
 		$site  = OutboundLocalAuthorization::origin();
 		if ( 1 !== preg_match( '/^[a-f0-9]{64}$/D', $state ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $code ) ||
-			! is_array( $p ) || ! self::exact( $p, array( 'state', 'session', 'user', 'origin', 'grant', 'expires' ) ) ||
+			! is_array( $p ) || ! self::exact( $p, array( 'state', 'session', 'user', 'origin', 'grant', 'expires', 'nonce' ) ) ||
 			! is_string( $p['state'] ) || ! hash_equals( $p['state'], hash( 'sha256', $state ) ) ||
 			! is_string( $p['session'] ) || ! hash_equals( $p['session'], hash( 'sha256', $session ) ) ||
 			get_current_user_id() !== $p['user'] || $p['origin'] !== $site || ! is_string( $p['grant'] ) ||
@@ -307,6 +319,7 @@ final class OutboundReadAdmin {
 			self::back( 'unconfirmed' );
 		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+
 		$grant = $p['grant'];
 		if ( ! OutboundLocalAuthorization::active( $grant, $site_key, $server_key ) ||
 			! delete_option( self::PENDING_OPTION ) ) {
@@ -314,7 +327,14 @@ final class OutboundReadAdmin {
 		}
 		try {
 			$verifier = self::verifier( $state, $session );
-			$exchange = self::exchange( 'exchange', array( 'code' => $code, 'verifier' => $verifier, 'site' => $site ) );
+			$exchange = self::exchange(
+				'exchange',
+				array(
+					'code'     => $code,
+					'verifier' => $verifier,
+					'site'     => $site,
+				)
+			);
 			if ( ! is_array( $exchange ) || ! self::exact( $exchange, array( 'code', 'claim' ) ) ||
 				! is_string( $exchange['code'] ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $exchange['code'] ) ||
 				! is_array( $exchange['claim'] ) ) {
@@ -324,7 +344,15 @@ final class OutboundReadAdmin {
 			if ( null === $proof || ! OutboundLocalAuthorization::active( $grant, $site_key, $server_key ) ) {
 				self::back( 'unconfirmed' );
 			}
-			$result = self::exchange( 'finish', array( 'code' => $exchange['code'], 'verifier' => $verifier, 'site' => $site, 'proof' => $proof ) );
+			$result = self::exchange(
+				'finish',
+				array(
+					'code'     => $exchange['code'],
+					'verifier' => $verifier,
+					'site'     => $site,
+					'proof'    => $proof,
+				)
+			);
 			if ( ! is_array( $result ) || ! self::exact( $result, array( 'site_id', 'binding_id', 'origin', 'access' ) ) ||
 				$result['origin'] !== $site || 'read' !== $result['access'] || ! is_string( $result['site_id'] ) ||
 				1 !== preg_match( '/^site-[a-f0-9]{32}$/D', $result['site_id'] ) || ! is_string( $result['binding_id'] ) ||
@@ -344,6 +372,7 @@ final class OutboundReadAdmin {
 		} catch ( Throwable $error ) {
 			// The next explicitly approved connection may recover the exact
 			// existing binding, but no uncertain server request is replayed.
+			self::back( 'unconfirmed' );
 		}
 		self::back( 'unconfirmed' );
 	}
@@ -355,13 +384,13 @@ final class OutboundReadAdmin {
 			wp_die( 'Geen toegang.' );
 		}
 		$site = OutboundLocalAuthorization::origin();
+
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+
 		$binding   = OutboundReadClient::saved_binding();
 		$scheduled = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		$connected = '' !== $scheduled && false !== wp_next_scheduled( OutboundReadClient::CRON_HOOK );
 		$grant     = OutboundLocalAuthorization::current( $site_key, $server_key );
-		$status    = isset( $_GET['wpconnector_outbound_status'] ) && is_string( $_GET['wpconnector_outbound_status'] )
-			? sanitize_key( wp_unslash( $_GET['wpconnector_outbound_status'] ) ) : '';
 		echo '<div class="wrap"><h1>Verbinden met Webactueel</h1><p>' . esc_html( $site ) . '</p>';
 		if ( $connected ) {
 			echo '<p><strong>Verbonden.</strong> Automatische verwerking is ingepland; een daadwerkelijke leesopdracht bevestigt de werking.</p>';
@@ -370,7 +399,7 @@ final class OutboundReadAdmin {
 		} else {
 			echo '<p>Deze website is nog niet centraal verbonden.</p>';
 		}
-		if ( in_array( $status, array( 'unconfirmed', 'unavailable', 'pending', 'consent_required', 'revocation_pending' ), true ) ) {
+		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() ) ) {
 			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
 		}
 		echo '<p>Je geeft uitsluitend toestemming om de site-identiteit te lezen en automatisch te verwerken. Geen toegang tot bestanden, inhoud of wijzigingen. Je kunt deze toestemming altijd intrekken.</p>';

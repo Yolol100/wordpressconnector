@@ -66,6 +66,8 @@ namespace {
 	function sanitize_text_field( $value ): string { return trim( strip_tags( $value ) ); }
 	function wp_unslash( $value ) { return stripslashes( $value ); }
 	function wp_nonce_field( $action ): void { echo '<input type="hidden" name="_wpnonce" value="fixture">'; }
+	function wp_create_nonce( $action ): string { return hash_hmac( 'sha256', $action, $GLOBALS['session'] ); }
+	function wp_verify_nonce( $nonce, $action ): bool { return hash_equals( wp_create_nonce( $action ), $nonce ); }
 	function esc_html( $value ): string { return htmlspecialchars( $value, ENT_QUOTES, 'UTF-8' ); }
 	function esc_url( $value ): string { return esc_html( $value ); }
 	function add_action( $hook, $cb ): void {}

@@ -305,7 +305,11 @@ final class OutboundReadClient {
 		if ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
 			return false;
 		}
-		$state = array( 'grant' => $grant, 'binding' => $binding, 'site' => OutboundLocalAuthorization::origin() );
+		$state = array(
+			'grant'   => $grant,
+			'binding' => $binding,
+			'site'    => OutboundLocalAuthorization::origin(),
+		);
 		return add_option( self::OPTION, $state, '', false ) && self::scheduled_binding( $site_key, $server_key ) === $binding;
 	}
 
