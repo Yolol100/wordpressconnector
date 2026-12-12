@@ -177,7 +177,7 @@ final class OutboundReadClient {
 		$origin = OutboundLocalAuthorization::origin();
 		$record = self::key_record();
 		if ( ! is_array( $record ) || 4 !== count( $record ) || 1 !== ( $record['v'] ?? null ) ||
-			$origin !== ( $record['origin'] ?? null ) || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
+			( $record['origin'] ?? null ) !== $origin || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
 			return $empty;
 		}
 		try {
