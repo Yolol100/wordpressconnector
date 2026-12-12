@@ -49,6 +49,30 @@ consent; the future native port must enforce the distinct central and target
 grants, adapter-specific checks and recovery. The existing identity-read and
 canary protocols do not consume these grants. No deployment is authorized.
 
+The next candidate adds one optional signed management inventory profile on
+the existing site binding, app, keys, rate limiter, encrypted result key and
+15-minute native cron. It executes the existing connector.actions, plugin.list
+and theme.list through Runner under the approving WordPress identity. The
+catalog exposes registered metadata separately from transport support and
+current local approval. The existing Connection tab offers a separate form
+for just these three actions; it does not grant writes. Local approvals are
+bound to the current read enrollment, exact descriptors, owner, expiry and
+epoch; signed poll synchronizes that grant, and central OAuth additionally
+requires sites:management-read. Central grant retirement discards pending
+and ready jobs; read-only results are encrypted and consumed once. A missing
+central revocation acknowledgement is explicitly distinguished from local
+revocation. No implicit migration of old grants or client permissions.
+
+The optional schema-outbound-management-read.sql migration must be applied
+only to a separately approved staging registry. Both resource and auth
+Workers require OUTBOUND_MANAGEMENT_READ_ENABLED=1; auth additionally
+requires the existing approved app client pin OUTBOUND_MANAGEMENT_READ_CLIENT_ID.
+No deployment configuration is enabled here. Verify real native execution,
+scope negotiation, signed cross-site isolation and revoke/expiry before
+advertising the tool as usable. All mutation, content and filesystem actions
+remain outside this profile; use the existing management broker recovery
+contracts when expanding execution. No production change is authorized.
+
 The currently deployed central app has only the limited identity-read and
 single approved staging-file-test surfaces; the native management port and
 owner-grant lifecycle for full registry coverage are not deployed.

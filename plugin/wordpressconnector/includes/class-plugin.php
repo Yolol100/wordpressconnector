@@ -55,6 +55,7 @@ use Webactueel\WordPressConnector\Security\OAuthResourceServer;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundFileCanary;
+use Webactueel\WordPressConnector\Security\OutboundManagementRead;
 use Webactueel\WordPressConnector\Security\ReleaseApproval;
 use Webactueel\WordPressConnector\Runtime\ProcessedStore;
 use Webactueel\WordPressConnector\Runtime\Registry;
@@ -131,6 +132,13 @@ final class Plugin {
 				OutboundFileCanary::tick( $runner );
 			},
 			20
+		);
+		add_action(
+			OutboundReadClient::CRON_HOOK,
+			static function () use ( $registry, $runner ): void {
+				OutboundManagementRead::tick( $registry, $runner );
+			},
+			30
 		);
 		( new Settings( $registry ) )->register();
 		( new ElementorJsonExport() )->register();

@@ -193,6 +193,10 @@ final class OutboundReadAdmin {
 		}
 		check_admin_referer( self::CONNECT );
 		if ( 'disconnect' === $decision ) {
+			if ( class_exists( \Webactueel\WordPressConnector\Security\OutboundManagementAuthorization::class ) &&
+				! \Webactueel\WordPressConnector\Security\OutboundManagementAuthorization::revoke() ) {
+				self::back( 'unconfirmed' );
+			}
 			if ( class_exists( OutboundFileCanary::class ) && ! OutboundFileCanary::revoke() ) {
 				self::back( 'unconfirmed' );
 			}

@@ -37,6 +37,7 @@ $wpconnector_files = array(
 	'includes/Security/class-outboundreadprotocol.php',
 	'includes/Security/class-outboundlocalauthorization.php',
 	'includes/Security/class-outboundmanagementauthorization.php',
+	'includes/Security/class-outboundmanagementread.php',
 	'includes/Security/class-outboundreadclient.php',
 	'includes/Security/class-outboundfilecanary.php',
 	'includes/Security/class-outboundreadenrollment.php',

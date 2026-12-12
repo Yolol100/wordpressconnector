@@ -9,25 +9,46 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector\Security {
 	final class OutboundReadClient {
 		public static function setup_available(): bool { return $GLOBALS['connected']; }
-		public static function configured_keys(): array { return array( '', '' ); }
+		public static function configured_keys(): array { return $GLOBALS['fixture_keys'] ?? array( '', '' ); }
 		public static function scheduled_binding( $a, $b ): string { return $GLOBALS['binding']; }
 	}
 	final class OutboundLocalAuthorization {
 		public static function origin(): string { return $GLOBALS['origin']; }
 		public static function current( $a, $b ): string { return $GLOBALS['read']; }
 	}
+	final class OutboundReadProtocol {
+		public static function audience(): string { return 'https://central.example.org'; }
+	}
+}
+
+namespace Webactueel\WordPressConnector\Runtime {
+	final class Runner {
+		private Registry $registry;
+		public function __construct( Registry $registry ) { $this->registry = $registry; }
+		public function run( Request $request ): array {
+			if ( 42 !== get_current_user_id() || ! $request->dryRun() || $request->confirm() || $request->payload() ) { throw new \RuntimeException( 'Unsafe Runner invocation' ); }
+			$GLOBALS['fixture_calls'][] = $request->action();
+			$descriptor = $this->registry->descriptor( $request->action() );
+			\Webactueel\WordPressConnector\Security\Policy::assertActionAllowed( $descriptor, true, false );
+			return array( 'ok' => true, 'request_id' => $request->id(), 'action' => $request->action(), 'dry_run' => true, 'data' => $this->registry->execute( $request->action(), array(), array( 'dry_run' => true ) ) );
+		}
+	}
 }
 
 namespace {
 	use Webactueel\WordPressConnector\Security\OutboundManagementAuthorization as Grant;
 	use Webactueel\WordPressConnector\Security\Policy;
+	use Webactueel\WordPressConnector\Security\OutboundManagementRead as ManagementRead;
+	use Webactueel\WordPressConnector\Runtime\Runner;
 	use Webactueel\WordPressConnector\Runtime\Registry;
 	define( 'WPCONNECTOR_VERSION', 'fixture' );
 	$root = dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/';
 	require $root . 'Security/Policy.php';
 	require $root . 'Runtime/class-registry.php';
 	require $root . 'Security/class-outboundmanagementauthorization.php';
-	function wp_json_encode( $value ) { return json_encode( $value ); }
+	require $root . 'Runtime/class-request.php';
+	require $root . 'Security/class-outboundmanagementread.php';
+	function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
 	function wp_cache_delete( $key, $group ) { return true; }
 	function get_option( $key, $default ) { return $GLOBALS['options'][ $key ] ?? $default; }
 	function add_option( $key, $value, $deprecated, $autoload ) {
@@ -111,4 +132,67 @@ namespace {
 	check_grant( Grant::revoke() && null === Grant::authorization( $r, 'post.update' ), 'Revocation denies immediately' );
 	check_grant( Grant::approve( $r, array( 'post.update' ) ) && $a['epoch'] !== Grant::authorization( $r, 'post.update' )['epoch'], 'Renewal uses distinct epoch' );
 	echo "PASS: exact registry standing consent, capability/policy checks, revocation, binding and version drift; no native execution\n";
+	function wp_doing_cron(): bool { return $GLOBALS['fixture_cron']; }
+	function wp_set_current_user( $id ) { $GLOBALS['owner'] = $id; }
+	function wp_remote_retrieve_response_code( $reply ) { return $reply['code']; }
+	function wp_remote_retrieve_header( $reply, $name ) { return $reply['headers'][ $name ] ?? ''; }
+	function wp_remote_retrieve_body( $reply ) { return $reply['body'] ?? ''; }
+	function wp_safe_remote_post( $url, $args ) {
+		$kind = basename( $url );
+		$domain = 'webactueel/wordpress-outbound-management-read/v1';
+		$p = json_decode( $args['body'], true );
+		$pub = sodium_crypto_sign_publickey_from_secretkey( $GLOBALS['fixture_keys'][0] );
+		if ( ! sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $domain . "\n" . $kind . "\n" . $args['body'], $pub ) ) { throw new RuntimeException( 'Wrong local signature' ); }
+		$GLOBALS['fixture_messages'][] = $p + array( 'kind' => $kind );
+		if ( 'poll' !== $kind ) { return array( 'code' => 204 ); }
+		$job = array( 'aud' => $p['aud'], 'site' => $p['site'], 'grant' => $p['grant'], 'nonce' => $p['nonce'], 'epoch' => $p['epoch'], 'job' => str_repeat( 'e', 32 ), 'lease' => str_repeat( 'f', 32 ), 'exp' => time() + 25, 'action' => $GLOBALS['fixture_action'] );
+		if ( 'wrong_nonce' === $GLOBALS['fixture_mode'] ) { $job['nonce'] = str_repeat( '1', 32 ); }
+		if ( 'wrong_epoch' === $GLOBALS['fixture_mode'] ) { $job['epoch'] = str_repeat( '2', 64 ); }
+		if ( 'revoked' === $GLOBALS['fixture_mode'] ) { unset( $GLOBALS['options'][ Grant::OPTION ] ); }
+		$body = wp_json_encode( $job );
+		$signature = sodium_bin2base64( sodium_crypto_sign_detached( $domain . "\njob\n" . $body, $GLOBALS['fixture_server_secret'] ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+		return array( 'code' => 200, 'headers' => array( 'content-type' => 'application/json', 'x-wp-read-signature' => $signature ), 'body' => $body );
+	}
+	check_grant( Grant::revoke(), 'Retire first fixture grant' );
+	$site_pair = sodium_crypto_sign_keypair();
+	$server_pair = sodium_crypto_sign_keypair();
+	$GLOBALS['fixture_keys'] = array( sodium_crypto_sign_secretkey( $site_pair ), sodium_crypto_sign_publickey( $server_pair ) );
+	$GLOBALS['fixture_server_secret'] = sodium_crypto_sign_secretkey( $server_pair );
+	$GLOBALS['fixture_cron'] = true;
+	$GLOBALS['fixture_calls'] = array();
+	$GLOBALS['fixture_messages'] = array();
+	$GLOBALS['fixture_mode'] = 'normal';
+	$GLOBALS['fixture_action'] = 'connector.actions';
+	$registry = new Registry();
+	$registry->register( 'connector.actions', static function () use ( $registry ) { return array( 'actions' => $registry->catalog() ); } );
+	$registry->register( 'plugin.list', static function () { return array( 'plugins' => array( array( 'file' => 'fixture/fixture.php', 'name' => 'Fixture plugin', 'version' => '1.0', 'active' => true, 'update_available' => null, 'available_version' => null, 'private' => 'not projected' ) ) ); } );
+	$registry->register( 'post.update', static function () { throw new RuntimeException( 'Must never execute' ); }, array( 'mutation' => true ) );
+	$runner = new Runner( $registry );
+	$GLOBALS['owner'] = 0;
+	$GLOBALS['admin'] = false;
+	ManagementRead::tick( $registry, $runner );
+	check_grant( ! $GLOBALS['fixture_messages'], 'No grant: no management poll' );
+	$GLOBALS['admin'] = true;
+	$GLOBALS['owner'] = 42;
+	check_grant( Grant::approve( $registry, array( 'connector.actions', 'plugin.list' ) ), 'Exact inventory approval' );
+	$GLOBALS['admin'] = false;
+	$GLOBALS['owner'] = 0;
+	ManagementRead::tick( $registry, $runner );
+	check_grant( array( 'connector.actions' ) === $GLOBALS['fixture_calls'] && 0 === get_current_user_id(), 'Signed catalog reaches existing Runner contract under owner; cron identity restored' );
+	$receipt = end( $GLOBALS['fixture_messages'] );
+	check_grant( 'result' === $receipt['kind'] && 3 === count( $receipt['data']['items'] ), 'Actual registry catalog projected' );
+	$GLOBALS['fixture_action'] = 'plugin.list';
+	ManagementRead::tick( $registry, $runner );
+	$receipt = end( $GLOBALS['fixture_messages'] );
+	check_grant( 'result' === $receipt['kind'] && 'fixture/fixture.php' === $receipt['data']['items'][0]['id'] && ! isset( $receipt['data']['items'][0]['private'] ), 'Native inventory projection contains no extra adapter fields' );
+	$GLOBALS['fixture_action'] = 'post.update';
+	ManagementRead::tick( $registry, $runner );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'Even signed mutation is refused' );
+	$GLOBALS['fixture_action'] = 'connector.actions';
+	foreach ( array( 'wrong_nonce', 'wrong_epoch', 'revoked' ) as $mode ) {
+		$GLOBALS['fixture_mode'] = $mode;
+		ManagementRead::tick( $registry, $runner );
+		check_grant( count( $GLOBALS['fixture_calls'] ) === 2 && 0 === get_current_user_id(), 'Signed lease denied: ' . $mode );
+	}
+	echo "PASS: native signed management inventory, actual catalog, bounded projection, wrong lease and revoked grant denial\n";
 }

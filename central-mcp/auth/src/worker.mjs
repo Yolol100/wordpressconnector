@@ -82,6 +82,7 @@ function consentPage(details, authRequest, handle,site) {
     ...(authRequest.scope.some(scope=>['sites:files-text:direct','sites:elementor-heading:direct','sites:woocommerce-draft-name:direct'].includes(scope))?['<p>Direct management requires separate revocable standing website-owner grants for the specific approved files, draft headings or draft product names. No arbitrary code or publication access.</p>']:[]),
     ...(authRequest.scope.includes('sites:draft-title:direct')?['<p>Direct draft-title editing requires a separate, revocable website-owner grant for each approved post. It never publishes or grants other write access.</p>']:[]),
     ...(authRequest.scope.includes('sites:file-canary')?['<p>Allows requesting a single disposable staging text-file test only. The independently signed WordPress owner approval is required before dispatch. Does not grant any general file editing permission.</p>']:[]),
+    ...(authRequest.scope.includes('sites:management-read')?['<p>Allows bounded native inventory reads only after separate website-owner authorization. No general content, file or write permission.</p>']:[]),
     '<form method="post" action="/authorize">',
     '<input type="hidden" name="handle" value="', escapeHtml(handle), '">',
     '<button type="submit" name="decision" value="approve">Approve and sign in with GitHub</button>',

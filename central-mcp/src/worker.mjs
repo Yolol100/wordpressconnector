@@ -10,6 +10,7 @@ import { outboundReady, outboundConfigurationReady, outboundConfigurationUrl, is
 import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
 import {fileCanaryReady,fileCanaryTool,fileCanaryScopeChallenge,isFileCanaryRoute,handleFileCanaryHttp} from './outbound-file-canary.mjs';
 import {FILE_CANARY_SCOPE} from './outbound-file-canary-policy.mjs';
+import {MANAGEMENT_READ_SCOPE,MANAGEMENT_READ_ACTIONS,managementReadReady,managementReadTool,managementReadScopeChallenge,isManagementReadRoute,handleManagementReadHttp} from './outbound-management-read.mjs';
 import {STAGING} from '../staging-config.mjs';
 import { delegateDraftTitle, draftTitleAvailable, DRAFT_TITLE_SCOPE } from './draft-title-delegation.mjs';
 import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
@@ -102,6 +103,21 @@ function createServer() {
         if(!actor.scopes.includes(FILE_CANARY_SCOPE))return await fileCanaryScopeChallenge(bindings,actor,site_url);
         return toolResponse(await fileCanaryTool(bindings,actor,site_url,job_id));
       }catch{return {isError:true,content:[{type:'text',text:'File canary unavailable. Do not enqueue a duplicate or retry an unknown outcome.'}]};}
+    });
+  }
+
+  if(managementReadReady(bindings)){
+    server.registerTool('wordpress_management_read_queued',{
+      description:'Request or collect one explicitly owner-authorized native WordPress inventory action via the existing signed connection. Exact site URL, action and optional existing job ID. The catalog distinguishes registered from centrally supported and locally approved actions. Plugins/themes return bounded metadata only. No writes, files, content, credentials or arbitrary execution.',
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      _meta:scopedSchemes([MANAGEMENT_READ_SCOPE]),
+      inputSchema:{site_url:z.string().max(253),action:z.enum(MANAGEMENT_READ_ACTIONS),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async({site_url,action,job_id},context)=>{
+      try{
+        const actor=requestActor(context);
+        if(!actor.scopes.includes(MANAGEMENT_READ_SCOPE))return await managementReadScopeChallenge(bindings,actor,site_url,action);
+        return toolResponse(await managementReadTool(bindings,actor,site_url,action,job_id));
+      }catch{return toolFailure();}
     });
   }
 
@@ -267,17 +283,19 @@ export default {
   async fetch(request,env,context) {
     if(isOutboundReadRoute(request))return handleOutboundReadHttp(request,env);
     if(isFileCanaryRoute(request))return handleFileCanaryHttp(request,env);
+    if(isManagementReadRoute(request))return handleManagementReadHttp(request,env);
     const response=await oauthResource.fetch(request,env,context);
     // The pinned OAuth library derives discovery scopes from requiredScopes.
     // Preserve the SDK's exact URL/method checks and baseline read challenge;
     // only augment its successful public discovery response for the optional
     // staging capability. Never make the file scope a global read requirement.
-    if(fileCanaryReady(env)&&request.method==='GET'&&response.status===200&&
+    const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[])];
+    if(optionalScopes.length&&request.method==='GET'&&response.status===200&&
       request.url===new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href){
       const metadata=await response.json();
       const headers=new Headers(response.headers);
       headers.delete('content-length');
-      return new Response(JSON.stringify({...metadata,scopes_supported:[...new Set([...metadata.scopes_supported,FILE_CANARY_SCOPE])]}),
+      return new Response(JSON.stringify({...metadata,scopes_supported:[...new Set([...metadata.scopes_supported,...optionalScopes])]}),
         {status:response.status,headers});
     }
     return response;

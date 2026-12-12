@@ -188,6 +188,30 @@ final class OutboundManagementAuthorization {
 		);
 	}
 
+	/** Whether a stored grant can be explicitly retired. */
+	public static function has_consent(): bool {
+		return false !== self::saved();
+	}
+
+	/**
+	 * Return the epoch only for the current exact connection, even if expired.
+	 * This is for retirement, never authorization.
+	 *
+	 * @return string Epoch or empty string.
+	 */
+	public static function revocation_epoch(): string {
+		$record  = self::saved();
+		$context = self::context();
+		if ( null === $context || ! is_array( $record ) ||
+			( $record['site'] ?? null ) !== $context['site'] ||
+			( $record['binding'] ?? null ) !== $context['binding'] ||
+			( $record['read'] ?? null ) !== $context['read'] ||
+			! is_string( $record['epoch'] ?? null ) || 1 !== preg_match( '/^[a-f0-9]{64}\z/', $record['epoch'] ) ) {
+			return '';
+		}
+		return $record['epoch'];
+	}
+
 	/**
 	 * Retire all local standing management permission.
 	 * Caller must first verify the authenticated admin form nonce.
