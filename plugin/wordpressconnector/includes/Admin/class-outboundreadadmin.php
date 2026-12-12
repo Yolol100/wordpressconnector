@@ -19,17 +19,14 @@ use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
 final class OutboundReadAdmin {
 	private const PAGE = 'wpconnector-outbound-read';
 
-	/** Register the optional private screen only on the explicitly enabled site. */
+	/** Register the private screen; opening it grants no access. */
 	public static function register(): void {
-		if ( ! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ) {
-			return;
-		}
 		add_action( 'admin_menu', array( self::class, 'add_page' ) );
 	}
 
 	/** Add the page beneath WordPress Settings. */
 	public static function add_page(): void {
-		if ( '' === OutboundLocalAuthorization::origin() ) {
+		if ( ! OutboundReadClient::setup_available() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		add_options_page( 'Webactueel leestoegang', 'Webactueel leestoegang', 'manage_options', self::PAGE, array( self::class, 'render' ) );
@@ -40,7 +37,7 @@ final class OutboundReadAdmin {
 		nocache_headers();
 		$site = OutboundLocalAuthorization::origin();
 		if ( ! current_user_can( 'manage_options' ) || '' === $site ||
-			! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ) {
+			! OutboundReadClient::setup_available() ) {
 			wp_die( 'Geen toegang.' );
 		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
@@ -49,7 +46,15 @@ final class OutboundReadAdmin {
 			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
 		if ( '' !== $decision ) {
 			check_admin_referer( self::PAGE );
-			if ( 'revoke' === $decision ) {
+			if ( 'prepare_keys' === $decision ) {
+				$public = isset( $_POST['wpconnector_outbound_server_public'] ) && is_string( $_POST['wpconnector_outbound_server_public'] )
+					? wp_unslash( $_POST['wpconnector_outbound_server_public'] ) : '';
+				$ready  = OutboundReadClient::prepare_keys( $public );
+				echo $ready
+					? '<p>De lokale sleutels zijn veilig opgeslagen. Er is nog geen leestoegang verleend.</p>'
+					: '<p>De sleutelconfiguratie is niet bevestigd. Er is niets gekoppeld.</p>';
+				list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+			} elseif ( 'revoke' === $decision ) {
 				$binding = isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] )
 					? sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) ) : '';
 				$saved   = OutboundReadClient::saved_binding();
@@ -75,8 +80,17 @@ final class OutboundReadAdmin {
 		}
 		$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
 		if ( '' === $site_key || '' === $server_key || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
-			echo '<p>De lokale sleutels zijn nog niet geconfigureerd. Er is niets gekoppeld.</p>';
-			self::consent_buttons( false );
+			echo '<p>De lokale sleutels zijn niet beschikbaar. Er is niets gekoppeld.</p>';
+			if ( OutboundReadClient::can_prepare_keys() ) {
+				echo '<p>Gebruik uitsluitend de onafhankelijk gecontroleerde openbare verificatiesleutel van de centrale staging-app. WordPress genereert zelf een afzonderlijke sitesleutel; geen privésleutel wordt getoond.</p>';
+				echo '<form method="post">';
+				wp_nonce_field( self::PAGE );
+				echo '<p><label for="wpconnector-outbound-server-public">Openbare verificatiesleutel van de app</label><br><input id="wpconnector-outbound-server-public" name="wpconnector_outbound_server_public" type="text" maxlength="43" minlength="43" required autocomplete="off" spellcheck="false"></p>';
+				echo '<p><button name="wpconnector_outbound_decision" value="prepare_keys" class="button button-primary">Bereid lokale sleutels voor</button></p></form>';
+			} else {
+				echo '<p>Controleer de serverconfiguratie of laat de beheerder een bestaande koppeling veilig herstellen. Een oude sleutel wordt niet automatisch vervangen.</p>';
+				self::consent_buttons( false );
+			}
 			echo '</div>';
 			return;
 		}

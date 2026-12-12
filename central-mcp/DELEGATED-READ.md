@@ -347,6 +347,15 @@ WordPress derives its exact local identity from the canonical HTTPS root
 and validates it against the current local grant. A copy to a different
 site cannot reuse consent. The same nonce-checked administrator screen,
 fixed HTTPS app URL and bounded read client apply on each installation.
+First-time preparation locally generates an independent signing key using
+only the operator-verified public app key as input. A non-autoloaded encrypted
+record is sealed with domain-separated, origin-bound key material derived
+from the installation's configured WordPress authentication keys and salts.
+Existing legacy server-configured keys remain authoritative; explicit server
+opt-out denies setup. A damaged, copied or inaccessible record fails closed
+and is never automatically replaced. Preparation itself creates no grant,
+network request, binding, or cron event; local consent and operator-approved
+D1 pins remain separate security boundaries.
 The scope remains site.identity.inspect only; installation or a pin never
 authorizes a file read, draft write, plugin update or other management
 action. Local revoke stops subsequent reads; signed central revocation

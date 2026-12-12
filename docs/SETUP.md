@@ -28,7 +28,19 @@ This profile provides only `connector.discover` and `site.identity.inspect`. Con
 For installations where inbound REST/OAuth is unavailable, the same
 connector contains an outbound site-identity read candidate. The operator
 pins the independently verified per-site public signing key and exact
-HTTPS root in the existing isolated D1 registry. The administrator provides
+HTTPS root in the existing isolated D1 registry. In the private WordPress
+Settings → Webactueel leestoegang screen, an administrator can prepare
+an independent site signing key by supplying only the independently verified
+public app signing key. WordPress seals the site key and app pin together
+in a non-autoloaded, origin-bound option using a domain-separated key derived
+from distinct configured WordPress authentication keys and salts. Missing,
+weak, changed or invalid configuration fails closed. No site key is shown,
+exported, sent to Cloudflare or implicitly replaced. Existing explicit server
+key constants are preserved, and an explicit server opt-out prevents setup.
+Preparing keys grants no permission and starts no polling. The operator must
+still verify the site's displayed public key and exact root independently.
+An inaccessible existing key requires explicit recovery/retirement; never
+automatically regenerate after a salt change or site copy. The administrator provides
 separate local read consent in WordPress and completes the same central
 browser proof for each site. No domain-specific plugin build or per-site
 ChatGPT app is needed. See [DELEGATED-READ](../central-mcp/DELEGATED-READ.md)

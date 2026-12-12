@@ -113,6 +113,44 @@ namespace {
 	$local = str_repeat( 'c', 32 );
 	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $local, $site_secret, $server ), 'Disabled by default' );
 	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Disabled setup cannot issue local consent' );
+	// First-time administrator-managed provisioning. Real sodium; only
+	// synthetic local salts and a synthetic site; no network or credentials.
+	$public_key = sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+	check_enrollment( ! Client::prepare_keys( $public_key ), 'No storage key fallback to weak or missing server salts' );
+	foreach ( array( 'AUTH_KEY', 'SECURE_AUTH_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT' ) as $salt_name ) {
+		define( $salt_name, bin2hex( random_bytes( 32 ) ) );
+	}
+	$GLOBALS['fixture_admin'] = false;
+	check_enrollment( ! Client::prepare_keys( $public_key ), 'No local provisioning by a non-admin' );
+	$GLOBALS['fixture_admin'] = true;
+	$GLOBALS['fixture_ssl'] = false;
+	check_enrollment( ! Client::prepare_keys( $public_key ), 'No local provisioning over HTTP' );
+	$GLOBALS['fixture_ssl'] = true;
+	check_enrollment( ! Client::prepare_keys( str_repeat( 'A', 42 ) . 'B' ), 'Reject noncanonical app verification key' );
+	check_enrollment( false === get_option( Client::KEY_OPTION, false ), 'Rejected provisioning is read-only' );
+	check_enrollment( Client::prepare_keys( $public_key ), 'Prepare and read back independent encrypted local keys' );
+	list( $managed_site, $managed_server ) = Client::configured_keys();
+	check_enrollment( 64 === strlen( $managed_site ) && $managed_server === $server && $managed_site !== $site_secret, 'Site key generated locally and independently' );
+	$record = get_option( Client::KEY_OPTION, false );
+	check_enrollment( array_keys( $record ) === array( 'v', 'origin', 'nonce', 'sealed' ), 'Only encrypted record persisted, no raw private key' );
+	check_enrollment( false === strpos( serialize( $record ), sodium_bin2base64( $managed_site, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'Plaintext private key absent from stored option' );
+	check_enrollment( false === get_option( Authorization::OPTION, false ) && false === wp_next_scheduled( Client::CRON_HOOK ), 'Preparation does not approve or schedule' );
+	check_enrollment( ! Client::prepare_keys( $public_key ) && get_option( Client::KEY_OPTION, false ) === $record, 'Duplicate preparation cannot rotate keys' );
+	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Unconfigured key cannot obtain managed consent' );
+	check_enrollment( Authorization::approve( $managed_site, $managed_server ), 'Independent explicit managed read approval' );
+	$managed_grant = Authorization::current( $managed_site, $managed_server );
+	check_enrollment( '' !== $managed_grant && is_array( OutboundReadEnrollment::proof( $claim, $managed_grant, $managed_site, $managed_server ) ), 'Managed keys sign only after consent' );
+	$GLOBALS['fixture_site'] = 'https://copied.example.org';
+	check_enrollment( array( '', '' ) === Client::configured_keys() && ! Authorization::active( $managed_grant, $managed_site, $managed_server ), 'Copied encrypted config and consent are denied' );
+	$GLOBALS['fixture_site'] = 'https://first.example.org';
+	$GLOBALS['fixture_options'][Client::KEY_OPTION]['sealed'] = str_repeat( 'A', strlen( $record['sealed'] ) );
+	check_enrollment( array( '', '' ) === Client::configured_keys() && ! Authorization::active( $managed_grant, $managed_site, $managed_server ), 'Tampered ciphertext denies consent' );
+	check_enrollment( ! Client::prepare_keys( $public_key ), 'Corrupt existing state is never silently overwritten' );
+	$GLOBALS['fixture_options'][Client::KEY_OPTION] = $record;
+	check_enrollment( Authorization::revoke() && ! Authorization::active( $managed_grant, $managed_site, $managed_server ), 'Revocation stops managed reads; key remains for explicit retirement' );
+	check_enrollment( get_option( Client::KEY_OPTION, false ) === $record, 'Revocation does not silently rotate site key' );
+	delete_option( Client::KEY_OPTION ); // Disposable test fixture only; exercise legacy compatibility below.
+	echo "PASS: owner-only local encrypted key preparation, tamper/clone denial, no implicit consent, no rotation\n";
 	define( 'WPCONNECTOR_OUTBOUND_READ_ENABLED', true );
 	check_enrollment( '' === Authorization::current( $site_secret, $server ), 'No implicit local consent' );
 	$GLOBALS['fixture_admin'] = false;

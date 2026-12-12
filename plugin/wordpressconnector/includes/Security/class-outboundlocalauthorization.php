@@ -26,13 +26,6 @@ final class OutboundLocalAuthorization {
 			&& home_url( '/' ) === $origin . '/' ? $origin : '';
 	}
 
-	/** Is this installation explicitly enabled for outbound reads? */
-	private static function enabled(): bool {
-		return defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' )
-			&& true === constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' )
-			&& '' !== self::origin();
-	}
-
 	/**
 	 * Get a local key fingerprint without retaining private key bytes.
 	 *
@@ -71,7 +64,7 @@ final class OutboundLocalAuthorization {
 	 * @return bool Whether an exact new grant was saved.
 	 */
 	public static function approve( string $site_key, string $server_key ): bool {
-		if ( ! self::enabled() || ! is_admin() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! OutboundReadClient::keys_enabled( $site_key, $server_key ) || ! is_admin() || ! current_user_can( 'manage_options' ) ) {
 			return false;
 		}
 		$pin = self::pin( $site_key, $server_key );
@@ -98,7 +91,7 @@ final class OutboundLocalAuthorization {
 	 * @return string Internal authorization ID or empty string.
 	 */
 	public static function current( string $site_key, string $server_key ): string {
-		if ( ! self::enabled() ) {
+		if ( ! OutboundReadClient::keys_enabled( $site_key, $server_key ) ) {
 			return '';
 		}
 		$g   = self::read();

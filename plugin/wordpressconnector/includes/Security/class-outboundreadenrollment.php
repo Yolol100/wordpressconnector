@@ -30,7 +30,7 @@ final class OutboundReadEnrollment {
 		$now  = time();
 		$site = OutboundLocalAuthorization::origin();
 		if ( ! is_admin() || ! current_user_can( 'manage_options' ) ||
-			! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ||
+			! OutboundReadClient::keys_enabled( $site_key, $server_key ) ||
 			! function_exists( 'sodium_bin2base64' ) || ! function_exists( 'sodium_crypto_sign_detached' ) ||
 			64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ||
 			count( $claim ) !== count( $keys ) || array_diff( $keys, array_keys( $claim ) ) ||

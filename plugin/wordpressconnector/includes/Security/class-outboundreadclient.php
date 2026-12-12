@@ -27,19 +27,31 @@ final class OutboundReadClient {
 	public const OPTION    = 'wpconnector_outbound_schedule';
 	private const INTERVAL = 900;
 
+	/** Non-autoloaded, origin-bound encrypted local key material. */
+	public const KEY_OPTION = 'wpconnector_outbound_read_keys';
+
+	/** Permit only the exact local HTTPS installation; a server opt-out always wins. */
+	public static function setup_available(): bool {
+		return '' !== OutboundLocalAuthorization::origin() &&
+			( ! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true === constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) );
+	}
+
+	/** Does the server explicitly supply either legacy key? Never shadow it. */
+	private static function legacy_keys(): bool {
+		return defined( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET' ) || defined( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC' );
+	}
+
 	/**
-	 * Read a key from explicitly configured local server settings.
+	 * Decode an exact canonical base64url key or encrypted record.
 	 *
-	 * @param string $name Fixed server constant name.
-	 * @param int    $length Required key length in bytes.
-	 * @return string Empty string for missing or invalid key.
+	 * @param mixed $value Encoded bytes.
+	 * @param int   $length Required decoded byte count.
+	 * @return string Empty string for invalid data.
 	 */
-	private static function configured_key( string $name, int $length ): string {
-		if ( ! defined( $name ) || ! function_exists( 'sodium_base642bin' ) || ! function_exists( 'sodium_bin2base64' ) ) {
-			return '';
-		}
-		$value = constant( $name );
-		if ( ! is_string( $value ) || 1 !== preg_match( '/^[a-zA-Z0-9_-]{43,86}$/D', $value ) ) {
+	private static function decode( $value, int $length ): string {
+		if ( ! function_exists( 'sodium_base642bin' ) || ! function_exists( 'sodium_bin2base64' ) ||
+			! is_string( $value ) || strlen( $value ) !== (int) ceil( $length * 4 / 3 ) ||
+			1 !== preg_match( '/^[a-zA-Z0-9_-]+$/D', $value ) ) {
 			return '';
 		}
 		try {
@@ -51,15 +63,156 @@ final class OutboundReadClient {
 	}
 
 	/**
-	 * Read only the two fixed server keys, never a caller-selected constant.
+	 * Derive a domain-separated storage key from explicitly configured WordPress
+	 * authentication secrets. Never fall back to database-stored salts.
 	 *
-	 * @return array Site secret and app public key bytes.
+	 * @param string $origin Exact local HTTPS installation.
+	 * @return string Empty if secure server configuration is unavailable.
+	 */
+	private static function storage_key( string $origin ): string {
+		if ( '' === $origin || ! function_exists( 'sodium_crypto_secretbox' ) || ! function_exists( 'sodium_crypto_secretbox_open' ) ) {
+			return '';
+		}
+		$parts = array();
+		foreach ( array( 'AUTH_KEY', 'SECURE_AUTH_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT' ) as $name ) {
+			$value = defined( $name ) ? constant( $name ) : '';
+			if ( ! is_string( $value ) || strlen( $value ) < 32 || strlen( $value ) > 1024 || false !== strpos( $value, "\0" ) ||
+				false !== stripos( $value, 'put your unique phrase here' ) || count( count_chars( $value, 1 ) ) < 12 ) {
+				return '';
+			}
+			$parts[] = $value;
+		}
+		if ( 4 !== count( array_unique( $parts ) ) ) {
+			return '';
+		}
+		return hash_hkdf( 'sha256', implode( "\0", $parts ), 32, 'webactueel/wordpress-outbound-key-storage/v1', $origin );
+	}
+
+	/** Read an uncached encrypted configuration, never an arbitrary option. */
+	private static function key_record() {
+		wp_cache_delete( self::KEY_OPTION, 'options' );
+		return get_option( self::KEY_OPTION, false );
+	}
+
+	/** Is first-time key preparation available, without granting read access? */
+	public static function can_prepare_keys(): bool {
+		if ( ! self::setup_available() || ! is_admin() || ! current_user_can( 'manage_options' ) ||
+			self::legacy_keys() || false !== self::key_record() ||
+			! function_exists( 'sodium_crypto_sign_keypair' ) || ! function_exists( 'sodium_crypto_sign_secretkey' ) ||
+			! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
+			return false;
+		}
+		wp_cache_delete( OutboundLocalAuthorization::OPTION, 'options' );
+		wp_cache_delete( self::OPTION, 'options' );
+		return false === get_option( OutboundLocalAuthorization::OPTION, false ) &&
+			false === get_option( self::OPTION, false ) && false === wp_next_scheduled( self::CRON_HOOK ) &&
+			'' !== self::storage_key( OutboundLocalAuthorization::origin() );
+	}
+
+	/**
+	 * Generate an independent signing key locally. Caller must verify the private
+	 * admin form nonce. The only operator input is the independently verified
+	 * public app signing key. Do not grant consent or start polling here.
+	 *
+	 * @param string $public_key Canonical public app signing key.
+	 * @return bool Whether a new encrypted record was independently read back.
+	 */
+	public static function prepare_keys( string $public_key ): bool {
+		$server = self::decode( $public_key, 32 );
+		if ( '' === $server || ! self::can_prepare_keys() ) {
+			return false;
+		}
+		try {
+			$origin = OutboundLocalAuthorization::origin();
+			$key    = self::storage_key( $origin );
+			if ( '' === $key ) {
+				return false;
+			}
+			$secret = sodium_crypto_sign_secretkey( sodium_crypto_sign_keypair() );
+			if ( hash_equals( sodium_crypto_sign_publickey_from_secretkey( $secret ), $server ) ) {
+				return false;
+			}
+			$nonce  = random_bytes( SODIUM_CRYPTO_SECRETBOX_NONCEBYTES );
+			$sealed = sodium_crypto_secretbox( $secret . $server, $nonce, $key );
+			$record = array(
+				'v'      => 1,
+				'origin' => $origin,
+				'nonce'  => sodium_bin2base64( $nonce, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ),
+				'sealed' => sodium_bin2base64( $sealed, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ),
+			);
+			if ( ! add_option( self::KEY_OPTION, $record, '', false ) ) {
+				return false;
+			}
+			list( $saved_site, $saved_server ) = self::configured_keys();
+			return hash_equals( $secret, $saved_site ) && hash_equals( $server, $saved_server );
+		} catch ( Throwable $error ) {
+			// Never disclose cryptographic inputs or retry an uncertain write.
+			return false;
+		}
+	}
+
+	/**
+	 * Read only the two fixed legacy constants or the exact local encrypted record.
+	 *
+	 * @return array Site secret and app public key bytes, or two empty strings.
 	 */
 	public static function configured_keys(): array {
-		return array(
-			self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET', 64 ),
-			self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', 32 ),
-		);
+		$empty = array( '', '' );
+		if ( ! self::setup_available() ) {
+			return $empty;
+		}
+		if ( self::legacy_keys() ) {
+			if ( ! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || ! defined( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET' ) ||
+				! defined( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC' ) ) {
+				return $empty;
+			}
+			$site   = self::decode( constant( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET' ), 64 );
+			$server = self::decode( constant( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC' ), 32 );
+			return '' !== $site && '' !== $server ? array( $site, $server ) : $empty;
+		}
+		$origin = OutboundLocalAuthorization::origin();
+		$record = self::key_record();
+		if ( ! is_array( $record ) || 4 !== count( $record ) || 1 !== ( $record['v'] ?? null ) ||
+			$origin !== ( $record['origin'] ?? null ) || ! function_exists( 'sodium_crypto_sign_publickey_from_secretkey' ) ) {
+			return $empty;
+		}
+		try {
+			$key    = self::storage_key( $origin );
+			$nonce  = self::decode( $record['nonce'] ?? null, 24 );
+			$sealed = self::decode( $record['sealed'] ?? null, 112 );
+			if ( '' === $key || '' === $nonce || '' === $sealed ) {
+				return $empty;
+			}
+			$raw = sodium_crypto_secretbox_open( $sealed, $nonce, $key );
+			if ( ! is_string( $raw ) || 96 !== strlen( $raw ) ) {
+				return $empty;
+			}
+			$site   = substr( $raw, 0, 64 );
+			$server = substr( $raw, 64 );
+			return hash_equals( sodium_crypto_sign_publickey_from_secretkey( $site ), $server ) ? $empty : array( $site, $server );
+		} catch ( Throwable $error ) {
+			return $empty;
+		}
+	}
+
+	/**
+	 * Retain the explicit legacy server gate. A managed installation is enabled
+	 * only for its exact configured key pair, never merely by opening the UI.
+	 *
+	 * @param string $site_key Site signing secret bytes.
+	 * @param string $server_key Pinned app public key bytes.
+	 * @return bool Whether local key preparation has been enabled.
+	 */
+	public static function keys_enabled( string $site_key, string $server_key ): bool {
+		if ( ! self::setup_available() ) {
+			return false;
+		}
+		if ( defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) && false === self::key_record() ) {
+			// Backward-compatible explicit operator-managed server configuration.
+			return true;
+		}
+		list( $site, $server ) = self::configured_keys();
+		return '' !== $site && '' !== $server && hash_equals( $site, $site_key ) && hash_equals( $server, $server_key );
 	}
 
 	/** Register one native WordPress cron callback, not a global custom recurrence. */
@@ -234,7 +387,7 @@ final class OutboundReadClient {
 	 * @return string A non-sensitive status only.
 	 */
 	public static function run( string $local_grant, string $binding, string $site_key, string $server_key ): string {
-		if ( ! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ||
+		if ( ! self::keys_enabled( $site_key, $server_key ) ||
 			strlen( $site_key ) !== 64 || strlen( $server_key ) !== 32 || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $binding ) ||
 			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 			return 'disabled';
