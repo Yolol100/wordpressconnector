@@ -142,6 +142,11 @@ async function rpc(token,method,params={},id=1){
   let payload;try{payload=JSON.parse(raw)}catch{const s=raw.split('\n').find(x=>x.startsWith('data:'));if(s)payload=JSON.parse(s.slice(5));}
   return {status:response.status,payload};
 }
+async function legacyRpc(token,protocol,method,params={},id=1){
+  const response=await fetchLocal('https://fixture-driver.example/mcp',{method:'POST',headers:{host:new URL(MCP).host,...(token?{authorization:'Bearer '+token}:{}),'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':protocol},body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+  const raw=await response.text();let payload;try{payload=JSON.parse(raw)}catch{const s=raw.split('\n').find(x=>x.startsWith('data:'));if(s)payload=JSON.parse(s.slice(5));}
+  return {status:response.status,payload};
+}
 function result(r){assert.equal(r.status,200,'MCP HTTP');assert.ok(r.payload?.result,JSON.stringify(r.payload?.error??'Missing MCP result'));return r.payload.result;}
 function toolData(r){const x=result(r);assert.notEqual(x.isError,true,'MCP tool denied unexpectedly');return JSON.parse(x.content[0].text);}
 try{
@@ -188,6 +193,32 @@ try{
     assert.deepEqual(tool._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read']}],tool.name);
   }
   pass('wire metadata: read-only versus temporary queue state, explicit existing OAuth scope');
+  const legacyInit={capabilities:{},clientInfo:{name:'isolated-compatibility-test',version:'1.0'}};
+  const legacyProtocols=['2025-03-26','2025-06-18','2025-11-25'];
+  const legacyLookup=(token,protocol,site_url)=>legacyRpc(token,protocol,'tools/call',{name:'wordpress_sites_list',arguments:{site_url}});
+  for(const protocol of legacyProtocols){
+    const params={...legacyInit,protocolVersion:protocol};
+    assert.equal((await legacyRpc(null,protocol,'initialize',params)).status,401);
+    const init=await legacyRpc(accessToken,protocol,'initialize',params);
+    if(!staging){
+      assert.equal(init.status,400);
+      assert.equal(init.payload?.error?.code,-32022);
+      assert.equal(init.payload?.result,undefined);
+      continue;
+    }
+    assert.equal(result(init).protocolVersion,protocol);
+    const tools=result(await legacyRpc(accessToken,protocol,'tools/list')).tools;
+    assert.deepEqual(tools.map(t=>t.name).sort(),expected.sort());
+    for(const tool of tools){
+      const modern=listed.tools.find(t=>t.name===tool.name);
+      assert.deepEqual(tool.annotations,modern.annotations,tool.name);
+      assert.deepEqual(tool._meta?.securitySchemes,modern._meta?.securitySchemes,tool.name);
+    }
+    assert.deepEqual(toolData(await legacyLookup(accessToken,protocol,'https://example.com')),{sites:[]});
+    assert.equal((await legacyLookup(null,protocol,'https://example.com')).status,401);
+    pass('legacy '+protocol+' authenticated tool discovery; no implicit site access');
+  }
+  if(!staging)pass('production continues to reject legacy MCP');
   const list=(cursor)=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:cursor===undefined?{}:{cursor}});
   assert.deepEqual(toolData(await list()),{sites:[]});pass('no membership yields empty site list');
   await db.batch([
@@ -206,6 +237,15 @@ try{
   assert.equal(result(await findSite('https://example.com',{cursor:'fixture-site'})).isError,true);
   assert.equal(result(await findSite('https://example.com/path')).isError,true);
   pass('exact HTTPS website lookup is tenant scoped, read only and mutually exclusive with cursor');
+  if(staging){
+    for(const protocol of legacyProtocols){
+      assert.deepEqual(toolData(await legacyLookup(accessToken,protocol,fixtureOrigin)).sites.map(s=>s.site_id),['fixture-site']);
+      assert.deepEqual(toolData(await legacyLookup(accessToken,protocol,'https://example.org')),{sites:[]});
+      assert.equal(result(await legacyRpc(accessToken,protocol,'tools/call',{name:'wordpress_site_read_plan',arguments:{site_id:'other-site',action:'site.identity.inspect'}})).isError,true);
+      assert.equal((await legacyRpc(accessToken,protocol,'tools/call',{name:'wordpress_management_direct',arguments:{}})).payload?.result?.isError??true,true);
+      pass('legacy '+protocol+' same authorized site and cross-tenant denial');
+    }
+  }
   if(withOutbound){
     const queued=arguments_=>rpc(accessToken,'tools/call',{name:'wordpress_site_identity_read_queued',arguments:arguments_});
     assert.equal(result(await queued({site_url:fixtureOrigin})).isError,true); // No signed binding.
@@ -223,6 +263,11 @@ try{
     assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM outbound_read_jobs WHERE id=? AND binding_id=?').bind(job.job_id,binding).first()).n,1);
     assert.equal((await db.prepare('SELECT write_granted FROM central_site_grants WHERE site_id=?').bind('fixture-site').first()).write_granted,0);
     assert.equal(toolData(await queued({site_url:fixtureOrigin,job_id:job.job_id})).executed,false);
+    for(const protocol of legacyProtocols){
+      const call=args=>legacyRpc(accessToken,protocol,'tools/call',{name:'wordpress_site_identity_read_queued',arguments:args});
+      assert.equal(result(await call({site_url:'https://example.org'})).isError,true);
+      assert.equal(toolData(await call({site_url:fixtureOrigin,job_id:job.job_id})).executed,false);
+    }
     pass('authenticated queue via exact URL and existing read grant; no WordPress write permission');
   }
 
@@ -333,6 +378,7 @@ try{
   await db.prepare("UPDATE central_identity_links SET revoked_at=CURRENT_TIMESTAMP WHERE tenant_id=?").bind(TENANT).run();
   assert.deepEqual(toolData(await list(page1.next_cursor)),{sites:[]});pass('old page cursor cannot restore revoked membership');
   assert.deepEqual(toolData(await list()),{sites:[]});pass('membership revocation effective immediately');
+  if(staging)for(const protocol of legacyProtocols)assert.deepEqual(toolData(await legacyLookup(accessToken,protocol,fixtureOrigin)),{sites:[]});
   await assert.rejects(async()=>await enrollment.reserve(accessToken,{origin:'https://another-pairing.example.com'}));
   pass('private enrollment cannot reserve with revoked membership');
   if(withBroker){assert.equal(result(await rpc(accessToken,'tools/call',{name:'wordpress_site_read_execute',arguments:{site_id:'fixture-site',action:'site.identity.inspect'}})).isError,true);assert.equal(brokerCalls,3);assert.equal(nativeCalls,4);pass('revoked membership prevents private dispatch');}

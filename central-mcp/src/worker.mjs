@@ -213,7 +213,8 @@ export class OutboundFirstSetup extends WorkerEntrypoint {
 const handler = createMcpHandler(createServer, {
   route: '/mcp',
   corsOptions: false,
-  legacy: 'reject',
+  // Protocol compatibility only, not an authorization change. Keep production strict.
+  legacy: bindings.MCP_SERVER_URL===STAGING.resource&&bindings.AUTH_SERVER_URL===STAGING.issuer ? 'stateless' : 'reject',
 });
 
 const oauthResource = new OAuthResourceServer({
