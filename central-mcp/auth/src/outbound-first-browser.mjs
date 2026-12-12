@@ -86,7 +86,10 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
   }
   async function home(r,u) {
     if(r.method!=='GET')no();
-    if(!u.search)return html(200,'<p>Open in WordPress de bestaande connector en klik op Verbinden met Webactueel. Er zijn geen sleutels of codes nodig.</p>');
+    // ChatGPT may append its exact attribution to a public entry link.
+    // This path remains read-only and never starts an enrollment session.
+    // All actual enrollment, callback and server exchange parameters stay strict.
+    if(!u.search||u.search==='?utm_source=chatgpt.com')return html(200,'<p>Open in WordPress de bestaande connector en klik op Verbinden met Webactueel. Er zijn geen sleutels of codes nodig.</p>');
     await limit();
     if(u.search.length>1024||[...u.searchParams.keys()].sort().join(',')!=='code_challenge,site,site_key,state')no();
     const state=randomHex(),sid=randomHex(),verifier=randomHex();
