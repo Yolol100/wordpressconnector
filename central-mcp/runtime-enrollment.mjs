@@ -15,20 +15,22 @@ import {createVPCWordPressPost} from './src/private-vpc-wordpress.mjs';
 import {createPrivateVPCWordPressEndpoint} from './src/private-vpc-wordpress-node.mjs';
 import {WP_NAMESPACE} from './src/wordpress-oauth-contract.mjs';
 
-import {readProfile,PRODUCTION_READ} from './src/native-read-profile.mjs';
+import {readProfile,PRODUCTION_READ,MANAGED_READ} from './src/native-read-profile.mjs';
 const production=process.argv.includes('--production-read');
+const managed=process.argv.includes('--managed-read');
+assert.ok(!production||!managed);
 const multi=process.argv.includes('--multi-site');
 assert.ok(!multi||!production,'multi-site profile is staging only');
-const profile=readProfile(production?PRODUCTION_READ:undefined);
+const profile=readProfile(production?PRODUCTION_READ:managed?MANAGED_READ:undefined);
 const {client:WP_CLIENT,wpRedirect:WP_CALLBACK,centralRedirect:CENTRAL_CALLBACK,configure:CONFIGURATION_PATH}=profile;
-let reportedEnvironment=profile.environment;
+let reportedEnvironment=managed?'production':profile.environment;
 const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUBJECT='123456789';
 const origin='https://pairing.example.com',secondOrigin='https://second-pairing.example.com',appCallback='https://client.example/callback';
 const originConfig=multi?{SITE_ENROLLMENT_ORIGINS:JSON.stringify([origin,secondOrigin])}:{SITE_ENROLLMENT_ORIGIN:origin};
 const loginSecret='fixture-secret-not-real-0123456789',upstreamToken='fixture-github-token-not-real-0123456789';
 const key='ab'.repeat(32),wpCode='C'.repeat(43),wpAccess='A'.repeat(43),wpRefresh='R'.repeat(43);
 const vpcMode=process.argv.includes('--vpc-egress');
-const durableMode=multi||production||process.argv.includes('--durable-broker');
+const durableMode=multi||production||managed||process.argv.includes('--durable-broker');
 const relayKey='12'.repeat(32);
 const secondCode='D'.repeat(43),secondAccess='E'.repeat(43),secondRefresh='F'.repeat(43);
 const root=await mkdtemp(join(tmpdir(),'central-enrollment-runtime-'));
@@ -70,7 +72,7 @@ const nativeRequest=(url,options,callback)=>{
       assert.equal(endpoint,'/mcp');assert.equal(options.headers.authorization,'Bearer '+(isSecond?secondAccess:wpAccess));
       const rpc=JSON.parse(body),args=rpc.params.arguments;calls.push(args.action);
       assert.equal(args.dry_run,true);assert.equal(args.confirm,false);assert.deepEqual(args.payload,{});
-      const data=args.action==='connector.discover'?{wordpress:{site_url:siteOrigin,environment_type:reportedEnvironment},builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]))}:
+      const data=args.action==='connector.discover'?{wordpress:{site_url:siteOrigin,environment_type:managed&&isSecond?'staging':reportedEnvironment},builders:Object.fromEntries(['gutenberg','elementor','elementor_pro','woocommerce','acf','yoast','wordpress_abilities'].map(k=>[k,true]))}:
         {fields:{WPLANG:'nl_NL',blogname:isSecond?'Second fixture':'Fixture',blogdescription:'Synthetic',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
       result={jsonrpc:'2.0',id:rpc.id,result:{isError:false,structuredContent:{result:{version:1,ok:true,action:args.action,request_id:args.request_id,dry_run:true,data}}}};
     }
@@ -87,7 +89,7 @@ async function fixtureVPC(req){
 async function options(browserClient,retired){
   const enabled=Boolean(browserClient);
   const durable=enabled&&durableMode;
-  const profileBindings=enabled&&production?{SITE_ENROLLMENT_PROFILE:profile.id,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{};
+  const profileBindings=enabled&&(production||managed)?{SITE_ENROLLMENT_PROFILE:profile.id,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{};
   const brokerService=durable?{name:'resource',entrypoint:'ManagedSiteRead'}:fixtureBroker;
   return convertV4MiniflareOptions({host:'127.0.0.1',port:0,kvPersist:join(root,'kv'),d1Persist:join(root,'d1'),workers:[
     {...common,name:'driver',script:`export default {async fetch(req,env){const url=${JSON.stringify(MCP)};const headers=new Headers(req.headers);headers.set('host',new URL(url).host);return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
@@ -168,11 +170,11 @@ try{
   mf=new Miniflare(await options());await secret('GITHUB_CLIENT_SECRET',loginSecret);
   assert.equal((await fetchLocal(AUTH+'/wordpress/connect?origin='+origin)).status,404);
   const blocked=await fetchLocal(AUTH+STAGING_CONFIGURATION_PATH);
-  if(production)assert.equal((await fetchLocal(AUTH+CONFIGURATION_PATH)).status,404);
+  if(production||managed)assert.equal((await fetchLocal(AUTH+CONFIGURATION_PATH)).status,404);
   assert.equal(blocked.status,503);assert.doesNotMatch(await blocked.text(),/<form/);
   pass('default auth Worker exposes only an unavailable configuration notice, no enrollment');
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
-  const retired=production?await register(readProfile().centralRedirect,'Fixture inactive staging browser',['authorization_code']):null;
+  const retired=(production||managed)?await register(readProfile().centralRedirect,'Fixture inactive staging browser',['authorization_code']):null;
   const appClient=await register(appCallback,'Fixture existing MCP client',['authorization_code','refresh_token']);
   // Miniflare version/option adapters may discard ephemeral KV state across
   // instances. Carry only the two actual synthetic DCR metadata records,
@@ -227,7 +229,7 @@ try{
   assert.equal(broadExchange.status,400);
   assert.equal((await broadExchange.json()).error,'invalid_grant');
   cookies.clear();pass('dedicated browser client rejects expanded scopes');
-  if(production){
+  if(production||managed){
     assert.equal((await fetchLocal(AUTH+STAGING_CONFIGURATION_PATH)).status,404);
     assert.equal((await fetchLocal(AUTH+readProfile().start+'?'+new URLSearchParams({origin}))).status,404);
     const retiredVerifier=nonce(),retiredCallback=readProfile().centralRedirect;
@@ -236,7 +238,7 @@ try{
     const blockedToken=await fetchLocal(AUTH+'/oauth/token',form({grant_type:'authorization_code',code:old.searchParams.get('code'),code_verifier:retiredVerifier,client_id:retired,redirect_uri:retiredCallback,resource:MCP}));
     assert.equal(blockedToken.status,400);
     assert.equal((await blockedToken.json()).error,'invalid_grant');
-    cookies.clear();pass('production refuses inactive staging routes and browser client');
+    cookies.clear();pass('separate profile refuses inactive staging routes and browser client');
   }
   const page=await browser(AUTH+CONFIGURATION_PATH);
   assert.equal(page.status,200);assert.match(await page.text(),/name="origin"/);
@@ -263,19 +265,19 @@ try{
   // after enrollment, rather than treating a best-effort revoke call as proof.
   const encrypted=Buffer.from(sessionRow.encrypted,'base64');
   const decipher=createDecipheriv('aes-256-gcm',Buffer.from(key,'hex'),Buffer.from(sessionRow.iv,'hex'));
-  decipher.setAAD(Buffer.from(JSON.stringify([production?'webactueel-production-enrollment-v1':'webactueel-enrollment-v1',sessionRow.state_hash,sessionRow.browser_hash,sessionRow.phase,sessionRow.expires_at])));
+  decipher.setAAD(Buffer.from(JSON.stringify([production?'webactueel-production-enrollment-v1':managed?'webactueel-managed-enrollment-v1':'webactueel-enrollment-v1',sessionRow.state_hash,sessionRow.browser_hash,sessionRow.phase,sessionRow.expires_at])));
   decipher.setAuthTag(encrypted.subarray(-16));
   const plain=Buffer.concat([decipher.update(encrypted.subarray(0,-16)),decipher.final()]);
   const {tokens:{access:enrollmentToken}}=JSON.parse(plain.toString('utf8'));plain.fill(0);
   assert.deepEqual(toolData(await rpc(enrollmentToken,'wordpress_sites_list',{})),{sites:[]});
   const beforeCookie=new Map(cookies);
   const callback=WP_CALLBACK+'?'+new URLSearchParams({state:target.searchParams.get('state'),iss:origin,code:wpCode});
-  if(production){
+  if(production||managed){
     const stale=await browser(callback.replace(profile.callback,readProfile().callback));
     assert.equal(stale.status,404);
     assert.equal(stale.headers.has('set-cookie'),false);
     assert.equal(calls.length,0);
-    pass('staging callback cannot consume production browser state');
+    pass('staging callback cannot consume distinct profile browser state');
   }
   const done=await browser(callback);
   if(done.status!==200)throw new Error('Actual WordPress enrollment callback failed with '+done.status);
@@ -309,6 +311,15 @@ try{
   const data=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'}));
   assert.equal(data.executed,true);assert.equal(data.result.fields.blogname,'Fixture');
   assert.ok(!JSON.stringify(data).includes(wpAccess));pass('existing MCP app identity discovers paired site and executes only scoped read');
+  if(managed){
+    const discovered=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'connector.discover'}));
+    assert.equal(discovered.result.environment,'production');
+    reportedEnvironment='invalid';const before=calls.length;
+    assert.equal((await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'site.identity.inspect'})).isError,true);
+    assert.deepEqual(calls.slice(before),['connector.discover']);
+    reportedEnvironment='production';
+    pass('managed read returns actual Core environment and rejects malformed environment');
+  }
   let secondSite;
   if(multi){
     cookies.clear();
@@ -328,6 +339,10 @@ try{
     const both=toolData(await rpc(appToken,'wordpress_sites_list',{})).sites;
     assert.equal(both.length,2);secondSite=both.find(s=>s.site_url===secondOrigin);assert.ok(secondSite);assert.equal(secondSite.access,'read');
     assert.notEqual(secondSite.site_id,sites[0].site_id);
+    if(managed){
+      const secondDiscovery=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:secondSite.site_id,action:'connector.discover'}));
+      assert.equal(secondDiscovery.result.environment,'staging');
+    }
     for(const [site,name] of [[sites[0],'Fixture'],[secondSite,'Second fixture']]){
       const read=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:site.site_id,action:'site.identity.inspect'}));
       assert.equal(read.result.fields.blogname,name);

@@ -30,4 +30,12 @@ test('multi-origin mode is explicit, staging-only and rejects ambiguous/noncanon
   };
   assert.deepEqual(privateVpcStaging(env,true).origins,[a,b]);
   assert.throws(()=>privateVpcStaging(env,false));
+  const managed={...env,CENTRAL_STAGING_MANAGED_READ_ENABLED:'true',CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID:'fixture-retired-client'};
+  assert.equal(privateVpcStaging(managed,true).profile,'managed-read');
+  assert.equal(privateVpcStaging(managed,true).retired,'fixture-retired-client');
+  assert.deepEqual(privateVpcStaging(managed,true).origins,[a,b]);
+  assert.throws(()=>privateVpcStaging(managed,false));
+  assert.throws(()=>privateVpcStaging({...managed,CENTRAL_STAGING_PRIVATE_VPC_ENABLED:'false'},true));
+  assert.throws(()=>privateVpcStaging({...managed,CENTRAL_STAGING_MANAGED_READ_RETIRED_CLIENT_ID:env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID},true));
+  assert.throws(()=>privateVpcStaging({...managed,CENTRAL_STAGING_MANAGED_READ_ENABLED:'false'},true));
 });

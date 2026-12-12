@@ -42,7 +42,7 @@ function toolFailure() {
 }
 
 function createServer() {
-  const server = createCentralServer({registry: bindings.REGISTRY, broker: bindings.SITE_READ_BROKER, requestActor});
+  const server = createCentralServer({registry: bindings.REGISTRY, broker: bindings.SITE_READ_BROKER, requestActor, profile:selected.id});
 
   // Fixed first-party browser entry, offered by the SAME app. This is not
   // an OAuth token, automatic enrollment or an app reconfiguration API.

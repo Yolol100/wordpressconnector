@@ -14,7 +14,7 @@ function toolFailure() {
   return { isError: true, content: [{type: 'text', text: 'This site is unavailable or access was denied.'}] };
 }
 
-export function createCentralServer({registry, broker, requestActor}) {
+export function createCentralServer({registry, broker, requestActor, profile}) {
   if (typeof requestActor !== 'function') throw new AccessDenied('Missing actor resolver');
   const server = new McpServer({name: 'Webactueel Central WordPress', version: '0.1.0'});
 
@@ -63,7 +63,7 @@ export function createCentralServer({registry, broker, requestActor}) {
     }, async ({site_id, action}, context) => {
       try {
         const result = await executeDelegatedRead(registry,
-          broker, requestActor(context), site_id, action);
+          broker, requestActor(context), site_id, action, profile);
         return toolResponse(result);
       } catch {
         return toolFailure();

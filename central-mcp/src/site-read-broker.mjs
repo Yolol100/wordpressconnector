@@ -1,4 +1,4 @@
-import {readProfile} from './native-read-profile.mjs';
+import {readProfile,matchesReadEnvironment} from './native-read-profile.mjs';
 import { AccessDenied, READ_ACTIONS, canonicalSiteOrigin } from './site-policy.mjs';
 import { loadAuthorizedSite } from './registry.mjs';
 import { exact, record, NATIVE_MCP_PATH, WP_SCOPE } from './wordpress-oauth-contract.mjs';
@@ -53,11 +53,11 @@ function narrowResult(action, data, origin, environment) {
     return {fields:Object.fromEntries(keys.map(k=>[k,data.fields[k]])),fingerprint:data.fingerprint};
   }
   // Return only fixed capability booleans; no plugin inventory, paths, raw options or secrets.
-  if(!record(data.wordpress) || !record(data.builders) || data.wordpress.environment_type!==environment ||
+  if(!record(data.wordpress) || !record(data.builders) || !matchesReadEnvironment(environment,data.wordpress.environment_type) ||
      typeof data.wordpress.site_url!=='string' || canonicalSiteOrigin(data.wordpress.site_url)!==origin) fail();
   const keys=BUILDER_FIELDS;
   if(!keys.every(k=>typeof data.builders[k]==='boolean')) fail();
-  return {environment,builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
+  return {environment:data.wordpress.environment_type,builders:Object.fromEntries(keys.map(k=>[k,data.builders[k]]))};
 }
 
 export const NATIVE_READ_HEADERS=Object.freeze({'content-type':'application/json',accept:'application/json','mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'wordpress_connector_execute'});
@@ -171,7 +171,7 @@ export function createPrivateOwnerProofHandler({verifyOwner,now=Date.now,profile
             'read_verified','environment','scope','verified_at'])||
             !Object.keys(binding).every(k=>proof[k]===binding[k])||
             proof.administrator_approved!==true||proof.origin_verified!==true||proof.read_verified!==true||
-            proof.environment!==environment||proof.scope!==WP_SCOPE||
+            !matchesReadEnvironment(environment,proof.environment)||proof.scope!==WP_SCOPE||
             !Number.isSafeInteger(proof.verified_at)||proof.verified_at<Math.floor(time/1000)||
             proof.verified_at>Math.floor(now()/1000)||now()>=input.expires_at*1000)fail();
         return json(proof);
