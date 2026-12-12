@@ -241,3 +241,32 @@ and Runner state, but real Sodium and the actual canary implementation.
 It does not establish real WordPress, live MCP OAuth consent, or filesystem
 integration. Before a live test verify both Worker versions and the installed
 signed plugin release; preserve existing bindings and read functionality.
+
+### Native runtime verification
+
+The isolated fixture `tests/central-file-canary-native-runtime.php` now
+executes the actual installed WordPress plugin, native owner capability checks,
+encrypted key preparation, cron hook, Runner, ProcessedStore, SnapshotStore
+and FilesystemAdapter against WordPress 7.1.5, PHP 8.3 and MariaDB 11.4.
+Use fresh disposable containers, read-only source checkout at `/src`, copy
+WordPress from `/usr/src/wordpress` to `/tmp/wp` and the plugin under its
+plugins directory. Start the disposable MariaDB with database/user
+`fixture`, password `fixture-only`, no published ports and no network.
+Run the WordPress container in the database container's network namespace
+(loopback only). Set `WPCONNECTOR_FILE_CANARY_FIXTURE=1` and invoke
+`php /src/tests/central-file-canary-native-runtime.php install` followed by
+`php /src/tests/central-file-canary-native-runtime.php test`. Require the
+exact `REAL_WORDPRESS_FILE_CANARY_PASS` marker, not merely PHP exit status.
+Remove only the temporary fixture containers/volumes afterward.
+
+The native run on revision `d03eced37c944761fdf38407e698586c86c78b62`
+passed all assertions, including exact content and restored SHA-256,
+verified file absence, unchanged active stylesheet, four persisted native
+mutation outcomes and rollback records, wrong signed path denial,
+no write polling under read-only consent, and no replay. The first
+disposable database setup failed to resolve its isolated network alias;
+the successful rerun used a private shared loopback namespace. All test
+containers and temporary network were removed. This uses simulated gateway
+HTTP responses with real signatures; live application OAuth, installed
+release, staging owner consent and deployed gateway composition remain
+separate acceptance requirements.
