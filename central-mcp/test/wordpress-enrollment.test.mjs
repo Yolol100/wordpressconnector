@@ -459,7 +459,7 @@ test('configuration landing page is side-effect-free and never exposes a target 
   const r=await c.fetch(new Request(url));
   assert.equal(r.status,200);
   assert.equal(r.headers.get('cache-control'),'no-store');
-  assert.equal(r.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(r.headers.get('referrer-policy'),'same-origin');
   assert.equal(r.headers.get('x-frame-options'),'DENY');
   const csp=r.headers.get('content-security-policy');
   assert.match(csp,/default-src 'none'/);
@@ -506,6 +506,7 @@ test('configuration form rejects cross-site, arbitrary targets, duplicate fields
     const r=await c.fetch(new Request(target,init));
     assert.ok([403,405].includes(r.status));
     assert.equal(r.headers.get('location'),null);
+    assert.equal(r.headers.get('referrer-policy'),'no-referrer');
     const errorPage=await r.text();
     assert.doesNotMatch(errorPage,/<form/);
     assert.match(errorPage,/role="alert"/);

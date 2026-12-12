@@ -24,7 +24,9 @@ export async function configurationPage(status=200,profile){
   const digest=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(STYLE))));
   const h=new Headers({
     'content-type':'text/html; charset=utf-8','cache-control':'no-store',
-    'referrer-policy':'no-referrer','x-content-type-options':'nosniff','x-frame-options':'DENY',
+    // HTML navigation POSTs under no-referrer send Origin: null. Preserve
+    // the required same-origin CSRF check without disclosing cross-origin referrers.
+    'referrer-policy':ready?'same-origin':'no-referrer','x-content-type-options':'nosniff','x-frame-options':'DENY',
     'content-security-policy':"default-src 'none'; style-src 'sha256-"+digest+
       "'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     'permissions-policy':'camera=(), microphone=(), geolocation=()',
