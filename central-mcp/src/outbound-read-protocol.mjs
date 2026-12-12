@@ -4,6 +4,7 @@ import { IDENTITY_FIELDS } from './site-read-broker.mjs';
 
 const domain='webactueel/wordpress-outbound-read/v1';
 export const OUTBOUND_ACTION='site.identity.inspect';
+export const OUTBOUND_CONFIGURE_PATH='/wordpress/outbound-configure';
 export const OUTBOUND_AUDIENCE='https://webactueel-central-mcp-staging.andrew-baeten.workers.dev';
 const hex=/^[a-f0-9]{32}$/;
 const b64=/^[A-Za-z0-9_-]{86}$/;

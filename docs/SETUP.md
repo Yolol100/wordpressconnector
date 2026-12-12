@@ -23,6 +23,18 @@ Use the same released WordPress Connector plugin on each eligible site and the e
 
 This profile provides only `connector.discover` and `site.identity.inspect`. Content, media, orders, file operations and mutations are not exposed through this central profile. Native plugin activation may separately approve the guarded GitHub transport; it never supplies the central ChatGPT grant. Root HTTPS, matching native WordPress REST/admin URLs and independent consent are required. WordPress multisite and non-root installations are not supported by this enrollment. Production rollout, recovery, additional actions and live ChatGPT acceptance require separate evidence.
 
+## Outbound read (disabled staging candidate)
+
+For installations where inbound REST/OAuth is unavailable, the same
+connector contains an outbound site-identity read candidate. The operator
+pins the independently verified per-site public signing key and exact
+HTTPS root in the existing isolated D1 registry. The administrator provides
+separate local read consent in WordPress and completes the same central
+browser proof for each site. No domain-specific plugin build or per-site
+ChatGPT app is needed. See [DELEGATED-READ](../central-mcp/DELEGATED-READ.md)
+for the additive migration and deployment gates. Automatic polling, live
+enrollment and general management are not enabled by this candidate.
+
 ## Inspecting private management access
 
 After authenticating as the administrator of the **exact** WordPress installation over HTTPS, invoke `connector.setup.inspect` with an empty payload through private REST/MCP. Its `management.capabilities` map reports the current WordPress user's install/update/delete and theme/file-edit capabilities. `management.server_policy_gates` reports connector policy toggles; `management.wordpress_file_modifications_allowed` reflects WordPress's file-update gate. A missing role permission, disabled server gate or filesystem restriction must be resolved by the site owner; never disable security protections as a workaround. Every `site_write_verified` claim stays false until a separately authorized real test and independent readback succeed. The same inspection does not grant ChatGPT OAuth, create a private website registry, or verify backup/restore.

@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector\Admin;
 
 use Throwable;
-use Webactueel\WordPressConnector\Security\NativeOAuthServer;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
@@ -19,7 +18,6 @@ use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
  * Administrator-only, nonce-checked enrollment proof screen.
  */
 final class OutboundReadAdmin {
-	private const SITE = 'https://andrewbaeten.nl';
 	private const PAGE = 'wpconnector-outbound-read';
 
 	/** Register the optional private screen only on the explicitly enabled site. */
@@ -32,7 +30,7 @@ final class OutboundReadAdmin {
 
 	/** Add the page beneath WordPress Settings. */
 	public static function add_page(): void {
-		if ( self::SITE !== NativeOAuthServer::issuer() ) {
+		if ( '' === OutboundLocalAuthorization::origin() ) {
 			return;
 		}
 		add_options_page( 'Webactueel leestoegang', 'Webactueel leestoegang', 'manage_options', self::PAGE, array( self::class, 'render' ) );
@@ -64,13 +62,14 @@ final class OutboundReadAdmin {
 	/** Render the fixed host's owner-approved handoff, without exposing local keys. */
 	public static function render(): void {
 		nocache_headers();
-		if ( ! current_user_can( 'manage_options' ) || self::SITE !== NativeOAuthServer::issuer() || ! is_ssl() ||
+		$site = OutboundLocalAuthorization::origin();
+		if ( ! current_user_can( 'manage_options' ) || '' === $site ||
 			! defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' ) ) {
 			wp_die( 'Geen toegang.' );
 		}
 		$site_key   = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SITE_SECRET', 64 );
 		$server_key = self::configured_key( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', 32 );
-		echo '<div class="wrap"><h1>Webactueel: andrewbaeten.nl alleen lezen</h1>';
+		echo '<div class="wrap"><h1>Webactueel: ' . esc_html( $site ) . ' alleen lezen</h1>';
 		$decision = isset( $_POST['wpconnector_outbound_decision'] ) && is_string( $_POST['wpconnector_outbound_decision'] )
 			? sanitize_key( wp_unslash( $_POST['wpconnector_outbound_decision'] ) ) : '';
 		if ( '' !== $decision ) {

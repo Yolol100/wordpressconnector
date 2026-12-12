@@ -1,7 +1,5 @@
 // Opt-in configuration rendering only. No secrets or cloud resources created.
 import { stagingRegistry,STAGING } from './staging-config.mjs';
-
-const SITE='https://andrewbaeten.nl';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const ref=(env,n,p)=>{
   const s=env[n];
@@ -16,7 +14,7 @@ export function outboundPilot(env,staging,protectedRegistryId,vpc) {
   const on=env.CENTRAL_OUTBOUND_PILOT_ENABLED;
   if(on===undefined||on==='false')return null;
   if(on!=='true'||!staging||vpc||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Outbound reader requires the isolated existing-app pilot');
-  if(env.CENTRAL_OUTBOUND_SITE!==SITE)throw new Error('Exact pilot site required');
+  if(env.CENTRAL_OUTBOUND_SITE!==undefined||env.CENTRAL_OUTBOUND_SITE_PUBLIC_KEY!==undefined)throw new Error('Use the single outbound sites configuration');
   const registry=ref(env,'CENTRAL_OUTBOUND_D1_ID',UUID);
   if([protectedRegistryId,stagingRegistry(env,protectedRegistryId)].some(id=>id.toLowerCase()===registry.toLowerCase()))
     throw new Error('Pilot registry must be independent');
@@ -34,9 +32,7 @@ export function outboundPilot(env,staging,protectedRegistryId,vpc) {
   if([env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID,env.CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID,env.CENTRAL_STAGING_GITHUB_CLIENT_ID].includes(client))
     throw new Error('Pilot browser client must be dedicated');
   const owner=ref(env,'CENTRAL_STAGING_GITHUB_USER_ID',/^[1-9][0-9]{2,19}$/);
-  const siteKey=publicKey(env,'CENTRAL_OUTBOUND_SITE_PUBLIC_KEY');
   const serverKey=publicKey(env,'CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY');
-  if(siteKey===serverKey)throw new Error('Site and app signing keys must differ');
   const rate=Number(ref(env,'CENTRAL_OUTBOUND_RATE_NAMESPACE',/^[1-9][0-9]{4,8}$/));
-  return {site:SITE,registry,store,signer,result,browser,client,owner,siteKey,serverKey,rate};
+  return {registry,store,signer,result,browser,client,owner,serverKey,rate};
 }

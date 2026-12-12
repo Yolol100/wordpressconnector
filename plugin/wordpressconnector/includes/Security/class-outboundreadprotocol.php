@@ -49,6 +49,18 @@ final class OutboundReadProtocol {
 	}
 
 	/**
+	 * Validate the exact HTTPS root of a managed installation.
+	 *
+	 * @param mixed $origin Site origin.
+	 * @return bool
+	 */
+	public static function valid_origin( $origin ): bool {
+		return is_string( $origin ) && strlen( $origin ) <= 253 &&
+			1 === preg_match( '/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D', $origin ) &&
+			0 === preg_match( '/\.(?:local|internal|localhost|test|invalid)$/D', $origin );
+	}
+
+	/**
 	 * Require the trusted app audience and canonical site grant data.
 	 *
 	 * @param array $scope Enrollment site and grant.
@@ -57,9 +69,7 @@ final class OutboundReadProtocol {
 	private static function scope_valid( array $scope ): bool {
 		return self::exact( $scope, array( 'aud', 'site', 'grant' ) ) &&
 			self::AUDIENCE === $scope['aud'] && self::hex( $scope['grant'] ) &&
-			is_string( $scope['site'] ) && strlen( $scope['site'] ) <= 253 &&
-			1 === preg_match( '/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D', $scope['site'] ) &&
-			0 === preg_match( '/\.(?:local|internal|localhost|test|invalid)$/D', $scope['site'] );
+			self::valid_origin( $scope['site'] );
 	}
 
 	/**

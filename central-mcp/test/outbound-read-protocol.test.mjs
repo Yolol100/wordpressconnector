@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeReadJob, verifySiteMessage, OUTBOUND_ACTION, OUTBOUND_AUDIENCE } from '../src/outbound-read-protocol.mjs';
 
-const scope={aud:OUTBOUND_AUDIENCE,site:'https://andrewbaeten.nl',grant:'1'.repeat(32)};
+const scope={aud:OUTBOUND_AUDIENCE,site:'https://first.example.org',grant:'1'.repeat(32)};
 const now=1720000000;
 const nonce='2'.repeat(32),job='3'.repeat(32),lease='4'.repeat(32);
 const sign=async(key,kind,data)=>{

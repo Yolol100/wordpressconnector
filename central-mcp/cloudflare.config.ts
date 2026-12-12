@@ -37,10 +37,9 @@ export default defineConfig(({ mode, isPreview }) => {
       ...(pilot?{
         OUTBOUND_READ_ENABLED:bindings.text('1'),
         OUTBOUND_FIRST_SETUP_ENABLED:bindings.text('1'),
-        OUTBOUND_READ_SITE:bindings.text(pilot.site),
+        OUTBOUND_FIRST_BROWSER_CLIENT_ID:bindings.text(pilot.client),
         OUTBOUND_FIRST_TENANT:bindings.text(STAGING.tenant),
         OUTBOUND_FIRST_OWNER:bindings.text(pilot.owner),
-        OUTBOUND_FIRST_SITE_PUBLIC_KEY:bindings.text(pilot.siteKey),
         OUTBOUND_FIRST_SERVER_PUBLIC_KEY:bindings.text(pilot.serverKey),
         OUTBOUND_READ_LIMIT:bindings.rateLimit({namespace:String(pilot.rate),simple:{limit:20,period:60}}),
         OUTBOUND_READ_JOB_SIGNER:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.signer}),

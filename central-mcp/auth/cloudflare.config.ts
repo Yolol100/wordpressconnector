@@ -43,7 +43,7 @@ export default defineConfig(({mode, isPreview}) => {
     env: {
       ...(pilot?{
         OUTBOUND_FIRST_BROWSER_ENABLED:bindings.text('1'),
-        OUTBOUND_READ_SITE:bindings.text(pilot.site),
+        OUTBOUND_FIRST_SERVER_PUBLIC_KEY:bindings.text(pilot.serverKey),
         OUTBOUND_FIRST_BROWSER_CLIENT_ID:bindings.text(pilot.client),
         OUTBOUND_FIRST_BROWSER_SESSIONS:bindings.d1({name:'webactueel-wordpress-live-read',id:pilot.registry}),
         OUTBOUND_FIRST_BROWSER_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.browser}),

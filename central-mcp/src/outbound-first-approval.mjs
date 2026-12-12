@@ -5,7 +5,11 @@ import { AccessDenied,assertReadPrincipal,isIdentifier } from './site-policy.mjs
 import { OUTBOUND_AUDIENCE } from './outbound-read-protocol.mjs';
 import { STAGING } from '../staging-config.mjs';
 
-const DOMAIN='webactueel/wordpress-outbound-enrollment/v1', SITE='https://andrewbaeten.nl', ttl=300;
+import {outboundOrigin,outboundPublicKey,outboundSiteKey} from './outbound-sites.mjs';
+import {loadAuthorizedSitesByOrigin} from './registry.mjs';
+import {createOutboundEnrollment} from './outbound-read-enrollment.mjs';
+
+const DOMAIN='webactueel/wordpress-outbound-enrollment/v1', ttl=300;
 const unavailable=()=>new AccessDenied('First WordPress approval unavailable');
 const enc=new TextEncoder();
 const hex=a=>Array.from(new Uint8Array(a),x=>x.toString(16).padStart(2,'0')).join('');
@@ -19,12 +23,15 @@ const decode=(x,n)=>{
   if(bytes.length!==n||x!==canonical)throw unavailable();
   return bytes;
 };
-const eligible=`NOT EXISTS(SELECT 1 FROM central_sites WHERE canonical_origin=?)
+const eligible=`EXISTS(SELECT 1 FROM outbound_site_pins p WHERE p.origin=? AND p.tenant_id=? AND p.public_key=? AND p.active=1)
+ AND NOT EXISTS(SELECT 1 FROM central_sites WHERE canonical_origin=?)
  AND NOT EXISTS(SELECT 1 FROM central_identity_links l WHERE l.tenant_id=? AND l.subject=? AND
  (l.status<>'active' OR l.provider<>'github' OR l.provider_subject<>l.subject OR l.revoked_at IS NOT NULL OR l.approved_at IS NULL))`;
 const claim=`id=? AND tenant_id=? AND subject=? AND origin=? AND site_key=? AND server_key=? AND challenge_hash=? AND expires_at>?`;
 
-export function createOutboundFirstApproval({db,tenant,ownerSubject,sitePublicKey,serverPublicKey,now}) {
+export function createOutboundFirstApproval({db,tenant,ownerSubject,origin,sitePublicKey,serverPublicKey,now}) {
+  outboundOrigin(origin);
+  if(!outboundPublicKey(sitePublicKey)||!outboundPublicKey(serverPublicKey)||sitePublicKey===serverPublicKey)throw unavailable();
   const siteKey=decode(sitePublicKey,32);
   decode(serverPublicKey,32);
   if(typeof db?.prepare!=='function'||typeof db?.batch!=='function'||!isIdentifier(tenant)||
@@ -35,30 +42,30 @@ export function createOutboundFirstApproval({db,tenant,ownerSubject,sitePublicKe
     assertReadPrincipal(a);
     if(a.tenantId!==tenant||a.subject!==ownerSubject)throw unavailable();
   };
-  const inputArgs=[SITE,tenant,ownerSubject];
+  const inputArgs=[origin,tenant,sitePublicKey,origin,tenant,ownerSubject];
   return {
     async prepare(actor) {
       check(actor);
       const t=clock(),id=rand(16),challenge=rand(32),hash=await digest(challenge);
       const res=await db.batch([
-        st('DELETE FROM outbound_first_claims WHERE tenant_id=? AND subject=? AND origin=? AND expires_at<=?',tenant,ownerSubject,SITE,t),
+        st('DELETE FROM outbound_first_claims WHERE tenant_id=? AND subject=? AND origin=? AND expires_at<=?',tenant,ownerSubject,origin,t),
         st(`INSERT INTO outbound_first_claims(id,tenant_id,subject,origin,site_key,server_key,challenge_hash,expires_at)
            SELECT ?,?,?,?,?,?,?,? WHERE ${eligible} ON CONFLICT(tenant_id,subject,origin) DO NOTHING RETURNING id`,
-          id,tenant,ownerSubject,SITE,sitePublicKey,serverPublicKey,hash,t+ttl,...inputArgs),
+          id,tenant,ownerSubject,origin,sitePublicKey,serverPublicKey,hash,t+ttl,...inputArgs),
       ]);
       if(res[1]?.results?.[0]?.id!==id)throw unavailable();
-      return {id,challenge,expires_at:t+ttl,origin:SITE,audience:OUTBOUND_AUDIENCE,server_public_key:serverPublicKey};
+      return {id,challenge,expires_at:t+ttl,origin,audience:OUTBOUND_AUDIENCE,server_public_key:serverPublicKey};
     },
     async complete(actor,value) {
       check(actor);
       if(!exact(value,['id','challenge','signature'])||typeof value.id!=='string'||!(/^[a-f0-9]{32}$/).test(value.id)||
         typeof value.challenge!=='string'||!(/^[a-f0-9]{64}$/).test(value.challenge))throw unavailable();
       const signature=decode(value.signature,64);
-      const evidence=[value.id,tenant,ownerSubject,SITE,sitePublicKey,serverPublicKey,await digest(value.challenge)];
+      const evidence=[value.id,tenant,ownerSubject,origin,sitePublicKey,serverPublicKey,await digest(value.challenge)];
       const record=await st(`SELECT expires_at FROM outbound_first_claims WHERE ${claim} AND ${eligible}`,...evidence,clock(),...inputArgs).first();
       if(!record)throw unavailable();
       const key=await crypto.subtle.importKey('raw',siteKey,'Ed25519',false,['verify']);
-      const signed=enc.encode([DOMAIN,OUTBOUND_AUDIENCE,SITE,value.id,value.challenge,serverPublicKey,record.expires_at].join('\n'));
+      const signed=enc.encode([DOMAIN,OUTBOUND_AUDIENCE,origin,value.id,value.challenge,serverPublicKey,record.expires_at].join('\n'));
       if(!await crypto.subtle.verify('Ed25519',key,signature,signed))throw unavailable();
       const site='site-'+rand(16), binding=rand(16), checked=clock();
       // The last two INSERTs use scalar guarded IDs. Missing current proof or
@@ -74,17 +81,17 @@ export function createOutboundFirstApproval({db,tenant,ownerSubject,sitePublicKe
             WHERE EXISTS(SELECT 1 FROM outbound_first_claims WHERE ${claim} AND expires_at=?) AND ${eligible}
             AND EXISTS(SELECT 1 FROM central_identity_links WHERE tenant_id=? AND subject=? AND provider='github'
               AND provider_subject=subject AND status='active' AND approved_at IS NOT NULL AND revoked_at IS NULL)`,
-            site,tenant,SITE,...evidence,checked,record.expires_at,...inputArgs,tenant,ownerSubject),
+            site,tenant,origin,...evidence,checked,record.expires_at,...inputArgs,tenant,ownerSubject),
           st(`INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted)
             VALUES((SELECT id FROM central_sites WHERE id=? AND canonical_origin=? AND tenant_id=?),?,?,1,0)`,
-            site,SITE,tenant,tenant,ownerSubject),
+            site,origin,tenant,tenant,ownerSubject),
           st(`INSERT INTO outbound_read_bindings(id,tenant_id,site_id,subject,origin,public_key,active)
             VALUES(?,?,(SELECT id FROM central_sites WHERE id=? AND canonical_origin=? AND tenant_id=?),?,?,?,1) RETURNING id`,
-            binding,tenant,site,SITE,tenant,ownerSubject,SITE,sitePublicKey),
+            binding,tenant,site,origin,tenant,ownerSubject,origin,sitePublicKey),
           st('DELETE FROM outbound_first_claims WHERE id=? AND site_key=? AND server_key=?',value.id,sitePublicKey,serverPublicKey),
         ]);
         if(res[3]?.results?.[0]?.id!==binding)throw unavailable();
-        return {site_id:site,binding_id:binding,origin:SITE,access:'read'};
+        return {site_id:site,binding_id:binding,origin,access:'read'};
       }catch{throw unavailable();}
     },
   };
@@ -93,21 +100,44 @@ export function createOutboundFirstApproval({db,tenant,ownerSubject,sitePublicKe
 /** Private Worker service controller only. No public path or MCP registration. */
 export function createPrivateOutboundFirstSetup(env) {
   if(env?.OUTBOUND_FIRST_SETUP_ENABLED!=='1'||env.MCP_SERVER_URL!==OUTBOUND_AUDIENCE+'/mcp'||
-      env.AUTH_SERVER_URL!==STAGING.issuer||env.OUTBOUND_READ_SITE!==SITE||typeof env.AUTH_SERVER?.validateToken!=='function')throw unavailable();
+      env.AUTH_SERVER_URL!==STAGING.issuer||typeof env.OUTBOUND_FIRST_BROWSER_CLIENT_ID!=='string'||
+      !/^[A-Za-z0-9_-]{12,128}$/.test(env.OUTBOUND_FIRST_BROWSER_CLIENT_ID)||
+      typeof env.AUTH_SERVER?.validateToken!=='function')throw unavailable();
   const tenant=env.OUTBOUND_FIRST_TENANT, ownerSubject=env.OUTBOUND_FIRST_OWNER;
-  const api=createOutboundFirstApproval({db:env.REGISTRY,tenant,ownerSubject,
-    sitePublicKey:env.OUTBOUND_FIRST_SITE_PUBLIC_KEY,serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY,
+  const serverPublicKey=env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY;
+  if(!outboundPublicKey(serverPublicKey))throw unavailable();
+  const api=(origin,sitePublicKey)=>createOutboundFirstApproval({db:env.REGISTRY,tenant,ownerSubject,origin,
+    sitePublicKey,serverPublicKey,
     now:()=>Math.floor(Date.now()/1000)});
   async function identity(token) {
     if(typeof token!=='string'||!/^[\x21-\x7e]{20,4096}$/.test(token))throw unavailable();
     let v;
     try{ v=await env.AUTH_SERVER.validateToken(env.MCP_SERVER_URL,token); }catch{throw unavailable();}
     if(!v||v.audience!==env.MCP_SERVER_URL||v.props?.tenantId!==tenant||v.props?.userId!==ownerSubject||
-      v.userId!==ownerSubject||!Array.isArray(v.scope)||!v.scope.includes('sites:read'))throw unavailable();
+      v.userId!==ownerSubject||v.clientId!==env.OUTBOUND_FIRST_BROWSER_CLIENT_ID||!Array.isArray(v.scope)||v.scope.length!==1||v.scope[0]!=='sites:read')throw unavailable();
     return {verified:true,tenantId:tenant,subject:ownerSubject,scopes:['sites:read']};
   }
+  // The same browser flow registers a new origin or renews an independently
+  // authorized existing site after its previous binding is retired. A
+  // revoked/pending central site cannot be revived by either branch.
+  const renew=createOutboundEnrollment({db:env.REGISTRY,serverPublicKey});
+  async function target(actor,origin){
+    const publicKey=await outboundSiteKey(env.REGISTRY,actor.tenantId,origin,serverPublicKey);
+    const {sites:authorized}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,origin);
+    return {publicKey,siteId:authorized[0]?.site_id};
+  }
   return {
-    async prepare(token){return api.prepare(await identity(token));},
-    async complete(token,proof){return api.complete(await identity(token),proof);},
+    async prepare(token,origin){
+      const actor=await identity(token),selected=await target(actor,origin);
+      return selected.siteId
+        ? renew.prepare(actor,selected.siteId,selected.publicKey)
+        : api(origin,selected.publicKey).prepare(actor);
+    },
+    async complete(token,origin,proof){
+      const actor=await identity(token),selected=await target(actor,origin);
+      if(!selected.siteId)return api(origin,selected.publicKey).complete(actor,proof);
+      const result=await renew.complete(actor,selected.siteId,proof);
+      return {site_id:selected.siteId,binding_id:result.binding_id,origin:result.origin,access:'read'};
+    },
   };
 }

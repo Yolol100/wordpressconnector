@@ -65,7 +65,7 @@ namespace {
 	$GLOBALS['fixture_admin'] = true;
 	$GLOBALS['fixture_owner']   = true;
 	$GLOBALS['fixture_ssl']     = true;
-	$GLOBALS['fixture_site']    = 'https://andrewbaeten.nl';
+	$GLOBALS['fixture_site']    = 'https://first.example.org';
 	$GLOBALS['fixture_options'] = array();
 	$site_keys   = sodium_crypto_sign_keypair();
 	$site_secret = sodium_crypto_sign_secretkey( $site_keys );
@@ -75,7 +75,7 @@ namespace {
 		'id'                => str_repeat( 'a', 32 ),
 		'challenge'         => str_repeat( 'b', 64 ),
 		'expires_at'        => time() + 120,
-		'origin'            => 'https://andrewbaeten.nl',
+		'origin'            => 'https://first.example.org',
 		'audience'          => OutboundReadProtocol::AUDIENCE,
 		'server_public_key' => sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ),
 	);
@@ -90,6 +90,9 @@ namespace {
 	check_enrollment( Authorization::approve( $site_secret, $server ), 'Owner grants only this local read' );
 	$local = Authorization::current( $site_secret, $server );
 	check_enrollment( '' !== $local, 'Current local grant available' );
+	$GLOBALS['fixture_site'] = 'https://second.example.org';
+	check_enrollment( ! Authorization::active( $local, $site_secret, $server ), 'Copied grant is not valid for a different origin' );
+	$GLOBALS['fixture_site'] = 'https://first.example.org';
 	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'No overwrite of existing consent' );
 	check_enrollment( '' === Authorization::current( $site_secret, random_bytes( 32 ) ), 'Wrong app signing key removes permission' );
 	$GLOBALS['fixture_ssl'] = false;
@@ -119,5 +122,16 @@ namespace {
 	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $local, $site_secret, $server ), 'Revoked local grant denied' );
 	check_enrollment( Authorization::approve( $site_secret, $server ), 'Fresh consent uses a new ID' );
 	check_enrollment( ! Authorization::active( $local, $site_secret, $server ), 'New consent cannot restore old in-flight local grant' );
-	echo "PASS: outbound enrollment signer\n";
+	check_enrollment( Authorization::revoke(), 'First site consent removed' );
+	$GLOBALS['fixture_site'] = 'https://second.example.org';
+	check_enrollment( ! Authorization::approve( $site_secret, $site_public ), 'Site and app key must differ' );
+	$second_secret = sodium_crypto_sign_secretkey( sodium_crypto_sign_keypair() );
+	check_enrollment( Authorization::approve( $second_secret, $server ), 'Second independent origin may approve' );
+	$second_local = Authorization::current( $second_secret, $server );
+	check_enrollment( null === OutboundReadEnrollment::proof( $claim, $second_local, $second_secret, $server ), 'First site challenge denied on second site' );
+	$claim['origin'] = $GLOBALS['fixture_site'];
+	check_enrollment( is_array( OutboundReadEnrollment::proof( $claim, $second_local, $second_secret, $server ) ), 'Second site challenge signed with own key' );
+	$GLOBALS['fixture_site'] = 'https://second.example.org/path';
+	check_enrollment( '' === Authorization::origin(), 'Non-root site denied' );
+	echo "PASS: outbound enrollment signer, independent origins\n";
 }

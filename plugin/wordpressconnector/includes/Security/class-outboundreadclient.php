@@ -19,7 +19,6 @@ use Webactueel\WordPressConnector\Adapters\SiteIdentityAdapter;
  * trusted administrator-approved provisioning, never with HTTP input.
  */
 final class OutboundReadClient {
-	private const SITE        = 'https://andrewbaeten.nl';
 	private const POLL_PATH   = '/wordpress/outbound/read/poll';
 	private const RESULT_PATH = '/wordpress/outbound/read/result';
 	private const REVOKE_PATH = '/wordpress/outbound/read/revoke';
@@ -39,9 +38,13 @@ final class OutboundReadClient {
 			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 			return 'disabled';
 		}
+		$site = OutboundLocalAuthorization::origin();
+		if ( '' === $site ) {
+			return 'disabled';
+		}
 		$scope = array(
 			'aud'   => OutboundReadProtocol::AUDIENCE,
-			'site'  => self::SITE,
+			'site'  => $site,
 			'grant' => $binding,
 		);
 		try {
@@ -105,15 +108,16 @@ final class OutboundReadClient {
 	 * @return bool Whether Cloudflare acknowledged retirement.
 	 */
 	public static function revoke_central( string $binding, string $site_key ): bool {
-		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || ! is_ssl() ||
-			self::SITE !== NativeOAuthServer::issuer() || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $binding ) ) {
+		$site = OutboundLocalAuthorization::origin();
+		if ( ! is_admin() || ! current_user_can( 'manage_options' ) ||
+			'' === $site || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $binding ) ) {
 			return false;
 		}
 		try {
 			$packet = OutboundReadProtocol::sign_site_message(
 				array(
 					'aud'   => OutboundReadProtocol::AUDIENCE,
-					'site'  => self::SITE,
+					'site'  => $site,
 					'grant' => $binding,
 				),
 				'revoke',

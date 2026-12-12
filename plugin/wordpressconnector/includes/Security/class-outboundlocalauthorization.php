@@ -16,16 +16,21 @@ use Throwable;
  */
 final class OutboundLocalAuthorization {
 	public const OPTION = 'wpconnector_outbound_local_read';
-	private const SITE  = 'https://andrewbaeten.nl';
 	private const TTL   = 2592000;
 	private const SCOPE = 'site.identity.inspect';
 
-	/** Is this installation eligible for the outbound pilot? */
+	/** Derive the exact local installation identity, never a caller-provided URL. */
+	public static function origin(): string {
+		$origin = NativeOAuthServer::issuer();
+		return is_ssl() && ! is_multisite() && OutboundReadProtocol::valid_origin( $origin )
+			&& $origin . '/' === home_url( '/' ) ? $origin : '';
+	}
+
+	/** Is this installation explicitly enabled for outbound reads? */
 	private static function enabled(): bool {
 		return defined( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' )
 			&& true === constant( 'WPCONNECTOR_OUTBOUND_READ_ENABLED' )
-			&& is_ssl() && ! is_multisite() && self::SITE === NativeOAuthServer::issuer()
-			&& self::SITE . '/' === home_url( '/' );
+			&& '' !== self::origin();
 	}
 
 	/**
@@ -41,7 +46,8 @@ final class OutboundLocalAuthorization {
 			return '';
 		}
 		try {
-			return hash( 'sha256', sodium_crypto_sign_publickey_from_secretkey( $site_key ) . $server_key );
+			$public = sodium_crypto_sign_publickey_from_secretkey( $site_key );
+			return hash_equals( $public, $server_key ) ? '' : hash( 'sha256', $public . $server_key );
 		} catch ( Throwable $error ) {
 			return '';
 		}
@@ -75,7 +81,7 @@ final class OutboundLocalAuthorization {
 		}
 		$grant = array(
 			'id'          => bin2hex( random_bytes( 16 ) ),
-			'site'        => self::SITE,
+			'site'        => self::origin(),
 			'scope'       => self::SCOPE,
 			'pin'         => $pin,
 			'approved_by' => $uid,
@@ -97,7 +103,7 @@ final class OutboundLocalAuthorization {
 		}
 		$g   = self::read();
 		$pin = self::pin( $site_key, $server_key );
-		if ( ! is_array( $g ) || self::SITE !== ( $g['site'] ?? '' ) || self::SCOPE !== ( $g['scope'] ?? '' ) ||
+		if ( ! is_array( $g ) || self::origin() !== ( $g['site'] ?? '' ) || self::SCOPE !== ( $g['scope'] ?? '' ) ||
 			'' === $pin || ! is_string( $g['pin'] ?? null ) || ! hash_equals( $pin, $g['pin'] ) ||
 			! is_string( $g['id'] ?? null ) || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $g['id'] ) ||
 			! is_int( $g['expires_at'] ?? null ) || $g['expires_at'] <= time() || $g['expires_at'] > time() + self::TTL ||
@@ -130,7 +136,7 @@ final class OutboundLocalAuthorization {
 	 * @return bool Whether no local authorization remains.
 	 */
 	public static function revoke(): bool {
-		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || ! is_ssl() || self::SITE !== NativeOAuthServer::issuer() ) {
+		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || '' === self::origin() ) {
 			return false;
 		}
 		delete_option( self::OPTION );

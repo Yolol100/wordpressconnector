@@ -1,7 +1,9 @@
 // Internal opt-in queue only. This module registers no endpoints or tools.
-import { assertReadPrincipal, AccessDenied, isIdentifier, canonicalSiteOrigin } from './site-policy.mjs';
+import { assertReadPrincipal, AccessDenied, isIdentifier } from './site-policy.mjs';
 import { loadAuthorizedSiteRead } from './registry.mjs';
 import { makeReadJob, verifySiteMessage, OUTBOUND_ACTION, OUTBOUND_AUDIENCE } from './outbound-read-protocol.mjs';
+
+import {outboundPublicKey,outboundSiteKey} from './outbound-sites.mjs';
 
 const enc = new TextEncoder();
 const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
@@ -14,11 +16,11 @@ const current = 'SELECT 1 FROM outbound_current_bindings b WHERE b.id=outbound_r
 const receipt = `EXISTS(SELECT 1 FROM outbound_read_receipts n
  WHERE n.binding_id=outbound_read_jobs.binding_id AND n.nonce=? AND n.attempt=?)`;
 
-export function createOutboundReadQueue({db, jobKey, resultKey, now, allowedOrigin}) {
+export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPublicKey}) {
   if (typeof db?.prepare!=='function' || typeof db?.batch!=='function' || jobKey?.type!=='private' ||
       jobKey.algorithm?.name!=='Ed25519' || !jobKey.usages.includes('sign') ||
       resultKey?.type!=='secret' || resultKey.extractable!==false || resultKey.algorithm?.name!=='AES-GCM' || resultKey.algorithm.length!==256 ||
-      !['encrypt','decrypt'].every(x=>resultKey.usages.includes(x)) || typeof now!=='function' || canonicalSiteOrigin(allowedOrigin)!==allowedOrigin) throw unavailable();
+      !['encrypt','decrypt'].every(x=>resultKey.usages.includes(x)) || typeof now!=='function' || !outboundPublicKey(serverPublicKey)) throw unavailable();
   const st = (sql,...args) => db.prepare(sql).bind(...args);
   const time = () => { const t=now(); if(!Number.isSafeInteger(t)||t<0)throw unavailable(); return t; };
   const receiptStmt = (binding,m,attempt,t) => st(`INSERT INTO outbound_read_receipts(binding_id,nonce,attempt,expires_at)
@@ -29,7 +31,7 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, allowedOrig
   async function bindingForPoll(binding,kind,body,signature) {
     if(!isId(binding))throw unavailable();
     const row=await st('SELECT origin,public_key FROM outbound_current_bindings WHERE id=?',binding).first();
-    if(!row||row.origin!==allowedOrigin||!/^[A-Za-z0-9_-]{43}$/.test(row.public_key))throw unavailable();
+    if(!row||!outboundPublicKey(row.public_key)||row.public_key===serverPublicKey)throw unavailable();
     const scope={aud:OUTBOUND_AUDIENCE,site:row.origin,grant:binding};
     const key=await crypto.subtle.importKey('jwk',{kty:'OKP',crv:'Ed25519',x:row.public_key},'Ed25519',false,['verify']);
     return {scope,m:await verifySiteMessage(key,kind,body,signature,scope,time())};
@@ -49,15 +51,15 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, allowedOrig
       author(actor,site);
       if(action!==OUTBOUND_ACTION)throw unavailable();
       const {origin}=await loadAuthorizedSiteRead(db,actor,site,action);
-      if(origin!==allowedOrigin)throw unavailable();
+      const siteKey=await outboundSiteKey(db,actor.tenantId,origin,serverPublicKey);
       const t=time(),job=id();
       const res=await db.batch([
         st(`DELETE FROM outbound_read_jobs WHERE expires_at<=? AND binding_id IN
           (SELECT id FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=?)`,
           t,actor.tenantId,actor.subject,site,origin),
         st(`INSERT INTO outbound_read_jobs(id,binding_id,expires_at,state)
-          SELECT ?,id,?,'queued' FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=?
-          ON CONFLICT(binding_id) DO NOTHING RETURNING id`,job,t+120,actor.tenantId,actor.subject,site,origin),
+          SELECT ?,id,?,'queued' FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=? AND public_key=?
+          ON CONFLICT(binding_id) DO NOTHING RETURNING id`,job,t+120,actor.tenantId,actor.subject,site,origin,siteKey),
       ]);
       if(res[1]?.results?.[0]?.id!==job)throw unavailable();
       return job;
@@ -109,16 +111,16 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, allowedOrig
       author(actor,site);
       if(!isId(job))throw unavailable();
       const {origin}=await loadAuthorizedSiteRead(db,actor,site,OUTBOUND_ACTION);
-      if(origin!==allowedOrigin)throw unavailable();
+      const siteKey=await outboundSiteKey(db,actor.tenantId,origin,serverPublicKey);
       const res=await st(`DELETE FROM outbound_read_jobs WHERE id=? AND state='ready' AND expires_at>?
-        AND EXISTS(${current} AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=?)
-        RETURNING binding_id,ciphertext`,job,time(),actor.tenantId,actor.subject,site,origin).first();
+        AND EXISTS(${current} AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=? AND b.public_key=?)
+        RETURNING binding_id,ciphertext`,job,time(),actor.tenantId,actor.subject,site,origin,siteKey).first();
       if(!res)return null;
       const [iv,content]=res.ciphertext.split('.');
       const out=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv),additionalData:aad(res.binding_id,job)},resultKey,bytes(content));
       // Disclose only while the same enrollment remains approved after decrypting.
-      if(!await st('SELECT id FROM outbound_current_bindings WHERE id=? AND tenant_id=? AND subject=? AND site_id=? AND origin=?',
-          res.binding_id,actor.tenantId,actor.subject,site,origin).first())throw unavailable();
+      if(!await st('SELECT id FROM outbound_current_bindings WHERE id=? AND tenant_id=? AND subject=? AND site_id=? AND origin=? AND public_key=?',
+          res.binding_id,actor.tenantId,actor.subject,site,origin,siteKey).first())throw unavailable();
       return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(out));
     },
   };

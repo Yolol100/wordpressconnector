@@ -3,12 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare';
 import { createOutboundReadQueue } from './src/outbound-read-queue.mjs';
 import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './src/outbound-read-protocol.mjs';
-import { handleOutboundReadHttp,queueTool } from './src/outbound-read-http.mjs';
+import { handleOutboundReadHttp,queueTool,outboundConfigurationUrl } from './src/outbound-read-http.mjs';
 import { STAGING } from './staging-config.mjs';
 import { createOutboundEnrollment } from './src/outbound-read-enrollment.mjs';
 import { createOutboundFirstApproval,createPrivateOutboundFirstSetup } from './src/outbound-first-approval.mjs';
 import { createOutboundFirstBrowser,firstBrowserPaths } from './auth/src/outbound-first-browser.mjs';
 import { loadAuthorizedSites } from './src/registry.mjs';
+import {outboundSiteKey} from './src/outbound-sites.mjs';
 
 const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[{
   name:'outbound-queue-test',modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',
@@ -18,17 +19,20 @@ try {
   const db=await mf.getD1Database('DB','outbound-queue-test');
   const base=(await readFile(new URL('./schema.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('PRAGMA'));
   const migration=(await readFile(new URL('./schema-outbound-read.sql',import.meta.url),'utf8')).split('-- @statement');
-  for(const sql of [...base,...migration])await db.prepare(sql.trim()).run();
+  const pinMigration=(await readFile(new URL('./schema-outbound-read-pins.sql',import.meta.url),'utf8')).split('-- @statement');
+  const pin=(db,tenant,origin,key)=>db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind(crypto.randomUUID().replaceAll('-',''),tenant,origin,key).run();
+  for(const sql of [...base,...migration,...pinMigration])await db.prepare(sql.trim()).run();
   const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const signer=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);
   const cipher=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   let t=1720000000;
-  const q=createOutboundReadQueue({db,jobKey:signer.privateKey,resultKey:cipher,now:()=>t,allowedOrigin:'https://fixture.example.org'});
   const run=(s,...a)=>db.prepare(s).bind(...a).run();
   const get=(s,...a)=>db.prepare(s).bind(...a).first();
   const pk=(await crypto.subtle.exportKey('jwk',keys.publicKey)).x;
+  const q=createOutboundReadQueue({db,jobKey:signer.privateKey,resultKey:cipher,now:()=>t,serverPublicKey:(await crypto.subtle.exportKey('jwk',signer.publicKey)).x});
   const actor={verified:true,tenantId:'tenant-one',subject:'12345',scopes:['sites:read']};
   const site='site-fixture', origin='https://fixture.example.org', grant='a'.repeat(32);
+  await pin(db,actor.tenantId,origin,pk);
   await run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",site,actor.tenantId,origin);
   await run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",site,actor.tenantId,actor.subject);
   await run("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active',CURRENT_TIMESTAMP)",actor.subject,actor.tenantId,actor.subject);
@@ -93,15 +97,21 @@ try {
   await run("UPDATE central_sites SET status='suspended' WHERE id=?",site);
   await assert.rejects(q.poll(g4,...await sign('poll',{nonce:nonce()},g4)));
 
-  const pilot='site-pilot', pilotOrigin='https://andrewbaeten.nl', pg='d'.repeat(32);
+  const pilot='site-pilot', pilotOrigin='https://first.example.org', pg='d'.repeat(32);
+  const pilotKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const pilotPk=(await crypto.subtle.exportKey('jwk',pilotKeys.publicKey)).x;
+  await pin(db,actor.tenantId,pilotOrigin,pilotPk);
   await run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",pilot,actor.tenantId,pilotOrigin);
   await run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",pilot,actor.tenantId,actor.subject);
-  await run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',pg,actor.tenantId,pilot,actor.subject,pilotOrigin,pk);
+  await run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',pg,actor.tenantId,pilot,actor.subject,pilotOrigin,pilotPk);
   const httpKey=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',httpKey.privateKey);
+  const secondOrigin='https://vroom-staging.example.org';
+  const keys2=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const pk2=(await crypto.subtle.exportKey('jwk',keys2.publicKey)).x;
   const env={REGISTRY:db,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
-    OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_SITE:pilotOrigin,OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
-    OUTBOUND_READ_LIMIT:{limit:async({key})=>({success:key==='wordpress-outbound-read-pilot'})},
+    OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
+    OUTBOUND_READ_LIMIT:{limit:async({key})=>({success:key==='wordpress-outbound-read'})},
     OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},
     OUTBOUND_READ_RESULT_KEY:{get:async()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')},
   };
@@ -109,7 +119,7 @@ try {
   env.OUTBOUND_READ_RESULT_KEY.get=async()=>storage;
   const msg=async(kind,v)=>{
     const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:pilotOrigin,grant:pg,nonce:nonce(),ts:Math.floor(Date.now()/1000),...v});
-    const sig=await crypto.subtle.sign('Ed25519',keys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));
+    const sig=await crypto.subtle.sign('Ed25519',pilotKeys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));
     return {body,headers:{'content-type':'application/json','x-wp-read-binding':pg,'x-wp-read-signature':Buffer.from(sig).toString('base64url')}};
   };
   const url=kind=>OUTBOUND_AUDIENCE+'/wordpress/outbound/read/'+kind;
@@ -136,12 +146,12 @@ try {
   assert.equal((await queueTool(env,actor,pilot,pending.job_id)).executed,false);
   const pair=createOutboundEnrollment({db,serverPublicKey:x,now:()=>t});
   await assert.rejects(pair.prepare(actor,site,pk)); // not the approved pilot
-  await assert.rejects(pair.prepare(actor,pilot,pk)); // cannot overwrite an active binding
+  await assert.rejects(pair.prepare(actor,pilot,pilotPk)); // cannot overwrite an active binding
   assert.equal(await pair.retire(actor,pilot,pg),true);
-  const c1=await pair.prepare(actor,pilot,pk);
+  const c1=await pair.prepare(actor,pilot,pilotPk);
   const dbChallenge=await get('SELECT challenge_hash FROM outbound_read_enrollment WHERE id=?',c1.id);
   assert.notEqual(dbChallenge.challenge_hash,c1.challenge);
-  const makeProof=async(c,key=keys.privateKey)=>{
+  const makeProof=async(c,key=pilotKeys.privateKey)=>{
     const payload=['webactueel/wordpress-outbound-enrollment/v1',c.audience,c.origin,c.id,c.challenge,c.server_public_key,c.expires_at].join('\n');
     const sig=await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode(payload));
     return {id:c.id,challenge:c.challenge,signature:Buffer.from(sig).toString('base64url')};
@@ -156,28 +166,29 @@ try {
   assert.notEqual(fresh,pg);
   await assert.rejects(pair.complete(actor,pilot,proof1));
   assert.equal(await pair.retire(actor,pilot,fresh),true);
-  const c2=await pair.prepare(actor,pilot,pk);
+  const c2=await pair.prepare(actor,pilot,pilotPk);
   t+=301;
   await assert.rejects(pair.complete(actor,pilot,await makeProof(c2)));
-  const c3=await pair.prepare(actor,pilot,pk);
+  const c3=await pair.prepare(actor,pilot,pilotPk);
   await run('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?',pilot);
   await run('UPDATE central_site_grants SET read_granted=1 WHERE site_id=?',pilot);
   await assert.rejects(pair.complete(actor,pilot,await makeProof(c3)));
   assert.equal((await get('SELECT count(*) AS n FROM outbound_read_enrollment')).n,0);
   console.log('PASS: one-time outbound enrollment, key proof, scope, expiry, rotation and revocation.');
   const firstDb=await mf.getD1Database('FIRST','outbound-queue-test');
-  for(const sql of [...base,...migration])await firstDb.prepare(sql.trim()).run();
+  for(const sql of [...base,...migration,...pinMigration])await firstDb.prepare(sql.trim()).run();
+  await pin(firstDb,actor.tenantId,pilotOrigin,pilotPk);
   assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
-  const initial=createOutboundFirstApproval({db:firstDb,tenant:actor.tenantId,ownerSubject:actor.subject,sitePublicKey:pk,serverPublicKey:x,now:()=>t});
+  const initial=createOutboundFirstApproval({db:firstDb,tenant:actor.tenantId,ownerSubject:actor.subject,origin:pilotOrigin,sitePublicKey:pilotPk,serverPublicKey:x,now:()=>t});
   await assert.rejects(initial.prepare({...actor,subject:'67890'}));
   await assert.rejects(initial.prepare({...actor,verified:false}));
   assert.throws(()=>createPrivateOutboundFirstSetup({}));
   const badEnv={REGISTRY:firstDb,OUTBOUND_FIRST_SETUP_ENABLED:'1',MCP_SERVER_URL:OUTBOUND_AUDIENCE+'/mcp',AUTH_SERVER_URL:STAGING.issuer,
-    OUTBOUND_READ_SITE:pilotOrigin,OUTBOUND_FIRST_TENANT:actor.tenantId,OUTBOUND_FIRST_OWNER:actor.subject,
-    OUTBOUND_FIRST_SITE_PUBLIC_KEY:pk,OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
+    OUTBOUND_FIRST_TENANT:actor.tenantId,OUTBOUND_FIRST_OWNER:actor.subject,
+    OUTBOUND_FIRST_BROWSER_CLIENT_ID:'fixture-browser-client',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
     AUTH_SERVER:{validateToken:async(a)=>({audience:a,userId:'67890',scope:['sites:read'],props:{tenantId:actor.tenantId,userId:'67890'}})},
   };
-  await assert.rejects(createPrivateOutboundFirstSetup(badEnv).prepare('invalid-fixture-token-1234'));
+  await assert.rejects(createPrivateOutboundFirstSetup(badEnv).prepare('invalid-fixture-token-1234',pilotOrigin));
   const initialChallenge=await initial.prepare(actor);
   assert.deepEqual(await loadAuthorizedSites(firstDb,actor),[]);
   await assert.rejects(initial.complete(actor,await makeProof(initialChallenge,httpKey.privateKey)));
@@ -199,7 +210,9 @@ try {
   console.log('PASS: first approval on empty registry, only pinned owner and site key, atomic read-only enrollment, replay and restoration denied.');
   const bd=await mf.getD1Database('BROWSER','outbound-queue-test');
   const sessions=(await readFile(new URL('./schema-enrollment.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(Boolean);
-  for(const sql of [...base,...migration,...sessions])await bd.prepare(sql.trim()).run();
+  for(const sql of [...base,...migration,...pinMigration,...sessions])await bd.prepare(sql.trim()).run();
+  await pin(bd,STAGING.tenant,pilotOrigin,pilotPk);
+  await pin(bd,STAGING.tenant,secondOrigin,pk2);
   const browserId='fixture-browser-client', temporary='fixture-short-lived-token-012345';
   let verified=true, receivedClaim;
   const claims=()=>({clientId:browserId,audience:STAGING.resource,userId:verified?actor.subject:'67890',
@@ -211,7 +224,7 @@ try {
   const envBrowser={...privateEnv,OUTBOUND_FIRST_BROWSER_ENABLED:'1',DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,
     TENANT_ID:STAGING.tenant,GITHUB_ALLOWED_USER_ID:actor.subject,OUTBOUND_FIRST_BROWSER_CLIENT_ID:browserId,
     OUTBOUND_FIRST_BROWSER_SESSIONS:bd,OUTBOUND_FIRST_BROWSER_KEY:{get:async()=> 'a'.repeat(64)},
-    OUTBOUND_FIRST_SETUP:{prepare:async token=>receivedClaim=await setup.prepare(token),complete:(token,proof)=>setup.complete(token,proof)}};
+    OUTBOUND_FIRST_SETUP:{prepare:async(token,origin)=>receivedClaim=await setup.prepare(token,origin),complete:(token,origin,proof)=>setup.complete(token,origin,proof)}};
   const ctrl=createOutboundFirstBrowser({env:envBrowser,exchangeCentral:async i=>{
     assert.equal(i.client_id,browserId);assert.equal(i.redirect_uri,STAGING.issuer+firstBrowserPaths.callback);
     assert.match(i.code_verifier,/^[a-f0-9]{64}$/);
@@ -221,16 +234,22 @@ try {
   const post=(path,args,session,origin=STAGING.issuer)=>web(path,{method:'POST',headers:{
     'content-type':'application/x-www-form-urlencoded',origin,...(session?{cookie:session}:{}),
   },body:new URLSearchParams(args)});
-  const begin=async()=>{
-    const rr=await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin'}));
+  const begin=async(origin=pilotOrigin)=>{
+    const rr=await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:origin}));
     assert.equal(rr.status,303);
     const redirect=new URL(rr.headers.get('location'));
     const url=firstBrowserPaths.callback+'?'+new URLSearchParams({state:redirect.searchParams.get('state'),code:'fixture-code-1234'});
     return {url,session:rr.headers.get('set-cookie').split(';')[0]};
   };
   const browserActor={...actor,tenantId:STAGING.tenant};
+  const appSetup={...envBrowser,OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_LIMIT:env.OUTBOUND_READ_LIMIT,OUTBOUND_READ_JOB_SIGNER:env.OUTBOUND_READ_JOB_SIGNER,OUTBOUND_READ_RESULT_KEY:env.OUTBOUND_READ_RESULT_KEY};
+  assert.equal(outboundConfigurationUrl(appSetup,browserActor),STAGING.issuer+firstBrowserPaths.setup);
+  assert.throws(()=>outboundConfigurationUrl(appSetup,{...browserActor,subject:'67890'}));
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.setup))).status,200);
-  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin'},null,'https://foreign.example'))).status,403);
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:pilotOrigin},null,'https://foreign.example'))).status,403);
+  const unknown=await begin('https://unknown.example.org');
+  assert.equal((await ctrl.fetch(web(unknown.url,{headers:{cookie:unknown.session}}))).status,403);
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:'http://unknown.example.org'}))).status,403);
   const wrong=await begin();verified=false;
   assert.equal((await ctrl.fetch(web(wrong.url,{headers:{cookie:wrong.session}}))).status,403);
   verified=true;
@@ -254,18 +273,93 @@ try {
   assert.equal((await loadAuthorizedSites(bd,browserActor))[0].site_url,pilotOrigin);
   assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,params,session))).status,403);
   console.log('PASS: private browser login, PKCE/session controls, separate signed site proof, and replay rejection.');
-  const brSite=(await loadAuthorizedSites(bd,browserActor))[0].site_id;
+  // A second independent origin uses the same browser, issuer, queue and app.
+  const secondLogin=await begin(secondOrigin);
+  const secondConnected=await ctrl.fetch(web(secondLogin.url,{headers:{cookie:secondLogin.session}}));
+  assert.equal(secondConnected.status,200);
+  assert.equal(receivedClaim.origin,secondOrigin);
+  const secondClaim=receivedClaim;
+  const secondProof=await makeProof(secondClaim,keys2.privateKey);
+  await assert.rejects(setup.complete(temporary,pilotOrigin,secondProof));
+  await assert.rejects(setup.complete(temporary,secondOrigin,await makeProof(secondClaim,pilotKeys.privateKey)));
+  const secondSession=secondConnected.headers.get('set-cookie').split(';')[0];
+  const secondBody=await secondConnected.text();
+  const secondState=secondBody.match(/name="state" value="([a-f0-9]{64})"/)[1];
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,{state:secondState,proof:JSON.stringify(secondProof)},secondSession))).status,200);
+  const enrolledSites=await loadAuthorizedSites(bd,browserActor);
+  assert.deepEqual(enrolledSites.map(s=>s.site_url).sort(),[pilotOrigin,secondOrigin].sort());
+  const brSite=enrolledSites.find(s=>s.site_url===pilotOrigin).site_id;
+  const secondSite=enrolledSites.find(s=>s.site_url===secondOrigin).site_id;
   const brBinding=await bd.prepare('SELECT id FROM outbound_current_bindings WHERE site_id=?').bind(brSite).first();
   const cloud={...env,REGISTRY:bd};
   await queueTool(cloud,browserActor,brSite);
+  const secondPending=await queueTool(cloud,browserActor,secondSite);
+  const secondBinding=await bd.prepare('SELECT id FROM outbound_current_bindings WHERE site_id=?').bind(secondSite).first();
+  const message2=async(kind,payload,key=keys2.privateKey,origin=secondOrigin)=>{
+    const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),...payload});
+    const sig=await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));
+    return req(kind,{body,headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')}});
+  };
+  assert.equal((await handleOutboundReadHttp(await message2('poll',{},pilotKeys.privateKey),cloud)).status,403);
+  assert.equal((await handleOutboundReadHttp(await message2('poll',{},keys2.privateKey,pilotOrigin),cloud)).status,403);
+  const secondPoll=await handleOutboundReadHttp(await message2('poll',{}),cloud);
+  assert.equal(secondPoll.status,200);
+  const secondJob=await secondPoll.json();
+  assert.equal(secondJob.job,secondPending.job_id);
+  assert.equal((await handleOutboundReadHttp(await message2('result',{job:secondJob.job,lease:secondJob.lease,identity:draft}),cloud)).status,204);
+  assert.equal((await queueTool(cloud,browserActor,brSite,secondPending.job_id)).executed,false);
   const revokeBody=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:pilotOrigin,grant:brBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000)});
-  const revBytes=await crypto.subtle.sign('Ed25519',keys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\nrevoke\n'+revokeBody));
+  const revBytes=await crypto.subtle.sign('Ed25519',pilotKeys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\nrevoke\n'+revokeBody));
   const revCase=req('revoke',{body:revokeBody,headers:{'content-type':'application/json','x-wp-read-binding':brBinding.id,'x-wp-read-signature':Buffer.from(revBytes).toString('base64url')}});
   assert.equal((await handleOutboundReadHttp(revCase.clone(),cloud)).status,204);
   assert.equal((await handleOutboundReadHttp(revCase,cloud)).status,403);
-  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs').first()).n,0);
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs').first()).n,1);
   await assert.rejects(queueTool(cloud,browserActor,brSite));
-  console.log('PASS: signed WordPress revocation retires the exact Cloudflare binding and removes queued work.');
+  assert.deepEqual((await queueTool(cloud,browserActor,secondSite,secondPending.job_id)).result,draft);
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs').first()).n,0);
+  console.log('PASS: two independently enrolled sites, isolated signatures, jobs, results, allowlist and revocation.');
+  // Renewal uses the same authenticated controller; it never restores
+  // central rights or accepts a proof for an active/foreign enrollment.
+  const renewedClaim=await setup.prepare(temporary,pilotOrigin);
+  const renewedResult=await setup.complete(temporary,pilotOrigin,await makeProof(renewedClaim));
+  assert.equal(renewedResult.site_id,brSite);
+  assert.notEqual(renewedResult.binding_id,brBinding.id);
+  await assert.rejects(setup.prepare(temporary,pilotOrigin));
+  const retiredJob=await queueTool(cloud,browserActor,secondSite);
+  await bd.prepare('UPDATE outbound_site_pins SET active=0 WHERE origin=? AND tenant_id=?').bind(secondOrigin,STAGING.tenant).run();
+  assert.equal((await handleOutboundReadHttp(await message2('poll',{}),cloud)).status,403);
+  await assert.rejects(queueTool(cloud,browserActor,secondSite,retiredJob.job_id));
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs WHERE binding_id=?').bind(secondBinding.id).first()).n,0);
+  await assert.rejects(bd.prepare('UPDATE outbound_site_pins SET active=1 WHERE origin=?').bind(secondOrigin).run());
+  await assert.rejects(bd.prepare('DELETE FROM outbound_site_pins WHERE origin=?').bind(secondOrigin).run());
+  await assert.rejects(pin(bd,STAGING.tenant,'https://other.example.org',pk2));
+  const thirdKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const pk3=(await crypto.subtle.exportKey('jwk',thirdKeys.publicKey)).x;
+  await pin(bd,STAGING.tenant,secondOrigin,pk3);
+  const rotation=await setup.prepare(temporary,secondOrigin);
+  await assert.rejects(setup.complete(temporary,secondOrigin,await makeProof(rotation,keys2.privateKey)));
+  const rotated=await setup.complete(temporary,secondOrigin,await makeProof(rotation,thirdKeys.privateKey));
+  assert.equal(rotated.site_id,secondSite);
+  assert.notEqual(rotated.binding_id,secondBinding.id);
+  const unaffected=await queueTool(cloud,browserActor,brSite);
+  assert.equal(unaffected.executed,false);
+  await bd.prepare('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?').bind(brSite).run();
+  await assert.rejects(setup.prepare(temporary,pilotOrigin));
+  assert.deepEqual((await loadAuthorizedSites(bd,browserActor)).map(s=>s.site_url),[secondOrigin]);
+  console.log('PASS: signed WordPress revocation and same-controller renewal; revoked central rights cannot be restored.');
+  // 220 operator pins fit in the same registry, no per-site Worker bindings.
+  // The additional synthetic pins are not enrolled and must not grant access.
+  const fleet=Array.from({length:218},(_,i)=>{
+    const bytes=Buffer.alloc(32,0x5a);bytes.writeUInt32BE(i,0);
+    return bd.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)')
+      .bind(crypto.randomUUID().replaceAll('-',''),STAGING.tenant,'https://fleet-'+i+'.example.org',bytes.toString('base64url'));
+  });
+  for(let i=0;i<fleet.length;i+=50)await bd.batch(fleet.slice(i,i+50));
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_site_pins WHERE active=1').first()).n,220);
+  assert.equal(await outboundSiteKey(bd,STAGING.tenant,'https://fleet-217.example.org',x),Buffer.concat([Buffer.from([0,0,0,217]),Buffer.alloc(28,0x5a)]).toString('base64url'));
+  await assert.rejects(outboundSiteKey(bd,'different-tenant','https://fleet-217.example.org',x));
+  assert.deepEqual((await loadAuthorizedSites(bd,browserActor)).map(s=>s.site_url),[secondOrigin]);
+  console.log('PASS: 220 independent operator pins; no implicit registry grants, no per-site environment variables.');
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();
