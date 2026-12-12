@@ -200,12 +200,12 @@ namespace {
 	$path = Canary::approval_path();
 	check_canary( '' !== $path && false !== strpos( $path, 'wp-content/themes/fixture/wpconnector-canary-' ), 'Exact derived inert file path' );
 	check_canary( ! Canary::approve( $path . "\n" ) && ! Canary::approve( 'wp-content/themes/fixture/style.css' ), 'No alternate path' );
-	foreach ( array( 'wrong-path', 'wrong-nonce', 'expired', 'read-frame', 'revoke' ) as $mode ) {
+	foreach ( array( 'wrong-path', 'wrong-nonce', 'expired', 'read-frame', 'revoke' ) as $case ) {
 		reset_canary();
 		check_canary( Canary::approve( Canary::approval_path() ), 'Separate consent' );
-		$GLOBALS['mode'] = $mode;
+		$GLOBALS['mode'] = $case;
 		tick_canary();
-		check_canary( array() === $GLOBALS['calls'] && array() === $GLOBALS['claims'] && null === $GLOBALS['file'], 'Invalid/revoked job cannot reach native I/O: ' . $mode );
+		check_canary( array() === $GLOBALS['calls'] && array() === $GLOBALS['claims'] && null === $GLOBALS['file'], 'Invalid/revoked job cannot reach native I/O: ' . $case );
 	}
 	reset_canary();
 	check_canary( Canary::approve( Canary::approval_path() ), 'Explicit staging consent' );
