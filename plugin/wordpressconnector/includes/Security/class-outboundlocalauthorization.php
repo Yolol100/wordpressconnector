@@ -23,7 +23,7 @@ final class OutboundLocalAuthorization {
 	public static function origin(): string {
 		$origin = NativeOAuthServer::issuer();
 		return is_ssl() && ! is_multisite() && OutboundReadProtocol::valid_origin( $origin )
-			&& $origin . '/' === home_url( '/' ) ? $origin : '';
+			&& home_url( '/' ) === $origin . '/' ? $origin : '';
 	}
 
 	/** Is this installation explicitly enabled for outbound reads? */
