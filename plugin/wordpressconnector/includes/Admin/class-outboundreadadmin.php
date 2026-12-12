@@ -448,7 +448,7 @@ final class OutboundReadAdmin {
 			echo '<button name="wpconnector_outbound_decision" value="disconnect" class="button">Trek toegang in</button>';
 		}
 		echo '</form></div>';
-		if ( class_exists( OutboundFileCanary::class ) && OutboundFileCanary::available() ) {
+		if ( class_exists( OutboundFileCanary::class ) ) {
 			self::render_canary();
 		}
 	}
@@ -481,13 +481,31 @@ final class OutboundReadAdmin {
 
 	/** Render a separate owner authorization for the exact test target. */
 	private static function render_canary(): void {
-		$path     = OutboundFileCanary::approval_path();
+		$status   = OutboundFileCanary::approval_status();
+		$path     = $status['path'];
 		$existing = OutboundFileCanary::has_consent();
+		$messages = array(
+			'admin_required'            => __( 'Een aangemelde WordPress-beheerder met manage_options is vereist.', 'wordpressconnector' ),
+			'disabled'                  => __( 'De bestandstest is niet beschikbaar volgens de lokale verbindingsinstellingen of het serverbeleid.', 'wordpressconnector' ),
+			'file_edit_disabled'        => __( 'WordPress weigert edit_themes en DISALLOW_FILE_EDIT is actief. De connector omzeilt dit niet.', 'wordpressconnector' ),
+			'file_modifications_denied' => __( 'WordPress of het beveiligingsbeleid staat bestandswijzigingen niet toe (DISALLOW_FILE_MODS of file_mod_allowed).', 'wordpressconnector' ),
+			'theme_capability_denied'   => __( 'WordPress weigert edit_themes voor deze gebruiker. De connector verruimt geen rechten en schakelt geen beveiligingsplugins uit.', 'wordpressconnector' ),
+			'privileged_denied'         => __( 'Het connectorbeleid staat geen geprivilegieerde bestandsacties toe.', 'wordpressconnector' ),
+			'writes_denied'             => __( 'Het connectorbeleid staat geen schrijfacties toe.', 'wordpressconnector' ),
+			'filesystem_writes_denied'  => __( 'Het connectorbeleid staat geen bestandswijzigingen toe.', 'wordpressconnector' ),
+			'connection_required'       => __( 'Er is geen geldige actuele lokale koppeling voor het exacte testbestand.', 'wordpressconnector' ),
+			'already_claimed'            => __( 'De test is eerder opgehaald of uitgevoerd. Controleer het bestaande resultaat; start geen tweede test.', 'wordpressconnector' ),
+			'consent_inactive'           => __( 'De opgeslagen afzonderlijke toestemming is niet meer geldig. Controleer de bestaande opdracht voordat je deze intrekt.', 'wordpressconnector' ),
+			'consent_recorded'           => __( 'De afzonderlijke lokale toestemming is geldig. Uitvoering is pas bewezen door het centrale resultaat.', 'wordpressconnector' ),
+			'ready'                     => __( 'Lokale rechten zijn geschikt. Afzonderlijke toestemming en centrale goedkeuring van deze website blijven verplicht.', 'wordpressconnector' ),
+		);
+		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Eenmalige bestandstest', 'wordpressconnector' ) . '</h3>';
+		echo '<p role="status"><strong>' . esc_html( $messages[ $status['status'] ] ?? __( 'Bestandstest niet beschikbaar.', 'wordpressconnector' ) ) . '</strong></p>';
+		echo '<p>Dit is aparte toestemming om deze exacte website als testdoel te gebruiken voor één tijdelijk TXT-bestand. Uitvoering vereist daarnaast dat de centrale dienst deze website afzonderlijk heeft goedgekeurd. De test maakt het bestand aan, leest het terug, wijzigt het, controleert de wijziging, herstelt de originele inhoud en verwijdert alleen dit eigen bestand. Geen bestaande bestanden of code worden aangepast. De toestemming vervalt na 30 minuten. Intrekken stopt nieuwe opdrachten; een al gestarte test mag alleen de afgesproken cyclus afronden. Bij een onzekere uitkomst is handmatige controle nodig.</p>';
 		if ( '' === $path && ! $existing ) {
+			echo '</div>';
 			return;
 		}
-		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Eenmalige bestandstest', 'wordpressconnector' ) . '</h3>';
-		echo '<p>Dit is aparte toestemming om deze exacte website als testdoel te gebruiken voor één tijdelijk TXT-bestand. Uitvoering vereist daarnaast dat de centrale dienst deze website afzonderlijk heeft goedgekeurd. De test maakt het bestand aan, leest het terug, wijzigt het, controleert de wijziging, herstelt de originele inhoud en verwijdert alleen dit eigen bestand. Geen bestaande bestanden of code worden aangepast. De toestemming vervalt na 30 minuten. Intrekken stopt nieuwe opdrachten; een al gestarte test mag alleen de afgesproken cyclus afronden. Bij een onzekere uitkomst is handmatige controle nodig.</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'wpconnector_outbound_file_canary' );
 		echo '<input type="hidden" name="action" value="wpconnector_outbound_connect">';

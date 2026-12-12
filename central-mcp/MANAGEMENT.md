@@ -216,7 +216,13 @@ separately approve this exact website as a test target and the generated TXT
 path in the existing nonce-protected connection screen. The gateway's exact
 operator-approved test origin, signed dispatch, binding and independent owner
 approval remain mandatory; no actual production test is authorized. No client
-domain is hardcoded in the repository.
+domain is hardcoded in the repository. The connection screen always displays
+local eligibility or a concrete denial reason. The canary checks the same
+native WordPress capabilities, file-modification policy and existing connector
+write/privileged gates before approval, before polling under the consented owner
+identity, and before mutation. Denials are not changed by consent. The normal
+Runner and filesystem adapter remain authoritative and revalidate at execution.
+No capability grants, policy overrides or alternate filesystem transport are added.
 
 The poll and job are signed in a separate protocol domain using the existing
 site and pinned service keys. The signed approval identifies exactly one

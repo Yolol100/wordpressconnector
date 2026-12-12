@@ -114,4 +114,5 @@ $check(substr_count($settings, 'add_options_page(') === 1 && strpos($outbound, '
 $check(strpos($outbound, 'redirect_legacy_page') !== false && strpos($outbound, 'wpconnector-outbound-read') !== false, 'Legacy links redirected, not a second screen.');
 $check(strpos($settings, '$this->registry->catalog()') !== false, 'Management catalog uses actual runtime registry.');
 $check(strpos($js, 'SearchControl') !== false && strpos($js, 'SelectControl') !== false, 'Native WordPress filter components.');
+$check(strpos($outbound, 'OutboundFileCanary::approval_status()') !== false && strpos($outbound, "'theme_capability_denied'") !== false && strpos($outbound, "'file_modifications_denied'") !== false, 'Existing connection screen renders explicit local policy denial without granting permission.');
 echo "WordPress-native admin UI contract PASS: scoped React, safe forms, accessible tabs and no secrets.\n";

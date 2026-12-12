@@ -102,21 +102,79 @@ final class OutboundFileCanary {
 	}
 
 	/**
+	 * Read the existing native write policy under the current WordPress identity.
+	 * Consent is an additional gate, never a grant of WordPress capabilities.
+	 *
+	 * @return string Stable local denial reason, or empty when eligible.
+	 */
+	private static function local_write_blocker(): string {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return 'admin_required';
+		}
+		if ( ! current_user_can( 'edit_themes' ) ) {
+			if ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) {
+				return 'file_edit_disabled';
+			}
+			if ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) {
+				return 'file_modifications_denied';
+			}
+			return 'theme_capability_denied';
+		}
+		if ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'connector_filesystem' ) ) {
+			return 'file_modifications_denied';
+		}
+		if ( Policy::publicRepositoryContext() || ! Policy::flag( 'WPCONNECTOR_ALLOW_PRIVILEGED' ) ) {
+			return 'privileged_denied';
+		}
+		if ( ! Policy::flag( 'WPCONNECTOR_ALLOW_WRITES' ) ) {
+			return 'writes_denied';
+		}
+		if ( ! Policy::flag( 'WPCONNECTOR_ALLOW_FILESYSTEM_WRITES' ) ) {
+			return 'filesystem_writes_denied';
+		}
+		return '';
+	}
+
+	/**
+	 * Local administrator-only status; no keys, binding IDs or consent records.
+	 *
+	 * @return array Stable status code and the exact path only when approvable.
+	 */
+	public static function approval_status(): array {
+		$status = static function ( string $reason ): array {
+			return array( 'status' => $reason, 'path' => '' );
+		};
+		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || get_current_user_id() <= 0 ) {
+			return $status( 'admin_required' );
+		}
+		if ( ! self::available() ) {
+			return $status( 'disabled' );
+		}
+		$blocker = self::local_write_blocker();
+		if ( '' !== $blocker ) {
+			return $status( $blocker );
+		}
+		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+		$context                       = self::context( $site_key, $server_key );
+		if ( null === $context ) {
+			return $status( 'connection_required' );
+		}
+		if ( null !== ( new ProcessedStore() )->get( 'outbound-canary-' . $context['id'] ) ) {
+			return $status( 'already_claimed' );
+		}
+		if ( false !== self::saved() ) {
+			return $status( null === self::current( $site_key, $server_key ) ? 'consent_inactive' : 'consent_recorded' );
+		}
+		return array( 'status' => 'ready', 'path' => $context['path'] );
+	}
+
+	/**
 	 * Exact target for the native administrator consent form; read only.
 	 *
 	 * @return string Empty when the first test cannot be approved.
 	 */
 	public static function approval_path(): string {
-		if ( ! self::available() || ! is_admin() || ! current_user_can( 'manage_options' ) ||
-			! current_user_can( 'edit_themes' ) || false !== self::saved() ) {
-			return '';
-		}
-		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
-		$context                       = self::context( $site_key, $server_key );
-		if ( null === $context || null !== ( new ProcessedStore() )->get( 'outbound-canary-' . $context['id'] ) ) {
-			return '';
-		}
-		return $context['path'];
+		return self::approval_status()['path'];
 	}
 
 	/**
@@ -343,6 +401,17 @@ final class OutboundFileCanary {
 		if ( null === $g ) {
 			return;
 		}
+		// Check the consented owner's current policy before polling the gateway.
+		// Never change capabilities or dispatch a known-blocked test.
+		$prior_user = get_current_user_id();
+		try {
+			wp_set_current_user( $g['owner'] );
+			if ( get_current_user_id() !== $g['owner'] || '' !== self::local_write_blocker() ) {
+				return;
+			}
+		} finally {
+			wp_set_current_user( $prior_user );
+		}
 		$store = new ProcessedStore();
 		$claim = 'outbound-canary-' . $g['id'];
 		if ( null !== $store->get( $claim ) ) {
@@ -385,6 +454,9 @@ final class OutboundFileCanary {
 		);
 		try {
 			wp_set_current_user( $g['owner'] );
+			if ( get_current_user_id() !== $g['owner'] || '' !== self::local_write_blocker() ) {
+				throw new RuntimeException( 'File canary native write permission changed.' );
+			}
 			$path    = $g['path'];
 			$job     = $j['job'];
 			$step    = 'create';
@@ -394,8 +466,7 @@ final class OutboundFileCanary {
 			);
 			$preview = self::run( $runner, $job, 'create-preview', 'filesystem.create_text', $create, true );
 			if ( ( $preview['before']['exists'] ?? null ) !== false || $j['exp'] <= time() ||
-				self::current( $site_key, $server_key ) !== $g || ! current_user_can( 'manage_options' ) ||
-				! current_user_can( 'edit_themes' ) ) {
+				self::current( $site_key, $server_key ) !== $g || '' !== self::local_write_blocker() ) {
 				throw new RuntimeException( 'File canary consent or target changed.' );
 			}
 			// One approved, synchronous transaction. The lease limits the start,

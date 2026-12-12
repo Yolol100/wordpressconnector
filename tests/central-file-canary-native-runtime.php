@@ -128,10 +128,26 @@ require_canary( 0 === $polls, 'existing read consent alone does not send write p
 wp_set_current_user( (int) $owner->ID );
 $path = Canary::approval_path();
 require_canary( '' !== $path && ! file_exists( ABSPATH . $path ), 'unique test file absent initially' );
+$deny_theme = static function ( array $caps, string $cap ): array {
+	return 'edit_themes' === $cap ? array( 'do_not_allow' ) : $caps;
+};
+add_filter( 'map_meta_cap', $deny_theme, 99, 2 );
+require_canary( 'theme_capability_denied' === Canary::approval_status()['status'] && ! Canary::approve( $path ), 'real WordPress capability denial cannot be overridden by consent' );
+remove_filter( 'map_meta_cap', $deny_theme, 99 );
+$deny_files = static function ( bool $allowed, string $context ): bool {
+	return 'connector_filesystem' === $context ? false : $allowed;
+};
+add_filter( 'file_mod_allowed', $deny_files, 99, 2 );
+require_canary( 'file_modifications_denied' === Canary::approval_status()['status'] && ! Canary::approve( $path ), 'real WordPress file-modification policy denial is visible' );
+remove_filter( 'file_mod_allowed', $deny_files, 99 );
 $style = get_stylesheet_directory() . '/style.css';
 $before = hash_file( 'sha256', $style );
 require_canary( Canary::approve( $path ), 'separate real local file approval' );
+add_filter( 'file_mod_allowed', $deny_files, 99, 2 );
 wp_set_current_user( 0 );
+do_action( Client::CRON_HOOK );
+require_canary( 0 === $polls && ! file_exists( ABSPATH . $path ) && 0 === get_current_user_id(), 'revoked native file policy blocks dispatch and restores cron identity' );
+remove_filter( 'file_mod_allowed', $deny_files, 99 );
 $mode = 'bad-path';
 do_action( Client::CRON_HOOK );
 require_canary( 1 === $polls && null === $receipt && ! file_exists( ABSPATH . $path ) && hash_file( 'sha256', $style ) === $before, 'wrong signed path denied by real plugin' );

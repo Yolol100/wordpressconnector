@@ -10,6 +10,10 @@
 declare(strict_types=1);
 
 namespace Webactueel\WordPressConnector\Security {
+	final class Policy {
+		public static function publicRepositoryContext(): bool { return $GLOBALS['public_repository']; }
+		public static function flag( string $name ): bool { return $GLOBALS['policy_flags'][ $name ] ?? false; }
+	}
 	final class OutboundReadClient {
 		public static function setup_available(): bool { return $GLOBALS['enabled']; }
 		public static function configured_keys(): array { return array( $GLOBALS['site_secret'], $GLOBALS['server_public'] ); }
@@ -107,10 +111,11 @@ namespace {
 	}
 	function wp_get_environment_type(): string { return $GLOBALS['environment']; }
 	function is_admin(): bool { return $GLOBALS['admin']; }
-	function current_user_can( $cap ): bool { return 42 === $GLOBALS['user'] && in_array( $cap, array( 'manage_options', 'edit_themes' ), true ) && $GLOBALS['owner']; }
+	function current_user_can( $cap ): bool { return 42 === $GLOBALS['user'] && in_array( $cap, array( 'manage_options', 'edit_themes' ), true ) && $GLOBALS['owner'] && ( 'edit_themes' !== $cap || $GLOBALS['theme_edit'] ); }
 	function get_current_user_id(): int { return $GLOBALS['user']; }
 	function get_userdata( $id ) { return 42 === $id ? (object) array( 'ID' => 42 ) : false; }
-	function user_can( $id, $cap ): bool { return 42 === $id && $GLOBALS['owner'] && in_array( $cap, array( 'manage_options', 'edit_themes' ), true ); }
+	function user_can( $id, $cap ): bool { return 42 === $id && $GLOBALS['owner'] && in_array( $cap, array( 'manage_options', 'edit_themes' ), true ) && ( 'edit_themes' !== $cap || $GLOBALS['theme_edit'] ); }
+	function wp_is_file_mod_allowed( $context ): bool { return 'connector_filesystem' === $context && $GLOBALS['file_mod_allowed']; }
 	function wp_set_current_user( $id ): void { $GLOBALS['user'] = $id; }
 	function get_stylesheet(): string { return $GLOBALS['theme']; }
 	function wp_cache_delete( $key, $group ): bool { return true; }
@@ -168,6 +173,14 @@ namespace {
 		$GLOBALS['user'] = 42;
 		$GLOBALS['admin'] = true;
 		$GLOBALS['owner'] = true;
+		$GLOBALS['theme_edit'] = true;
+		$GLOBALS['file_mod_allowed'] = true;
+		$GLOBALS['public_repository'] = false;
+		$GLOBALS['policy_flags'] = array(
+			'WPCONNECTOR_ALLOW_PRIVILEGED' => true,
+			'WPCONNECTOR_ALLOW_WRITES' => true,
+			'WPCONNECTOR_ALLOW_FILESYSTEM_WRITES' => true,
+		);
 		$GLOBALS['enabled'] = true;
 		$GLOBALS['environment'] = 'staging';
 		$GLOBALS['binding'] = str_repeat( 'a', 32 );
@@ -194,7 +207,35 @@ namespace {
 	tick_canary();
 	check_canary( 0 === $GLOBALS['requests'], 'Read-only grant sends no write poll' );
 	$expected_path = Canary::approval_path();
-	check_canary( '' !== $expected_path, 'Connected administrator has a bounded test target' );
+	check_canary( '' !== $expected_path && 'ready' === Canary::approval_status()['status'], 'Connected administrator has a bounded test target' );
+	foreach ( array(
+		'theme_edit' => 'theme_capability_denied',
+		'file_mod_allowed' => 'file_modifications_denied',
+		'WPCONNECTOR_ALLOW_PRIVILEGED' => 'privileged_denied',
+		'WPCONNECTOR_ALLOW_WRITES' => 'writes_denied',
+		'WPCONNECTOR_ALLOW_FILESYSTEM_WRITES' => 'filesystem_writes_denied',
+	) as $gate => $reason ) {
+		reset_canary();
+		check_canary( Canary::approve( Canary::approval_path() ), 'Existing independent consent' );
+		if ( array_key_exists( $gate, $GLOBALS['policy_flags'] ) ) {
+			$GLOBALS['policy_flags'][ $gate ] = false;
+		} else {
+			$GLOBALS[ $gate ] = false;
+		}
+		check_canary( array( 'status' => $reason, 'path' => '' ) === Canary::approval_status(), 'Exact local denial status: ' . $reason );
+		tick_canary();
+		check_canary( 0 === $GLOBALS['requests'] && array() === $GLOBALS['calls'] && array() === $GLOBALS['claims'], 'Denied policy cannot dispatch or mutate: ' . $reason );
+	}
+	reset_canary();
+	$GLOBALS['theme_edit'] = false;
+	check_canary( 'theme_capability_denied' === Canary::approval_status()['status'] && ! Canary::approve( $expected_path ), 'Administrator consent cannot override a denied WordPress capability' );
+	reset_canary();
+	$GLOBALS['public_repository'] = true;
+	check_canary( 'privileged_denied' === Canary::approval_status()['status'], 'Public repository is not an authorized private write context' );
+	reset_canary();
+	$GLOBALS['read'] = '';
+	check_canary( 'connection_required' === Canary::approval_status()['status'], 'Missing binding or read consent is visible' );
+	reset_canary();
 	foreach ( array( 'production', 'staging', 'development', 'local' ) as $label ) {
 		$GLOBALS['environment'] = $label;
 		check_canary( $expected_path === Canary::approval_path() && ! Canary::approve( 'anything' ), 'Environment label cannot change the exact consent target' );
@@ -223,6 +264,7 @@ namespace {
 	tick_canary();
 	$receipt = $GLOBALS['receipt'];
 	check_canary( 'complete' === $receipt['status'] && true === $receipt['removed'] && null === $GLOBALS['file'], 'Roundtrip and removal verified' );
+	check_canary( 'already_claimed' === Canary::approval_status()['status'] && '' === Canary::approval_path(), 'Completed test is visible but cannot be approved again' );
 	check_canary( hash( 'sha256', "Webactueel connector canary: original\n" ) === $receipt['original_sha256'] && $receipt['original_sha256'] === $receipt['restored_sha256'] && $receipt['original_sha256'] !== $receipt['changed_sha256'], 'Exact original and restored hashes' );
 	$writes = array_values( array_filter( $GLOBALS['calls'], static function ( array $r ): bool { return ! $r['dry_run']; } ) );
 	check_canary( array_column( $writes, 'action' ) === array( 'filesystem.create_text', 'filesystem.write_text', 'filesystem.write_text', 'filesystem.delete_text' ), 'Four fixed mutations only' );
@@ -242,5 +284,5 @@ namespace {
 	$before = count( $GLOBALS['calls'] );
 	tick_canary();
 	check_canary( count( $GLOBALS['calls'] ) === $before, 'Unknown outcome not retried' );
-	echo "PASS: exact signed test target independent of WordPress environment label, separate consent, fixed Runner actions, readback, restoration and no replay\n";
+	echo "PASS: local native policy preflight, visible denial reasons, no blocked dispatch, exact signed consent, fixed Runner actions, readback, restoration and no replay\n";
 }
