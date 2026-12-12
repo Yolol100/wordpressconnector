@@ -271,11 +271,45 @@ test('start refuses arbitrary origins, duplicate query and missing configuration
     const env={...f.env,...patch};await assert.rejects(createEnrollmentController({env,exchangeCentral:async()=>{},validateCentral:async()=>{},revokeCentral:async()=>{}}));
   }
 });
+test('ChatGPT link attribution is accepted only on the public enrollment entry GET',async t=>{
+  const f=fixture(t),c=await f.create();
+  const config=STAGING.issuer+CONFIGURATION_PATH;
+  const marker='utm_source=chatgpt.com';
+  const page=await f.browser(c,config+'?'+marker);
+  assert.equal(page.status,200);
+  assert.match(await page.text(),/name="origin"/);
+  assert.equal(page.headers.get('set-cookie'),null);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
+  const start=STAGING.issuer+'/wordpress/connect?'+new URLSearchParams({origin});
+  for(const u of [config+'?utm_source=other',config+'?'+marker+'&'+marker,config+'?'+marker+'&origin='+origin,
+    start+'&utm_source=other',start+'&'+marker+'&'+marker,start+'&'+marker+'&redirect_uri=https://evil.example',
+    start+'&'+marker+'&origin='+origin,STAGING.issuer+'/wordpress/connect?'+marker,
+    STAGING.issuer+'/wordpress/connect?origin=https://evil.example.com&'+marker]){
+    assert.equal((await f.browser(c,u)).status,403);
+  }
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
+  const post=await c.fetch(new Request(config+'?'+marker,{method:'POST',
+    headers:{origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded','sec-fetch-site':'same-origin'},
+    body:new URLSearchParams({origin})}));
+  assert.equal(post.status,403);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
+  const res=await f.browser(c,start+'&'+marker);
+  assert.equal(res.status,302);
+  const target=new URL(res.headers.get('location'));
+  assert.equal(target.origin,STAGING.issuer);
+  assert.equal(target.pathname,'/authorize');
+  assert.equal(target.searchParams.get('scope'),'sites:read');
+  assert.equal(target.searchParams.has('utm_source'),false);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,1);
+  assert.deepEqual(f.counts(),{centralCalls:0,reserveCalls:0,completeCalls:0});
+});
+
 test('wrong or duplicate browser cookie and state cannot consume a valid callback',async t=>{
   const f=fixture(t),c=await f.create(),p=await f.start(c);
   assert.equal((await f.browser(c,p.url,{overrideCookie:'wrong=1'})).status,403);
   assert.equal((await f.browser(c,p.url,{overrideCookie:p.cookie+'; '+p.cookie})).status,403);
   assert.equal((await f.browser(c,p.url+'&state='+'0'.repeat(64),{overrideCookie:p.cookie})).status,403);
+  assert.equal((await f.browser(c,p.url+'&utm_source=chatgpt.com',{overrideCookie:p.cookie})).status,403);
   assert.equal(f.counts().centralCalls,0);
   assert.equal((await f.browser(c,p.url,{overrideCookie:p.cookie})).status,302);
   assert.equal((await f.browser(c,p.url,{overrideCookie:p.cookie})).status,403);
