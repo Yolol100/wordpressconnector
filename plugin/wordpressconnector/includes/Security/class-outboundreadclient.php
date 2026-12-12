@@ -187,6 +187,7 @@ final class OutboundReadClient {
 			return;
 		}
 		list( $site_key, $server_key ) = self::configured_keys();
+
 		$binding = self::scheduled_binding( $site_key, $server_key );
 		$grant   = OutboundLocalAuthorization::current( $site_key, $server_key );
 		if ( '' === $binding || '' === $grant ) {
