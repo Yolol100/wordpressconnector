@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "site_url": "https://test.vroomrijscholen.nl",
+  "request_id": "staging-update-read-20261212-01",
+  "action": "connector.update.check",
+  "dry_run": true,
+  "confirm": false,
+  "payload": {}
+}
