@@ -25,7 +25,6 @@ final class OutboundReadClient {
 
 	public const CRON_HOOK = 'wpconnector_outbound_read_tick';
 	public const OPTION    = 'wpconnector_outbound_schedule';
-	private const SCHEDULE = 'wpconnector_outbound_read_interval';
 	private const INTERVAL = 900;
 
 	/**
@@ -63,21 +62,30 @@ final class OutboundReadClient {
 		);
 	}
 
-	/** Register the existing client's native WordPress cron lifecycle. */
+	/** Register one native WordPress cron callback, not a global custom recurrence. */
 	public static function register(): void {
-		add_filter( 'cron_schedules', array( self::class, 'interval' ) );
 		add_action( self::CRON_HOOK, array( self::class, 'tick' ) );
 	}
 
 	/**
-	 * Add the fixed fleet-safe interval.
+	 * Schedule the next single event in this installation's stable 15-minute phase.
+	 * Core consumes the current event before invoking its callback.
 	 *
-	 * @param array $schedules Core cron intervals.
-	 * @return array
+	 * @param string $site Exact local HTTPS origin.
+	 * @return bool Whether a next event exists.
 	 */
-	public static function interval( array $schedules ): array {
-		$schedules[ self::SCHEDULE ] = array( 'interval' => self::INTERVAL, 'display' => 'Webactueel outbound read (15 min)' );
-		return $schedules;
+	private static function schedule_next( string $site ): bool {
+		if ( '' === $site ) {
+			return false;
+		}
+		if ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
+			return true;
+		}
+		$phase = hexdec( substr( hash( 'sha256', $site ), 0, 6 ) ) % self::INTERVAL;
+		$now   = time();
+		$delay = ( $phase - $now % self::INTERVAL + self::INTERVAL ) % self::INTERVAL;
+		$when  = $now + ( 60 > $delay ? $delay + self::INTERVAL : $delay );
+		return true === wp_schedule_single_event( $when, self::CRON_HOOK ) && wp_next_scheduled( self::CRON_HOOK ) === $when;
 	}
 
 	/**
@@ -137,11 +145,16 @@ final class OutboundReadClient {
 			return false;
 		}
 		wp_cache_delete( self::OPTION, 'options' );
-		if ( false !== get_option( self::OPTION, false ) ) {
-			// Do not replace a different existing binding or silently repair an uncertain schedule.
-			return self::scheduled_binding( $site_key, $server_key ) === $binding && false !== wp_next_scheduled( self::CRON_HOOK );
-		}
-		if ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
+		$existing = get_option( self::OPTION, false );
+		if ( false !== $existing ) {
+			// Only an explicit administrator request for the same valid binding can repair a missing event.
+			if ( self::scheduled_binding( $site_key, $server_key ) !== $binding ) {
+				return false;
+			}
+			if ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
+				return true;
+			}
+		} elseif ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
 			return false;
 		}
 		$status = self::run( $grant, $binding, $site_key, $server_key );
@@ -154,17 +167,15 @@ final class OutboundReadClient {
 			'binding' => $binding,
 			'site'    => OutboundLocalAuthorization::origin(),
 		);
-		if ( ! add_option( self::OPTION, $state, '', false ) ) {
+		if ( false === $existing && ! add_option( self::OPTION, $state, '', false ) ) {
 			return false;
 		}
-		// Spread installations across the interval; no request is sent by frontend visits.
-		$phase = hexdec( substr( hash( 'sha256', $state['site'] ), 0, 6 ) ) % self::INTERVAL;
-		$delay = ( $phase - time() % self::INTERVAL + self::INTERVAL ) % self::INTERVAL;
-		$when  = time() + ( 60 > $delay ? $delay + self::INTERVAL : $delay );
-		$ok    = wp_schedule_event( $when, self::SCHEDULE, self::CRON_HOOK );
-		if ( true !== $ok || wp_next_scheduled( self::CRON_HOOK ) !== $when ||
-			self::scheduled_binding( $site_key, $server_key ) !== $binding ) {
-			self::stop();
+		if ( ! self::schedule_next( $state['site'] ) || self::scheduled_binding( $site_key, $server_key ) !== $binding ) {
+			if ( false === $existing ) {
+				self::stop();
+			} else {
+				self::pause();
+			}
 			return false;
 		}
 		return true;
@@ -176,9 +187,15 @@ final class OutboundReadClient {
 			return;
 		}
 		list( $site_key, $server_key ) = self::configured_keys();
-		$binding    = self::scheduled_binding( $site_key, $server_key );
-		$grant      = OutboundLocalAuthorization::current( $site_key, $server_key );
+		$binding = self::scheduled_binding( $site_key, $server_key );
+		$grant   = OutboundLocalAuthorization::current( $site_key, $server_key );
 		if ( '' === $binding || '' === $grant ) {
+			self::pause();
+			return;
+		}
+		// Arrange the next event before network I/O; never loop within a cron request.
+		self::schedule_next( OutboundLocalAuthorization::origin() );
+		if ( self::scheduled_binding( $site_key, $server_key ) !== $binding ) {
 			self::pause();
 			return;
 		}

@@ -32,7 +32,7 @@ HTTPS root in the existing isolated D1 registry. The administrator provides
 separate local read consent in WordPress and completes the same central
 browser proof for each site. No domain-specific plugin build or per-site
 ChatGPT app is needed. See [DELEGATED-READ](../central-mcp/DELEGATED-READ.md)
-for the additive migration and deployment gates. After independent enrollment and local consent, the administrator can explicitly enable automatic processing with the exact binding code. A native 15-minute WordPress Cron event reuses the same signed client, with no new routes; the schedule is removed on revocation, invalid consent, deactivation or uninstall. Actual HTTPS cron execution, live enrollment, budget and general management remain unproven; the profile remains disabled by default.
+for the additive migration and deployment gates. After independent enrollment and local consent, the administrator can explicitly enable automatic processing with the exact binding code. A chain of native 15-minute WordPress Cron single events reuses the same signed client, with no new routes; the schedule is removed on revocation, invalid consent, deactivation or uninstall. Actual HTTPS cron execution, live enrollment, budget and general management remain unproven; the profile remains disabled by default.
 
 ## Inspecting private management access
 

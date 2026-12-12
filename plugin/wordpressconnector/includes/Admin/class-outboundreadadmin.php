@@ -52,7 +52,7 @@ final class OutboundReadAdmin {
 			if ( 'revoke' === $decision ) {
 				$binding = isset( $_POST['wpconnector_outbound_binding'] ) && is_string( $_POST['wpconnector_outbound_binding'] )
 					? sanitize_text_field( wp_unslash( $_POST['wpconnector_outbound_binding'] ) ) : '';
-				$saved = OutboundReadClient::saved_binding();
+				$saved   = OutboundReadClient::saved_binding();
 				if ( '' !== $saved ) {
 					$binding = $saved;
 				}

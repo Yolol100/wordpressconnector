@@ -55,12 +55,11 @@ namespace {
 	}
 
 	function add_action( $hook, $callback ): void { $GLOBALS['fixture_actions'][$hook] = $callback; }
-	function add_filter( $hook, $callback ): void { $GLOBALS['fixture_filters'][$hook] = $callback; }
 	function wp_doing_cron(): bool { return $GLOBALS['fixture_cron']; }
 	function wp_next_scheduled( $hook ) { return $GLOBALS['fixture_events'][$hook]['time'] ?? false; }
-	function wp_schedule_event( $when, $schedule, $hook ): bool {
+	function wp_schedule_single_event( $when, $hook ): bool {
 		if ( $GLOBALS['fixture_schedule_fail'] ) { return false; }
-		$GLOBALS['fixture_events'][$hook] = array( 'time' => $when, 'schedule' => $schedule );
+		$GLOBALS['fixture_events'][$hook] = array( 'time' => $when );
 		return true;
 	}
 	function wp_clear_scheduled_hook( $hook ): int {
@@ -173,8 +172,6 @@ namespace {
 	define( 'WPCONNECTOR_OUTBOUND_READ_SERVER_PUBLIC', sodium_bin2base64( $server, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) );
 	Client::register();
 	check_enrollment( isset( $GLOBALS['fixture_actions'][Client::CRON_HOOK] ), 'One native cron callback registered' );
-	$intervals = Client::interval( array() );
-	check_enrollment( 900 === $intervals['wpconnector_outbound_read_interval']['interval'], 'Fixed 15-minute interval' );
 	$binding = str_repeat( 'e', 32 );
 	Client::tick();
 	check_enrollment( 0 === $GLOBALS['fixture_requests'], 'No frontend polling' );
@@ -198,12 +195,14 @@ namespace {
 	check_enrollment( $requests === $GLOBALS['fixture_requests'] && $scheduled === wp_next_scheduled( Client::CRON_HOOK ), 'No duplicate HTTP or cron event' );
 	$GLOBALS['fixture_cron'] = true;
 	$GLOBALS['fixture_admin'] = false;
+	wp_clear_scheduled_hook( Client::CRON_HOOK ); // Core consumed the due single event.
 	$GLOBALS['fixture_ssl'] = false;
 	Client::tick();
 	check_enrollment( $requests === $GLOBALS['fixture_requests'], 'No polling without HTTPS even from cron' );
 	$GLOBALS['fixture_ssl'] = true;
 	Client::tick();
 	check_enrollment( $requests + 1 === $GLOBALS['fixture_requests'], 'Cron uses same signed client without administrator session' );
+	check_enrollment( false !== wp_next_scheduled( Client::CRON_HOOK ), 'Cron schedules exactly one successor before polling' );
 	$GLOBALS['fixture_owner'] = false;
 	Client::tick();
 	check_enrollment( $requests + 1 === $GLOBALS['fixture_requests'], 'Removed administrator blocks future poll' );
