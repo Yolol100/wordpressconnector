@@ -150,6 +150,8 @@ namespace {
 			'consent' => $p['consent'], 'path' => $p['path'], 'job' => str_repeat( 'c', 32 ),
 			'exp' => time() + 20, 'action' => Canary::ACTION,
 		);
+		if ( 'server-denied' === $GLOBALS['mode'] ) { return array( 'status' => 403 ); }
+		if ( 'wrong-origin' === $GLOBALS['mode'] ) { $j['site'] = 'https://other.example.org'; }
 		if ( 'wrong-path' === $GLOBALS['mode'] ) { $j['path'] = 'wp-content/themes/fixture/style.css'; }
 		if ( 'wrong-nonce' === $GLOBALS['mode'] ) { $j['nonce'] = str_repeat( 'd', 32 ); }
 		if ( 'expired' === $GLOBALS['mode'] ) { $j['exp'] = time() - 1; }
@@ -191,24 +193,33 @@ namespace {
 	reset_canary();
 	tick_canary();
 	check_canary( 0 === $GLOBALS['requests'], 'Read-only grant sends no write poll' );
+	$expected_path = Canary::approval_path();
+	check_canary( '' !== $expected_path, 'Connected administrator has a bounded test target' );
+	foreach ( array( 'production', 'staging', 'development', 'local' ) as $label ) {
+		$GLOBALS['environment'] = $label;
+		check_canary( $expected_path === Canary::approval_path() && ! Canary::approve( 'anything' ), 'Environment label cannot change the exact consent target' );
+	}
+	$GLOBALS['enabled'] = false;
+	check_canary( '' === Canary::approval_path() && ! Canary::approve( $expected_path ), 'Disabled local connection cannot authorize a test' );
+	$GLOBALS['enabled'] = true;
 	$GLOBALS['environment'] = 'production';
-	check_canary( '' === Canary::approval_path() && ! Canary::approve( 'anything' ), 'Production denied' );
-	$GLOBALS['environment'] = 'staging';
 	$GLOBALS['owner'] = false;
 	check_canary( '' === Canary::approval_path(), 'Owner capability required' );
 	$GLOBALS['owner'] = true;
 	$path = Canary::approval_path();
 	check_canary( '' !== $path && false !== strpos( $path, 'wp-content/themes/fixture/wpconnector-canary-' ), 'Exact derived inert file path' );
 	check_canary( ! Canary::approve( $path . "\n" ) && ! Canary::approve( 'wp-content/themes/fixture/style.css' ), 'No alternate path' );
-	foreach ( array( 'wrong-path', 'wrong-nonce', 'expired', 'read-frame', 'revoke' ) as $case ) {
+	foreach ( array( 'server-denied', 'wrong-origin', 'wrong-path', 'wrong-nonce', 'expired', 'read-frame', 'revoke' ) as $case ) {
 		reset_canary();
+		$GLOBALS['environment'] = 'production';
 		check_canary( Canary::approve( Canary::approval_path() ), 'Separate consent' );
 		$GLOBALS['mode'] = $case;
 		tick_canary();
 		check_canary( array() === $GLOBALS['calls'] && array() === $GLOBALS['claims'] && null === $GLOBALS['file'], 'Invalid/revoked job cannot reach native I/O: ' . $case );
 	}
 	reset_canary();
-	check_canary( Canary::approve( Canary::approval_path() ), 'Explicit staging consent' );
+	$GLOBALS['environment'] = 'production';
+	check_canary( Canary::approve( Canary::approval_path() ), 'Explicit consent for approved synthetic target without staging label' );
 	tick_canary();
 	$receipt = $GLOBALS['receipt'];
 	check_canary( 'complete' === $receipt['status'] && true === $receipt['removed'] && null === $GLOBALS['file'], 'Roundtrip and removal verified' );
@@ -231,5 +242,5 @@ namespace {
 	$before = count( $GLOBALS['calls'] );
 	tick_canary();
 	check_canary( count( $GLOBALS['calls'] ) === $before, 'Unknown outcome not retried' );
-	echo "PASS: staging-only signed file canary, separate consent, fixed Runner actions, readback, restoration and no replay\n";
+	echo "PASS: exact signed test target independent of WordPress environment label, separate consent, fixed Runner actions, readback, restoration and no replay\n";
 }

@@ -30,7 +30,6 @@ define('DB_CHARSET','utf8mb4');
 define('DB_COLLATE','');
 define('WP_HOME','https://file-canary.example.org');
 define('WP_SITEURL','https://file-canary.example.org');
-define('WP_ENVIRONMENT_TYPE','staging');
 define('FS_METHOD','direct');
 define('WP_DEBUG',false);
 define('DISABLE_WP_CRON',true);
@@ -73,7 +72,7 @@ function require_canary( bool $value, string $label ): void {
 	}
 	echo "PASS: $label\n";
 }
-require_canary( is_plugin_active( 'wordpressconnector/wordpressconnector.php' ) && 'staging' === wp_get_environment_type() && is_ssl(), 'real active WordPress staging plugin' );
+require_canary( is_plugin_active( 'wordpressconnector/wordpressconnector.php' ) && 'production' === wp_get_environment_type() && is_ssl(), 'real active WordPress plugin in isolated fixture with default environment label' );
 require_canary( 'https://file-canary.example.org' === ReadGrant::origin(), 'exact native HTTPS origin' );
 $owner = get_user_by( 'login', 'fixture-owner' );
 wp_set_current_user( (int) $owner->ID );

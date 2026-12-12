@@ -467,7 +467,7 @@ final class OutboundReadAdmin {
 			'disconnected'       => __( 'Controleer hieronder of de lokale verbinding is ingetrokken.', 'wordpressconnector' ),
 			'canary_approved'    => __( 'Controleer de afzonderlijke toestemming hieronder. Dit is geen bewijs van een uitgevoerde schrijftest.', 'wordpressconnector' ),
 			'canary_revoked'     => __( 'Controleer de status van de afzonderlijke toestemming hieronder.', 'wordpressconnector' ),
-			'canary_unavailable' => __( 'Bestandstest niet beschikbaar. Controleer de stagingomgeving en de bestaande toestemming.', 'wordpressconnector' ),
+			'canary_unavailable' => __( 'Bestandstest niet beschikbaar. Controleer de lokale verbinding, beheerrechten en afzonderlijke toestemming.', 'wordpressconnector' ),
 			'pending'            => __( 'Een eerdere verbindingspoging is nog niet afgerond.', 'wordpressconnector' ),
 			'consent_required'   => __( 'Afzonderlijke toestemming is vereist.', 'wordpressconnector' ),
 			'unconfirmed'        => __( 'De verbinding is niet bevestigd. Controleer de status voordat je opnieuw verbindt.', 'wordpressconnector' ),
@@ -479,15 +479,15 @@ final class OutboundReadAdmin {
 		}
 	}
 
-	/** Render a separate, exact staging-only owner authorization. */
+	/** Render a separate owner authorization for the exact test target. */
 	private static function render_canary(): void {
 		$path     = OutboundFileCanary::approval_path();
 		$existing = OutboundFileCanary::has_consent();
 		if ( '' === $path && ! $existing ) {
 			return;
 		}
-		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Eenmalige staging-bestandstest', 'wordpressconnector' ) . '</h3>';
-		echo '<p>Dit is aparte toestemming voor één tijdelijk TXT-bestand. De test maakt het bestand aan, leest het terug, wijzigt het, controleert de wijziging, herstelt de originele inhoud en verwijdert alleen dit eigen bestand. Geen bestaande bestanden of code worden aangepast. De toestemming vervalt na 30 minuten. Intrekken stopt nieuwe opdrachten; een al gestarte test mag alleen de afgesproken cyclus afronden. Bij een onzekere uitkomst is handmatige controle nodig.</p>';
+		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Eenmalige bestandstest', 'wordpressconnector' ) . '</h3>';
+		echo '<p>Dit is aparte toestemming om deze exacte website als testdoel te gebruiken voor één tijdelijk TXT-bestand. Uitvoering vereist daarnaast dat de centrale dienst deze website afzonderlijk heeft goedgekeurd. De test maakt het bestand aan, leest het terug, wijzigt het, controleert de wijziging, herstelt de originele inhoud en verwijdert alleen dit eigen bestand. Geen bestaande bestanden of code worden aangepast. De toestemming vervalt na 30 minuten. Intrekken stopt nieuwe opdrachten; een al gestarte test mag alleen de afgesproken cyclus afronden. Bij een onzekere uitkomst is handmatige controle nodig.</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'wpconnector_outbound_file_canary' );
 		echo '<input type="hidden" name="action" value="wpconnector_outbound_connect">';

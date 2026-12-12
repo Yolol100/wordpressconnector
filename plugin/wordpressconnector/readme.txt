@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.28
+Stable tag: 1.20.29
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,9 @@ For full historic release notes and security boundaries, see https://github.com/
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
 == Changelog ==
+
+= 1.20.29 =
+* Unpublished candidate: the existing connection screen no longer depends on WordPress's environment label for the separately consented temporary TXT test. The centrally approved exact test origin, signed job, local administrator consent, file guards and cleanup are unchanged. No general write grant or production deployment is authorized.
 
 = 1.20.28 =
 * Unpublished staging candidate: one WordPress-native Connector settings screen with central connection, searchable registry catalog, native administration links and advanced recovery. Legacy connection bookmarks redirect to the canonical screen. No changes to existing authorization or live central management scope.

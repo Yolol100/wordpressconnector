@@ -1,6 +1,6 @@
 <?php
 /**
- * One separately consented, signed staging-only text-file roundtrip.
+ * One separately consented, signed text-file roundtrip on an explicitly approved test target.
  *
  * @package WordPressConnector
  */
@@ -27,11 +27,11 @@ final class OutboundFileCanary {
 	private const CHANGED  = "Webactueel connector canary: changed\n";
 	private const TTL      = 1800;
 
-	/** Require explicit WordPress staging, never infer it from the hostname. */
+	/** Local eligibility is independent of the WordPress environment label. */
 	public static function available(): bool {
-		return function_exists( 'wp_get_environment_type' ) &&
-			'staging' === wp_get_environment_type() &&
-			OutboundReadClient::setup_available() &&
+		// Dispatch still requires the gateway's exact approved test origin,
+		// its signed job and the independent local owner consent below.
+		return OutboundReadClient::setup_available() &&
 			( ! defined( 'WPCONNECTOR_OUTBOUND_FILE_CANARY_ENABLED' ) || true === constant( 'WPCONNECTOR_OUTBOUND_FILE_CANARY_ENABLED' ) );
 	}
 

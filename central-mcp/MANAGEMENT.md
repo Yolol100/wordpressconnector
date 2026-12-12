@@ -210,10 +210,13 @@ identifier. A distinct OAuth scope `sites:file-canary` is pinned to the same
 approved MCP OAuth client. The central resource additionally requires its
 own explicit staging flag and one exact operator-approved origin. Existing
 read-only grants do not enable this tool; general site write grants remain
-unchanged. The native WordPress environment must explicitly be staging,
-and the local authenticated administrator must give a separate nonce-protected
-approval for the generated TXT path in the existing connection screen. No
-client domain is hardcoded in the repository.
+unchanged. WordPress's `WP_ENVIRONMENT_TYPE` is descriptive, not an access grant
+or a prerequisite for local consent. The authenticated administrator must
+separately approve this exact website as a test target and the generated TXT
+path in the existing nonce-protected connection screen. The gateway's exact
+operator-approved test origin, signed dispatch, binding and independent owner
+approval remain mandatory; no actual production test is authorized. No client
+domain is hardcoded in the repository.
 
 The poll and job are signed in a separate protocol domain using the existing
 site and pinned service keys. The signed approval identifies exactly one
@@ -233,8 +236,8 @@ for reconciliation; there is no automatic retry or reset. The cleanup is
 only for the newly created fixture file, not any existing site asset.
 
 The new SQL schema is opt-in, not a deployment migration. Do not enable the
-feature until both gateway and auth deployment pins, the exact staging
-environment, independently approved local consent and real native file
+feature until both gateway and auth deployment pins, the exact independently
+approved test origin, local consent and real native file
 roundtrip are verified. The Node test covers signed dispatch, replay,
 revocation and exact scope. The PHP contract uses synthetic core functions
 and Runner state, but real Sodium and the actual canary implementation.
