@@ -33,6 +33,7 @@ run_php tests/oauth-native-contract.php
 run_php tests/central-draft-title-transaction-contract.php
 run_php tests/outbound-read-protocol-contract.php
 run_php tests/outbound-file-canary-contract.php
+run_php tests/outbound-management-authorization-contract.php
 run_php tests/outbound-read-enrollment-contract.php
 run_php tests/outbound-read-enrollment-contract.php --opt-out
 run_php tests/outbound-one-click-contract.php

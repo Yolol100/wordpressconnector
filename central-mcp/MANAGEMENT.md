@@ -37,6 +37,18 @@ for publishing, sensitive data, destructive operations, executable assets,
 system updates and payments. Deny unapproved, unavailable, stale or revoked
 actions and reconcile uncertain results before retrying.
 
+The first native implementation is OutboundManagementAuthorization, which
+projects the installed Registry, persists exact independently approved action
+descriptor fingerprints under a fresh owner grant epoch and checks current
+connection, site, plugin version, owner and policy on every authorization
+lookup. Sensitive and system-update descriptors are excluded from routine
+standing grants. The class is loaded by the candidate package but is not a
+public route, consent screen or remote execution bridge. Its approve/revoke
+entry points must only be called after native authenticated nonce-protected
+consent; the future native port must enforce the distinct central and target
+grants, adapter-specific checks and recovery. The existing identity-read and
+canary protocols do not consume these grants. No deployment is authorized.
+
 The currently deployed central app has only the limited identity-read and
 single approved staging-file-test surfaces; the native management port and
 owner-grant lifecycle for full registry coverage are not deployed.
