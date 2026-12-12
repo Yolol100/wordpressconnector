@@ -15,7 +15,7 @@ require_once __DIR__ . '/class-centralservice.php';
  * Encodes and validates the fixed, site-originated read messages.
  */
 final class OutboundReadProtocol {
-	public const ACTION   = 'site.identity.inspect';
+	public const ACTION  = 'site.identity.inspect';
 	private const DOMAIN = 'webactueel/wordpress-outbound-read/v1';
 
 	/** The service identity is shared by all independently authorized sites. */

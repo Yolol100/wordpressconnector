@@ -13,10 +13,10 @@ require_once __DIR__ . '/class-centralservice.php';
 
 /** Native OAuth authorization server with grant-bound token lifecycle. */
 final class NativeOAuthServer {
-	private const NAMESPACE        = 'webactueel-wordpress-connector/v1';
-	private const CLIENT_ID        = 'https://chatgpt.com/oauth/client.json';
-	private const REDIRECT         = 'https://chatgpt.com/connector_platform_oauth_redirect';
-	private const CENTRAL_CLIENT   = 'webactueel-central-mcp-staging';
+	private const NAMESPACE      = 'webactueel-wordpress-connector/v1';
+	private const CLIENT_ID      = 'https://chatgpt.com/oauth/client.json';
+	private const REDIRECT       = 'https://chatgpt.com/connector_platform_oauth_redirect';
+	private const CENTRAL_CLIENT = 'webactueel-central-mcp-staging';
 
 	private const PRODUCTION_CLIENT   = 'webactueel-central-mcp-production-read';
 	private const PRODUCTION_MODE     = 'central-production-read';

@@ -18,6 +18,7 @@ final class CentralService {
 	 * Read and validate the immutable public package asset.
 	 *
 	 * @return array Public service profile.
+	 * @throws \RuntimeException If the bundled trust configuration is invalid.
 	 */
 	private static function profile(): array {
 		static $profile = null;
@@ -25,9 +26,8 @@ final class CentralService {
 			return $profile;
 		}
 		$file = dirname( __DIR__, 2 ) . '/central-service.json';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Fixed local package asset, not a remote or user-selected URL.
-		$raw  = is_readable( $file ) ? file_get_contents( $file ) : false;
-		$data = is_string( $raw ) && strlen( $raw ) <= 2048 ? json_decode( $raw, true, 5 ) : null;
+		$size = is_readable( $file ) ? filesize( $file ) : false;
+		$data = is_int( $size ) && $size > 0 && $size <= 2048 ? wp_json_file_decode( $file, array( 'associative' => true ) ) : null;
 		if ( ! is_array( $data ) || 2 !== count( $data ) ||
 			! is_array( $data['staging'] ?? null ) || ! is_array( $data['production'] ?? null ) ||
 			3 !== count( $data['staging'] ) || 2 !== count( $data['production'] ) ||
