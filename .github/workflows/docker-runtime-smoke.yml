@@ -504,8 +504,23 @@ jobs:
             require_once ABSPATH . "wp-admin/includes/template.php";
             require_once ABSPATH . "wp-admin/includes/plugin.php";
             ob_start();
-            (new \Webactueel\WordPressConnector\Admin\Settings())->renderPage();
+            $settings = new \Webactueel\WordPressConnector\Admin\Settings($registry);
+            $settings->renderPage();
             $html = (string) ob_get_clean();
+            foreach (array("chatgpt", "management", "advanced") as $tab) {
+              if (substr_count($html, "id=\"wpconnector-" . $tab . "\"") !== 1) {
+                WP_CLI::error("Canonical settings panel missing or duplicated: " . $tab);
+              }
+            }
+            if (strpos($html, "id=\"wpconnector-catalog\"") === false ||
+                strpos($html, "<code>connector.setup.inspect</code>") === false) {
+              WP_CLI::error("Live registry was not rendered into the native action catalog");
+            }
+            $settings->enqueue_admin_interface("settings_page_wordpressconnector");
+            if (!wp_script_is("wpconnector-admin-ui", "enqueued") ||
+                !wp_style_is("wpconnector-admin-ui", "enqueued")) {
+              WP_CLI::error("Canonical admin component assets missing");
+            }
             if (strpos($html, "ChatGPT connection and recovery setup") === false ||
                 strpos($html, "Not independently verified") === false ||
                 strpos($html, "Official ChatGPT MCP connection instructions") === false ||

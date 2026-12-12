@@ -270,3 +270,124 @@ containers and temporary network were removed. This uses simulated gateway
 HTTP responses with real signatures; live application OAuth, installed
 release, staging owner consent and deployed gateway composition remain
 separate acceptance requirements.
+
+## Unified WordPress administration and completion checklist (1.20.28 candidate)
+
+### Design research and decisions
+
+- WordPress Design System and core [components](https://developer.wordpress.org/block-editor/reference-guides/components/) / [package guidance](https://developer.wordpress.org/block-editor/contributors/design/design-system-packages/):
+  use WordPress-provided `wp-element` and `wp-components`, existing admin colors,
+  focus states and native forms. No second React runtime or independent theme.
+- [WordPress DataViews](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-dataviews/):
+  adopt search, filtering, grouping and data-driven lists. Use core SearchControl,
+  SelectControl and a server-rendered table instead of bundling a new DataViews
+  dependency across the supported WordPress versions.
+- [WooCommerce React settings](https://developer.woocommerce.com/2026/07/08/settings-ui/)
+  (Brian Coords): presentation above established settings contracts, rather than
+  replacement of every settings storage and validation layer.
+- [MainWP](https://wordpress.org/plugins/mainwp/): independent site enrollment,
+  central management and update/recovery boundaries. Reuse our existing plugin and
+  central gateway; do not install MainWP or introduce a second client.
+- [Core administration menus](https://developer.wordpress.org/plugins/administration-menus/)
+  and [REST API resources](https://developer.wordpress.org/rest-api/reference/):
+  one canonical settings entry and links to existing core admin functionality.
+- [Abilities API](https://developer.wordpress.org/apis/abilities-api/) and
+  [WordPress MCP Adapter](https://developer.wordpress.org/news/2026/02/from-abilities-to-ai-agents-introducing-the-wordpress-mcp-adapter/):
+  discover typed abilities, validate provider permissions and keep execution
+  separate from presentation. Existing native ability actions remain canonical.
+- [Elementor editor](https://developers.elementor.com/docs/editor/) and
+  [controls](https://developers.elementor.com/docs/editor-controls/using-controls.html),
+  [ACF REST integration](https://www.advancedcustomfields.com/resources/wp-rest-api-integration/):
+  preserve provider-specific document, control, dynamic-data and field schemas;
+  do not equate one successful heading change with editor-wide parity.
+- Khalid Majrashi, International Journal of Human-Computer Studies (2019),
+  [menu ordering consistency study](https://doi.org/10.1016/j.ijhcs.2019.06.001):
+  consistent ordering can improve navigation across interfaces. Raluca Budiu,
+  [Recognition Rather Than Recall](https://www.nngroup.com/articles/recognition-and-recall/):
+  make choices and status visible. These inform the layout, not a measured
+  usability claim for this plugin.
+
+### Capability inventory and evidence score
+
+Static source catalog at the start of this revision: 219 registered actions
+(88 non-mutations, 131 mutations). Actual provider availability depends on
+installed plugins, version, object, capabilities and policy. The new screen
+uses the actual runtime Registry rather than maintaining a separate list.
+Counts are not a percentage of every conceivable WordPress action.
+
+| Domain | Registered actions | Native implementation | Central app evidence |
+| --- | ---: | --- | --- |
+| Site identity | 3 | Registered | Live identity read, not updates |
+| Posts/pages/revisions | 12 | Registered | Draft title candidate only; no live write |
+| Plugins | 12 | Registered install/update/activate/deactivate/delete | Not enabled |
+| Themes | 6 | Registered install/update/switch/delete | Not enabled |
+| Files | 6 | Registered | Native isolated TXT roundtrip; live canary pending |
+| Elementor | 12 | Registered | Simulated bounded draft heading only |
+| WooCommerce | 37 | Registered | Simulated bounded draft product name only |
+| ACF | 11 | Registered | Not enabled |
+| Yoast | 19 | Registered | Not enabled |
+| Gutenberg / Site Editor | 8 | Registered | Not enabled |
+| Media | 7 | Registered | Not enabled |
+| Menus / terms | 13 | Registered | Not enabled |
+| Options / theme modifications / network options | 9 | Registered | Not enabled |
+| Users / roles / comments | 14 | Registered | Not enabled; sensitive data |
+| Connector / abilities | 15 | Registered | Identity/discovery only within current grant |
+| Other groups | 35 | Registered | Not enabled |
+
+Evidence scale, independent of action count:
+0 = unavailable through central app; 1 = implemented or isolated/simulated
+candidate, not live end-to-end; 2 = live, authorized, independently read back.
+Only site identity reads on the two enrolled sites qualify as 2. The file
+canary and bounded draft-heading/product-name/title work are 1. The new UI
+does not promote those candidates to 2.
+
+### Executed consolidation
+
+- [x] Keep one Settings -> WordPress Connector menu and canonical page.
+- [x] Remove duplicate outbound menu registration and independent page markup.
+- [x] Replace decorative dashboard styles with scoped core-like admin layout;
+  keep one three-tab React navigator and visible server-rendered fallback.
+- [x] Integrate existing owner connection, revocation and separately approved
+  file canary into Connection. Preserve independently existing native/GitHub
+  authorizations and recovery without advertising new alternate connections
+  in the managed profile.
+- [x] Add capability-checked links to the actual WordPress administration
+  screens and a searchable/type/group-filterable native Registry inventory.
+  This screen does not execute remote mutations or expand grants.
+- [x] Keep old page and section links as compatibility redirects/aliases,
+  not duplicate renderers. Preserve nonce, session, origin, signature,
+  schedule, state, revocation, and recovery contracts.
+- [x] Bump unpublished candidate version to 1.20.28, retain public 1.20.26
+  and the existing staging authorization deployments.
+- [x] Local React navigation/filter contracts, PHP admin/enrollment,
+  explicit server opt-out, one-click handoff, MCP diagnostics, direct admin
+  credential and file-canary contracts; changed PHP passed WPCS.
+- [ ] Actual installed 1.20.28 staging page, visual browser acceptance and
+  live owner consent/file canary. The extra local real-WordPress fixture
+  launch was blocked by the execution tool; do not claim this test passed.
+- [ ] Full authorized central management: extend existing signed queue,
+  never reuse identity-only consent as general permission. Establish
+  scoped read requests, provider/target validation, bounded results,
+  independently authorized mutation intents, one-use claim/lease,
+  stale-state checks, durable outcomes, readback, and recovery.
+- [ ] Test each management domain on an explicitly authorized disposable
+  staging object (read/create/update/delete as applicable); keep destructive
+  and system-update operations distinct, with tested recovery and approvals.
+- [ ] Complete provider/version parity including Elementor document schema,
+  responsive states, Atomic/V4, templates, dynamic tags and third-party
+  widgets; ACF fields and options; WooCommerce products, stock, tax/shipping,
+  orders and settings; provider-specific abilities and integration settings.
+- [ ] Cover asset transfers, missing lifecycle operations and host-level
+  backup/restore where available. Do not expose arbitrary shell, SQL,
+  credential options, secret exports or unrestricted executable-file writes.
+- [ ] Retire older authorization/transport routes only after dependency
+  inventory and verified migration of actual clients. Do not delete
+  live grants or needed revocation/recovery paths simply because their
+  menu entry was removed.
+
+Acceptance order: first the unified staging interface and one live file
+canary; then scoped inventory and CRUD through the existing central
+transport, one domain at a time with exact staging targets and durable
+readback/recovery; finally migration and removal of proven-unused
+compatibility routes. No production changes, public release or widened
+site permission are implied by the candidate.

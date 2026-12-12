@@ -12,6 +12,7 @@ namespace Webactueel\WordPressConnector\Admin;
 use Webactueel\WordPressConnector\Security\NativeOAuthServer;
 use Webactueel\WordPressConnector\Security\SitePairing;
 use Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter;
+use Webactueel\WordPressConnector\Runtime\Registry;
 
 require_once __DIR__ . '/trait-settingsmethods.php';
 
@@ -30,6 +31,22 @@ final class Settings {
 
 	private const PAGE                      = 'wordpressconnector';
 	private const DIRECT_MCP_PASSWORD_LABEL = 'WordPress Connector - Direct MCP';
+
+	/**
+	 * Canonical runtime registry, no duplicate action list.
+	 *
+	 * @var Registry|null
+	 */
+	private ?Registry $registry;
+
+	/**
+	 * Initialize the administration screen.
+	 *
+	 * @param Registry|null $registry Current registered native actions.
+	 */
+	public function __construct( ?Registry $registry = null ) {
+		$this->registry = $registry;
+	}
 
 	/**
 	 * Register the Settings component actions and handlers.
@@ -77,16 +94,14 @@ final class Settings {
 		}
 	}
 
-	/** One central connection, with no alternate credential setup controls. */
-	private function render_single_connection(): void {
+	/**
+	 * Preserve existing native authorization without advertising another route.
+	 *
+	 * @param bool $show_connect Whether this is the primary available connection.
+	 */
+	private function render_native_connection( bool $show_connect = true ): void {
 		$url = NativeOAuthServer::central_connection_url();
-		echo '<div class="wrap wpconnector-admin wpconnector-single">';
-		echo '<header class="wpconnector-header"><div class="wpconnector-brand"><span class="wpconnector-brand-mark" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><div>';
-		echo '<p class="wpconnector-eyebrow">' . esc_html__( 'Connections and site access', 'wordpressconnector' ) . '</p>';
-		echo '<div class="wpconnector-title-row"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1><span class="wpconnector-version">' . esc_html( WPCONNECTOR_VERSION ) . '</span></div>';
-		echo '<p>' . esc_html__( 'Manage authorized access to this WordPress website.', 'wordpressconnector' ) . '</p></div></div></header>';
-		echo '<div class="wpconnector-card"><h2>' . esc_html__( 'ChatGPT connection', 'wordpressconnector' ) . '</h2>';
-		echo '<p>' . esc_html__( 'Use the existing Webactueel Management connection in ChatGPT. No separate MCP address, API key or GitHub setup is needed for this installation.', 'wordpressconnector' ) . '</p>';
+		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Existing central authorization', 'wordpressconnector' ) . '</h3>';
 		if ( NativeOAuthServer::is_enabled() ) {
 			echo '<p><strong>' . esc_html__( 'Local authorization enabled. Ask ChatGPT to read this website to verify the complete connection.', 'wordpressconnector' ) . '</strong></p>';
 		} elseif ( '' === $url ) {
@@ -94,7 +109,7 @@ final class Settings {
 		} else {
 			echo '<p>' . esc_html__( 'Complete the one-time authorization for this website. This ChatGPT connection grants read-only access.', 'wordpressconnector' ) . '</p>';
 		}
-		if ( '' !== $url ) {
+		if ( $show_connect && '' !== $url ) {
 			echo '<p><a class="button button-primary" rel="noreferrer" href="' . esc_url( $url ) . '">' . esc_html__( 'Connect ChatGPT', 'wordpressconnector' ) . '</a></p>';
 		}
 		if ( NativeOAuthServer::has_prior_approval() ) {
@@ -105,8 +120,6 @@ final class Settings {
 			submit_button( __( 'Revoke local ChatGPT access', 'wordpressconnector' ), 'secondary' );
 			echo '</form>';
 		}
-		echo '</div>';
-		$this->render_retained_github_approval();
 		echo '</div>';
 	}
 
@@ -129,16 +142,15 @@ final class Settings {
 	}
 
 	/**
-	 * Canonical navigation shared by the server-rendered fallback and React tabs.
+	 * Canonical navigation for all profiles and the no-JavaScript fallback.
 	 *
-	 * @return array<string, string> Human-readable tab labels by stable ID.
+	 * @return array<string, string>
 	 */
 	private static function navigation_tabs(): array {
 		return array(
-			'overview' => __( 'Overview', 'wordpressconnector' ),
-			'chatgpt'  => __( 'ChatGPT', 'wordpressconnector' ),
-			'github'   => __( 'GitHub', 'wordpressconnector' ),
-			'advanced' => __( 'Advanced', 'wordpressconnector' ),
+			'chatgpt'    => __( 'Verbinding', 'wordpressconnector' ),
+			'management' => __( 'Beheer', 'wordpressconnector' ),
+			'advanced'   => __( 'Geavanceerd', 'wordpressconnector' ),
 		);
 	}
 
@@ -158,10 +170,6 @@ final class Settings {
 			array( 'wp-components' ),
 			WPCONNECTOR_VERSION
 		);
-		if ( self::single_connection_profile() ) {
-			// Share the visual system without exposing alternate connection controls.
-			return;
-		}
 		wp_enqueue_script(
 			'wpconnector-admin-ui',
 			plugins_url( 'assets/admin-ui.js', WPCONNECTOR_FILE ),
@@ -181,7 +189,14 @@ final class Settings {
 			'WPConnectorAdminUI',
 			array(
 				'tabs'     => $tab_config,
-				'navLabel' => __( 'WordPress Connector sections', 'wordpressconnector' ),
+				'navLabel' => __( 'WordPress Connector', 'wordpressconnector' ),
+				'search'   => __( 'Zoek acties', 'wordpressconnector' ),
+				'all'      => __( 'Alle onderdelen', 'wordpressconnector' ),
+				'kind'     => __( 'Actietype', 'wordpressconnector' ),
+				'allKinds' => __( 'Alle acties', 'wordpressconnector' ),
+				'read'     => __( 'Lezen', 'wordpressconnector' ),
+				'write'    => __( 'Wijzigen', 'wordpressconnector' ),
+				'visible'  => __( 'Zichtbare acties', 'wordpressconnector' ),
 			)
 		);
 	}
@@ -196,47 +211,108 @@ final class Settings {
 	}
 
 	/**
-	 * Show only the core decisions and local-state evidence first.
-	 *
-	 * @param bool  $paired Whether GitHub approval is locally recorded.
-	 * @param bool  $oauth  Whether native OAuth is enabled.
-	 * @param array $checks Installation prerequisite results.
+	 * Local connection panel. Existing native approvals remain visible and
+	 * revocable, but never advertise a second connection for a managed site.
 	 */
-	private function render_overview( bool $paired, bool $oauth, array $checks ): void {
-		$ready = count( array_filter( $checks ) );
-		$total = count( $checks );
-		echo '<h2 id="wpconnector-heading-overview">' . esc_html__( 'At a glance', 'wordpressconnector' ) . '</h2>';
-		echo '<p class="description">' . esc_html__( 'Settings shown here are local WordPress status, not proof of a remote ChatGPT or GitHub login.', 'wordpressconnector' ) . '</p>';
-		echo '<div class="wpconnector-summary-grid">';
-
-		echo '<div class="wpconnector-summary-card"><span class="wpconnector-card-icon" aria-hidden="true"><span class="dashicons dashicons-format-chat"></span></span><h3>' . esc_html__( 'ChatGPT OAuth', 'wordpressconnector' ) . '</h3>';
-		echo '<p><span class="wpconnector-status ' . esc_attr( $oauth ? 'is-recorded' : 'is-attention' ) . '">' . esc_html( $oauth ? __( 'Enabled locally', 'wordpressconnector' ) : __( 'Disabled', 'wordpressconnector' ) ) . '</span></p>';
-		if ( NativeOAuthServer::staging_files_enabled() && ( current_user_can( 'edit_plugins' ) || current_user_can( 'edit_themes' ) ) ) {
-			echo '<p>' . esc_html__( 'Read-only by default. Staging file edits require separate OAuth consent; an active ChatGPT grant is not yet verified.', 'wordpressconnector' ) . '</p>';
-		} elseif ( NativeOAuthServer::staging_files_enabled() ) {
-			echo '<p>' . esc_html__( 'Read-only ChatGPT access is available. WordPress blocks this account from editing plugin or theme files.', 'wordpressconnector' ) . '</p>';
+	private function render_connections(): void {
+		$outbound = class_exists( OutboundReadAdmin::class ) && OutboundReadAdmin::available();
+		if ( $outbound ) {
+			OutboundReadAdmin::render();
+			if ( NativeOAuthServer::has_prior_approval() || NativeOAuthServer::is_enabled() ) {
+				echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Bestaande lokale OAuth-toegang', 'wordpressconnector' ) . '</summary>';
+				$this->render_native_connection( false );
+				echo '</details>';
+			}
+		} elseif ( self::single_connection_profile() ) {
+			$this->render_native_connection();
 		} else {
-			echo '<p>' . esc_html__( 'Grant read-only access with explicit WordPress consent. Staging file editing is not configured.', 'wordpressconnector' ) . '</p>';
+			$this->render_connection_recovery_guide();
 		}
-		echo '<a href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT connection', 'wordpressconnector' ) . '</a></div>';
+	}
 
-		echo '<div class="wpconnector-summary-card"><span class="wpconnector-card-icon" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><h3>' . esc_html__( 'GitHub Actions', 'wordpressconnector' ) . '</h3>';
-		echo '<p><span class="wpconnector-status ' . esc_attr( $paired ? 'is-recorded' : 'is-attention' ) . '">' . esc_html( $paired ? __( 'Site authorization recorded', 'wordpressconnector' ) : __( 'Not connected', 'wordpressconnector' ) ) . '</span></p>';
-		echo '<p>' . esc_html__( 'Remote workflow access still requires an independent check.', 'wordpressconnector' ) . '</p>';
-		echo '<a href="#wpconnector-github">' . esc_html__( 'Manage GitHub access', 'wordpressconnector' ) . '</a></div>';
-
-		echo '<div class="wpconnector-summary-card"><span class="wpconnector-card-icon" aria-hidden="true"><span class="dashicons dashicons-shield"></span></span><h3>' . esc_html__( 'Site readiness', 'wordpressconnector' ) . '</h3>';
-		echo '<p class="wpconnector-state">' . esc_html( sprintf( '%1$d / %2$d', $ready, $total ) ) . '</p>';
-		echo '<p>' . esc_html__( 'Basic requirements checked within this WordPress request.', 'wordpressconnector' ) . '</p>';
-		echo '<a href="#wpconnector-advanced">' . esc_html__( 'View technical checks', 'wordpressconnector' ) . '</a></div>';
-		echo '</div>';
-
-		echo '<div class="wpconnector-card wpconnector-steps"><h3>' . esc_html__( 'Connect in three steps', 'wordpressconnector' ) . '</h3>';
-		echo '<ol>';
-		echo '<li>' . esc_html__( 'Enable WordPress-hosted OAuth in the ChatGPT tab.', 'wordpressconnector' ) . '</li>';
-		echo '<li>' . esc_html__( 'In ChatGPT Plugins, add a custom MCP server with this site’s MCP URL and select OAuth. Approve the WordPress consent screen.', 'wordpressconnector' ) . '</li>';
-		echo '<li>' . esc_html__( 'Run the browser connection check. Test the actual ChatGPT link separately.', 'wordpressconnector' ) . '</li>';
-		echo '</ol></div>';
+	/**
+	 * Native WordPress screens retain their own capabilities, forms and
+	 * nonces. The catalog below documents registered actions, not grants.
+	 */
+	private function render_management_panel(): void {
+		echo '<h2 id="wpconnector-heading-management">' . esc_html__( 'Websitebeheer', 'wordpressconnector' ) . '</h2>';
+		echo '<p>' . esc_html__( 'Gebruik de bestaande WordPress-schermen voor lokaal beheer. De actiecatalogus toont de beschikbare Connector-implementaties; centrale toegang via ChatGPT is afzonderlijk begrensd.', 'wordpressconnector' ) . '</p>';
+		$links = array(
+			array( __( 'Berichten', 'wordpressconnector' ), 'edit.php', 'edit_posts' ),
+			array( __( 'Pagina’s', 'wordpressconnector' ), 'edit.php?post_type=page', 'edit_pages' ),
+			array( __( 'Media', 'wordpressconnector' ), 'upload.php', 'upload_files' ),
+			array( __( 'Reacties', 'wordpressconnector' ), 'edit-comments.php', 'moderate_comments' ),
+			array( __( 'Plugins', 'wordpressconnector' ), 'plugins.php', 'activate_plugins' ),
+			array( __( 'Nieuwe plugin', 'wordpressconnector' ), 'plugin-install.php', 'install_plugins' ),
+			array( __( 'Thema’s', 'wordpressconnector' ), 'themes.php', 'switch_themes' ),
+			array( __( 'Updates', 'wordpressconnector' ), 'update-core.php', 'update_core' ),
+			array( __( 'Gebruikers', 'wordpressconnector' ), 'users.php', 'list_users' ),
+			array( __( 'Instellingen', 'wordpressconnector' ), 'options-general.php', 'manage_options' ),
+			array( __( 'Sitegezondheid', 'wordpressconnector' ), 'site-health.php', 'manage_options' ),
+		);
+		if ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() ) {
+			$links[] = array( __( 'Site-editor', 'wordpressconnector' ), 'site-editor.php', 'edit_theme_options' );
+		} else {
+			$links[] = array( __( 'Menu’s', 'wordpressconnector' ), 'nav-menus.php', 'edit_theme_options' );
+		}
+		if ( defined( 'ELEMENTOR_VERSION' ) ) {
+			$links[] = array( 'Elementor', 'admin.php?page=elementor', 'manage_options' );
+			$links[] = array( __( 'Elementor templates', 'wordpressconnector' ), 'edit.php?post_type=elementor_library', 'edit_posts' );
+		}
+		if ( function_exists( 'acf_get_field_groups' ) ) {
+			$links[] = array( 'ACF', 'edit.php?post_type=acf-field-group', 'manage_options' );
+		}
+		if ( class_exists( 'WooCommerce' ) ) {
+			$links[] = array( __( 'Producten', 'wordpressconnector' ), 'edit.php?post_type=product', 'edit_products' );
+			$links[] = array( 'WooCommerce', 'admin.php?page=wc-settings', 'manage_woocommerce' );
+		}
+		if ( defined( 'WPSEO_VERSION' ) ) {
+			$links[] = array( 'Yoast SEO', 'admin.php?page=wpseo_dashboard', 'manage_options' );
+		}
+		echo '<ul class="wpconnector-management-links">';
+		foreach ( $links as $link ) {
+			if ( current_user_can( $link[2] ) ) {
+				echo '<li><a class="button" href="' . esc_url( admin_url( $link[1] ) ) . '">' . esc_html( $link[0] ) . '</a></li>';
+			}
+		}
+		echo '</ul>';
+		echo '<h3>' . esc_html__( 'Actiecatalogus', 'wordpressconnector' ) . '</h3>';
+		if ( null === $this->registry ) {
+			echo '<p>' . esc_html__( 'Actiecatalogus niet beschikbaar.', 'wordpressconnector' ) . '</p>';
+			return;
+		}
+		$catalog   = $this->registry->catalog();
+		$mutations = count(
+			array_filter(
+				$catalog,
+				static function ( array $action ): bool {
+					return $action['mutation'];
+				}
+			)
+		);
+		/* translators: 1: registered action count, 2: mutation count. */
+		echo '<p class="description">' . esc_html( sprintf( __( '%1$d geregistreerde acties, waarvan %2$d wijzigingen. Beschikbaarheid hangt af van de actieve integratie, toestemming en het doelobject.', 'wordpressconnector' ), count( $catalog ), $mutations ) ) . '</p>';
+		echo '<div id="wpconnector-catalog-controls"></div>';
+		echo '<div class="wpconnector-table-scroll"><table class="widefat striped wpconnector-table" id="wpconnector-catalog"><caption class="screen-reader-text">' . esc_html__( 'Geregistreerde acties en vereiste rechten', 'wordpressconnector' ) . '</caption><thead><tr><th scope="col">' . esc_html__( 'Actie', 'wordpressconnector' ) . '</th><th scope="col">' . esc_html__( 'Type', 'wordpressconnector' ) . '</th><th scope="col">' . esc_html__( 'Omschrijving', 'wordpressconnector' ) . '</th></tr></thead><tbody>';
+		foreach ( $catalog as $name => $action ) {
+			$group  = explode( '.', $name, 2 )[0];
+			$kind   = $action['mutation'] ? 'write' : 'read';
+			$rights = array( $action['mutation'] ? __( 'Wijzigen', 'wordpressconnector' ) : __( 'Lezen', 'wordpressconnector' ) );
+			if ( $action['privileged'] ) {
+				$rights[] = __( 'Beheer', 'wordpressconnector' );
+			}
+			if ( $action['sensitive'] ) {
+				$rights[] = __( 'Gevoelig', 'wordpressconnector' );
+			}
+			if ( $action['system_update'] ) {
+				$rights[] = __( 'Systeemwijziging', 'wordpressconnector' );
+			}
+			if ( is_string( $action['capability'] ) && '' !== $action['capability'] ) {
+				$rights[] = $action['capability'];
+			}
+			echo '<tr data-group="' . esc_attr( $group ) . '" data-kind="' . esc_attr( $kind ) . '"><th scope="row"><code>' . esc_html( $name ) . '</code></th><td>' . esc_html( implode( ' · ', $rights ) ) . '</td><td>' . esc_html( $action['description'] ) . '</td></tr>';
+		}
+		echo '</tbody></table></div>';
 	}
 
 	/**
@@ -245,7 +321,7 @@ final class Settings {
 	 * @param bool $paired Whether site approval is recorded.
 	 */
 	private function render_github_panel( bool $paired ): void {
-		echo '<h2 id="wpconnector-heading-github">' . esc_html__( 'GitHub connection', 'wordpressconnector' ) . '</h2>';
+		echo '<h3>' . esc_html__( 'GitHub connection', 'wordpressconnector' ) . '</h3>';
 		echo '<p class="description">' . esc_html__( 'This connection uses short-lived GitHub Actions OIDC tokens, not a stored API key.', 'wordpressconnector' ) . '</p>';
 		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Site authorization', 'wordpressconnector' ) . '</h3>';
 		echo '<p class="wpconnector-state">' . esc_html( $paired ? __( 'Trusted workflow authorized on this site', 'wordpressconnector' ) : __( 'Not connected', 'wordpressconnector' ) ) . '</p>';
@@ -271,15 +347,16 @@ final class Settings {
 	 *
 	 * @param array $checks Installation prerequisite results.
 	 * @param bool  $legacy Whether the old Elementor bridge is active.
+	 * @param bool  $managed Whether the central connection is preferred.
 	 */
-	private function render_advanced_panel( array $checks, bool $legacy ): void {
+	private function render_advanced_panel( array $checks, bool $legacy, bool $managed ): void {
 		echo '<h2 id="wpconnector-heading-advanced">' . esc_html__( 'Advanced settings', 'wordpressconnector' ) . '</h2>';
 		echo '<p class="description">' . esc_html__( 'Technical checks and sensitive alternatives. Most sites do not need to change anything here.', 'wordpressconnector' ) . '</p>';
 
 		echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Direct MCP Application Password (advanced)', 'wordpressconnector' ) . '</summary>';
 		echo '<p>' . esc_html__( 'A trusted direct REST/MCP client may use an Application Password. This is not needed for WordPress-hosted ChatGPT OAuth or GitHub OIDC. A password grants the same permissions as your WordPress account.', 'wordpressconnector' ) . '</p>';
 		$current_id = get_current_user_id();
-		$can_issue  = $current_id > 0 && current_user_can( 'create_app_password', $current_id )
+		$can_issue  = ! $managed && $current_id > 0 && current_user_can( 'create_app_password', $current_id )
 			&& is_ssl()
 			&& 'https' === strtolower( (string) wp_parse_url( rest_url( 'webactueel-wordpress-connector/v1/mcp' ), PHP_URL_SCHEME ) )
 			&& function_exists( 'wp_is_application_passwords_available_for_user' )
@@ -297,6 +374,8 @@ final class Settings {
 				submit_button( __( 'Generate my direct MCP password', 'wordpressconnector' ), 'secondary' );
 				echo '</form>';
 			}
+		} elseif ( $managed ) {
+			echo '<p>' . esc_html__( 'De centrale verbinding heeft geen toepassingswachtwoord nodig. Bestaande wachtwoorden kun je via je profiel intrekken.', 'wordpressconnector' ) . '</p>';
 		} else {
 			echo '<p>' . esc_html__( 'Direct Application Password setup is unavailable: check HTTPS, account capabilities, and WordPress settings.', 'wordpressconnector' ) . '</p>';
 		}

@@ -55,7 +55,7 @@ $check($styles[0][0] === 'wpconnector-admin-ui' && $styles[0][2] === array('wp-c
 $check($scripts[0][0] === 'wpconnector-admin-ui' && $scripts[0][2] === array('wp-element','wp-components'), 'WordPress React dependencies; no duplicate React runtime.');
 $check($scripts[0][4] === true && $data[0][1] === 'WPConnectorAdminUI', 'Foot-loaded script and safe config.');
 $tabs = array_column($data[0][2]['tabs'], 'name');
-$check($tabs === array('overview','chatgpt','github','advanced'), 'Simple four-tab information architecture.');
+$check($tabs === array('chatgpt','management','advanced'), 'One connection page with three tabs.');
 
 $settings = file_get_contents(dirname(__DIR__) . '/plugin/wordpressconnector/includes/Admin/class-settings.php');
 $settingsImplementation = file_get_contents(dirname(__DIR__) . '/plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
@@ -80,14 +80,14 @@ foreach (array(
     $check(strpos($settings, $needle) !== false, 'Security or test form removed: ' . $needle);
 }
 $check(strpos($settings, 'wpconnector-tab-fallback') !== false, 'Functional HTML fallback if React fails.');
-$check(substr_count($settings, 'NativeOAuthServer::staging_files_enabled()') >= 2,
+$check(substr_count($settings, 'NativeOAuthServer::staging_files_enabled()') >= 1,
     'OAuth status and permissions must describe only server-enabled staging grants.');
 $check(strpos($settings, 'Staging file-edit scope available') !== false &&
     strpos($settings, 'wpconnector:files') !== false, 'Consent-specific file editing status must be visible.');
 $check(strpos($settings, "current_user_can( 'edit_plugins' )") !== false &&
     strpos($settings, "current_user_can( 'edit_themes' )") !== false,
     'Staging file editing eligibility must use current WordPress capabilities.');
-$check(strpos($settings, 'WordPress blocks this account from editing plugin or theme files.') !== false &&
+$check(strpos($settings, 'your WordPress account has no plugin/theme file-editor permission.') !== false &&
     strpos($settings, 'ChatGPT can still connect read-only.') !== false,
     'Admin must explain why editing is disabled without blocking read-only OAuth.');
 $check(strpos($settings, 'This app does not provide a browser configuration URL') !== false &&
@@ -102,11 +102,16 @@ foreach (array('role: \'tablist\'', "'aria-controls'", 'ArrowRight', 'ArrowLeft'
 }
 $check(strpos($js, 'Authorization') === false && strpos($js, 'localStorage') === false && strpos($js, 'wp.apiFetch') === false, 'Admin nav never handles credentials or mutations.');
 $check(strpos($css, '.wpconnector-panel[hidden]') !== false && strpos($css, '.wpconnector-admin ') !== false, 'Scoped styles and hidden panel enforcement.');
-foreach (array('wpconnector-brand-mark', 'wpconnector-version', 'wpconnector-status', 'wpconnector-doctor-actions', 'wpconnector-single') as $needle) {
+foreach (array('wpconnector-management-links', 'wpconnector-catalog-controls', 'wpconnector-catalog', 'wpconnector-doctor-actions', 'render_connections') as $needle) {
     $check(strpos($settings, $needle) !== false, 'Shared native workspace markup: ' . $needle);
 }
 $check(strpos($js, 'popstate') !== false && strpos($js, 'pushState') !== false && strpos($js, 'pendingPanelFocus') !== false,
     'History navigation and cross-link focus remain explicit.');
 $check(strpos($css, 'forced-colors: active') !== false && strpos($css, 'min-height: 44px') !== false,
     'Native focus/touch layout contract.');
+$outbound = file_get_contents(dirname(__DIR__) . '/plugin/wordpressconnector/includes/Admin/class-outboundreadadmin.php');
+$check(substr_count($settings, 'add_options_page(') === 1 && strpos($outbound, 'add_options_page(') === false, 'Single real settings menu.');
+$check(strpos($outbound, 'redirect_legacy_page') !== false && strpos($outbound, 'wpconnector-outbound-read') !== false, 'Legacy links redirected, not a second screen.');
+$check(strpos($settings, '$this->registry->catalog()') !== false, 'Management catalog uses actual runtime registry.');
+$check(strpos($js, 'SearchControl') !== false && strpos($js, 'SelectControl') !== false, 'Native WordPress filter components.');
 echo "WordPress-native admin UI contract PASS: scoped React, safe forms, accessible tabs and no secrets.\n";

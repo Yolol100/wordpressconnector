@@ -132,7 +132,7 @@ final class Plugin {
 			},
 			20
 		);
-		( new Settings() )->register();
+		( new Settings( $registry ) )->register();
 		( new ElementorJsonExport() )->register();
 		( new ElementorJsonImport() )->register();
 		$rest_controller = new Controller( $runner, new AssetStore() );

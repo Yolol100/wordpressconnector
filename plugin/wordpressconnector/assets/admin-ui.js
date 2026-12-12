@@ -17,7 +17,7 @@
     const names = config.tabs.map(function (tab) { return tab.name; });
     const tabId = function (name) { return 'wpconnector-tab-' + name; };
     const panelId = function (name) { return 'wpconnector-' + name; };
-    const icons = { overview: 'dashboard', chatgpt: 'format-chat', github: 'admin-links', advanced: 'admin-settings' };
+
 
     if (!names.length || names.some(function (name) { return !doc.getElementById(panelId(name)); })) {
         return;
@@ -25,7 +25,16 @@
 
     function hashName(hash) {
         const name = hash.replace(/^#wpconnector-/, '');
-        return hash === '#' + panelId(name) && names.indexOf(name) !== -1 ? name : null;
+        if (hash === '#' + panelId(name) && names.indexOf(name) !== -1) {
+            return name;
+        }
+        if (hash === '#wpconnector-overview' && names.indexOf('chatgpt') !== -1) {
+            return 'chatgpt';
+        }
+        if (hash === '#wpconnector-github' && names.indexOf('advanced') !== -1) {
+            return 'advanced';
+        }
+        return null;
     }
 
     function validHash() {
@@ -155,11 +164,66 @@
                         onClick: function () { select(tab.name, null); },
                         onKeyDown: function (event) { onKeyDown(event, tab.name); }
                     },
-                    element.createElement('span', { className: 'dashicons dashicons-' + icons[tab.name], 'aria-hidden': 'true' }),
                     tab.title
                 );
             })
         );
+    }
+
+    // Use WordPress components for the filter toolbar. The full escaped
+    // server-rendered table stays available when scripts or components fail.
+    const table = doc.getElementById('wpconnector-catalog');
+    const filters = doc.getElementById('wpconnector-catalog-controls');
+    const SearchControl = win.wp.components.SearchControl;
+    const SelectControl = win.wp.components.SelectControl;
+    if (table && filters && SearchControl && SelectControl) {
+        const rows = Array.from(table.querySelectorAll('tbody tr[data-group][data-kind]'));
+        const groups = Array.from(new Set(rows.map(function (row) {
+            return row.dataset.group;
+        }))).sort();
+        const groupOptions = [{ label: config.all, value: '' }].concat(groups.map(function (name) {
+            return { label: name.replace(/_/g, ' '), value: name };
+        }));
+        function CatalogFilters() {
+            const [query, setQuery] = element.useState('');
+            const [group, setGroup] = element.useState('');
+            const [kind, setKind] = element.useState('');
+            const term = query.trim().toLocaleLowerCase();
+            const visible = rows.filter(function (row) {
+                return (!group || row.dataset.group === group) &&
+                    (!kind || row.dataset.kind === kind) &&
+                    (!term || row.textContent.toLocaleLowerCase().includes(term));
+            });
+            element.useEffect(function () {
+                const found = new Set(visible);
+                rows.forEach(function (row) { row.hidden = !found.has(row); });
+            }, [query, group, kind]);
+            return element.createElement('div', null,
+                element.createElement('div', { className: 'wpconnector-catalog-filters' },
+                    element.createElement(SearchControl, {
+                        label: config.search, value: query, onChange: setQuery
+                    }),
+                    element.createElement(SelectControl, {
+                        label: config.all, value: group, options: groupOptions, onChange: setGroup
+                    }),
+                    element.createElement(SelectControl, {
+                        label: config.kind, value: kind, onChange: setKind,
+                        options: [
+                            { label: config.allKinds, value: '' },
+                            { label: config.read, value: 'read' },
+                            { label: config.write, value: 'write' }
+                        ]
+                    })
+                ),
+                element.createElement('p', { className: 'description', role: 'status', 'aria-live': 'polite' },
+                    config.visible + ': ' + visible.length + ' / ' + rows.length)
+            );
+        }
+        if (element.createRoot) {
+            element.createRoot(filters).render(element.createElement(CatalogFilters));
+        } else if (element.render) {
+            element.render(element.createElement(CatalogFilters), filters);
+        }
     }
 
     if (element.createRoot) {

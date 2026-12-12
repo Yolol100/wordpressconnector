@@ -21,16 +21,18 @@ use Webactueel\WordPressConnector\Security\OutboundFileCanary;
  * No private key, proof, registration form or binding code is exposed.
  */
 final class OutboundReadAdmin {
-	private const PAGE      = 'wpconnector-outbound-read';
-	private const CONNECT   = 'wpconnector_outbound_connect';
-	private const RETURN_TO = 'wpconnector_outbound_return';
-	private const SETUP     = '/wordpress/outbound-configure';
+	private const PAGE        = 'wordpressconnector';
+	private const LEGACY_PAGE = 'wpconnector-outbound-read';
+	private const CONNECT     = 'wpconnector_outbound_connect';
+	private const RETURN_TO   = 'wpconnector_outbound_return';
+	private const SETUP       = '/wordpress/outbound-configure';
 
 	public const PENDING_OPTION = 'wpconnector_outbound_connect_pending';
 
 	/** Register only native authenticated admin handlers and the existing settings screen. */
 	public static function register(): void {
-		add_action( 'admin_menu', array( self::class, 'add_page' ) );
+		add_action( 'admin_init', array( self::class, 'redirect_legacy_page' ) );
+		add_action( 'load-settings_page_wordpressconnector', array( self::class, 'prepare_settings_page' ) );
 		add_action( 'admin_post_' . self::CONNECT, array( self::class, 'connect' ) );
 		add_action( 'admin_post_' . self::RETURN_TO, array( self::class, 'return_from_app' ) );
 		if ( defined( 'WPCONNECTOR_FILE' ) ) {
@@ -46,17 +48,32 @@ final class OutboundReadAdmin {
 	 */
 	public static function plugin_link( array $links ): array {
 		if ( '' !== self::owner_session() ) {
-			$links[] = '<a href="' . esc_url( self::page_url() ) . '">Verbinden met Webactueel</a>';
+			$links[] = '<a href="' . esc_url( self::page_url() ) . '">' . esc_html__( 'Instellingen', 'wordpressconnector' ) . '</a>';
 		}
 		return $links;
 	}
 
-	/** Add the page beneath WordPress Settings. */
-	public static function add_page(): void {
-		if ( ! OutboundReadClient::setup_available() || ! current_user_can( 'manage_options' ) ) {
+	/** Keep old bookmarks working without a second menu or renderer. */
+	public static function redirect_legacy_page(): void {
+		global $pagenow;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect from an exact legacy settings bookmark; no state changes.
+		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
+		if ( 'options-general.php' !== $pagenow || 'GET' !== self::method() || self::LEGACY_PAGE !== $page || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		add_options_page( 'Webactueel leestoegang', 'Webactueel leestoegang', 'manage_options', self::PAGE, array( self::class, 'render' ) );
+		self::private_headers();
+		wp_safe_redirect( self::page_url(), 302, 'WordPress Connector' );
+		exit;
+	}
+
+	/** Apply the privacy headers before the canonical page emits HTML. */
+	public static function prepare_settings_page(): void {
+		self::private_headers();
+	}
+
+	/** Is the existing central connection screen usable by this administrator? */
+	public static function available(): bool {
+		return '' !== self::owner_session();
 	}
 
 	/** Exact authenticated admin browser session; reject alternate admin hosts. */
@@ -74,7 +91,7 @@ final class OutboundReadAdmin {
 
 	/** Native settings URL, never caller supplied. */
 	private static function page_url(): string {
-		return admin_url( 'options-general.php?page=' . self::PAGE );
+		return admin_url( 'options-general.php?page=' . self::PAGE ) . '#wpconnector-chatgpt';
 	}
 
 	/** Request method from the native admin request. */
@@ -396,9 +413,8 @@ final class OutboundReadAdmin {
 
 	/** Render only the connection status and native owner approval buttons. */
 	public static function render(): void {
-		self::private_headers();
-		if ( '' === self::owner_session() ) {
-			wp_die( 'Geen toegang.' );
+		if ( ! self::available() ) {
+			return;
 		}
 		$site = OutboundLocalAuthorization::origin();
 
@@ -408,9 +424,11 @@ final class OutboundReadAdmin {
 		$scheduled = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		$connected = '' !== $scheduled && false !== wp_next_scheduled( OutboundReadClient::CRON_HOOK );
 		$grant     = OutboundLocalAuthorization::current( $site_key, $server_key );
-		echo '<div class="wrap"><h1>Verbinden met Webactueel</h1><p>' . esc_html( $site ) . '</p>';
+		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Webactueel', 'wordpressconnector' ) . '</h3>';
+		echo '<p class="description">' . esc_html( $site ) . '</p>';
+		self::render_status();
 		if ( $connected ) {
-			echo '<p><strong>Verbonden.</strong> Automatische verwerking is ingepland; een daadwerkelijke leesopdracht bevestigt de werking.</p>';
+			echo '<p><strong>' . esc_html__( 'Lokaal verbonden', 'wordpressconnector' ) . '</strong> — ' . esc_html__( 'Automatische verwerking is ingepland. Een uitgevoerde ChatGPT-opdracht bevestigt de volledige verbinding.', 'wordpressconnector' ) . '</p>';
 		} elseif ( '' !== $binding ) {
 			echo '<p>De koppeling is opgeslagen, maar automatische verwerking is niet bevestigd.</p>';
 		} else {
@@ -419,7 +437,7 @@ final class OutboundReadAdmin {
 		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() ) ) {
 			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
 		}
-		echo '<p>Je geeft uitsluitend toestemming om de site-identiteit te lezen en automatisch te verwerken. Geen toegang tot bestanden, inhoud of wijzigingen. Je kunt deze toestemming altijd intrekken.</p>';
+		echo '<p>' . esc_html__( 'De bestaande leestoegang geldt uitsluitend voor de site-identiteit. Bestanden, inhoud en wijzigingen vereisen afzonderlijke toegang. Je kunt de verbinding altijd intrekken.', 'wordpressconnector' ) . '</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( self::CONNECT );
 		echo '<input type="hidden" name="action" value="wpconnector_outbound_connect">';
@@ -429,11 +447,31 @@ final class OutboundReadAdmin {
 		if ( '' !== $grant || '' !== $binding || false !== self::pending() ) {
 			echo '<button name="wpconnector_outbound_decision" value="disconnect" class="button">Trek toegang in</button>';
 		}
-		echo '</form>';
+		echo '</form></div>';
 		if ( class_exists( OutboundFileCanary::class ) && OutboundFileCanary::available() ) {
 			self::render_canary();
 		}
-		echo '</div>';
+	}
+
+	/** Explain only known local outcomes; never infer a remote read or write. */
+	private static function render_status(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Whitelisted advisory notice only; authorization state is read independently.
+		$status   = isset( $_GET['wpconnector_outbound_status'] ) && is_string( $_GET['wpconnector_outbound_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_outbound_status'] ) ) : '';
+		$messages = array(
+			'connected'          => __( 'Controleer de lokale status hieronder en laat ChatGPT een leesopdracht uitvoeren.', 'wordpressconnector' ),
+			'disconnected'       => __( 'Controleer hieronder of de lokale verbinding is ingetrokken.', 'wordpressconnector' ),
+			'canary_approved'    => __( 'Controleer de afzonderlijke toestemming hieronder. Dit is geen bewijs van een uitgevoerde schrijftest.', 'wordpressconnector' ),
+			'canary_revoked'     => __( 'Controleer de status van de afzonderlijke toestemming hieronder.', 'wordpressconnector' ),
+			'canary_unavailable' => __( 'Bestandstest niet beschikbaar. Controleer de stagingomgeving en de bestaande toestemming.', 'wordpressconnector' ),
+			'pending'            => __( 'Een eerdere verbindingspoging is nog niet afgerond.', 'wordpressconnector' ),
+			'consent_required'   => __( 'Afzonderlijke toestemming is vereist.', 'wordpressconnector' ),
+			'unconfirmed'        => __( 'De verbinding is niet bevestigd. Controleer de status voordat je opnieuw verbindt.', 'wordpressconnector' ),
+			'unavailable'        => __( 'De verbinding is niet beschikbaar.', 'wordpressconnector' ),
+			'revocation_pending' => __( 'Intrekking is nog niet centraal bevestigd.', 'wordpressconnector' ),
+		);
+		if ( isset( $messages[ $status ] ) ) {
+			echo '<div class="notice notice-info inline"><p role="status">' . esc_html( $messages[ $status ] ) . '</p></div>';
+		}
 	}
 
 	/** Render a separate, exact staging-only owner authorization. */
@@ -443,7 +481,7 @@ final class OutboundReadAdmin {
 		if ( '' === $path && ! $existing ) {
 			return;
 		}
-		echo '<hr><h2>Eenmalige staging-bestandstest</h2>';
+		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Eenmalige staging-bestandstest', 'wordpressconnector' ) . '</h3>';
 		echo '<p>Dit is aparte toestemming voor één tijdelijk TXT-bestand. De test maakt het bestand aan, leest het terug, wijzigt het, controleert de wijziging, herstelt de originele inhoud en verwijdert alleen dit eigen bestand. Geen bestaande bestanden of code worden aangepast. De toestemming vervalt na 30 minuten. Intrekken stopt nieuwe opdrachten; een al gestarte test mag alleen de afgesproken cyclus afronden. Bij een onzekere uitkomst is handmatige controle nodig.</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'wpconnector_outbound_file_canary' );
@@ -457,6 +495,6 @@ final class OutboundReadAdmin {
 			echo '<p>De afzonderlijke toestemming is opgeslagen. Dit bewijst nog geen uitgevoerde test.</p>';
 			echo '<button name="wpconnector_outbound_decision" value="canary_revoke" class="button">Trek toestemming voor bestandstest in</button>';
 		}
-		echo '</form>';
+		echo '</form></div>';
 	}
 }

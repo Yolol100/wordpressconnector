@@ -69,12 +69,14 @@ namespace {
 	function wp_create_nonce( $action ): string { return hash_hmac( 'sha256', $action, $GLOBALS['session'] ); }
 	function wp_verify_nonce( $nonce, $action ): bool { return hash_equals( wp_create_nonce( $action ), $nonce ); }
 	function esc_html( $value ): string { return htmlspecialchars( $value, ENT_QUOTES, 'UTF-8' ); }
+	function __( $value, $domain = '' ): string { return (string) $value; }
+	function esc_html__( $value, $domain = '' ): string { return esc_html( $value ); }
 	function esc_url( $value ): string { return esc_html( $value ); }
 	function wp_parse_url( $value, $component = -1 ) { return parse_url( $value, $component ); }
 	function add_action( $hook, $cb ): void {}
 	function add_filter( $hook, $cb ): void {}
 	function remove_filter( $hook, $cb ): void {}
-	function add_query_arg( $key, $value, $url ): string { return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . rawurlencode( $key ) . '=' . rawurlencode( $value ); }
+	function add_query_arg( $key, $value, $url ): string { $parts = explode( '#', $url, 2 ); return $parts[0] . ( false === strpos( $parts[0], '?' ) ? '?' : '&' ) . rawurlencode( $key ) . '=' . rawurlencode( $value ) . ( isset( $parts[1] ) ? '#' . $parts[1] : '' ); }
 	function wp_safe_redirect( $url, $status, $by ): bool { if ( '' === $GLOBALS['redirect'] ) $GLOBALS['redirect'] = $url; throw new Redirected( 'redirect' ); }
 	function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
 	function is_wp_error( $value ): bool { return false; }
@@ -129,6 +131,8 @@ namespace {
 	$screen = ob_get_clean();
 	check( str_contains( $screen, 'Verbinden met Webactueel' ) && ! str_contains( $screen, '<textarea' ) && ! str_contains( $screen, 'Koppelcode' ), 'No manual setup fields' );
 	check( ! $GLOBALS['opts'] && 0 === $GLOBALS['requests'], 'Opening page is read-only' );
+	$link = Admin::plugin_link( array() );
+	check( count( $link ) === 1 && str_contains( $link[0], 'page=wordpressconnector#wpconnector-chatgpt' ), 'Plugin row points to the sole settings screen' );
 	$GLOBALS['nonce_ok'] = false;
 	try { attempt( 'POST', array( 'wpconnector_outbound_decision' => 'connect' ) ); throw new RuntimeException( 'Expected nonce failure' ); } catch ( Denied $e ) {}
 	check( ! $GLOBALS['opts'], 'No state before actual owner consent' );
