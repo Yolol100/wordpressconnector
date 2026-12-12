@@ -47,6 +47,7 @@ export default defineConfig(({mode, isPreview}) => {
         OUTBOUND_FIRST_BROWSER_CLIENT_ID:bindings.text(pilot.client),
         SITE_RETIRED_ENROLLMENT_CLIENT_IDS:bindings.text(JSON.stringify(pilot.retiredClients)),
         OUTBOUND_FIRST_BROWSER_SESSIONS:bindings.d1({name:'webactueel-wordpress-live-read',id:pilot.registry}),
+        OUTBOUND_FIRST_BROWSER_LIMIT:bindings.rateLimit({namespace:String(pilot.rate),simple:{limit:20,period:60}}),
         OUTBOUND_FIRST_BROWSER_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.browser}),
         OUTBOUND_FIRST_SETUP:bindings.worker({worker:STAGING.resourceName,exportName:'OutboundFirstSetup'}),
       }:{}),

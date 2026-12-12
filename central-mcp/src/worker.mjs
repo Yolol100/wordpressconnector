@@ -200,8 +200,8 @@ export class SiteEnrollment extends WorkerEntrypoint {
 // Bind separately from a reviewed, private browser controller only.
 export class OutboundFirstSetup extends WorkerEntrypoint {
   fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
-  async prepare(accessToken,origin) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken,origin); }
-  async complete(accessToken,origin,proof) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,origin,proof); }
+  async prepare(accessToken,origin,siteKey) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken,origin,siteKey); }
+  async complete(accessToken,origin,proof,siteKey,recovery) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,origin,proof,siteKey,recovery); }
 }
 
 const handler = createMcpHandler(createServer, {

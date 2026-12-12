@@ -7,7 +7,7 @@ import { handleOutboundReadHttp,queueTool,outboundConfigurationUrl } from './src
 import { STAGING } from './staging-config.mjs';
 import { createOutboundEnrollment } from './src/outbound-read-enrollment.mjs';
 import { createOutboundFirstApproval,createPrivateOutboundFirstSetup } from './src/outbound-first-approval.mjs';
-import { createOutboundFirstBrowser,firstBrowserPaths } from './auth/src/outbound-first-browser.mjs';
+import { createOutboundFirstBrowser,firstBrowserPaths,outboundConsentOrigin } from './auth/src/outbound-first-browser.mjs';
 import { loadAuthorizedSites } from './src/registry.mjs';
 import {outboundSiteKey} from './src/outbound-sites.mjs';
 
@@ -20,6 +20,7 @@ try {
   const base=(await readFile(new URL('./schema.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('PRAGMA'));
   const migration=(await readFile(new URL('./schema-outbound-read.sql',import.meta.url),'utf8')).split('-- @statement');
   const pinMigration=(await readFile(new URL('./schema-outbound-read-pins.sql',import.meta.url),'utf8')).split('-- @statement');
+  const originMigration=(await readFile(new URL('./schema-outbound-origin-approvals.sql',import.meta.url),'utf8')).split('-- @statement');
   const pin=(db,tenant,origin,key)=>db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind(crypto.randomUUID().replaceAll('-',''),tenant,origin,key).run();
   for(const sql of [...base,...migration,...pinMigration])await db.prepare(sql.trim()).run();
   const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
@@ -220,82 +221,101 @@ try {
   console.log('PASS: first approval on empty registry, only pinned owner and site key, atomic read-only enrollment, replay and restoration denied.');
   const bd=await mf.getD1Database('BROWSER','outbound-queue-test');
   const sessions=(await readFile(new URL('./schema-enrollment.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(Boolean);
-  for(const sql of [...base,...migration,...pinMigration,...sessions])await bd.prepare(sql.trim()).run();
+  for(const sql of [...base,...migration,...pinMigration,...originMigration,...sessions])await bd.prepare(sql.trim()).run();
   await pin(bd,STAGING.tenant,pilotOrigin,pilotPk);
-  await pin(bd,STAGING.tenant,secondOrigin,pk2);
+  await bd.prepare('INSERT INTO outbound_origin_approvals(origin,tenant_id,active) VALUES(?,?,1)').bind(secondOrigin,STAGING.tenant).run();
   const browserId='fixture-browser-client', temporary='fixture-short-lived-token-012345';
   let verified=true, receivedClaim;
   const claims=()=>({clientId:browserId,audience:STAGING.resource,userId:verified?actor.subject:'67890',
     props:{tenantId:STAGING.tenant,userId:verified?actor.subject:'67890'},scope:['sites:read']});
-  const privateEnv={...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,AUTH_SERVER:{
+  const privateEnv={...env,...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,AUTH_SERVER:{
     validateToken:async(_a,credential)=>credential===temporary?claims():null,
   }};
   const setup=createPrivateOutboundFirstSetup(privateEnv);
   const envBrowser={...privateEnv,OUTBOUND_FIRST_BROWSER_ENABLED:'1',DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,
     TENANT_ID:STAGING.tenant,GITHUB_ALLOWED_USER_ID:actor.subject,OUTBOUND_FIRST_BROWSER_CLIENT_ID:browserId,
     OUTBOUND_FIRST_BROWSER_SESSIONS:bd,OUTBOUND_FIRST_BROWSER_KEY:{get:async()=> 'a'.repeat(64)},
-    OUTBOUND_FIRST_SETUP:{prepare:async(token,origin)=>receivedClaim=await setup.prepare(token,origin),complete:(token,origin,proof)=>setup.complete(token,origin,proof)}};
+    OUTBOUND_FIRST_BROWSER_LIMIT:{limit:async({key})=>({success:key==='wordpress-outbound-setup'})},
+    OUTBOUND_FIRST_SETUP:{prepare:async(...args)=>receivedClaim=await setup.prepare(...args),complete:(...args)=>setup.complete(...args)}};
   const ctrl=createOutboundFirstBrowser({env:envBrowser,exchangeCentral:async i=>{
     assert.equal(i.client_id,browserId);assert.equal(i.redirect_uri,STAGING.issuer+firstBrowserPaths.callback);
     assert.match(i.code_verifier,/^[a-f0-9]{64}$/);
     return {access_token:temporary,token_type:'Bearer',expires_in:300};
   },validateCentral:async token=>token===temporary?claims():null});
   const web=(path,options)=>new Request(STAGING.issuer+path,options);
-  const post=(path,args,session,origin=STAGING.issuer)=>web(path,{method:'POST',headers:{
-    'content-type':'application/x-www-form-urlencoded',origin,...(session?{cookie:session}:{}),
-  },body:new URLSearchParams(args)});
-  const begin=async(origin=pilotOrigin)=>{
-    const rr=await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:origin}));
+  const post=(path,args,headers={})=>web(path,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(args)});
+  const h=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
+  const begin=async(origin=pilotOrigin,siteKey=pilotPk)=>{
+    const verifier=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-',''),siteState='b'.repeat(64);
+    const rr=await ctrl.fetch(web(firstBrowserPaths.setup+'?'+new URLSearchParams({site:origin,site_key:siteKey,state:siteState,code_challenge:await h(verifier)})));
     assert.equal(rr.status,303);
     const redirect=new URL(rr.headers.get('location'));
-    const url=firstBrowserPaths.callback+'?'+new URLSearchParams({state:redirect.searchParams.get('state'),code:'fixture-code-1234'});
-    return {url,session:rr.headers.get('set-cookie').split(';')[0]};
+    const oauthState=redirect.searchParams.get('state');
+    const url=firstBrowserPaths.callback+'?'+new URLSearchParams({state:oauthState,code:'fixture-code-1234'});
+    return {url,oauthState,session:rr.headers.get('set-cookie').split(';')[0],verifier,siteState,origin};
   };
   const browserActor={...actor,tenantId:STAGING.tenant};
   const appSetup={...envBrowser,OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_LIMIT:env.OUTBOUND_READ_LIMIT,OUTBOUND_READ_JOB_SIGNER:env.OUTBOUND_READ_JOB_SIGNER,OUTBOUND_READ_RESULT_KEY:env.OUTBOUND_READ_RESULT_KEY};
   assert.equal(outboundConfigurationUrl(appSetup,browserActor),STAGING.issuer+firstBrowserPaths.setup);
   assert.throws(()=>outboundConfigurationUrl(appSetup,{...browserActor,subject:'67890'}));
-  assert.equal((await ctrl.fetch(web(firstBrowserPaths.setup))).status,200);
-  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:pilotOrigin},null,'https://foreign.example'))).status,403);
+  const landing=await ctrl.fetch(web(firstBrowserPaths.setup));
+  assert.equal(landing.status,200);assert.doesNotMatch(await landing.text(),/<textarea|<input/);
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:pilotOrigin}))).status,403);
   const unknown=await begin('https://unknown.example.org');
   assert.equal((await ctrl.fetch(web(unknown.url,{headers:{cookie:unknown.session}}))).status,403);
-  assert.equal((await ctrl.fetch(post(firstBrowserPaths.setup,{intent:'begin',site:'http://unknown.example.org'}))).status,403);
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_site_pins').first()).n,1);
   const wrong=await begin();verified=false;
   assert.equal((await ctrl.fetch(web(wrong.url,{headers:{cookie:wrong.session}}))).status,403);
   verified=true;
   const login=await begin();
+  assert.equal(await outboundConsentOrigin(envBrowser,web('/authorize',{headers:{cookie:login.session}}),login.oauthState),pilotOrigin);
+  await assert.rejects(outboundConsentOrigin(envBrowser,web('/authorize'),login.oauthState));
   assert.equal((await ctrl.fetch(web(login.url))).status,403);
   const connected=await ctrl.fetch(web(login.url,{headers:{cookie:login.session}}));
-  assert.equal(connected.status,200);
-  assert.equal(connected.headers.get('cache-control'),'no-store');
-  assert.match(connected.headers.get('content-security-policy'),/frame-ancestors 'none'/);
-  const body=await connected.text();
-  assert(!body.includes(temporary));
+  assert.equal(connected.status,303);assert.equal(connected.headers.get('cache-control'),'no-store');
+  const callback=new URL(connected.headers.get('location'));
+  assert.equal(callback.origin,pilotOrigin);assert.equal(callback.pathname,'/wp-admin/admin-post.php');
+  assert.equal(callback.searchParams.get('action'),'wpconnector_outbound_return');
+  assert.equal(callback.searchParams.get('state'),login.siteState);
+  assert(!callback.href.includes(temporary));assert(!callback.href.includes(receivedClaim.challenge));
+  const code=callback.searchParams.get('code');
+  const payload={code,verifier:login.verifier,site:pilotOrigin};
   assert.deepEqual(await loadAuthorizedSites(bd,browserActor),[]);
-  const session=connected.headers.get('set-cookie').split(';')[0];
-  const state=body.match(/name="state" value="([a-f0-9]{64})"/)[1];
-  const proof=await makeProof(receivedClaim);
-  const params={state,proof:JSON.stringify(proof)};
-  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,params,session,'https://foreign.example'))).status,403);
-  const complete=await ctrl.fetch(post(firstBrowserPaths.finish,params,session));
-  assert.equal(complete.status,200);
-  assert(!((await complete.text()).includes(receivedClaim.challenge)));
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.exchange,{...payload,verifier:'a'.repeat(64)}))).status,403);
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.exchange,payload,{origin:pilotOrigin}))).status,403);
+  const exchanged=await ctrl.fetch(post(firstBrowserPaths.exchange,payload));assert.equal(exchanged.status,200);
+  const firstExchange=await exchanged.json();
+  assert.deepEqual(firstExchange.claim,receivedClaim);assert(!JSON.stringify(firstExchange).includes(temporary));
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.exchange,payload))).status,403);
+  const proof=await makeProof(firstExchange.claim);
+  const finish={code:firstExchange.code,verifier:login.verifier,site:pilotOrigin,proof};
+  const complete=await ctrl.fetch(post(firstBrowserPaths.finish,finish));assert.equal(complete.status,200);
+  const receipt=await complete.json();assert.equal(receipt.origin,pilotOrigin);assert.equal(receipt.access,'read');
+  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,finish))).status,403);
   assert.equal((await loadAuthorizedSites(bd,browserActor))[0].site_url,pilotOrigin);
-  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,params,session))).status,403);
-  console.log('PASS: private browser login, PKCE/session controls, separate signed site proof, and replay rejection.');
-  // A second independent origin uses the same browser, issuer, queue and app.
-  const secondLogin=await begin(secondOrigin);
-  const secondConnected=await ctrl.fetch(web(secondLogin.url,{headers:{cookie:secondLogin.session}}));
-  assert.equal(secondConnected.status,200);
-  assert.equal(receivedClaim.origin,secondOrigin);
-  const secondClaim=receivedClaim;
-  const secondProof=await makeProof(secondClaim,keys2.privateKey);
-  await assert.rejects(setup.complete(temporary,pilotOrigin,secondProof));
-  await assert.rejects(setup.complete(temporary,secondOrigin,await makeProof(secondClaim,pilotKeys.privateKey)));
-  const secondSession=secondConnected.headers.get('set-cookie').split(';')[0];
-  const secondBody=await secondConnected.text();
-  const secondState=secondBody.match(/name="state" value="([a-f0-9]{64})"/)[1];
-  assert.equal((await ctrl.fetch(post(firstBrowserPaths.finish,{state:secondState,proof:JSON.stringify(secondProof)},secondSession))).status,200);
+  // Fresh session may recover the exact current binding, without new rights.
+  const recovery=await begin(),recoveryReturn=await ctrl.fetch(web(recovery.url,{headers:{cookie:recovery.session}}));
+  assert.equal(recoveryReturn.status,303);
+  const recoveredCode=new URL(recoveryReturn.headers.get('location')).searchParams.get('code');
+  const recoveredExchange=await (await ctrl.fetch(post(firstBrowserPaths.exchange,{code:recoveredCode,verifier:recovery.verifier,site:pilotOrigin}))).json();
+  assert(!Object.hasOwn(recoveredExchange.claim,'recovery_binding'));
+  const recovered=await ctrl.fetch(post(firstBrowserPaths.finish,{code:recoveredExchange.code,verifier:recovery.verifier,site:pilotOrigin,proof:await makeProof(recoveredExchange.claim)}));
+  assert.equal(recovered.status,200);assert.equal((await recovered.json()).binding_id,receipt.binding_id);
+  console.log('PASS: exact owner consent, fixed HTTPS browser return, one-use PKCE server exchange, no manual challenge and exact-binding recovery.');
+  // A second independently approved origin automatically pins its new key,
+  // but only after the same owner login, local site proof and atomic grant.
+  const secondLogin=await begin(secondOrigin,pk2);
+  const secondConnected=await ctrl.fetch(web(secondLogin.url,{headers:{cookie:secondLogin.session}}));assert.equal(secondConnected.status,303);
+  const secondCode=new URL(secondConnected.headers.get('location')).searchParams.get('code');
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_site_pins WHERE origin=?').bind(secondOrigin).first()).n,0);
+  const secondExchange=await (await ctrl.fetch(post(firstBrowserPaths.exchange,{code:secondCode,verifier:secondLogin.verifier,site:secondOrigin}))).json();
+  assert.equal(secondExchange.claim.origin,secondOrigin);
+  const secondProof=await makeProof(secondExchange.claim,keys2.privateKey);
+  await assert.rejects(setup.complete(temporary,pilotOrigin,secondProof,pilotPk));
+  await assert.rejects(setup.complete(temporary,secondOrigin,await makeProof(secondExchange.claim,pilotKeys.privateKey),pk2));
+  const secondComplete=await ctrl.fetch(post(firstBrowserPaths.finish,{code:secondExchange.code,verifier:secondLogin.verifier,site:secondOrigin,proof:secondProof}));
+  assert.equal(secondComplete.status,200);
+  assert.equal(await outboundSiteKey(bd,STAGING.tenant,secondOrigin,x),pk2);
   const enrolledSites=await loadAuthorizedSites(bd,browserActor);
   assert.deepEqual(enrolledSites.map(s=>s.site_url).sort(),[pilotOrigin,secondOrigin].sort());
   const brSite=enrolledSites.find(s=>s.site_url===pilotOrigin).site_id;

@@ -30,7 +30,7 @@ export function outboundConfigurationUrl(env,actor){
   return STAGING.issuer+OUTBOUND_CONFIGURE_PATH;
 }
 
-export async function outwardQueue(env) {
+export async function outwardQueue(env,verifySigner=false) {
   if(!outboundReady(env))throw new Error('Outbound read disabled');
   const [signer,storage]=await Promise.all([env.OUTBOUND_READ_JOB_SIGNER.get(),env.OUTBOUND_READ_RESULT_KEY.get()]);
   const raw=JSON.parse(signer);
@@ -41,6 +41,11 @@ export async function outwardQueue(env) {
     crypto.subtle.importKey('jwk',raw,'Ed25519',false,['sign']),
     crypto.subtle.importKey('raw',decode(storage),{name:'AES-GCM'},false,['encrypt','decrypt']),
   ]);
+  if(verifySigner){
+    const publicKey=await crypto.subtle.importKey('jwk',{kty:'OKP',crv:'Ed25519',x:raw.x},'Ed25519',false,['verify']);
+    const probe=new TextEncoder().encode('webactueel/outbound-key-verification/v1');
+    if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',jobKey,probe),probe))throw new Error('Outbound signing proof failed');
+  }
   return createOutboundReadQueue({db:env.REGISTRY,jobKey,resultKey,now:()=>Math.floor(Date.now()/1000),
     serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY});
 }

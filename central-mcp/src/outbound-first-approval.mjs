@@ -8,6 +8,7 @@ import { STAGING } from '../staging-config.mjs';
 import {outboundOrigin,outboundPublicKey,outboundSiteKey} from './outbound-sites.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {createOutboundEnrollment} from './outbound-read-enrollment.mjs';
+import {outwardQueue} from './outbound-read-http.mjs';
 
 const DOMAIN='webactueel/wordpress-outbound-enrollment/v1', ttl=300;
 const unavailable=()=>new AccessDenied('First WordPress approval unavailable');
@@ -23,13 +24,16 @@ const decode=(x,n)=>{
   if(bytes.length!==n||x!==canonical)throw unavailable();
   return bytes;
 };
-const eligible=`EXISTS(SELECT 1 FROM outbound_site_pins p WHERE p.origin=? AND p.tenant_id=? AND p.public_key=? AND p.active=1)
+const newPin=`EXISTS(SELECT 1 FROM outbound_origin_approvals a WHERE a.tenant_id=? AND a.origin=? AND a.active=1)
+ AND NOT EXISTS(SELECT 1 FROM outbound_site_pins WHERE origin=? OR public_key=?)`;
+const eligibleFor=auto=>`(EXISTS(SELECT 1 FROM outbound_site_pins p WHERE p.origin=? AND p.tenant_id=? AND p.public_key=? AND p.active=1)
+ ${auto?'OR ('+newPin+')':''})
  AND NOT EXISTS(SELECT 1 FROM central_sites WHERE canonical_origin=?)
  AND NOT EXISTS(SELECT 1 FROM central_identity_links l WHERE l.tenant_id=? AND l.subject=? AND
  (l.status<>'active' OR l.provider<>'github' OR l.provider_subject<>l.subject OR l.revoked_at IS NOT NULL OR l.approved_at IS NULL))`;
 const claim=`id=? AND tenant_id=? AND subject=? AND origin=? AND site_key=? AND server_key=? AND challenge_hash=? AND expires_at>?`;
 
-export function createOutboundFirstApproval({db,tenant,ownerSubject,origin,sitePublicKey,serverPublicKey,now}) {
+export function createOutboundFirstApproval({db,tenant,ownerSubject,origin,sitePublicKey,serverPublicKey,now,autoPin=false}) {
   outboundOrigin(origin);
   if(!outboundPublicKey(sitePublicKey)||!outboundPublicKey(serverPublicKey)||sitePublicKey===serverPublicKey)throw unavailable();
   const siteKey=decode(sitePublicKey,32);
@@ -42,7 +46,8 @@ export function createOutboundFirstApproval({db,tenant,ownerSubject,origin,siteP
     assertReadPrincipal(a);
     if(a.tenantId!==tenant||a.subject!==ownerSubject)throw unavailable();
   };
-  const inputArgs=[origin,tenant,sitePublicKey,origin,tenant,ownerSubject];
+  const eligible=eligibleFor(autoPin===true),pinArgs=[tenant,origin,origin,sitePublicKey];
+  const inputArgs=[origin,tenant,sitePublicKey,...(autoPin===true?pinArgs:[]),origin,tenant,ownerSubject];
   return {
     async prepare(actor) {
       check(actor);
@@ -72,6 +77,9 @@ export function createOutboundFirstApproval({db,tenant,ownerSubject,origin,siteP
       // membership creates NULL and aborts the whole D1 transaction.
       try {
         const res=await db.batch([
+          ...(autoPin===true?[st(`INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active)
+            SELECT ?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM outbound_first_claims WHERE ${claim} AND expires_at=?)
+            AND ${newPin} AND ${eligible}`,rand(16),tenant,origin,sitePublicKey,...evidence,checked,record.expires_at,...pinArgs,...inputArgs)]:[]),
           st(`INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at)
             SELECT 'github',?,?,?,'active',CURRENT_TIMESTAMP
             WHERE EXISTS(SELECT 1 FROM outbound_first_claims WHERE ${claim} AND expires_at=?) AND ${eligible}
@@ -90,7 +98,7 @@ export function createOutboundFirstApproval({db,tenant,ownerSubject,origin,siteP
             binding,tenant,site,origin,tenant,ownerSubject,origin,sitePublicKey),
           st('DELETE FROM outbound_first_claims WHERE id=? AND site_key=? AND server_key=?',value.id,sitePublicKey,serverPublicKey),
         ]);
-        if(res[3]?.results?.[0]?.id!==binding)throw unavailable();
+        if(res[autoPin===true?4:3]?.results?.[0]?.id!==binding)throw unavailable();
         return {site_id:site,binding_id:binding,origin,access:'read'};
       }catch{throw unavailable();}
     },
@@ -106,8 +114,8 @@ export function createPrivateOutboundFirstSetup(env) {
   const tenant=env.OUTBOUND_FIRST_TENANT, ownerSubject=env.OUTBOUND_FIRST_OWNER;
   const serverPublicKey=env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY;
   if(!outboundPublicKey(serverPublicKey))throw unavailable();
-  const api=(origin,sitePublicKey)=>createOutboundFirstApproval({db:env.REGISTRY,tenant,ownerSubject,origin,
-    sitePublicKey,serverPublicKey,
+  const api=(origin,sitePublicKey,autoPin)=>createOutboundFirstApproval({db:env.REGISTRY,tenant,ownerSubject,origin,
+    sitePublicKey,serverPublicKey,autoPin,
     now:()=>Math.floor(Date.now()/1000)});
   async function identity(token) {
     if(typeof token!=='string'||!/^[\x21-\x7e]{20,4096}$/.test(token))throw unavailable();
@@ -121,21 +129,63 @@ export function createPrivateOutboundFirstSetup(env) {
   // authorized existing site after its previous binding is retired. A
   // revoked/pending central site cannot be revived by either branch.
   const renew=createOutboundEnrollment({db:env.REGISTRY,serverPublicKey});
-  async function target(actor,origin){
-    const publicKey=await outboundSiteKey(env.REGISTRY,actor.tenantId,origin,serverPublicKey);
+  async function target(actor,origin,candidate){
+    outboundOrigin(origin);
+    if(candidate!==undefined&&(!outboundPublicKey(candidate)||candidate===serverPublicKey))throw unavailable();
     const {sites:authorized}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,origin);
-    return {publicKey,siteId:authorized[0]?.site_id};
+    const row=await env.REGISTRY.prepare('SELECT public_key,tenant_id FROM outbound_site_pins WHERE origin=? AND active=1').bind(origin).first();
+    if(row){
+      const publicKey=await outboundSiteKey(env.REGISTRY,actor.tenantId,origin,serverPublicKey);
+      if(candidate!==undefined&&candidate!==publicKey)throw unavailable();
+      return {publicKey,siteId:authorized[0]?.site_id,autoPin:false};
+    }
+    // The existing origin approval is an independent operator action. An
+    // unrecognized or previously retired origin/key cannot self-approve.
+    if(authorized.length||candidate===undefined)throw unavailable();
+    const allowed=await env.REGISTRY.prepare('SELECT ? AS origin WHERE EXISTS(SELECT 1 FROM outbound_origin_approvals WHERE tenant_id=? AND origin=? AND active=1)'+
+      ' AND NOT EXISTS(SELECT 1 FROM outbound_site_pins WHERE origin=? OR public_key=?)')
+      .bind(origin,actor.tenantId,origin,origin,candidate).first();
+    if(allowed?.origin!==origin)throw unavailable();
+    return {publicKey:candidate,siteId:undefined,autoPin:true};
   }
+  const current=(actor,selected,origin)=>env.REGISTRY.prepare('SELECT id FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=? AND public_key=?')
+    .bind(actor.tenantId,actor.subject,selected.siteId,origin,selected.publicKey).first();
   return {
-    async prepare(token,origin){
-      const actor=await identity(token),selected=await target(actor,origin);
+    async prepare(token,origin,candidate){
+      const actor=await identity(token),selected=await target(actor,origin,candidate);
+      // Validate the actual bound signer and result encryption before a grant
+      // can be created, not merely the shape of the public key.
+      await outwardQueue(env,true);
+      if(selected.siteId&&candidate!==undefined){
+        const binding=await current(actor,selected,origin);
+        if(binding)return {id:rand(16),challenge:rand(32),expires_at:Math.floor(Date.now()/1000)+ttl,origin,
+          audience:OUTBOUND_AUDIENCE,server_public_key:serverPublicKey,recovery_binding:binding.id};
+      }
       return selected.siteId
         ? renew.prepare(actor,selected.siteId,selected.publicKey)
-        : api(origin,selected.publicKey).prepare(actor);
+        : api(origin,selected.publicKey,selected.autoPin).prepare(actor);
     },
-    async complete(token,origin,proof){
-      const actor=await identity(token),selected=await target(actor,origin);
-      if(!selected.siteId)return api(origin,selected.publicKey).complete(actor,proof);
+    async complete(token,origin,proof,candidate,recovery){
+      const actor=await identity(token),selected=await target(actor,origin,candidate);
+      await outwardQueue(env,true);
+      // A lost response may recover the exact current binding through a fresh
+      // one-use encrypted browser session and signed site proof. Never create
+      // or restore rights through the recovery branch.
+      if(recovery!==undefined){
+        if(!selected.siteId||!exact(recovery,['id','challenge','expires_at','origin','audience','server_public_key','recovery_binding'])||
+          !exact(proof,['id','challenge','signature'])||recovery.id!==proof.id||recovery.challenge!==proof.challenge||
+          !/^[a-f0-9]{32}$/.test(recovery.id)||!/^[a-f0-9]{64}$/.test(recovery.challenge)||
+          recovery.origin!==origin||recovery.audience!==OUTBOUND_AUDIENCE||recovery.server_public_key!==serverPublicKey||
+          !Number.isSafeInteger(recovery.expires_at)||recovery.expires_at<=Math.floor(Date.now()/1000)||
+          recovery.expires_at>Math.floor(Date.now()/1000)+ttl)throw unavailable();
+        const key=await crypto.subtle.importKey('raw',decode(selected.publicKey,32),'Ed25519',false,['verify']);
+        const signed=enc.encode([DOMAIN,OUTBOUND_AUDIENCE,origin,proof.id,proof.challenge,serverPublicKey,recovery.expires_at].join('\n'));
+        if(!await crypto.subtle.verify('Ed25519',key,decode(proof.signature,64),signed))throw unavailable();
+        const row=await current(actor,selected,origin);
+        if(!row||row.id!==recovery.recovery_binding||recovery.expires_at<=Math.floor(Date.now()/1000))throw unavailable();
+        return {site_id:selected.siteId,binding_id:row.id,origin,access:'read'};
+      }
+      if(!selected.siteId)return api(origin,selected.publicKey,selected.autoPin).complete(actor,proof);
       const result=await renew.complete(actor,selected.siteId,proof);
       return {site_id:selected.siteId,binding_id:result.binding_id,origin:result.origin,access:'read'};
     },
