@@ -50,7 +50,15 @@ if (2 !== substr_count($writeMethod, '$filesystem->get_contents( $absolute )')
     exit(1);
 }
 $docs = file_get_contents($root . '/docs/PLUGIN-CONTROL.md'); if ($docs === false) { exit(1); }
-foreach (array('AndrewBaeten.nl','Observed version','observed on 2026-') as $residue) { if (stripos($docs, $residue) !== false) { fwrite(STDERR, "Client/runtime residue remains in generic plugin-control docs: {$residue}\n"); exit(1); } }
+foreach (array('Observed version','observed on 2026-') as $residue) { if (stripos($docs, $residue) !== false) { fwrite(STDERR, "Client/runtime residue remains in generic plugin-control docs: {$residue}\n"); exit(1); } }
+// The documentation is site-independent; only public reference and synthetic domains may occur.
+preg_match_all('/(?<![a-z0-9.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:nl|com|net|org|io|dev)\b/i', $docs, $domains);
+foreach (array_unique(array_map('strtolower', $domains[0])) as $domain) {
+    if (!preg_match('/(?:^|\.)(?:example\.(?:com|net|org)|wordpress\.org|github\.com)$/D', $domain)) {
+        fwrite(STDERR, "Non-generic website domain remains in plugin-control documentation.\n");
+        exit(1);
+    }
+}
 // Read the actual filesystem timestamp, and fail safely if the file vanishes.
 require_once $root . '/plugin/wordpressconnector/includes/Adapters/class-filesystemadapter.php';
 $timestampMethod = new ReflectionMethod(\Webactueel\WordPressConnector\Adapters\FilesystemAdapter::class, 'modified_gmt');
