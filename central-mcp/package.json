@@ -12,7 +12,8 @@
     "test:outbound-runtime": "node outbound-read-queue-runtime.mjs",
     "test:runtime": "node runtime-integration.mjs",
     "test:enrollment-runtime": "node runtime-enrollment.mjs",
-    "verify": "npm audit && npm test && npm run build && npm audit --prefix auth && npm run build:auth && npm run dry-run && npm run dry-run:auth"
+    "test:enrollment-profiles": "npm run test:enrollment-runtime -- --multi-site --vpc-egress && npm run test:enrollment-runtime -- --managed-read --multi-site --vpc-egress && npm run test:enrollment-runtime -- --production-read --vpc-egress",
+    "verify": "npm audit && npm test && npm run build && npm audit --prefix auth && npm run build:auth && npm run dry-run && npm run dry-run:auth && npm run test:enrollment-profiles"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.2.4",

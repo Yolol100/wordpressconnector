@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AccessDenied, READ_ACTIONS, isIdentifier } from './site-policy.mjs';
-import { loadAuthorizedSitesPage, loadAuthorizedSiteRead } from './registry.mjs';
+import { loadAuthorizedSitesPage, loadAuthorizedSitesByOrigin, loadAuthorizedSiteRead } from './registry.mjs';
 import { executeDelegatedRead } from './read-delegation.mjs';
 
 function toolResponse(payload) {
@@ -19,14 +19,19 @@ export function createCentralServer({registry, broker, requestActor, profile}) {
   const server = new McpServer({name: 'Webactueel Central WordPress', version: '0.1.0'});
 
   server.registerTool('wordpress_sites_list', {
-    description: 'List up to 100 WordPress websites explicitly approved for the signed-in user. If next_cursor is returned, pass it as cursor to get the next page. No access is granted by installation alone.',
+    description: 'Find the exact approved WordPress website by its HTTPS root site_url when the user names a website. Without site_url, list up to 100 approved sites; pass next_cursor as cursor for the next page. Use only one of site_url or cursor. Installation alone grants no access.',
     annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
     inputSchema: {
       cursor: z.string().refine(isIdentifier).optional().describe('Next cursor from the preceding page; omit for the first page.'),
+      site_url: z.string().max(253).optional().describe('Exact HTTPS website root, without paths, query or credentials. Omit cursor.'),
     },
-  }, async ({cursor}, context) => {
+  }, async ({cursor, site_url}, context) => {
     try {
-      const page = await loadAuthorizedSitesPage(registry, requestActor(context), cursor);
+      if (cursor !== undefined && site_url !== undefined) throw new AccessDenied('Choose one site selection mode');
+      const actor = requestActor(context);
+      const page = site_url === undefined
+        ? await loadAuthorizedSitesPage(registry, actor, cursor)
+        : await loadAuthorizedSitesByOrigin(registry, actor, site_url);
       return toolResponse(page);
     } catch {
       return toolFailure();
@@ -50,8 +55,8 @@ export function createCentralServer({registry, broker, requestActor, profile}) {
     }
   });
 
-  // No deployment config binds this service yet. A verified broker and site
-  // pairing must be accepted separately before this tool becomes available.
+  // Only expose execution when the private broker is configured. Individual
+  // site pairing and current grants remain required on every call.
   if (typeof broker?.fetch === 'function') {
     server.registerTool('wordpress_site_read_execute', {
       description: 'Execute one approved, empty-payload WordPress read through the private site delegation service. Never modifies WordPress.',

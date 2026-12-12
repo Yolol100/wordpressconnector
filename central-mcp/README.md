@@ -1,15 +1,15 @@
 # Webactueel Central MCP
 
-One existing ChatGPT app, one central OAuth/MCP service, and one WordPress Connector installation per site. This candidate implements staging-only enrollment and two delegated read actions. It is not a production release.
+One existing ChatGPT app, one central OAuth/MCP service, and one WordPress Connector installation per site. The managed-read profile supports uniform, administrator-approved site enrollment and two delegated read actions in the explicitly configured staging control plane. It is opt-in and does not authorize production access.
 
 ## Architecture and security
 
 - The resource Worker uses stateless `createMcpHandler`; the existing authorization Worker supplies OAuth, client registration, GitHub identity verification and PKCE through the private `AUTH_SERVER` binding.
-- Each installation requires explicit WordPress administrator consent and an approved central identity. Activation alone grants no permission. The candidate single-connection profile starts enrollment automatically only on the exact pinned staging origin.
+- Each installation requires explicit WordPress administrator consent and an approved central identity. Activation alone grants no permission. The legacy single-origin profile remains separate. The managed-read profile supports one or multiple exact, operator-approved HTTPS origins without per-site plugin code or a separate ChatGPT app.
 - D1 stores site identities, tenant/user grants and hashed one-use pairing challenges. It never stores WordPress credentials or a raw pairing secret.
-- The private enrollment controller, broker and encrypted credential vault provide staging registration, origin verification, two authenticated native reads, atomic read-only activation, rotation and revocation. They remain disabled in deployment configuration until separately authorized.
+- The private enrollment controller, broker and encrypted credential vault provide staging registration, origin verification, two authenticated native reads, atomic read-only activation, rotation and revocation. They remain disabled by default and require separate deployment and site-owner approval.
 - Every read requires current identity membership, exact site grant and verified origin. The central bearer is never forwarded to WordPress. The gateway independently validates the broker's returned identity and bounded results.
-- The central tools list approved sites, prepare a nonexecuting read plan, and (only with a verified private broker binding) execute `site.identity.inspect` or `connector.discover`. There is no central write transport.
+- The central tools find an exact approved HTTPS site with `wordpress_sites_list(site_url)` or list sites in pages of 100, prepare a nonexecuting read plan, and (only with a verified private broker binding) execute `site.identity.inspect` or `connector.discover`. The managed-read profile exposes no write transport. Other experimental profiles are not granted by this enrollment.
 - Native WordPress capabilities and existing GitHub OIDC/REST/MCP transports remain intact pending tested migration and equivalent live management and recovery.
 
 See [DELEGATED-READ.md](DELEGATED-READ.md) for the exact enrollment, credential, transport and response contracts and [STAGING.md](STAGING.md) for deployment boundaries and rollback.
@@ -28,14 +28,14 @@ npm run test:runtime
 npm run test:runtime -- --staging
 npm run test:runtime -- --broker
 npm run test:runtime -- --staging --broker
-npm run test:enrollment-runtime
+npm run test:enrollment-profiles
 ```
 
-`verify` runs both dependency audits, Node security/registry tests, both Worker builds and package dry-runs. The dry-runs use `--dry-run --no-provision`; they do not upload Workers or modify Cloudflare. Do not remove those flags without explicit approval. The runtime suites exercise real isolated Worker/RPC/D1/provider behavior with synthetic upstream WordPress and GitHub responses. They do not prove live site access. The automatic central-MCP CI workflow remains a separately protected governance proposal (PR #1479).
+`verify` runs both dependency audits, Node security/registry tests, both Worker builds and package dry-runs. The dry-runs use `--dry-run --no-provision`; they do not upload Workers or modify Cloudflare. Do not remove those flags without explicit approval. The runtime suites exercise real isolated Worker/RPC/D1/provider behavior with synthetic upstream WordPress and GitHub responses. They do not prove live site access. The existing central-MCP CI invokes `npm run verify`, including the isolated legacy multi-origin, managed multi-origin and production-read enrollment fixtures. All upstream identities and WordPress responses in those fixtures are synthetic.
 
 ## Deployment and identity gates
 
-The previous read-only infrastructure snapshot (2026-12-01) predates the two staging Workers. As verified on 2026-12-03, the staging auth/resource Workers and separate staging registry exist; the private broker and enrollment bindings/session configuration are not deployed. Consult current account metadata and the exact candidate acceptance record before any deployment; do not treat historical observations as current authorization.
+Repository source and historical snapshots are not deployment status. Read back the current Worker versions, private bindings, approved origin list, relay profile and registry before claiming that a site or profile is live. A published plugin release alone grants no access.
 
 - Use the existing staging resources only after verifying ownership, isolation, costs, rollback and exact OAuth client registration/callbacks. Keep production disabled.
 - Verify and approve registry identity membership separately. The existing issuer uses a single-account allowlist. Login alone does not grant access. Revoked membership hides sites even if an OAuth token remains valid; revoke stale grants/tokens before re-enrollment.

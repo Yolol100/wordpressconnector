@@ -176,6 +176,13 @@ try{
   assert.deepEqual(toolData(await list()),{sites:[]});pass('site grant without enrolled identity is denied');
   await db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES ('github',?,?,?,'active',CURRENT_TIMESTAMP)").bind(SUBJECT,TENANT,SUBJECT).run();
   assert.deepEqual(toolData(await list()).sites.map(s=>s.site_id),['fixture-site']);pass('real local D1 membership and tenant isolation');
+  const findSite=(site_url,extra={})=>rpc(accessToken,'tools/call',{name:'wordpress_sites_list',arguments:{site_url,...extra}});
+  assert.deepEqual(toolData(await findSite('https://EXAMPLE.com/')).sites.map(s=>s.site_id),['fixture-site']);
+  assert.deepEqual(toolData(await findSite('https://example.org')),{sites:[]});
+  assert.deepEqual(toolData(await findSite('https://unknown.example.com')),{sites:[]});
+  assert.equal(result(await findSite('https://example.com',{cursor:'fixture-site'})).isError,true);
+  assert.equal(result(await findSite('https://example.com/path')).isError,true);
+  pass('exact HTTPS website lookup is tenant scoped, read only and mutually exclusive with cursor');
 
   // The synthetic driver dispatches asynchronously, allowing the Node-hosted
   // broker callback to run before the Worker deadline. Never deploy this route.
