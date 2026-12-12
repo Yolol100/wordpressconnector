@@ -142,7 +142,10 @@ final class OutboundFileCanary {
 	 */
 	public static function approval_status(): array {
 		$status = static function ( string $reason ): array {
-			return array( 'status' => $reason, 'path' => '' );
+			return array(
+				'status' => $reason,
+				'path'   => '',
+			);
 		};
 		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || get_current_user_id() <= 0 ) {
 			return $status( 'admin_required' );
@@ -165,7 +168,10 @@ final class OutboundFileCanary {
 		if ( false !== self::saved() ) {
 			return $status( null === self::current( $site_key, $server_key ) ? 'consent_inactive' : 'consent_recorded' );
 		}
-		return array( 'status' => 'ready', 'path' => $context['path'] );
+		return array(
+			'status' => 'ready',
+			'path'   => $context['path'],
+		);
 	}
 
 	/**

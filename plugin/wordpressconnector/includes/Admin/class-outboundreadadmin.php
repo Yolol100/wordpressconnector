@@ -494,9 +494,9 @@ final class OutboundReadAdmin {
 			'writes_denied'             => __( 'Het connectorbeleid staat geen schrijfacties toe.', 'wordpressconnector' ),
 			'filesystem_writes_denied'  => __( 'Het connectorbeleid staat geen bestandswijzigingen toe.', 'wordpressconnector' ),
 			'connection_required'       => __( 'Er is geen geldige actuele lokale koppeling voor het exacte testbestand.', 'wordpressconnector' ),
-			'already_claimed'            => __( 'De test is eerder opgehaald of uitgevoerd. Controleer het bestaande resultaat; start geen tweede test.', 'wordpressconnector' ),
-			'consent_inactive'           => __( 'De opgeslagen afzonderlijke toestemming is niet meer geldig. Controleer de bestaande opdracht voordat je deze intrekt.', 'wordpressconnector' ),
-			'consent_recorded'           => __( 'De afzonderlijke lokale toestemming is geldig. Uitvoering is pas bewezen door het centrale resultaat.', 'wordpressconnector' ),
+			'already_claimed'           => __( 'De test is eerder opgehaald of uitgevoerd. Controleer het bestaande resultaat; start geen tweede test.', 'wordpressconnector' ),
+			'consent_inactive'          => __( 'De opgeslagen afzonderlijke toestemming is niet meer geldig. Controleer de bestaande opdracht voordat je deze intrekt.', 'wordpressconnector' ),
+			'consent_recorded'          => __( 'De afzonderlijke lokale toestemming is geldig. Uitvoering is pas bewezen door het centrale resultaat.', 'wordpressconnector' ),
 			'ready'                     => __( 'Lokale rechten zijn geschikt. Afzonderlijke toestemming en centrale goedkeuring van deze website blijven verplicht.', 'wordpressconnector' ),
 		);
 		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Eenmalige bestandstest', 'wordpressconnector' ) . '</h3>';
