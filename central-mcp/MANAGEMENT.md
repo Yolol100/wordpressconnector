@@ -1,5 +1,52 @@
 # Central management: bounded capability candidate
 
+## Target architecture: unified owner-authorized management
+
+The product goal is one existing ChatGPT app and one installed Connector per
+website, with access to the existing native action registry rather than a
+collection of special-purpose live test tools. An administrator explicitly
+authorizes the exact website and the desired registered management actions
+through the existing Connection screen. Standing grants can cover selected
+action families and target classes for routine work; ordinary requests do not
+require a new connection or a new owner approval when an existing standing
+grant expressly covers the operation. Consent is revocable and never implies
+access to another origin, tenant, owner or newly registered action.
+
+The effective permission is the intersection of the current central OAuth
+scope, verified identity and site grant, the distinct local owner grant,
+the installed registry descriptor, native WordPress capabilities, existing
+server policy and adapter-level target/payload checks. Installation, identity
+read consent, or permissive server flags alone cannot create a management
+grant. Registry discovery must report actual availability, not promise that
+a registered action can execute. No automatic privilege escalation, security
+policy override, wildcard authorization of future actions or use of an
+environment label as a substitute for consent. The central service still
+requires the approved deployment profile and real staging acceptance before
+any write enablement.
+
+Reuse the existing signed outbound connection, Registry, Runner, native
+adapters and durable management intent/recovery machinery. Keep the existing
+read-only protocol and scope unchanged; management needs a separately
+authorized, versioned signed contract and verified current owner grant.
+Do not create an unrestricted remote execute bridge or forward a central
+bearer to WordPress. Resolve the exact canonical origin through the current
+registry; validate the selected registered action and its native payload;
+require preview, confirmation, state preconditions and recovery wherever
+the existing action contract requires them. Preserve separate safeguards
+for publishing, sensitive data, destructive operations, executable assets,
+system updates and payments. Deny unapproved, unavailable, stale or revoked
+actions and reconcile uncertain results before retrying.
+
+The currently deployed central app has only the limited identity-read and
+single approved staging-file-test surfaces; the native management port and
+owner-grant lifecycle for full registry coverage are not deployed.
+The existing manual/direct management contracts below are candidate
+foundations, not evidence of full remote management. Extend them in place,
+prove native execution and recovery on approved disposable staging targets,
+and retire superseded experimental test routes only after verified migration.
+A real identity read on andrewbaeten.nl completed via the existing app;
+this is evidence of connectivity, not authorization for file or other writes.
+
 This extends the existing central gateway candidate; do not deploy it or
 advertise live WordPress write access. GitHub is used for source development
 and verification, not the daily management transport. All checked-in
@@ -394,9 +441,11 @@ does not promote those candidates to 2.
   live grants or needed revocation/recovery paths simply because their
   menu entry was removed.
 
-Acceptance order: first the unified staging interface and one live file
-canary; then scoped inventory and CRUD through the existing central
-transport, one domain at a time with exact staging targets and durable
-readback/recovery; finally migration and removal of proven-unused
-compatibility routes. No production changes, public release or widened
-site permission are implied by the candidate.
+Acceptance order: preserve the verified identity-read connection; implement
+the independent standing management grant and actual native signed execution
+contract using the existing registry and recovery machinery. Validate scoped
+inventory and CRUD in each domain on exact approved staging targets; the
+single file canary remains a transport proof, not the product authorization
+model or a prerequisite repeated for every website or action. Retire
+proven-unused compatibility routes after migration. No production changes,
+public release or widened site permission are implied by the candidate.
