@@ -6,7 +6,7 @@ WordPress Connector is the canonical Webactueel bridge for controlled WordPress 
 
 **Historical 1.20.3–1.20.7 improvements:** The earlier candidate notes are now historical, not an unpublished release plan. They cover Elementor/media safeguards, guarded version-pinned updates, durable mutation reservations and replay protection, safe mutation-lock recovery, and private mutation-status diagnostics. The complete history and limitations remain in [the release notes](docs/connector-release-history.md).
 
-**Source and release status:** [v1.20.10](https://github.com/Yolol100/wordpressconnector/releases/tag/v1.20.10) was published on 3 November 2026. For the current installable version, check [GitHub Releases](https://github.com/Yolol100/wordpressconnector/releases); this README does not imply that the latest source on `main` has been packaged or installed on any WordPress site. A newer release requires its own version, verified package, approval, and site-specific rollout/rollback evidence.
+**Source and release status:** Use [GitHub Releases](https://github.com/Yolol100/wordpressconnector/releases) for the current installable version. This README does not imply that the latest source on `main` has been packaged or installed on any WordPress site. A newer release requires its own version, verified package, approval, and site-specific rollout/rollback evidence.
 
 **Developer profile:** [Andrew Baeten](https://github.com/Yolol100) · [GitHub project index](https://github.com/Yolol100?tab=repositories)
 

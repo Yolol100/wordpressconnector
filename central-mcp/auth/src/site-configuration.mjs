@@ -31,16 +31,16 @@ export async function configurationPage(status=200,profile){
   });
   if(status===405)h.set('allow','GET, POST');
   const message=ready
-    ? '<p>Verbind een goedgekeurde WordPress-website met je bestaande Webactueel WordPress Connector in ChatGPT.</p>'+
+    ? '<p>Verbind een vooraf goedgekeurde WordPress-website met de bestaande Webactueel WordPress Connector in ChatGPT. Dit hoeft slechts eenmaal per website, zolang de toestemming geldig blijft.</p>'+
       '<ol><li>Voer het exacte HTTPS-adres van je website in.</li><li>Log in met het toegestane GitHub-account.</li><li>Geef als WordPress-beheerder afzonderlijk toestemming.</li></ol>'+
       '<form method="post" action="'+selected.configure+'" accept-charset="UTF-8">'+
       '<label for="origin">WordPress-website</label>'+
       '<input id="origin" name="origin" type="url" inputmode="url" autocomplete="url" maxlength="253" placeholder="https://voorbeeld.nl" required aria-describedby="site-hint">'+
-      '<small id="site-hint">Gebruik alleen het vooraf door de beheerder goedgekeurde adres.</small>'+
+      '<small id="site-hint">Gebruik het goedgekeurde HTTPS-hoofdadres, zonder extra pad, query of afsluitende slash.</small>'+
       '<button type="submit">Website koppelen</button></form>'+
-      '<p class="notice">Deze koppeling geeft uitsluitend leesrechten. Er worden geen berichten gepubliceerd of gewijzigd. Sluit de pagina pas nadat WordPress de koppeling heeft bevestigd.</p>'
-    : '<p class="notice">De websitekoppeling is niet beschikbaar of de aanvraag is geweigerd. Er zijn geen nieuwe rechten verleend door deze pagina.</p>'+
-      '<p>Controleer het goedgekeurde adres en neem zo nodig contact op met de beheerder. Open daarna deze configuratiepagina opnieuw.</p>';
+      '<p class="notice">Deze koppeling geeft uitsluitend leesrechten voor de website-identiteit en het overzicht van beschikbare WordPress-functies. Via deze koppeling kun je geen berichten, bestellingen of bestanden uitlezen of wijzigen en geen instellingen beheren. Sluit de pagina pas nadat WordPress de koppeling heeft bevestigd.</p>'
+    : '<p class="notice" role="alert">De websitekoppeling is niet beschikbaar of de aanvraag is geweigerd. Er zijn geen nieuwe rechten verleend door deze pagina.</p>'+
+      '<p>Controleer het goedgekeurde adres en neem zo nodig contact op met de beheerder. <a href="'+selected.configure+'">Probeer de websitekoppeling opnieuw</a>.</p>';
   return new Response('<!doctype html><html lang="nl"><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Webactueel | Website koppelen</title>'+
     '<style>'+STYLE+'</style></head><body><main><p class="eyebrow">WEB ACTUEEL · WORDPRESS CONNECTOR</p>'+

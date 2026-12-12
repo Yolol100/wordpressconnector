@@ -12,6 +12,17 @@ The plugin immediately registers:
 - an informational `Settings -> WordPress Connector` page;
 - optional WP-CLI commands.
 
+## Connect a site to the central ChatGPT app (managed read)
+
+Use the same released WordPress Connector plugin on each eligible site and the existing central ChatGPT app. No per-site plugin customization, additional ChatGPT app or manually copied WordPress credentials are needed for this profile.
+
+1. The operator verifies the exact canonical HTTPS root and approves it in the staging control-plane and private relay allowlists.
+2. Install and activate the verified plugin on that site. Use the central managed configuration page supplied by the existing app.
+3. Sign in with the approved central identity and complete the separate WordPress administrator consent. Review the actual site and read-only scope.
+4. Once approved, find the website in ChatGPT by its exact HTTPS root. Check actual connector discovery and site identity. Reuse the existing site grant for later requests; re-enroll if consent is revoked or no longer valid.
+
+This profile provides only `connector.discover` and `site.identity.inspect`. Content, media, orders, file operations and mutations are not exposed through this central profile. Native plugin activation may separately approve the guarded GitHub transport; it never supplies the central ChatGPT grant. Root HTTPS, matching native WordPress REST/admin URLs and independent consent are required. WordPress multisite and non-root installations are not supported by this enrollment. Production rollout, recovery, additional actions and live ChatGPT acceptance require separate evidence.
+
 ## Inspecting private management access
 
 After authenticating as the administrator of the **exact** WordPress installation over HTTPS, invoke `connector.setup.inspect` with an empty payload through private REST/MCP. Its `management.capabilities` map reports the current WordPress user's install/update/delete and theme/file-edit capabilities. `management.server_policy_gates` reports connector policy toggles; `management.wordpress_file_modifications_allowed` reflects WordPress's file-update gate. A missing role permission, disabled server gate or filesystem restriction must be resolved by the site owner; never disable security protections as a workaround. Every `site_write_verified` claim stays false until a separately authorized real test and independent readback succeed. The same inspection does not grant ChatGPT OAuth, create a private website registry, or verify backup/restore.

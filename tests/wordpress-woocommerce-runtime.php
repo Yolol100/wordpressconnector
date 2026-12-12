@@ -119,6 +119,7 @@ if (! $order instanceof WC_Order) {
     throw new RuntimeException('Runtime order creation failed.');
 }
 
+$additionalOrderIds = array();
 try {
     for ($i = 0; $i < 51; $i++) {
         $order->add_product($product, 1);
@@ -164,6 +165,108 @@ try {
         }
     }
 
+    // Disposable runtime only: exercise distinct provider-native order states,
+    // pagination, guest vs registered customer, explicit detail privacy and
+    // error handling without touching payments, fulfillment or real data.
+    $statusIds = array();
+    foreach (array('processing', 'completed', 'on-hold', 'cancelled', 'failed', 'refunded') as $index => $status) {
+        $fixture = wc_create_order(array('status' => $status, 'customer_id' => 1));
+        if (! $fixture instanceof WC_Order) {
+            throw new RuntimeException('Synthetic order creation failed: ' . $status);
+        }
+        $fixtureId = (int) $fixture->get_id();
+        $additionalOrderIds[] = $fixtureId;
+        $fixture->set_date_created(time() - 3600 - 60 * $index);
+        $fixture->set_billing_first_name('Synthetic');
+        $fixture->set_billing_last_name('Fixture');
+        $fixture->set_billing_email('order-fixture@example.test');
+        $fixture->set_shipping_city('Fixture City');
+        if ('processing' === $status) {
+            $fixture->add_product($product, 2);
+        }
+        $fixture->calculate_totals();
+        $fixture->save();
+
+        $savedFixture = wc_get_order($fixtureId);
+        if (! $savedFixture instanceof WC_Order || $status !== $savedFixture->get_status()) {
+            throw new RuntimeException('Synthetic order status readback failed: ' . $status);
+        }
+        $statusIds[$status] = $fixtureId;
+        $individual = $adapter->orderGet(array('id' => (string) $fixtureId));
+        $expectedItems = 'processing' === $status ? 1 : 0;
+        if ($fixtureId !== ($individual['order']['id'] ?? null)
+            || $status !== ($individual['order']['status'] ?? null)
+            || $expectedItems !== ($individual['order']['item_count'] ?? null)
+            || false !== ($individual['order']['items_truncated'] ?? null)
+            || isset($individual['order']['billing']) || isset($individual['order']['shipping'])
+            || isset($individual['order']['customer_id'])
+            || false !== strpos(wp_json_encode($individual), 'order-fixture@example.test')) {
+            throw new RuntimeException('Order state/detail/privacy contract failed: ' . $status);
+        }
+        if ('processing' === $status && 2 !== ($individual['order']['items'][0]['quantity'] ?? null)) {
+            throw new RuntimeException('Order quantity readback failed.');
+        }
+
+        $filtered = $adapter->orderList(array('status' => 'wc-' . $status, 'per_page' => 5));
+        $matched = false;
+        foreach ($filtered['orders'] as $summary) {
+            if ($status !== $summary['status'] || isset($summary['items']) || isset($summary['billing']) || isset($summary['shipping']) || isset($summary['customer_id'])) {
+                throw new RuntimeException('Status filter leaked or returned incorrect data.');
+            }
+            $matched = $matched || $fixtureId === $summary['id'];
+        }
+        if (!$matched) {
+            throw new RuntimeException('Status filter did not return the expected order.');
+        }
+    }
+
+    $personal = $adapter->orderGet(array('id' => $statusIds['processing'], 'include_personal_data' => true));
+    if (1 !== ($personal['order']['customer_id'] ?? null)
+        || 'order-fixture@example.test' !== ($personal['order']['billing']['email'] ?? null)
+        || 'Fixture City' !== ($personal['order']['shipping']['city'] ?? null)) {
+        throw new RuntimeException('Explicit single-order personal-data scope failed.');
+    }
+    $registeredIds = array();
+    for ($pageNumber = 1; $pageNumber <= 3; $pageNumber++) {
+        $pageResult = $adapter->orderList(array('customer_id' => 1, 'page' => $pageNumber, 'per_page' => 2));
+        if (2 !== count($pageResult['orders']) || 6 !== $pageResult['total'] || 3 !== $pageResult['pages'] || $pageNumber !== $pageResult['page']) {
+            throw new RuntimeException('Registered order pagination failed.');
+        }
+        foreach ($pageResult['orders'] as $summary) {
+            if (isset($summary['billing']) || isset($summary['shipping']) || isset($summary['customer_id']) || isset($summary['items'])) {
+                throw new RuntimeException('Paged order summary exposed private or detail fields.');
+            }
+            $registeredIds[] = $summary['id'];
+        }
+    }
+    $expectedIds = array_values($statusIds);
+    sort($registeredIds, SORT_NUMERIC);
+    sort($expectedIds, SORT_NUMERIC);
+    if ($registeredIds !== $expectedIds || in_array((int) $fresh->get_id(), $registeredIds, true)) {
+        throw new RuntimeException('Pagination omitted, duplicated, or crossed customer scope.');
+    }
+    foreach (array(
+        array('list', array('status' => 'fixture-not-a-real-status')),
+        array('list', array('customer_id' => 0)),
+        array('get', array('id' => 0)),
+        array('get', array('id' => 'not-an-id')),
+    ) as $invalid) {
+        $denied = false;
+        try {
+            if ('list' === $invalid[0]) {
+                $adapter->orderList($invalid[1]);
+            } else {
+                $adapter->orderGet($invalid[1]);
+            }
+        } catch (RuntimeException $error) {
+            $denied = true;
+        }
+        if (!$denied) {
+            throw new RuntimeException('Invalid synthetic order query was accepted.');
+        }
+    }
+    echo "WooCommerce six synthetic order states, customer pagination, scoped personal data and invalid input guards OK\n";
+
     echo wp_json_encode(array(
         'ok' => true,
         'wordpress' => get_bloginfo('version'),
@@ -174,6 +277,12 @@ try {
         'returned_items' => count($detail['order']['items']),
     ), JSON_UNESCAPED_SLASHES) . PHP_EOL;
 } finally {
+    foreach ($additionalOrderIds as $additionalOrderId) {
+        $additionalOrder = wc_get_order($additionalOrderId);
+        if ($additionalOrder instanceof WC_Order) {
+            $additionalOrder->delete(true);
+        }
+    }
     $storedOrder = wc_get_order($order->get_id());
     if ($storedOrder instanceof WC_Order) {
         $storedOrder->delete(true);

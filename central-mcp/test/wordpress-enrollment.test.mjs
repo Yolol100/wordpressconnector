@@ -471,6 +471,8 @@ test('configuration landing page is side-effect-free and never exposes a target 
   assert.ok(csp.includes("'sha256-"+createHash('sha256').update(css).digest('base64')+"'"));
   assert.match(body,/lang="nl"/);assert.match(body,/for="origin"/);
   assert.match(body,/uitsluitend leesrechten/);
+  assert.match(body,/website-identiteit/);assert.match(body,/geen berichten, bestellingen of bestanden uitlezen of wijzigen/);
+  assert.match(body,/eenmaal per website/);
   assert.doesNotMatch(body,/<script|https:\/\/fixture\.example\.com|synthetic-central|fixture-central-browser-client/);
   assert.equal(r.headers.get('set-cookie'),null);
   assert.equal(f.sql.prepare('SELECT COUNT(*) n FROM central_enrollment_sessions').get().n,0);
@@ -504,7 +506,11 @@ test('configuration form rejects cross-site, arbitrary targets, duplicate fields
     const r=await c.fetch(new Request(target,init));
     assert.ok([403,405].includes(r.status));
     assert.equal(r.headers.get('location'),null);
-    assert.doesNotMatch(await r.text(),/<form/);
+    const errorPage=await r.text();
+    assert.doesNotMatch(errorPage,/<form/);
+    assert.match(errorPage,/role="alert"/);
+    assert.ok(errorPage.includes('href="'+CONFIGURATION_PATH+'"'));
+    assert.doesNotMatch(errorPage,/https:\/\/evil\.example\.org|user:password/);
   }
   const noOrigin=new Request(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:correct});
   assert.equal((await c.fetch(noOrigin)).status,403);

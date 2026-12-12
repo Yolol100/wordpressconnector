@@ -1,4 +1,4 @@
-import { AccessDenied, SiteNotFound, READ_ACTIONS, assertReadPrincipal, isIdentifier, listVisibleSites, authorizeSiteRead } from './site-policy.mjs';
+import { AccessDenied, SiteNotFound, READ_ACTIONS, assertReadPrincipal, isIdentifier, canonicalSiteOrigin, listVisibleSites, authorizeSiteRead } from './site-policy.mjs';
 
 const SELECT_SITES = `
 SELECT s.id, s.tenant_id, s.canonical_origin, s.label,
@@ -21,19 +21,21 @@ WHERE s.tenant_id = ? AND g.subject = ?
 // Exact reads use the same predicates and bind the requested site ID.
 const LIST_SITES = SELECT_SITES + '\nORDER BY s.id\nLIMIT 100';
 const SELECT_SITE = SELECT_SITES + '\nAND s.id = ?\nLIMIT 2';
+const SELECT_ORIGIN = SELECT_SITES + '\nAND s.canonical_origin = ?\nLIMIT 2';
 const PAGE_SITES = SELECT_SITES + '\nAND s.id COLLATE BINARY > ?\nORDER BY s.id COLLATE BINARY\nLIMIT 101';
 
-async function queryAuthorizedSites(db, actor, siteId, after) {
+async function queryAuthorizedSites(db, actor, siteId, after, origin) {
   assertReadPrincipal(actor);
   if (!db || typeof db.prepare !== 'function') {
     throw new AccessDenied('Site registry is unavailable');
   }
-  const targeted = siteId !== undefined;
+  const byOrigin = origin !== undefined;
+  const targeted = siteId !== undefined || byOrigin;
   const paged = after !== undefined;
   const params = [actor.tenantId, actor.subject];
-  if (targeted) params.push(siteId);
+  if (targeted) params.push(byOrigin ? origin : siteId);
   else if (paged) params.push(after);
-  const result = await db.prepare(targeted ? SELECT_SITE : paged ? PAGE_SITES : LIST_SITES).bind(...params).all();
+  const result = await db.prepare(byOrigin ? SELECT_ORIGIN : targeted ? SELECT_SITE : paged ? PAGE_SITES : LIST_SITES).bind(...params).all();
   if (!result || result.success === false || !Array.isArray(result.results) || result.results.length > (targeted ? 1 : paged ? 101 : 100)) {
     throw new AccessDenied('Site registry returned an invalid response');
   }
@@ -45,7 +47,7 @@ async function queryAuthorizedSites(db, actor, siteId, after) {
   for (const row of result.results) {
     if (!row || typeof row !== 'object' || Array.isArray(row) ||
         typeof row.id !== 'string' || typeof row.tenant_id !== 'string' ||
-        typeof row.subject !== 'string' || seen.has(row.id) || (targeted && row.id !== siteId)) {
+        typeof row.subject !== 'string' || seen.has(row.id) || (byOrigin ? row.canonical_origin !== origin : targeted && row.id !== siteId)) {
       throw new AccessDenied('Site registry returned an invalid response');
     }
     if (paged && (!isIdentifier(row.id) || row.id <= previous)) {
@@ -70,7 +72,7 @@ async function queryAuthorizedSites(db, actor, siteId, after) {
     },
   })));
   // Never emit a cursor derived from an ineligible or malformed row.
-  if (paged && visible.length !== result.results.length) {
+  if ((paged || byOrigin) && visible.length !== result.results.length) {
     throw new AccessDenied('Site registry returned an invalid page');
   }
   return visible;
@@ -83,6 +85,15 @@ export async function loadAuthorizedSitesPage(db, actor, cursor) {
   const page = {sites: sites.slice(0, 100)};
   if (sites.length > 100) page.next_cursor = page.sites[99].site_id;
   return page;
+}
+
+// Resolve an exact HTTPS origin using the existing tenant/origin unique index.
+// No network request, wildcard search or new grant is made. Unknown and
+// unauthorized origins deliberately have the same empty response.
+export async function loadAuthorizedSitesByOrigin(db, actor, siteUrl) {
+  const origin = canonicalSiteOrigin(siteUrl);
+  const sites = await queryAuthorizedSites(db, actor, undefined, undefined, origin);
+  return {sites};
 }
 
 export async function loadAuthorizedSites(db, actor) {
