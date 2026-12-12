@@ -250,8 +250,6 @@ const oauthResource = new OAuthResourceServer({
   resourceMetadata: {
     resource: bindings.MCP_SERVER_URL,
     authorization_servers: [bindings.AUTH_SERVER_URL],
-    // Advertise the optional capability without making it mandatory for reads.
-    ...(fileCanaryReady(bindings)?{scopes_supported:[READ_SCOPE,FILE_CANARY_SCOPE]}:{}),
   },
   requiredScopes: [READ_SCOPE],
   validateToken: (env) => env.AUTH_SERVER.validateToken,
@@ -266,10 +264,23 @@ const oauthResource = new OAuthResourceServer({
 });
 
 export default {
-  fetch(request,env,context) {
+  async fetch(request,env,context) {
     if(isOutboundReadRoute(request))return handleOutboundReadHttp(request,env);
     if(isFileCanaryRoute(request))return handleFileCanaryHttp(request,env);
-    return oauthResource.fetch(request,env,context);
+    const response=await oauthResource.fetch(request,env,context);
+    // The pinned OAuth library derives discovery scopes from requiredScopes.
+    // Preserve the SDK's exact URL/method checks and baseline read challenge;
+    // only augment its successful public discovery response for the optional
+    // staging capability. Never make the file scope a global read requirement.
+    if(fileCanaryReady(env)&&request.method==='GET'&&response.status===200&&
+      request.url===new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href){
+      const metadata=await response.json();
+      const headers=new Headers(response.headers);
+      headers.delete('content-length');
+      return new Response(JSON.stringify({...metadata,scopes_supported:[...new Set([...metadata.scopes_supported,FILE_CANARY_SCOPE])]}),
+        {status:response.status,headers});
+    }
+    return response;
   },
 };
 
