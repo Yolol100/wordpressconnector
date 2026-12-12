@@ -1,3 +1,5 @@
+import {approvedOrigins,approvedOrigin} from './staging-origins.mjs';
+import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {resolve4 as defaultResolve4} from 'node:dns/promises';
 import {request as defaultRequest} from 'node:https';
@@ -6,8 +8,9 @@ import {pinnedJsonPost,isPublicIPv4} from './pinned-site-transport.mjs';
 import {normalizeEgressCall,validateEgressConfig,VPC_URL,VPC_AUTH} from './private-vpc-wordpress.mjs';
 
 const deny=()=>Response.json({error:'Private WordPress egress unavailable'},{status:403,headers:{'cache-control':'no-store'}});
-export function createPrivateVPCWordPressEndpoint({origin,key,profile,resolve4=defaultResolve4,request=defaultRequest}){
-  validateEgressConfig(origin,key);
+export function createPrivateVPCWordPressEndpoint({origin,originsJson,key,profile,resolve4=defaultResolve4,request=defaultRequest}){
+  const origins=approvedOrigins(origin,originsJson,readProfile(profile).id===PRODUCTION_READ);
+  for(const target of origins)validateEgressConfig(target,key);
   if(typeof resolve4!=='function'||typeof request!=='function')throw new Error('Private WordPress egress unavailable');
   const expected=Buffer.from(key,'ascii');
   return Object.freeze({async fetch(incoming){
@@ -28,7 +31,13 @@ export function createPrivateVPCWordPressEndpoint({origin,key,profile,resolve4=d
       });
       const run=async()=>{
         const data=await boundedJson(incoming,8192,signal);
-        const safe=normalizeEgressCall(data,origin,profile);
+        let selected=origin,payload=data;
+        if(origins.length>1){
+          if(!data||typeof data!=='object'||Array.isArray(data))return deny();
+          const {origin:target,...rest}=data;
+          selected=approvedOrigin(target,origins);payload=rest;
+        }
+        const safe=normalizeEgressCall(payload,selected,profile);
         const ips=await resolve4(safe.target.hostname);
         signal.throwIfAborted();
         if(!Array.isArray(ips)||ips.length<1||ips.length>32||!ips.every(isPublicIPv4))return deny();

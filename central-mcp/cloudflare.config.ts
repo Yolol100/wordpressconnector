@@ -50,7 +50,7 @@ export default defineConfig(({ mode, isPreview }) => {
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
         ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile),SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client)}:{}),
         SITE_PRIVATE_VPC_ENABLED:bindings.text('1'),
-        SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin),
+        ...(vpc.origins?{SITE_ENROLLMENT_ORIGINS:bindings.text(JSON.stringify(vpc.origins))}:{SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin)}),
         SITE_READ_BROKER:bindings.worker({worker:STAGING.resourceName,exportName:'ManagedSiteRead'}),
         SITE_PRIVATE_VAULT:bindings.durableObject({worker:STAGING.resourceName,exportName:'PrivateSiteReadVault'}),
         SITE_PRIVATE_EGRESS:bindings.vpcService({id:vpc.service}),

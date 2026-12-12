@@ -1,3 +1,4 @@
+import {approvedOrigins,approvedOrigin} from './staging-origins.mjs';
 import {readProfile,PRODUCTION_READ} from './native-read-profile.mjs';
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
@@ -5,7 +6,7 @@ import {STAGING} from '../staging-config.mjs';
 import {createDurableVaultDb} from './durable-vault-db.mjs';
 import {createManagedSiteBroker} from './managed-site-broker.mjs';
 import {createVPCWordPressPost} from './private-vpc-wordpress.mjs';
-import {READ_INGRESS,OWNER_PROOF_INGRESS} from './site-read-broker.mjs';
+import {READ_INGRESS,OWNER_PROOF_INGRESS,boundedJson} from './site-read-broker.mjs';
 import {PREPARE_INGRESS,ABORT_INGRESS} from './wordpress-oauth-contract.mjs';
 
 const allowed=new Set([READ_INGRESS,OWNER_PROOF_INGRESS,PREPARE_INGRESS,ABORT_INGRESS]);
@@ -33,13 +34,21 @@ export class PrivateSiteReadVault extends DurableObject {
   async fetch(req){
     if(!enabled(this.env,req))return unavailable();
     try{
-      const env=this.env,origin=env.SITE_ENROLLMENT_ORIGIN,profile=readProfile(env.SITE_ENROLLMENT_PROFILE).id;
+      const env=this.env,profile=readProfile(env.SITE_ENROLLMENT_PROFILE).id;
+      const origins=approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,profile===PRODUCTION_READ);
+      let origin=origins[0],forward=req;
+      if(origins.length>1){
+        const signal=AbortSignal.any([req.signal,AbortSignal.timeout(1000)]);
+        const data=await boundedJson(req,4096,signal);
+        origin=approvedOrigin(req.url===PREPARE_INGRESS||req.url===ABORT_INGRESS?data?.binding?.origin:data?.origin,origins);
+        forward=new Request(req.url,{method:'POST',signal:req.signal,headers:{'content-type':'application/json'},body:JSON.stringify(data)});
+      }
       const [key,egressKey]=await Promise.all([secret(env.SITE_PRIVATE_VAULT_KEY),secret(env.SITE_PRIVATE_EGRESS_KEY)]);
       if(key===egressKey||req.signal.aborted)return unavailable();
-      const nativePost=createVPCWordPressPost({binding:env.SITE_PRIVATE_EGRESS,origin,key:egressKey,profile});
+      const nativePost=createVPCWordPressPost({binding:env.SITE_PRIVATE_EGRESS,origin,key:egressKey,profile,multiple:origins.length>1});
       const broker=createManagedSiteBroker({origin,nativePost,profile,registry:env.REGISTRY,key:Buffer.from(key,'hex'),
         vaultDb:createDurableVaultDb(this.ctx.storage)});
-      return await broker.fetch(req);
+      return await broker.fetch(forward);
     }catch{return unavailable();}
   }
 }

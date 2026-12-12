@@ -1,9 +1,9 @@
+import {approvedOrigins,approvedOrigin} from '../../src/staging-origins.mjs';
 import {readProfile,profilePaths,PRODUCTION_READ,ALL_ENROLLMENT_PATHS} from '../../src/native-read-profile.mjs';
 // Existing auth Worker browser flow. No public credential or pairing RPC.
 // The central browser client is pre-registered ONCE on the existing issuer,
 // with the exact callback and public PKCE. No extra GitHub app or MCP server.
 import {STAGING} from '../../staging-config.mjs';
-import {canonicalSiteOrigin} from '../../src/site-policy.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
 import {PREPARE_INGRESS,ABORT_INGRESS,
   ID,HEX,WP_TOKEN,PKCE,exact,record,fail,digestHex,randomHex,challenge,bindingOf,wordpressAuthorizeUrl} from '../../src/wordpress-oauth-contract.mjs';
@@ -62,7 +62,6 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
   if(!env||env.SITE_ENROLLMENT_ENABLED!=='1'||env.DEPLOYMENT_MODE!=='staging'||env.ISSUER!==STAGING.issuer||
       env.MCP_SERVER_URL!==STAGING.resource||env.TENANT_ID!==STAGING.tenant||
       !safeId(env.SITE_ENROLLMENT_CLIENT_ID)||!(/^[1-9][0-9]{2,19}$/).test(env.GITHUB_ALLOWED_USER_ID??'')||
-      typeof env.SITE_ENROLLMENT_ORIGIN!=='string'||canonicalSiteOrigin(env.SITE_ENROLLMENT_ORIGIN)!==env.SITE_ENROLLMENT_ORIGIN||
       typeof env.SITE_ENROLLMENT_KEY?.get!=='function'||typeof env.SITE_ENROLLMENT?.reserve!=='function'||
       typeof env.SITE_ENROLLMENT?.complete!=='function'||typeof env.SITE_READ_BROKER?.fetch!=='function'||
       ![exchangeCentral,validateCentral,revokeCentral,now].every(f=>typeof f==='function'))fail();
@@ -71,7 +70,7 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
   const paths=profilePaths(selected);
   const cookieName=production?'__Host-webactueel-production-enrollment':'__Host-webactueel-site-enrollment';
   const forEnrollment=parameters=>production?{...parameters,profile:selected.id}:parameters;
-  const origin=env.SITE_ENROLLMENT_ORIGIN;
+  const origins=approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,production);
   const sessions=await createEnrollmentSessionStore({db:env.SITE_ENROLLMENT_SESSIONS,keyHex:await env.SITE_ENROLLMENT_KEY.get(),now,profile:selected.id});
   async function dispose(tokens){
     if(!tokens)return;
@@ -82,10 +81,11 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
     }
   }
   async function start(url){
-    if(url.search.length>512||[...url.searchParams.keys()].length!==1||url.searchParams.get('origin')!==origin)fail();
-    return startApproved();
+    if(url.search.length>512||[...url.searchParams.keys()].length!==1)fail();
+    return startApproved(approvedOrigin(url.searchParams.get('origin'),origins));
   }
-  async function startApproved(signal){
+  async function startApproved(origin,signal){
+    approvedOrigin(origin,origins);
     signal?.throwIfAborted();
     const state=randomHex(),browser=randomHex(),verifier=randomHex();
     await sessions.put(state,browser,'central',now()+300000,{origin,verifier});
@@ -101,14 +101,15 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
     if(request.method==='GET')return configurationPage(200,selected.id);
     if(request.method!=='POST')return configurationPage(405,selected.id);
     try{
-      await readConfigurationOrigin(request,origin,selected.id);
-      return await startApproved(request.signal);
+      const origin=await readConfigurationOrigin(request,origins,selected.id);
+      return await startApproved(origin,request.signal);
     }catch{return configurationPage(403,selected.id);}
   }
   async function central(request,url){
     const query=callbackQuery(url,{issuer:STAGING.issuer});
     const browser=browserCookie(request,cookieName),pending=await sessions.take(query.state,browser,'central');
-    if(!exact(pending,['origin','verifier'])||pending.origin!==origin||typeof pending.verifier!=='string'||!PKCE.test(pending.verifier))fail();
+    if(!exact(pending,['origin','verifier'])||typeof pending.verifier!=='string'||!PKCE.test(pending.verifier))fail();
+    const origin=approvedOrigin(pending.origin,origins);
     if(query.error)return reply(403,'Connection cancelled. No WordPress permission was granted.',cookieName);
     let tokens,stored=false;
     try{
@@ -136,6 +137,7 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
   }
   async function wordpress(request,url){
     // Read issuer before consuming state only after exact callback validation.
+    const origin=approvedOrigin(url.searchParams.get('iss'),origins);
     const q=callbackQuery(url,{issuer:origin,wordpress:true});
     const pending=await sessions.take(q.state,browserCookie(request,cookieName),'wordpress');
     let binding,tokens,attempted=false,completed=false;

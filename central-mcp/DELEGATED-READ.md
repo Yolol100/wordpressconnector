@@ -572,3 +572,26 @@ Local validation:
   denial. The pipe, synthetic DNS/consent and fixture origin are not
   deployable; no edge HTTPS, actual browser owner consent, real site
   enrollment or connected ChatGPT app invocation is evidenced.
+
+## Multiple operator-approved staging origins (candidate)
+
+The private VPC staging profile accepts an alternative JSON array of exact
+HTTPS origins via CENTRAL_STAGING_WORDPRESS_ORIGINS instead of the legacy
+single-origin setting. Configure the same private list on the loopback relay
+with WPC_PRIVATE_EGRESS_ORIGINS instead of WPC_PRIVATE_EGRESS_ORIGIN. Both
+workers render the same list into SITE_ENROLLMENT_ORIGINS. Never combine the
+single and multiple settings, or use this profile for production. Adding an
+origin to the operator list is not a grant: each installation still requires
+independent WordPress administrator consent, native staging identity proof,
+a separate encrypted credential and an active registry grant. No arbitrary
+origin, write action, public relay or cross-site token forwarding is enabled.
+Removing a site grant blocks future access independently of other sites.
+The runtime regression uses the existing app OAuth client, two synthetic
+native sites, the built Workers, D1 and the private Durable Object vault:
+
+    node runtime-enrollment.mjs --multi-site
+
+This does not provision the private VPC service, secrets, relay or live site
+permissions. Keep the profile disabled pending the existing deployment gates.
+The list is an operator-controlled staging configuration, not unrestricted
+self-service enrollment.
