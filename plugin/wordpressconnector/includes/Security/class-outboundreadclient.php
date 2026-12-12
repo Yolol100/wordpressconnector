@@ -282,6 +282,34 @@ final class OutboundReadClient {
 	}
 
 	/**
+	 * Preserve an acknowledged exact binding before scheduling so a failed
+	 * first poll cannot lose the identifier needed for safe revocation.
+	 *
+	 * @param string $grant Current local authorization.
+	 * @param string $binding Central binding returned by the verified exchange.
+	 * @param string $site_key Site signing secret.
+	 * @param string $server_key Pinned app signing public key.
+	 * @return bool Whether the exact local binding is saved.
+	 */
+	public static function remember_binding( string $grant, string $binding, string $site_key, string $server_key ): bool {
+		if ( ! is_admin() || ! current_user_can( 'manage_options' ) ||
+			! OutboundLocalAuthorization::active( $grant, $site_key, $server_key ) ||
+			1 !== preg_match( '/^[a-f0-9]{32}$/D', $binding ) ) {
+			return false;
+		}
+		wp_cache_delete( self::OPTION, 'options' );
+		$state = get_option( self::OPTION, false );
+		if ( false !== $state ) {
+			return self::scheduled_binding( $site_key, $server_key ) === $binding;
+		}
+		if ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
+			return false;
+		}
+		$state = array( 'grant' => $grant, 'binding' => $binding, 'site' => OutboundLocalAuthorization::origin() );
+		return add_option( self::OPTION, $state, '', false ) && self::scheduled_binding( $site_key, $server_key ) === $binding;
+	}
+
+	/**
 	 * Start one recurring read only after a successful signed cycle and owner approval.
 	 * Caller must have checked the private administrator form nonce.
 	 *

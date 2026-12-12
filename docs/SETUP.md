@@ -23,28 +23,30 @@ Use the same released WordPress Connector plugin on each eligible site and the e
 
 This profile provides only `connector.discover` and `site.identity.inspect`. Content, media, orders, file operations and mutations are not exposed through this central profile. Native plugin activation may separately approve the guarded GitHub transport; it never supplies the central ChatGPT grant. Root HTTPS, matching native WordPress REST/admin URLs and independent consent are required. WordPress multisite and non-root installations are not supported by this enrollment. Production rollout, recovery, additional actions and live ChatGPT acceptance require separate evidence.
 
-## Outbound read (disabled staging candidate)
+## Outbound read (one-click staging candidate)
 
-For installations where inbound REST/OAuth is unavailable, the same
-connector contains an outbound site-identity read candidate. The operator
-pins the independently verified per-site public signing key and exact
-HTTPS root in the existing isolated D1 registry. In the private WordPress
-Settings → Webactueel leestoegang screen, an administrator can prepare
-an independent site signing key by supplying only the independently verified
-public app signing key. WordPress seals the site key and app pin together
-in a non-autoloaded, origin-bound option using a domain-separated key derived
-from distinct configured WordPress authentication keys and salts. Missing,
-weak, changed or invalid configuration fails closed. No site key is shown,
-exported, sent to Cloudflare or implicitly replaced. Existing explicit server
-key constants are preserved, and an explicit server opt-out prevents setup.
-Preparing keys grants no permission and starts no polling. The operator must
-still verify the site's displayed public key and exact root independently.
-An inaccessible existing key requires explicit recovery/retirement; never
-automatically regenerate after a salt change or site copy. The administrator provides
-separate local read consent in WordPress and completes the same central
-browser proof for each site. No domain-specific plugin build or per-site
-ChatGPT app is needed. See [DELEGATED-READ](../central-mcp/DELEGATED-READ.md)
-for the additive migration and deployment gates. After independent enrollment and local consent, the administrator can explicitly enable automatic processing with the exact binding code. A chain of native 15-minute WordPress Cron single events reuses the same signed client, with no new routes; the schedule is removed on revocation, invalid consent, deactivation or uninstall. Actual HTTPS cron execution, live enrollment, budget and general management remain unproven; the profile remains disabled by default.
+Install and activate the same verified Connector on an independently approved
+staging site. In the WordPress Plugins row or Settings → Webactueel leestoegang,
+choose **Verbinden met Webactueel**. The explicit action approves only the local
+site-identity read and bounded automatic processing. The native administrator
+browser is redirected to the existing central GitHub owner sign-in, which shows
+the exact HTTPS origin; it returns to the same WordPress login session. No
+manual key, proof, registration or binding code is shown.
+
+The existing app's public verification key is a nonsecret release pin; WordPress
+creates and encrypts its own independent key if needed. The operator approves
+exact origins in the private staging registry before enrollment. Existing pins
+must match; an approved new origin receives its unique pin only in the same
+transaction as the verified signed first registration. Expired or retired
+state, different origins, incorrect keys and revoked central access fail closed.
+The PKCE authorization code is short-lived and one-use, and its verifier is
+derived from the initiating authenticated WordPress session. Challenges and
+proofs travel only in bounded HTTPS server requests. The verified binding is
+saved for revocation before the initial signed poll and native 15-minute event.
+A returned or scheduled state alone is not proof of a real read. Select
+**Trek toegang in** to revoke local and central access; a failed central
+retirement preserves the binding for retry. See [DELEGATED-READ](../central-mcp/DELEGATED-READ.md).
+No public release, live deployment, file or write permission is implied.
 
 ## Inspecting private management access
 

@@ -329,33 +329,47 @@ uniqueness prevent reuse across installations. Retire old pins; never
 reactivate, overwrite or delete historical keys. Retirement cancels only
 that site's jobs, bindings and pending claims.
 
-The fixed browser page accepts a canonical site origin, verifies the
-existing central identity with its dedicated temporary PKCE client, then
-consults D1 privately. No public site inventory or arbitrary URL dispatch.
-The private OutboundFirstSetup service uses the same browser flow for first
-registration and for re-enrollment of an already authorized site with a
-retired binding. The local WordPress administrator must grant read-only
-permission and sign the one-use proof with that installation's key.
-Registration and renewal recheck the pin, tenant, user, site, grant and
-proof atomically. Pending or revoked central rights cannot be revived.
-The browser session is encrypted and single-use, including the selected
-origin; the native site and app signing keys are distinct. Never display
-raw challenges, private keys or tokens in ChatGPT tool output, URL
-parameters, logs, repositories or email.
+The one-click WordPress admin flow opens the existing central GitHub owner
+authorization for the exact HTTPS origin. Before a first registration, the
+operator independently approves that origin in the private
+schema-outbound-origin-approvals.sql table. An existing operator pin is
+authoritative; an approved new origin receives a unique local public key pin
+only atomically with the verified signed first registration. No self-approved,
+retired, previously registered or duplicate key can restore a central grant.
+Retiring an origin approval also retires its active pins and outstanding first
+claims. This migration is additive, staging-only, and must be applied on the
+isolated registry after reconciliation and backup.
+
+An existing encrypted browser session binds the central owner's OAuth state
+and consent page to the exact origin, site public key, local state and
+PKCE challenge. The browser returns to the canonical HTTPS WordPress
+admin-post callback with a short-lived, single-use authorization code, not
+a read token or a raw registration challenge. The initiating WordPress
+login session derives the verifier and checks its local state and grant.
+The fixed server-only exchange consumes the code and returns the bounded
+registration challenge; a second one-use exchange submits its local signed
+proof. No manual challenge, proof, secret or binding code is shown. The
+private worker verifies the actual app signing key and encryption binding,
+central owner, local site proof, pin and current registry rights. A fresh
+authenticated session may recover only an identical still-current binding
+after an uncertain response; it cannot revive a retired binding or grant.
 
 WordPress derives its exact local identity from the canonical HTTPS root
 and validates it against the current local grant. A copy to a different
 site cannot reuse consent. The same nonce-checked administrator screen,
 fixed HTTPS app URL and bounded read client apply on each installation.
-First-time preparation locally generates an independent signing key using
-only the operator-verified public app key as input. A non-autoloaded encrypted
-record is sealed with domain-separated, origin-bound key material derived
-from the installation's configured WordPress authentication keys and salts.
-Existing legacy server-configured keys remain authoritative; explicit server
-opt-out denies setup. A damaged, copied or inaccessible record fails closed
-and is never automatically replaced. Preparation itself creates no grant,
-network request, binding, or cron event; local consent and operator-approved
-D1 pins remain separate security boundaries.
+The single explicit native Connect action prepares the local independent key
+against the compiled public app pin and records the separate read-only grant.
+A non-autoloaded encrypted record remains sealed with origin-bound key
+material derived from the configured WordPress authentication keys and salts.
+Existing server key constants remain authoritative, and an explicit server
+opt-out denies setup. Damaged or copied records fail closed and are never
+automatically replaced. The local browser return requires the same live
+WordPress administrator session, matching state and grant, then automatically
+exchanges the one-use code and submits the signed proof. The exact acknowledged
+binding is saved before the signed initial poll and event scheduling, so a
+failed schedule still permits revocation. No automatic grants on installation
+or page view; no new account or external secret store.
 The scope remains site.identity.inspect only; installation or a pin never
 authorizes a file read, draft write, plugin update or other management
 action. Local revoke stops subsequent reads; signed central revocation

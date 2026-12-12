@@ -58,6 +58,10 @@ namespace {
 
 	// The same private admin controller is exercised with only core-function fixtures.
 	function nocache_headers(): void {}
+	function is_user_logged_in(): bool { return $GLOBALS['fixture_admin']; }
+	function wp_get_session_token(): string { return str_repeat( 'a', 43 ); }
+	function admin_url( $path ): string { return $GLOBALS['fixture_site'] . '/wp-admin/' . $path; }
+	function esc_url( $value ): string { return esc_html( $value ); }
 	function wp_die( $message ): void { throw new RuntimeException( $message ); }
 	function esc_html( $value ): string { return htmlspecialchars( $value, ENT_QUOTES, 'UTF-8' ); }
 	function esc_textarea( $value ): string { return esc_html( $value ); }
@@ -67,7 +71,7 @@ namespace {
 	function wp_unslash( $value ) { return stripslashes( $value ); }
 	function wp_nonce_field( $action ): void { echo '<input name="_wpnonce" type="hidden" value="fixture">'; }
 	function check_admin_referer( $action ): void {
-		if ( 'wpconnector-outbound-read' !== $action || ( $_POST['_wpnonce'] ?? null ) !== 'fixture' ) {
+		if ( 'wpconnector_outbound_connect' !== $action || ( $_POST['_wpnonce'] ?? null ) !== 'fixture' ) {
 			throw new RuntimeException( 'Invalid fixture nonce' );
 		}
 	}
@@ -182,27 +186,18 @@ namespace {
 	Admin::add_page();
 	check_enrollment( 'wpconnector-outbound-read' === $GLOBALS['fixture_page'], 'Owner-only settings screen available' );
 	$screen = admin_page();
-	check_enrollment( false !== strpos( $screen, 'Bereid lokale sleutels voor' ) && false === get_option( Client::KEY_OPTION, false ), 'Page view performs no writes' );
-	try {
-		admin_page( array( 'wpconnector_outbound_decision' => 'prepare_keys', 'wpconnector_outbound_server_public' => $public_key ) );
-		check_enrollment( false, 'Missing nonce must deny preparation' );
-	} catch ( RuntimeException $error ) {
-		check_enrollment( 'Invalid fixture nonce' === $error->getMessage(), 'CSRF rejected before write' );
-	}
-	check_enrollment( false === get_option( Client::KEY_OPTION, false ), 'Failed nonce created no keys' );
-	$screen = admin_page( array( '_wpnonce' => 'fixture', 'wpconnector_outbound_decision' => 'prepare_keys', 'wpconnector_outbound_server_public' => $public_key ) );
-	check_enrollment( false !== strpos( $screen, 'De lokale sleutels zijn veilig opgeslagen' ), 'Owner admin form prepared and read back encrypted keys' );
+	check_enrollment( false !== strpos( $screen, 'Verbinden met Webactueel' ) && false === strpos( $screen, '<textarea' ) && false === get_option( Client::KEY_OPTION, false ), 'Single connection action, view performs no writes' );
+	check_enrollment( Client::prepare_keys( $public_key ), 'Prepare and read back independent encrypted local keys' );
 	list( $managed_site, $managed_server ) = Client::configured_keys();
 	check_enrollment( 64 === strlen( $managed_site ) && $managed_server === $server && $managed_site !== $site_secret, 'Site key generated locally and independently' );
 	$record = get_option( Client::KEY_OPTION, false );
 	check_enrollment( array_keys( $record ) === array( 'v', 'origin', 'nonce', 'sealed' ), 'Only encrypted record persisted, no raw private key' );
 	check_enrollment( false === strpos( serialize( $record ) . $screen, sodium_bin2base64( $managed_site, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'Plaintext private key absent from stored option and HTML' );
-	check_enrollment( false !== strpos( $screen, sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $managed_site ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'Only public site key shown for independent pin verification' );
+	check_enrollment( false === strpos( $screen, sodium_bin2base64( sodium_crypto_sign_publickey_from_secretkey( $managed_site ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ), 'No keys to copy in the one-click UI' );
 	check_enrollment( false === get_option( Authorization::OPTION, false ) && false === wp_next_scheduled( Client::CRON_HOOK ), 'Preparation does not approve or schedule' );
 	check_enrollment( ! Client::prepare_keys( $public_key ) && get_option( Client::KEY_OPTION, false ) === $record, 'Duplicate preparation cannot rotate keys' );
 	check_enrollment( ! Authorization::approve( $site_secret, $server ), 'Unconfigured key cannot obtain managed consent' );
-	$approved = admin_page( array( '_wpnonce' => 'fixture', 'wpconnector_outbound_decision' => 'approve' ) );
-	check_enrollment( false !== strpos( $approved, 'Lokale toestemming voor alleen lezen vastgelegd' ), 'Independent explicit managed read approval' );
+	check_enrollment( Authorization::approve( $managed_site, $managed_server ), 'Independent explicit managed read approval' );
 	$managed_grant = Authorization::current( $managed_site, $managed_server );
 	check_enrollment( '' !== $managed_grant && is_array( OutboundReadEnrollment::proof( $claim, $managed_grant, $managed_site, $managed_server ) ), 'Managed keys sign only after consent' );
 	$GLOBALS['fixture_site'] = 'https://copied.example.org';

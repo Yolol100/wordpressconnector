@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.24
+Stable tag: 1.20.25
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,10 @@ For full historic release notes and security boundaries, see https://github.com/
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
 == Changelog ==
+
+= 1.20.25 =
+* Unpublished staging candidate: one native Connect action prepares the local key, records explicit site-identity consent, completes existing GitHub owner login with an automatic PKCE browser return, and stores the verified binding for native automatic processing. No registration secrets, proof or binding code to copy.
+* Exact independent staging origin approval, one-use signed site proof, current central and local authorization, protected release and live acceptance remain required. No file or write access.
 
 = 1.20.24 =
 * Unpublished staging candidate: administrator-only preparation generates and encrypts an independent site signing key locally. No private key is displayed, no consent is implied, existing server key settings remain authoritative and an explicit opt-out blocks setup.
