@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
+import {STAGING,PRODUCTION} from '../staging-config.mjs';
 import {
   loginConfig, loadLoginConfig, newPkceVerifier, githubAuthorizeUrl, verifiedGithubPrincipal,
 } from '../auth/src/github-identity.mjs';
 
 const env = {
-  ISSUER: 'https://webactueel-central-auth.andrew-baeten.workers.dev',
-  MCP_SERVER_URL: 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp',
+  ISSUER: PRODUCTION.issuer,
+  MCP_SERVER_URL: PRODUCTION.resource,
   GITHUB_CLIENT_ID: 'Ov23liExampleClient01',
   GITHUB_CLIENT_SECRET: 'this-is-a-test-secret-not-real',
-  GITHUB_ALLOWED_USER_ID: '22932777',
+  GITHUB_ALLOWED_USER_ID: '123456789',
   TENANT_ID: 'team-webactueel',
   OAUTH_KV: {get(){}, put(){}},
 };
@@ -21,7 +22,7 @@ function jsonResponse(data, init = {}) {
   return new Response(JSON.stringify(data), {headers:{'content-type':'application/json'}, ...init});
 }
 
-function mockFetch(id=22932777, token='gho_test_user_token_1234567890') {
+function mockFetch(id=123456789, token='gho_test_user_token_1234567890') {
   const calls=[];
   async function fetchFn(url, options) {
     calls.push({url, options});
@@ -73,7 +74,7 @@ test('PKCE verifier uses cryptographically random 32 bytes', async () => {
 test('GitHub user comes from token-protected API and never leaves user token in props', async () => {
   const {fetchFn,calls} = mockFetch();
   const principal=await verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn);
-  assert.deepEqual(principal,{userId:'22932777',tenantId:'team-webactueel'});
+  assert.deepEqual(principal,{userId:'123456789',tenantId:'team-webactueel'});
   assert.equal(calls.length,2);
   assert.equal(calls[0].options.redirect,'manual');
   assert.equal(calls[1].options.redirect,'manual');
@@ -91,7 +92,7 @@ test('Wrong GitHub identity and missing codes are rejected', async () => {
 });
 
 test('Malformed API responses and missing bearer token fail closed', async () => {
-  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,mockFetch(22932777,'short').fetchFn),/unavailable/);
+  await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,mockFetch(123456789,'short').fetchFn),/unavailable/);
   const fetchFn=async()=>new Response('Unauthorized', {status:401});
   await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn),/unavailable/);
   const huge=async()=>new Response('x'.repeat(20000), {headers:{'content-type':'application/json'}});
@@ -117,7 +118,7 @@ test('provider responses are limited by bytes, not decoded character count', asy
     calls++;
     return calls === 1
       ? jsonResponse({access_token:'gho_test_user_token_1234567890', token_type:'bearer', padding:'\u20ac'.repeat(8000)})
-      : jsonResponse({id:22932777});
+      : jsonResponse({id:123456789});
   };
   await assert.rejects(verifiedGithubPrincipal(config,'authcode-abcdefgh',verifier,fetchFn), /unavailable/);
   assert.equal(calls, 1);
@@ -177,16 +178,16 @@ test('accepts valid JSON at the exact byte limit with a JSON media type', async 
         headers:{'content-type':'application/json; charset=utf-8','content-length':'16384'},
       });
     }
-    return jsonResponse({id:22932777}, {headers:{'content-type':'application/vnd.github+json'}});
+    return jsonResponse({id:123456789}, {headers:{'content-type':'application/vnd.github+json'}});
   });
-  assert.equal(principal.userId, '22932777');
+  assert.equal(principal.userId, '123456789');
   assert.equal(calls, 2);
 });
 
 test('staging OAuth requires exact staging mode, origin pair and tenant', () => {
   const stage = {...env, DEPLOYMENT_MODE:'staging',
-    ISSUER:'https://webactueel-central-auth-staging.andrew-baeten.workers.dev',
-    MCP_SERVER_URL:'https://webactueel-central-mcp-staging.andrew-baeten.workers.dev/mcp',
+    ISSUER:STAGING.issuer,
+    MCP_SERVER_URL:STAGING.resource,
     TENANT_ID:'team-webactueel-staging'};
   assert.equal(loginConfig(stage).callback, stage.ISSUER + '/callback');
   for (const candidate of [

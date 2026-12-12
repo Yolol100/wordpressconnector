@@ -116,7 +116,7 @@ try {
   await run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',pg,actor.tenantId,pilot,actor.subject,pilotOrigin,pilotPk);
   const httpKey=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',httpKey.privateKey);
-  const secondOrigin='https://vroom-staging.example.org';
+  const secondOrigin='https://second-site.example.org';
   const keys2=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const pk2=(await crypto.subtle.exportKey('jwk',keys2.publicKey)).x;
   const env={REGISTRY:db,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
@@ -389,7 +389,25 @@ try {
   assert.equal(await outboundSiteKey(bd,STAGING.tenant,'https://fleet-217.example.org',x),Buffer.concat([Buffer.from([0,0,0,217]),Buffer.alloc(28,0x5a)]).toString('base64url'));
   await assert.rejects(outboundSiteKey(bd,'different-tenant','https://fleet-217.example.org',x));
   assert.deepEqual((await loadAuthorizedSites(bd,browserActor)).map(s=>s.site_url),[secondOrigin]);
-  console.log('PASS: 220 independent operator pins; no implicit registry grants, no per-site environment variables.');
+  // A separate synthetic fleet needs only approved origins before connecting.
+  const approved=Array.from({length:220},(_,i)=>bd.prepare('INSERT INTO outbound_origin_approvals(origin,tenant_id,active) VALUES(?,?,1)')
+    .bind('https://approved-site-'+i+'.example.net',STAGING.tenant));
+  for(let i=0;i<approved.length;i+=50)await bd.batch(approved.slice(i,i+50));
+  const newOrigin='https://approved-site-219.example.net';
+  const newKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const newKey=(await crypto.subtle.exportKey('jwk',newKeys.publicKey)).x;
+  const newClaim=await setup.prepare(temporary,newOrigin,newKey);
+  assert.equal((await bd.prepare('SELECT COUNT(*) AS n FROM outbound_site_pins WHERE origin=?').bind(newOrigin).first()).n,0);
+  await assert.rejects(setup.complete(temporary,newOrigin,await makeProof(newClaim,keys2.privateKey),newKey));
+  const newSite=await setup.complete(temporary,newOrigin,await makeProof(newClaim,newKeys.privateKey),newKey);
+  assert.equal(await outboundSiteKey(bd,STAGING.tenant,newOrigin,x),newKey);
+  assert.equal((await bd.prepare('SELECT COUNT(*) AS n FROM outbound_origin_approvals WHERE origin LIKE ? AND active=1').bind('https://approved-site-%').first()).n,220);
+  assert.equal((await bd.prepare('SELECT COUNT(*) AS n FROM outbound_current_bindings WHERE site_id=?').bind(newSite.site_id).first()).n,1);
+  await bd.prepare('UPDATE outbound_origin_approvals SET active=0 WHERE origin=?').bind(newOrigin).run();
+  await assert.rejects(setup.prepare(temporary,newOrigin,newKey));
+  assert.equal((await bd.prepare('SELECT COUNT(*) AS n FROM outbound_current_bindings WHERE site_id=?').bind(newSite.site_id).first()).n,0);
+  await assert.rejects(queueTool(cloud,browserActor,newSite.site_id));
+  console.log('PASS: 220 independent operator pins and 220 origin-only approvals; no implicit bindings, no per-site environment variables.');
   console.log('PASS: D1 queue, encrypted result, concurrent one-use claim/disclosure, stale lease, independent real registry revocation paths.');
 } finally {
   await mf.dispose();

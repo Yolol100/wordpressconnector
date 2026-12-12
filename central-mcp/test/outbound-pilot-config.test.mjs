@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {outboundPilot} from '../outbound-pilot-config.mjs';
+import {STAGING} from '../staging-config.mjs';
 import {isRetiredEnrollmentClient,parseRetiredEnrollmentClients} from '../auth/src/enrollment-client-retirement.mjs';
 
 const primary='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -13,8 +14,8 @@ const env={
   CENTRAL_OUTBOUND_RESULT_SECRET_NAME:'central-wp-outbound-result-r1',
   CENTRAL_OUTBOUND_BROWSER_SECRET_NAME:'central-wp-outbound-browser-r1',
   CENTRAL_OUTBOUND_BROWSER_CLIENT_ID:'PilotBrowserClient01',
-  CENTRAL_STAGING_GITHUB_USER_ID:'22932777',
-  CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY:'B'.repeat(42)+'A',
+  CENTRAL_STAGING_GITHUB_USER_ID:'123456789',
+  CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY:STAGING.outboundPublicKey,
   CENTRAL_OUTBOUND_RATE_NAMESPACE:'87234123',
 };
 
@@ -25,6 +26,8 @@ test('outbound pilot disabled by default with no live bindings',()=>{
 test('outbound pilot uses an independent exact same-app profile',()=>{
   assert.equal(outboundPilot(env,true,primary,null).registry,env.CENTRAL_OUTBOUND_D1_ID);
   assert(!Object.hasOwn(outboundPilot(env,true,primary,null),'site'));
+  const withoutDuplicatePin={...env};delete withoutDuplicatePin.CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY;
+  assert.equal(outboundPilot(withoutDuplicatePin,true,primary,null).serverKey,STAGING.outboundPublicKey);
   assert.throws(()=>outboundPilot(env,false,primary,null));
   assert.throws(()=>outboundPilot(env,true,primary,{service:'legacy'}));
   for(const patch of [
@@ -34,6 +37,7 @@ test('outbound pilot uses an independent exact same-app profile',()=>{
     {CENTRAL_STAGING_PRIVATE_VAULT_SECRET_NAME:env.CENTRAL_OUTBOUND_SIGNER_SECRET_NAME},
     {CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID:env.CENTRAL_OUTBOUND_BROWSER_CLIENT_ID},
     {CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY:'A'.repeat(42)+'B'},
+    {CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY:'A'.repeat(43)},
   ]) assert.throws(()=>outboundPilot({...env,...patch},true,primary,null));
 });
 

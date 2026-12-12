@@ -1,5 +1,6 @@
 import {approvedOrigins} from './src/staging-origins.mjs';
 import {canonicalSiteOrigin} from './src/site-policy.mjs';
+import service from '../plugin/wordpressconnector/central-service.json' with {type:'json'};
 // Non-secret references for explicit staging mode only. Never provision here.
 export const CONFIGURATION_PATH='/wordpress/configure';
 const LIVE_SECRET_PREFIX='central-wp-live-read-';
@@ -14,11 +15,28 @@ function stagingSecrets(env) {
   return ['central-auth-github-oauth-secret',STAGING.secretName,
     ...STAGING_SECRET_REFS.map(key=>env[key]).filter(value=>typeof value==='string')].map(value=>value.toLowerCase());
 }
+// The WordPress package and both Workers use the same public trust profile.
+// Service endpoints identify the control plane, not authorized customer sites.
+function serviceOrigin(value,path){
+  if(typeof value!=='string'||value.length>260||!value.endsWith(path))throw new Error('Central service profile unavailable');
+  const origin=path?value.slice(0,-path.length):value;
+  if(canonicalSiteOrigin(origin)!==origin||!/\.[a-z]{2,63}$/.test(origin)||/\.(?:local|internal|localhost|test|invalid)$/.test(origin)||
+    !/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(origin))throw new Error('Central service profile unavailable');
+  return origin;
+}
+if(!service||Object.keys(service).sort().join(',')!=='production,staging'||
+  !service.staging||Object.keys(service.staging).sort().join(',')!=='issuer,outbound_public_key,resource'||
+  !service.production||Object.keys(service.production).sort().join(',')!=='issuer,resource'||
+  typeof service.staging.outbound_public_key!=='string'||!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(service.staging.outbound_public_key)||
+  new Set([serviceOrigin(service.staging.issuer,''),serviceOrigin(service.staging.resource,'/mcp'),
+    serviceOrigin(service.production.issuer,''),serviceOrigin(service.production.resource,'/mcp')]).size!==4)throw new Error('Central service profile unavailable');
+export const PRODUCTION = Object.freeze({issuer:service.production.issuer,resource:service.production.resource});
 export const STAGING = Object.freeze({
   authName: 'webactueel-central-auth-staging',
   resourceName: 'webactueel-central-mcp-staging',
-  issuer: 'https://webactueel-central-auth-staging.andrew-baeten.workers.dev',
-  resource: 'https://webactueel-central-mcp-staging.andrew-baeten.workers.dev/mcp',
+  issuer: service.staging.issuer,
+  resource: service.staging.resource,
+  outboundPublicKey: service.staging.outbound_public_key,
   tenant: 'team-webactueel-staging',
   secretName: 'central-auth-staging-github-oauth-secret',
 });

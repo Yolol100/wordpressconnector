@@ -1,5 +1,5 @@
 import { bindings, defineConfig, exports as workerExports } from "cf/config";
-import { STAGING, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
+import {STAGING, PRODUCTION, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
 
 import { outboundPilot } from "./outbound-pilot-config.mjs";
 
@@ -56,8 +56,8 @@ export default defineConfig(({ mode, isPreview }) => {
         SITE_PRIVATE_VAULT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.vault}),
         SITE_PRIVATE_EGRESS_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.egress}),
       }:{}),
-      AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : "https://webactueel-central-auth.andrew-baeten.workers.dev"),
-      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : "https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp"),
+      AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
+      MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),
       REGISTRY: bindings.d1({
         name: (pilot || vpc?.registryId) ? "webactueel-wordpress-live-read" : staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",

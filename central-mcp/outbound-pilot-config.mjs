@@ -39,7 +39,9 @@ export function outboundPilot(env,staging,protectedRegistryId,vpc) {
      retiredClients.includes(env.CENTRAL_STAGING_GITHUB_CLIENT_ID))
     throw new Error('Pilot browser client and retired enrollment clients must be distinct');
   const owner=ref(env,'CENTRAL_STAGING_GITHUB_USER_ID',/^[1-9][0-9]{2,19}$/);
-  const serverKey=publicKey(env,'CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY');
+  const serverKey=STAGING.outboundPublicKey;
+  if(env.CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY!==undefined&&publicKey(env,'CENTRAL_OUTBOUND_SERVER_PUBLIC_KEY')!==serverKey)
+    throw new Error('Outbound signer does not match the shared release profile');
   const rate=Number(ref(env,'CENTRAL_OUTBOUND_RATE_NAMESPACE',/^[1-9][0-9]{4,8}$/));
   return {registry,store,signer,result,browser,client,owner,serverKey,rate,retiredClients};
 }

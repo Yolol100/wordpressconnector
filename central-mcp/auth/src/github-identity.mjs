@@ -1,4 +1,4 @@
-import {STAGING} from '../../staging-config.mjs';
+import {STAGING, PRODUCTION} from '../../staging-config.mjs';
 
 // GitHub is used only to authenticate a central human principal.
 // Never forward or persist its token, and never treat it as WordPress permission.
@@ -22,8 +22,8 @@ export function loginConfig(env) {
   const issuer = checkedUrl(env.ISSUER);
   const resource = checkedUrl(env.MCP_SERVER_URL);
   const staging = env.DEPLOYMENT_MODE === 'staging';
-  const expectedIssuer = staging ? STAGING.issuer : 'https://webactueel-central-auth.andrew-baeten.workers.dev';
-  const expectedResource = staging ? STAGING.resource : 'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp';
+  const expectedIssuer = staging ? STAGING.issuer : PRODUCTION.issuer;
+  const expectedResource = staging ? STAGING.resource : PRODUCTION.resource;
   if ((env.DEPLOYMENT_MODE !== undefined && env.DEPLOYMENT_MODE !== 'production' && !staging) ||
       env.ISSUER !== expectedIssuer || env.MCP_SERVER_URL !== expectedResource ||
       issuer.pathname !== '/' || resource.pathname !== '/mcp' ||

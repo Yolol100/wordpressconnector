@@ -25,6 +25,15 @@ This profile provides only `connector.discover` and `site.identity.inspect`. Con
 
 ## Outbound read (one-click staging candidate)
 
+One package serves every independently approved HTTPS WordPress installation.
+The packaged `central-service.json` is the single public service trust profile,
+shared by the WordPress code and both central Workers. Its endpoints describe
+the control plane, not an authorized customer site. No per-site build, URL
+hardcode, secret, or setup field is needed. Only the private origin approval
+and actual owner consent determine access. A service-domain migration must
+coordinate verified DNS, OAuth callbacks, package trust and existing grants;
+never substitute an unverified address or remove the pinned service identity.
+
 Install and activate the same verified Connector on an independently approved
 staging site. In the WordPress Plugins row or Settings → Webactueel leestoegang,
 choose **Verbinden met Webactueel**. The explicit action approves only the local

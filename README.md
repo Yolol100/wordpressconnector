@@ -8,7 +8,7 @@ WordPress Connector is the canonical Webactueel bridge for controlled WordPress 
 
 **Source and release status:** Use [GitHub Releases](https://github.com/Yolol100/wordpressconnector/releases) for the current installable version. This README does not imply that the latest source on `main` has been packaged or installed on any WordPress site. A newer release requires its own version, verified package, approval, and site-specific rollout/rollback evidence.
 
-**Developer profile:** [Andrew Baeten](https://github.com/Yolol100) · [GitHub project index](https://github.com/Yolol100?tab=repositories)
+**Scope:** One connector for independently authorized WordPress installations, regardless of customer domain. Central service identity is defined by the single [public package profile](plugin/wordpressconnector/central-service.json), not by a managed website.
 
 **1.19.8 audit hardening:** WordPress plugin activation follows native activation hooks; WordPress.org plugin and theme installs reject noncanonical download URLs, including filtered API substitutions. Browser-active HTML/JavaScript/CSS file creation and deletion require explicit risk acknowledgement and independent readback. A disposable Docker WordPress test exercises real package installation and lifecycle; production hosts still require staging acceptance. Private site enumeration and unrestricted public_html access are not available through this public GitHub transport.
 

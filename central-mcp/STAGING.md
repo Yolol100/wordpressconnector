@@ -9,7 +9,7 @@ Use `cf --mode staging` (the pinned local CLI via `npx cf`); never deploy this c
 Staging uses:
 - `webactueel-central-auth-staging` and `webactueel-central-mcp-staging` Workers, with the resource binding targeting only the staging auth Worker.
 - A dedicated EU D1 registry and KV namespace, not the existing production-intended IDs.
-- A separate GitHub OAuth application with the exact callback `https://webactueel-central-auth-staging.andrew-baeten.workers.dev/callback`, and a verified allowed user.
+- A separate GitHub OAuth application with the exact callback at the staging authentication origin in the [public package profile](../plugin/wordpressconnector/central-service.json) plus `/callback`, and a verified allowed user.
 - A separate `central-auth-staging-github-oauth-secret` entry in the account Secrets Store. Cloudflare currently supports one Secrets Store per account, so use a distinct secret entry, not a shared secret value or a second store.
 - A separate `team-webactueel-staging` tenant with no implicit memberships or site grants.
 

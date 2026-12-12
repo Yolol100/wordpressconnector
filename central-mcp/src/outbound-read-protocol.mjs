@@ -1,11 +1,12 @@
 // Internal, disabled-by-default protocol. This is not a grant store or an HTTP route.
 import { canonicalSiteOrigin } from './site-policy.mjs';
 import { IDENTITY_FIELDS } from './site-read-broker.mjs';
+import { STAGING } from '../staging-config.mjs';
 
 const domain='webactueel/wordpress-outbound-read/v1';
 export const OUTBOUND_ACTION='site.identity.inspect';
 export const OUTBOUND_CONFIGURE_PATH='/wordpress/outbound-configure';
-export const OUTBOUND_AUDIENCE='https://webactueel-central-mcp-staging.andrew-baeten.workers.dev';
+export const OUTBOUND_AUDIENCE=new URL(STAGING.resource).origin;
 const hex=/^[a-f0-9]{32}$/;
 const b64=/^[A-Za-z0-9_-]{86}$/;
 const encoder=new TextEncoder();
