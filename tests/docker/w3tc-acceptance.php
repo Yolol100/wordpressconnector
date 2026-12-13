@@ -50,6 +50,18 @@ function expired_cache($cache,string $key):bool{
  // W3TC disk basic may retain a stale record for refresh; it must no longer be fresh.
  return is_array($r)&&(($r[0]??null)===null||($r[1]??false)===true);
 }
+function page_http(string $url):array{
+ $parts=wp_parse_url($url);
+ $path=(string)($parts['path']??'/');
+ if(isset($parts['query']))$path.='?'.$parts['query'];
+ if(!str_starts_with($path,'/')||str_starts_with($path,'//'))throw new RuntimeException('Invalid frontend cache URL');
+ $headers=[];$ch=curl_init('http://127.0.0.1'.$path);
+ curl_setopt_array($ch,[CURLOPT_HTTPHEADER=>['Host: qa.invalid','Accept: text/html','Accept-Encoding: identity'],CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_TIMEOUT=>20,CURLOPT_HEADERFUNCTION=>static function($c,$line)use(&$headers){if(str_contains($line,':')){[$k,$v]=explode(':',$line,2);$headers[strtolower(trim($k))]=trim($v);}return strlen($line);}]);
+ $body=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$ms=curl_getinfo($ch,CURLINFO_TOTAL_TIME)*1000;curl_close($ch);
+ if(!is_string($body))throw new RuntimeException('Frontend cache HTTP request failed');
+ return ['http'=>$status,'body'=>$body,'bytes'=>strlen($body),'ms'=>$ms,'headers'=>$headers];
+}
+function cache_percentile(array $values,float $p):float{sort($values,SORT_NUMERIC);return round($values[max(0,(int)ceil(count($values)*$p)-1)],3);}
 try{
  $config=w3tc_config();
  require_qa($config->get_boolean('pgcache.enabled')&&$config->get_string('pgcache.engine')==='file','w3tc_native_disk_basic_config');
@@ -94,6 +106,48 @@ try{
  require_qa($cache->set($home,$vh,600,''),'w3tc_native_home_repopulated');
  $r=toolcall($owner,'wp_cache_flush',['scope'=>'all','confirm'=>true,'dry_run'=>false]);
  check($r['ok']&&($r['data']['purge_dispatched']??false)===true&&expired_cache($cache,$a)&&expired_cache($cache,$b)&&expired_cache($cache,$home),'w3tc_native_all_invalidates_fixtures');
+ // Measure the actual public frontend page-cache path, not just Cache_File::set().
+ // Prime a unique anonymous HTML page, change its DB row without WordPress hooks,
+ // and prove the next request still receives the cached old response.
+ require_qa(defined('WP_CACHE')&&WP_CACHE&&is_file(WP_CONTENT_DIR.'/advanced-cache.php'),'w3tc_frontend_dropin_active');
+ $original='WAQA_FRONTEND_CACHE_ORIGINAL_'.bin2hex(random_bytes(6));
+ $mutated='WAQA_FRONTEND_CACHE_MUTATED_'.bin2hex(random_bytes(6));
+ $frontId=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'Disposable W3TC frontend cache','post_name'=>'wa-w3tc-frontend-'.bin2hex(random_bytes(4)),'post_content'=>$original],true);
+ if(is_wp_error($frontId)||!$frontId)throw new RuntimeException('Frontend cache page fixture failed');
+ $ids[]=(int)$frontId;
+ \\W3TC\\Dispatcher::component('CacheFlush')->execute_delayed_operations();
+ $frontUrl=get_permalink($frontId);
+ require_qa(is_string($frontUrl)&&wp_parse_url($frontUrl,PHP_URL_HOST)==='qa.invalid','w3tc_frontend_cache_canonical_url');
+ $frontKey=$grabber->_get_page_key($extension,$frontUrl);
+ require_qa(is_string($frontKey)&&$frontKey!=='','w3tc_frontend_cache_exact_key');
+ $cacheKeys[]=$frontKey;
+ $cache->hard_delete($frontKey,'');
+ $first=page_http($frontUrl);
+ require_qa($first['http']===200&&str_contains($first['body'],$original),'w3tc_frontend_cache_initial_miss');
+ // Direct SQL is confined to the disposable test row and deliberately skips save_post
+ // / cache-purge hooks, so only a genuine frontend cache hit can return the old body.
+ global $wpdb;
+ $updated=$wpdb->update($wpdb->posts,['post_content'=>$mutated],['ID'=>$frontId],['%s'],['%d']);
+ require_qa($updated===1,'w3tc_frontend_fixture_db_mutation');
+ $second=page_http($frontUrl);
+ require_qa($second['http']===200&&str_contains($second['body'],$original)&&!str_contains($second['body'],$mutated),'w3tc_frontend_cache_real_hit');
+ $hitTimes=[];$missTimes=[];$hitBytes=0;$missBytes=0;
+ for($i=0;$i<10;$i++){
+  $hit=page_http($frontUrl);
+  require_qa($hit['http']===200&&str_contains($hit['body'],$original)&&!str_contains($hit['body'],$mutated),'w3tc_frontend_cache_hit_sample_'.$i);
+  $hitTimes[]=$hit['ms'];$hitBytes=$hit['bytes'];
+ }
+ for($i=0;$i<10;$i++){
+  $cache->hard_delete($frontKey,'');
+  $miss=page_http($frontUrl);
+  require_qa($miss['http']===200&&str_contains($miss['body'],$mutated),'w3tc_frontend_cache_miss_sample_'.$i);
+  $missTimes[]=$miss['ms'];$missBytes=$miss['bytes'];
+ }
+ $r=toolcall($owner,'wp_cache_flush',['scope'=>'post','post_id'=>$frontId,'confirm'=>true,'dry_run'=>false]);
+ check($r['ok']&&expired_cache($cache,$frontKey),'w3tc_frontend_cache_connector_post_purge');
+ $afterPurge=page_http($frontUrl);
+ check($afterPurge['http']===200&&str_contains($afterPurge['body'],$mutated),'w3tc_frontend_cache_after_purge_fresh_content');
+ echo 'W3TC_FRONTEND_CACHE_METRICS '.json_encode(['samples'=>10,'hit_p50_ms'=>cache_percentile($hitTimes,.5),'hit_p95_ms'=>cache_percentile($hitTimes,.95),'miss_p50_ms'=>cache_percentile($missTimes,.5),'miss_p95_ms'=>cache_percentile($missTimes,.95),'hit_bytes'=>$hitBytes,'miss_bytes'=>$missBytes,'real_hit_proof'=>'DB content changed without hooks; cached original response persisted','purge_proof'=>'targeted Connector post purge returned fresh DB content'],JSON_THROW_ON_ERROR).PHP_EOL;
 }catch(Throwable $e){$fail[]='exception:'.get_class($e).':'.$e->getMessage();}
 finally{
  if($cache instanceof \W3TC\Cache_File)foreach($cacheKeys as $k)$cache->hard_delete($k,'');
