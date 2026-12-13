@@ -31,6 +31,27 @@ function issue(string $client,string $verifier,string $redirect,?string $aud=nul
  'code_challenge_method'=>'S256','aud'=>$aud??Cowboy_MCP_OAuth::resource_url(),'scope'=>'mcp mcp:settings']);
  $codes[]=$c;return $c;
 }
+function oauth_store_digest():string{
+ global $wpdb;
+ $values=[];
+ foreach([Cowboy_MCP_OAuth::CLIENTS_OPTION,Cowboy_MCP_OAuth::TOKENS_OPTION,Cowboy_MCP_OAuth::REFRESH_OPTION] as $option){
+  $values[$option]=$wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name=%s",$option));
+ }
+ return hash('sha256',serialize($values));
+}
+function exchange_under_store_contention(array $args,string $label):array{
+ global $wpdb;
+ $name='|'.$wpdb->options.'|cowboy_mcp_oauth';
+ $held=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(SHA1(CONCAT(DATABASE(),%s)),0)',$name));
+ if((string)$held!=='1')throw new RuntimeException('Could not hold OAuth store lock in controller');
+ $before=oauth_store_digest();
+ try{
+  $r=exchange($args);
+  check($r['http']===503&&($r['data']['error']??'')==='temporarily_unavailable',$label.'_busy');
+  check(hash_equals($before,oauth_store_digest()),$label.'_store_unchanged');
+  return $r;
+ }finally{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(SHA1(CONCAT(DATABASE(),%s)))',$name));}
+}
 global $wpdb;
 $original=get_option('cowboy_mcp_settings',[]);
 $redirect='http://127.0.0.1:17891/callback';
@@ -78,6 +99,13 @@ try{
  $at=$r['data']['access_token'];$rt=$r['data']['refresh_token'];
  check(($r['data']['scope']??null)==='mcp'&&str_contains($r['headers']['cache-control']??'','no-store'),'scope_clamped_and_no_store');
  check(exchange($args)['http']===400,'authorization_code_single_use');
+ // A busy common store must leave a new code and all durable token rows unchanged.
+ $args['code']=issue($client,$v,$redirect);
+ $locked=exchange_under_store_contention($args,'authorization_store_contention');
+ $retry=exchange($args);
+ check(okToken($retry),'authorization_store_retry');
+ if(okToken($retry)){$at=$retry['data']['access_token'];$rt=$retry['data']['refresh_token'];}
+ elseif(okToken($locked)){$at=$locked['data']['access_token'];$rt=$locked['data']['refresh_token'];}
  $r=rpc($at,'initialize',['protocolVersion'=>'2025-11-25','capabilities'=>(object)[],'clientInfo'=>['name'=>'OAuth QA','version'=>'1']]);
  check($r['http']===200&&isset($r['data']['result']),'oauth_mcp_initialize');
  $r=rpc($at,'tools/list');
@@ -92,8 +120,11 @@ try{
  // Verify the resource binding directly on a deliberately wrong-audience fixture.
  $foreign=Cowboy_MCP_OAuth::issue_tokens(1,$client,'https://other.invalid/mcp','mcp');
  check(is_wp_error(Cowboy_MCP_OAuth::validate_access_token($foreign['access_token'])),'foreign_audience_refused');
- $r=exchange(['grant_type'=>'refresh_token','client_id'=>$client,'refresh_token'=>$rt]);
+ $refreshArgs=['grant_type'=>'refresh_token','client_id'=>$client,'refresh_token'=>$rt];
+ $locked=exchange_under_store_contention($refreshArgs,'refresh_store_contention');
+ $r=exchange($refreshArgs);
  check(okToken($r),'refresh_rotation');
+
  $new=$r['data']['access_token']??'';
  check(rpc($at,'tools/list')['http']===401,'old_access_revoked_on_refresh');
  check($new!==''&&rpc($new,'tools/list')['http']===200,'rotated_access_works');
