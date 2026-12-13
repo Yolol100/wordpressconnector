@@ -166,5 +166,33 @@ for name in old['metrics']:
     assert a['success'] == b['success'] == 20
     metrics[name] = {'old': a, 'new': b, 'new_vs_old_p50_ratio': round(b['p50_ms']/a['p50_ms'], 3)}
 print('COMPARISON_MATCHED_RESULT', json.dumps({'runtime':old['runtime'],'fixture_pages':20,'id_sort_regression':{'old':old['id_sort'],'new':new['id_sort']},'list_order':'date DESC, unique dates opposite insertion IDs','samples_per_operation_per_version':20,'min_request_gap_ms':600,'metrics':metrics,'catalog_counts':{'old_semantic_actions':old['catalog_count'],'new_semantic_tools':new['catalog_count']},'entrypoint_counts':{'old':old['entrypoint_count'],'new':new['entrypoint_count']},'profile':'documented client routes; catalog resource plus cowboy_run','authentication':{'old':'WordPress application password over TLS','new':'native Connector bearer over TLS'},'frontend_cache':'not_tested','external_oauth':'not_tested','provider_parity':'not_tested','note':'Different API payloads, counts, auth mechanisms and sequential order; no claim of equivalent coverage or live hosting performance.'},separators=(',',':')))
+def batch_result(path):
+    lines = pathlib.Path(path).read_text().splitlines()
+    r = [json.loads(line.removeprefix('COMPARISON_READ_BATCH_RESULT ')) for line in lines if line.startswith('COMPARISON_READ_BATCH_RESULT ')]
+    assert len(r) == 1
+    return r[0]
+old_batch, new_batch = map(batch_result, sys.argv[1:])
+assert old_batch['variant'] == 'old' and new_batch['variant'] == 'new'
+assert old_batch['operations_per_sample'] == new_batch['operations_per_sample'] == 20
+assert old_batch['samples'] == new_batch['samples'] == 5
+assert old_batch['fixture_unchanged'] and new_batch['fixture_unchanged']
+assert old_batch['metrics']['batch']['requests'] == new_batch['metrics']['batch']['requests'] == 1
+assert old_batch['metrics']['sequential_20']['requests'] == new_batch['metrics']['sequential_20']['requests'] == 20
+batch_metrics = {}
+for variant, result in [('old',old_batch),('new',new_batch)]:
+    m = result['metrics']
+    batch_metrics[variant] = m
+    assert m['batch']['p50_request_ms'] > 0 and m['sequential_20']['p50_sum_request_ms'] > 0
+    assert m['batch']['p50_elapsed_ms'] > 0 and m['sequential_20']['p50_elapsed_ms'] > 0
+print('COMPARISON_READ_BATCH_MATCHED', json.dumps({
+    'operations_per_sample':20,'samples':5,'min_request_gap_ms':600,
+    'metrics':batch_metrics,
+    'new_batch_vs_sequential':{
+      'request_count_reduction':20,
+      'server_request_time_ratio':round(new_batch['metrics']['batch']['p50_request_ms']/new_batch['metrics']['sequential_20']['p50_sum_request_ms'],3),
+      'end_to_end_time_ratio':round(new_batch['metrics']['batch']['p50_elapsed_ms']/new_batch['metrics']['sequential_20']['p50_elapsed_ms'],3)
+    },
+    'note':'One MCP request carrying 20 read leaves versus 20 separate HTTPS MCP requests. Response projections differ: new batch intentionally omits metadata and author fields. Timings are local disposable Docker HTTPS, not hosted SLA.'
+},separators=(',',':')))
 print('COMPARISON_PASS')
 PY

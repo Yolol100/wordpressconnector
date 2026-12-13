@@ -68,7 +68,7 @@ function operation(string $name):array{
  if($name==='catalog'){
   if($old){
    [$r,$d]=call_tool('wordpress_connector_actions');$items=$d['actions']??null;
-   need(is_array($items)&&isset($items['post.get'],$items['post.list']),'Legacy action catalog incomplete');
+   need(is_array($items)&&isset($items['post.get'],$items['post.list'],$items['connector.read_batch']),'Legacy action catalog incomplete');
    $names=array_keys($items);
   }else{
    $uri='wordpress://tools/catalog';$r=rpc('resources/read',['uri'=>$uri]);$d=result_data($r);
@@ -81,7 +81,7 @@ function operation(string $name):array{
     need(is_array($tools)&&($group['count']??null)===count($tools),'Catalog category mismatch');
     foreach($tools as $tool){need(is_string($tool['name']??null)&&$tool['name']!=='','Missing tool name');$names[]=$tool['name'];}
    }
-   need(($catalog['total']??null)===count($names)&&in_array('wp_get_post',$names,true)&&in_array('wp_list_posts',$names,true),'Gateway catalog incomplete');
+   need(($catalog['total']??null)===count($names)&&in_array('wp_get_post',$names,true)&&in_array('wp_list_posts',$names,true)&&in_array('wp_read_batch',$names,true),'Gateway catalog incomplete');
   }
   need(count($names)>0&&count($names)===count(array_unique($names)),'Empty or duplicate action catalog');
   return [$r,count($names)];
@@ -103,6 +103,34 @@ function operation(string $name):array{
  throw new RuntimeException('Unknown benchmark operation');
 }
 function pct(array $v,float $p):float{sort($v,SORT_NUMERIC);return round($v[max(0,(int)ceil(count($v)*$p)-1)],3);}
+function batch_read_operation():array{
+ global $old,$ids;
+ if($old){
+  $ops=[];foreach($ids as $id)$ops[]=['action'=>'post.get','payload'=>['id'=>$id]];
+  [$r,$d]=call_tool('wordpress_connector_execute',['action'=>'connector.read_batch','payload'=>['operations'=>$ops],'dry_run'=>true,'confirm'=>false]);
+  need(($d['ok']??false)===true,'Legacy read batch failed');
+  $items=$d['data']['operations']??null;
+  need(is_array($items)&&count($items)===count($ids),'Legacy batch result count mismatch');
+  foreach($ids as $i=>$id){$post=$items[$i]['result']['post']??[];need(($items[$i]['action']??null)==='post.get'&&($post['id']??null)===$id&&($post['title']??null)==='WAQACOMPARISON '.($i+1)&&($post['content']??null)==='<p>'.str_repeat('Fixture content '.($i+1).'. ',64).'</p>','Legacy batch leaf mismatch '.$i);}
+ }else{
+  $calls=[];foreach($ids as $id)$calls[]=['name'=>'wp_get_post','arguments'=>['post_id'=>$id]];
+  [$r,$d]=call_tool('cowboy_run',['tool'=>'wp_read_batch','arguments'=>['calls'=>$calls]]);
+  $items=$d['results']??null;
+  need(($d['all_succeeded']??false)===true&&is_array($items)&&count($items)===count($ids),'Candidate read batch failed');
+  foreach($ids as $i=>$id){$post=$items[$i]['data']??[];need(($items[$i]['index']??null)===$i&&($items[$i]['ok']??false)===true&&($post['ID']??null)===$id&&($post['title']??null)==='WAQACOMPARISON '.($i+1)&&($post['content']??null)==='<p>'.str_repeat('Fixture content '.($i+1).'. ',64).'</p>','Candidate batch leaf mismatch '.$i);}
+ }
+ return [$r,count($ids)];
+}
+function sequential_20_operation():array{
+ global $old,$ids;
+ $start=hrtime(true);$sumMs=0.0;$sumBytes=0;
+ foreach($ids as $i=>$id){
+  if($old){[$r,$d]=call_tool('wordpress_connector_execute',['action'=>'post.get','payload'=>['id'=>$id],'dry_run'=>true,'confirm'=>false]);need(($d['ok']??false)===true,'Legacy sequential read failed');$post=$d['data']['post']??[];need(($post['id']??null)===$id,'Legacy sequential target mismatch');}
+  else{[$r,$post]=call_tool('cowboy_run',['tool'=>'wp_get_post','arguments'=>['post_id'=>$id]]);need(($post['ID']??null)===$id,'Candidate sequential target mismatch');}
+  $sumMs+=$r['ms'];$sumBytes+=$r['bytes'];
+ }
+ return [['http'=>200,'ms'=>$sumMs,'bytes'=>$sumBytes,'elapsed_ms'=>round((hrtime(true)-$start)/1000000,3)],count($ids)];
+}
 try{
  add_filter('pre_wp_mail','__return_true');
  for($i=1;$i<=20;$i++){
@@ -164,6 +192,21 @@ try{
  $unchanged=fixture_fingerprint($ids)===$hash;
  need($unchanged,'Read benchmark modified fixture');
  echo 'COMPARISON_RESULT '.json_encode(['variant'=>$variant,'plugin_version'=>$expected,'runtime'=>[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()],'fixture_sha256'=>$hash,'sample_count'=>COMPARISON_SAMPLES,'entrypoint_count'=>count($entrypoints),'min_request_gap_ms'=>600,'anonymous_denied'=>true,'fixture_unchanged'=>$unchanged,'catalog_count'=>$count,'id_sort'=>$idSort,'metrics'=>$metrics],JSON_THROW_ON_ERROR).PHP_EOL;
+ // Compare 20 identical reads as one bounded batch versus 20 ordinary calls.
+ // Five samples keep the enforced 600 ms request spacing and total CI runtime bounded.
+ sequential_20_operation();batch_read_operation();
+ $batchSamples=[];$batchElapsed=[];$batchBytes=[];$sequentialSamples=[];$sequentialElapsed=[];$sequentialBytes=[];
+ for($i=0;$i<5;$i++){
+  if($i%2===0){[$seq]=sequential_20_operation();[$bat]=batch_read_operation();}
+  else{[$bat]=batch_read_operation();[$seq]=sequential_20_operation();}
+  $batchSamples[]=$bat['ms'];$batchElapsed[]=$bat['elapsed_ms'];$batchBytes[]=$bat['bytes'];
+  $sequentialSamples[]=$seq['ms'];$sequentialElapsed[]=$seq['elapsed_ms'];$sequentialBytes[]=$seq['bytes'];
+ }
+ $batchUnchanged=fixture_fingerprint($ids)===$hash;need($batchUnchanged,'Read batch modified fixture');
+ echo 'COMPARISON_READ_BATCH_RESULT '.json_encode(['variant'=>$variant,'operations_per_sample'=>count($ids),'samples'=>5,'min_request_gap_ms'=>600,'fixture_unchanged'=>$batchUnchanged,'metrics'=>[
+  'batch'=>['requests'=>1,'p50_request_ms'=>pct($batchSamples,.5),'p95_request_ms'=>pct($batchSamples,.95),'p50_elapsed_ms'=>pct($batchElapsed,.5),'median_response_bytes'=>(int)pct($batchBytes,.5)],
+  'sequential_20'=>['requests'=>20,'p50_sum_request_ms'=>pct($sequentialSamples,.5),'p95_sum_request_ms'=>pct($sequentialSamples,.95),'p50_elapsed_ms'=>pct($sequentialElapsed,.5),'median_total_response_bytes'=>(int)pct($sequentialBytes,.5)]
+ ]],JSON_THROW_ON_ERROR).PHP_EOL;
 }catch(Throwable $e){fwrite(STDERR,'COMPARISON_FAILURE '.$variant.' '.$e->getMessage().PHP_EOL);exit(1);}
 finally{
  if($appId!==null)WP_Application_Passwords::delete_application_password(1,$appId);
