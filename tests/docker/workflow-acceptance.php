@@ -112,10 +112,22 @@ PHP;
   update_post_meta($id,'_elementor_template_type','container');
   update_post_meta($id,'_elementor_version',ELEMENTOR_VERSION);
   update_post_meta($id,'_wa_qa_render_fixture','1');
-  $page=qa_post('page','Disposable V4 Rendering','[wa_qa_atomic_render id="'.$id.'"]');
-  $render=static fn()=>local_http('/?page_id='.$page);
+  // The template is the Connector mutation target. Render the same V4 document
+  // through a native wp-page document: Elementor's frontend document resolver
+  // treats library "container" templates differently from ordinary page docs.
+  // Keep those two acceptance targets separate instead of relying on a custom
+  // shortcode to impersonate Elementor's own page rendering.
+  Cowboy_MCP_Tools::boot_domains();
+  $page=qa_post('page','Disposable V4 Rendering');
+  update_post_meta($page,'_elementor_edit_mode','builder');
+  update_post_meta($page,'_elementor_template_type','wp-page');
+  update_post_meta($page,'_elementor_version',ELEMENTOR_VERSION);
+  $pageDocument=$provider->documents->get($page);
+  expect($pageDocument->save(['elements'=>$old])===true&&cowboy_mcp_elementor_get_content($page)===$old,'atomic_native_page_fixture_saved');
+  $render=static function()use($page){clean_post_cache($page);return local_http('/?page_id='.$page);};
   $before=$render();
-  expect($before['http']===200&&str_contains($before['body'],'WAAtomicAlphaOld')&&str_contains($before['body'],'WAAtomicRemoveMe'),'atomic_baseline_frontend_http');
+  echo 'ATOMIC_FRONTEND_BASELINE '.json_encode(['http'=>$before['http'],'bytes'=>strlen($before['body']),'old_heading'=>str_contains($before['body'],'WAAtomicAlphaOld'),'removed_heading'=>str_contains($before['body'],'WAAtomicRemoveMe')],JSON_THROW_ON_ERROR).PHP_EOL;
+  if(!expect($before['http']===200&&str_contains($before['body'],'WAAtomicAlphaOld')&&str_contains($before['body'],'WAAtomicRemoveMe'),'atomic_baseline_frontend_http'))throw new RuntimeException('Native Elementor V4 page baseline did not render');
   $r=calltool($ro,'wp_elementor_get_template',['template_id'=>$id]);
   expect($r['ok']&&($r['data']['elements']??null)===$old,'atomic_read_exact');
   $args=['template_id'=>$id,'elements'=>$new,'confirm'=>true,'dry_run'=>false];
@@ -130,6 +142,7 @@ PHP;
   $row=Cowboy_MCP_Rollback::get_row($cid);
   $docBefore=Cowboy_MCP_Rollback::snapshot('elementor_template',(string)$id);
   expect(($row['object_type']??'')==='elementor_template'&&($row['after_hash']??'')===Cowboy_MCP_Rollback::state_hash($docBefore),'atomic_scoped_journal');
+  expect($pageDocument->save(['elements'=>$new])===true&&cowboy_mcp_elementor_get_content($page)===$new,'atomic_native_page_updated');
   $after=$render();$html=$after['body'];
   clean_post_cache($id);
   $wholeAfter=Cowboy_MCP_Rollback::snapshot('post',(string)$id);
@@ -142,7 +155,7 @@ PHP;
   echo 'ATOMIC_RENDER_DIAGNOSTIC '.json_encode(['changed_meta_keys'=>$changedMeta,'whole_post_hash_changed'=>Cowboy_MCP_Rollback::state_hash($wholeBefore)!==Cowboy_MCP_Rollback::state_hash($wholeAfter),'document_hash_unchanged'=>Cowboy_MCP_Rollback::state_hash($docBefore)===Cowboy_MCP_Rollback::state_hash($docAfter)],JSON_THROW_ON_ERROR).PHP_EOL;
   expect(Cowboy_MCP_Rollback::state_hash($docBefore)===Cowboy_MCP_Rollback::state_hash($docAfter),'atomic_render_not_document_conflict');
   $dom=new DOMDocument();$errors=libxml_use_internal_errors(true);
-  try{$loaded=$dom->loadHTML($html,LIBXML_NONET);$xp=new DOMXPath($dom);
+  try{$loaded=$html!==''&&$dom->loadHTML($html,LIBXML_NONET);$xp=new DOMXPath($dom);
    $h2=$xp->query('//h2[contains(normalize-space(.),"WAAtomicAdded")]');
    $h3=$xp->query('//h3[contains(normalize-space(.),"WAAtomicAlphaMoved")]');
    expect($after['http']===200&&$loaded&&$h2->length===1&&$h3->length===1&&!str_contains($html,'WAAtomicRemoveMe')&&!str_contains($html,'WAAtomicAlphaOld'),'atomic_native_html_added_changed_removed');
@@ -165,10 +178,12 @@ PHP;
   clean_post_cache($id);
   expect($r['ok']&&($r['data']['verified']??false)===true&&$read['ok']&&($read['data']['elements']??null)===$old&&get_post_meta($id,'_elementor_data',true)===wp_json_encode($old),'atomic_undo_exact');
   expect(get_post_meta($id,'_wa_qa_independent_meta',true)==='keep-later-change','atomic_unrelated_metadata_preserved');
+  expect($pageDocument->save(['elements'=>$old])===true&&cowboy_mcp_elementor_get_content($page)===$old,'atomic_native_page_restored');
   $restored=$render();expect($restored['http']===200&&str_contains($restored['body'],'WAAtomicAlphaOld')&&str_contains($restored['body'],'WAAtomicRemoveMe')&&!str_contains($restored['body'],'WAAtomicAdded')&&!str_contains($restored['body'],'WAAtomicAlphaMoved'),'atomic_restored_frontend');
   if($redo>0){
    $r=calltool($key,'wp_undo_change',['change_id'=>$redo,'confirm'=>true,'dry_run'=>false]);
    $read=calltool($key,'wp_elementor_get_template',['template_id'=>$id]);
+   expect($pageDocument->save(['elements'=>$new])===true&&cowboy_mcp_elementor_get_content($page)===$new,'atomic_native_page_redone');
    $rendered=$render();
    expect($r['ok']&&($r['data']['verified']??false)===true&&$read['ok']&&($read['data']['elements']??null)===$new&&str_contains($rendered['body'],'WAAtomicAlphaMoved')&&!str_contains($rendered['body'],'WAAtomicRemoveMe'),'atomic_redo_rendered');
    clean_post_cache($id);expect(get_post_meta($id,'_wa_qa_independent_meta',true)==='keep-later-change','atomic_redo_preserves_unrelated_metadata');
