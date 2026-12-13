@@ -16,6 +16,9 @@ for test in tests:
     if test.name == "webactueel-registry-contract.php":
         for profile in ["core", "all"]:
             subprocess.run(["php", str(test), profile], check=True)
+    elif test.name == "webactueel-cache-provider-contract.php":
+        for profile in ["wp-rocket", "litespeed"]:
+            subprocess.run(["php", str(test), profile], check=True)
     else:
         subprocess.run(["php", str(test)], check=True)
 print("CONTROLLED_RUNTIME_PASS; real WordPress, OAuth, providers and live site are NOT_RUN")
