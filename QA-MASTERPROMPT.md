@@ -117,3 +117,9 @@ Prioriteit boven extra toolregistraties. Bestaande ChatGPT-connector kent andrew
 ### Native databaseherstel
 
 Nieuwe geïsoleerde `checkpoint-acceptance.php` voert bestaande MCP-checkpointtools daadwerkelijk uit: databasebackup, contentmanifest, read-only/confirm, webtoegang archief, corrupte synthetische SQL-waarde (zelfde rijenaantal) weigeren, exact herstel, behoud huidige sleutels en settings, herstel via automatisch pre-restore checkpoint, cleanup. Alleen de interne disposable `waqa`-database en synthetische gegevens. Geen nieuwe productietools of productiehandelingen. UpdraftPlus native back-up/restore bron op exacte versie niet toegankelijk via huidige bronverbinding; providerherstel en volledig filesysteemherstel blijven NOT_RUN. Native resultaat volgt uit CI.
+
+- [5de66ad](https://github.com/Yolol100/wordpressconnector/commit/5de66adb7ececfdb0756073f65025f440e19fa47), [Actions 49171513254](https://github.com/Yolol100/wordpressconnector/actions/runs/49171513254): 500/500 functionele checks, 100 lint; 16/16 native DB-checkpointacceptatie, inhoudsverificatie en omkeerbaar herstel, beschadigde inhoud geweigerd, actuele keys/settings behouden, Apache-archieftoegang geweigerd, cleanup PASS. Geen volledig bestands-/UpdraftPlus-herstel.
+
+### Native W3 Total Cache
+
+Pin vrije versie 2.11.1 (native API-bron https://github.com/BoldGrid/w3-total-cache/tree/2.11.1); officiële WP.org SHA-256 bestandsinventaris bij download. Test echte native Disk Basic-cacheentries voor drie synthetische URL's via provider cache-API, MCP post/home/all-invalidation, read-only weigering, onafhankelijke entries, cleanup. Provider-gedrag bij gerelateerde cache-entries hangt af van eigen purge-instellingen. Configuratielezer gebruikt vaste booleankeys via native w3tc_config()->get(), geen volledige export of geheimen. Test niet de frontend cache-hit of een LiteSpeed-server, en geen betaalde WP Rocket. Native acceptatie volgt uit CI.

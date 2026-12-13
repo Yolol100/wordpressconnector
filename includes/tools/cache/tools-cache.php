@@ -90,11 +90,16 @@ function cowboy_mcp_cache_safe_features( string $provider ): array {
         'w3tc' => get_option( 'w3tc_config', [] ),
         default => [],
     };
+    // W3TC 2.11.x persists configuration in its native config store, not
+    // necessarily in a WordPress option. Only request our fixed feature keys.
+    $native = 'w3tc' === $provider && function_exists( 'w3tc_config' ) ? w3tc_config() : null;
     $settings = [];
     foreach ( $keys as $key ) {
         $value = 'litespeed' === $provider
             ? get_option( 'litespeed.conf.' . $key, null )
-            : ( is_array( $raw ) ? ( $raw[$key] ?? null ) : null );
+            : ( is_object( $native ) && is_callable( [ $native, 'get' ] )
+                ? $native->get( $key )
+                : ( is_array( $raw ) ? ( $raw[$key] ?? null ) : null ) );
         if ( in_array( $value, [ true, 1, '1' ], true ) ) $settings[$key] = true;
         elseif ( in_array( $value, [ false, 0, '0' ], true ) ) $settings[$key] = false;
     }

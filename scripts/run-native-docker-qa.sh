@@ -124,6 +124,7 @@ PY
 download_published contact-form-7 6.1.7
 download_published updraftplus 1.26.17
 download_published redirection 5.10.1
+download_published w3-total-cache 2.11.1
 git archive --output="$tmp/source.tar" "$sha"
 tar -xf "$tmp/source.tar" -C "$tmp/source"
 password="$(python3 -c 'import secrets;print(secrets.token_hex(24))')"
@@ -246,8 +247,9 @@ PHP
 }
 activate webactueel-mcp/cowboy-mcp.php
 run_contract() {
+  contract="$1"; shift
   docker exec -e WEBACTUEEL_DOCKER_QA=1 -u www-data "$wp" php \
-    "/tmp/wa-native-qa-tests/$1.php"
+    "/tmp/wa-native-qa-tests/$contract.php" "$@"
 }
 run_contract native-contract
 run_contract oauth-contract
@@ -339,4 +341,10 @@ swap_package rollback 1.7.11-dev.1 "$baseline_archive" "$tmp/package-baseline/ma
 swap_package upgrade 1.7.11-dev.2 "$archive" "$tmp/package-a/manifest.json"
 package_qa cleanup
 echo 'NATIVE_PACKAGE_TRANSITIONS_PASS'
+# Last suite: provider config/drop-ins are confined to this disposable site.
+docker cp "$tmp/providers/w3-total-cache" "$wp:/var/www/html/wp-content/plugins/"
+docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/w3-total-cache
+activate w3-total-cache/w3-total-cache.php
+run_contract w3tc-acceptance configure
+run_contract w3tc-acceptance verify
 echo 'NATIVE_QA_PASS'
