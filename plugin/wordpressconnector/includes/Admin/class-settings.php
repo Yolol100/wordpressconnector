@@ -13,6 +13,7 @@ use Webactueel\WordPressConnector\Security\NativeOAuthServer;
 use Webactueel\WordPressConnector\Security\SitePairing;
 use Webactueel\WordPressConnector\Security\OutboundManagementAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundManagementRead;
+use Webactueel\WordPressConnector\Security\OutboundManagementWrite;
 use Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter;
 use Webactueel\WordPressConnector\Runtime\Registry;
 
@@ -246,7 +247,7 @@ final class Settings {
 		if ( 'revoke' === $decision ) {
 			$status = OutboundManagementRead::revoke();
 		} elseif ( 'approve' === $decision && isset( $_POST['wpconnector_management_actions'] ) && is_array( $_POST['wpconnector_management_actions'] ) ) {
-			$actions = wp_unslash( $_POST['wpconnector_management_actions'] );
+			$actions = array_map( 'sanitize_text_field', wp_unslash( $_POST['wpconnector_management_actions'] ) );
 			if ( $actions && count( $actions ) <= count( OutboundManagementRead::ACTIONS ) &&
 				array_values( $actions ) === $actions ) {
 				$valid = true;
@@ -277,8 +278,8 @@ final class Settings {
 		if ( ! $catalog && ! $stored ) {
 			return;
 		}
-		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Centrale beheerinventaris', 'wordpressconnector' ) . '</h3>';
-		echo '<p>' . esc_html__( 'Sta geselecteerde inventarisacties toe gedurende 30 dagen. Dit is geen schrijftoegang. Centrale synchronisatie, aparte OAuth-toestemming en een uitgevoerde leesopdracht zijn vereist; lokale toestemming alleen bewijst geen verbinding.', 'wordpressconnector' ) . '</p>';
+		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Centrale beheerrechten', 'wordpressconnector' ) . '</h3>';
+		echo '<p>' . esc_html__( 'Sta geselecteerde beheeracties toe gedurende 30 dagen. Lezen en schrijven zijn afzonderlijk. Schrijven vereist daarnaast centrale toestemming, een bevestigde opdracht en een actuele toestand. Lokale toestemming alleen bewijst geen centrale toegang.', 'wordpressconnector' ) . '</p>';
 		$status = isset( $_GET['wpconnector_management_status'] ) && is_string( $_GET['wpconnector_management_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_management_status'] ) ) : '';
 		if ( isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'wpconnector_management_status:' . $status ) ) {
 			$messages = array(
@@ -296,19 +297,23 @@ final class Settings {
 		wp_nonce_field( 'wpconnector_management_read' );
 		echo '<input type="hidden" name="action" value="wpconnector_management_read">';
 		foreach ( OutboundManagementRead::ACTIONS as $action ) {
-			$eligible = ! empty( $catalog[ $action ]['eligible'] ) && empty( $catalog[ $action ]['mutation'] ) &&
+			$eligible = ! empty( $catalog[ $action ]['eligible'] ) && ( $catalog[ $action ]['mutation'] === ( OutboundManagementWrite::ACTION === $action ) ) &&
 				empty( $catalog[ $action ]['sensitive'] ) && empty( $catalog[ $action ]['system_update'] );
 			if ( $stored ) {
 				$approved = null !== OutboundManagementAuthorization::authorization( $this->registry, $action );
 				echo '<p><code>' . esc_html( $action ) . '</code> — ' . esc_html( $approved ? __( 'Lokaal toegestaan', 'wordpressconnector' ) : __( 'Niet toegestaan', 'wordpressconnector' ) ) . '</p>';
 			} elseif ( $eligible ) {
-				echo '<p><label><input type="checkbox" name="wpconnector_management_actions[]" value="' . esc_attr( $action ) . '"> <code>' . esc_html( $action ) . '</code></label></p>';
+				echo '<p><label><input type="checkbox" name="wpconnector_management_actions[]" value="' . esc_attr( $action ) . '"> <code>' . esc_html( $action ) . '</code>';
+				if ( OutboundManagementWrite::ACTION === $action ) {
+					echo ' — ' . esc_html__( 'Schrijven: uitsluitend sitetitel en slogan, inclusief noodzakelijke controle en herstelkopie.', 'wordpressconnector' );
+				}
+				echo '</label></p>';
 			}
 		}
 		if ( $stored ) {
-			echo '<button name="wpconnector_management_decision" value="revoke" class="button">' . esc_html__( 'Trek inventaristoegang in', 'wordpressconnector' ) . '</button>';
+			echo '<button name="wpconnector_management_decision" value="revoke" class="button">' . esc_html__( 'Trek beheerrechten in', 'wordpressconnector' ) . '</button>';
 		} else {
-			echo '<button name="wpconnector_management_decision" value="approve" class="button">' . esc_html__( 'Sta geselecteerde inventaris toe', 'wordpressconnector' ) . '</button>';
+			echo '<button name="wpconnector_management_decision" value="approve" class="button">' . esc_html__( 'Sta geselecteerde beheeracties toe', 'wordpressconnector' ) . '</button>';
 		}
 		echo '</form></div>';
 	}

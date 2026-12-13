@@ -73,6 +73,29 @@ advertising the tool as usable. All mutation, content and filesystem actions
 remain outside this profile; use the existing management broker recovery
 contracts when expanding execution. No production change is authorized.
 
+The existing signed management poll now also supports a bounded mutation
+profile, initially site.identity.update for blogname and blogdescription
+only. This is not a generic write bridge. It requires a separately selected
+native action grant, current central site write grant, separate pinned OAuth
+scope sites:management-write, a stable request ID, explicit confirmation and
+the prior identity fingerprint. The native Runner performs its existing
+policy, mutation reservation and stale-state checks, with a durable verified
+before-image prepared first and independent readback afterwards. One open
+write per exact origin is enforced even across re-enrollment. A dispatched
+write is never re-leased. Unknown outcomes survive revocation and require
+independent reconciliation. Values are encrypted until terminal receipt;
+terminal central receipts retain hashes and recovery references, not text.
+No write grant or feature flag is created automatically.
+
+Apply schema-outbound-management-write.sql after the management-read
+migration only in an independently approved staging registry. Both Workers
+require OUTBOUND_MANAGEMENT_WRITE_ENABLED=1 and the existing inventory flag;
+the auth Worker additionally requires the same approved app client pin in
+OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. Neither flag is enabled by this change.
+A read-only enrollment, a file canary consent or the native action catalog
+never authorizes a write. Other registered mutations are not exposed by this
+profile.
+
 The currently deployed central app has only the limited identity-read and
 single approved staging-file-test surfaces; the native management port and
 owner-grant lifecycle for full registry coverage are not deployed.

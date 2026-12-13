@@ -7,7 +7,8 @@ import {DIRECT_MANAGEMENT_SCOPES} from '../../src/management-policy.mjs';
 const managementScopes=Object.values(DIRECT_MANAGEMENT_SCOPES);
 import {FILE_CANARY_SCOPE} from '../../src/outbound-file-canary-policy.mjs';
 import {MANAGEMENT_READ_SCOPE} from '../../src/outbound-management-read.mjs';
-const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes,FILE_CANARY_SCOPE,MANAGEMENT_READ_SCOPE];
+import {MANAGEMENT_WRITE_SCOPE} from '../../src/outbound-management-write.mjs';
+const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes,FILE_CANARY_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE];
 const direct=s=>Array.isArray(s)?s.filter(x=>allDirect.includes(x)):[];
 export function directTitleOAuthPolicy(env,base){
   const pins=new Map();
@@ -25,6 +26,8 @@ export function directTitleOAuthPolicy(env,base){
   enable(env.SITE_DIRECT_MANAGEMENT_ENABLED,env.SITE_DIRECT_MANAGEMENT_CLIENT_ID,managementScopes);
   enable(env.OUTBOUND_FILE_CANARY_ENABLED,env.OUTBOUND_FILE_CANARY_CLIENT_ID,[FILE_CANARY_SCOPE]);
   enable(env.OUTBOUND_MANAGEMENT_READ_ENABLED,env.OUTBOUND_MANAGEMENT_READ_CLIENT_ID,[MANAGEMENT_READ_SCOPE]);
+  if(env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_READ_ENABLED!=='1')throw Error('Management write requires the existing inventory transport');
+  enable(env.OUTBOUND_MANAGEMENT_WRITE_ENABLED,env.OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID,[MANAGEMENT_WRITE_SCOPE]);
   // One existing app, not another OAuth identity with overlapping privileges.
   if(new Set(pins.values()).size>1)throw Error('Direct capabilities must use the same approved client');
   function accept(request){

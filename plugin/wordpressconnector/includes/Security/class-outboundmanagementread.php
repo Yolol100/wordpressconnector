@@ -1,6 +1,6 @@
 <?php
 /**
- * Signed native management inventory on the existing outbound connection.
+ * Signed native management operations on the existing outbound connection.
  *
  * @package WordPressConnector
  */
@@ -14,9 +14,9 @@ use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Runtime\Request;
 use Webactueel\WordPressConnector\Runtime\Runner;
 
-/** Bounded inventory only. A registered mutation is never an inventory action. */
+/** Bounded native inventory and explicitly supported management writes. */
 final class OutboundManagementRead {
-	public const ACTIONS = array( 'connector.actions', 'plugin.list', 'theme.list' );
+	public const ACTIONS = array( 'connector.actions', 'plugin.list', 'theme.list', OutboundManagementWrite::ACTION );
 	private const DOMAIN = 'webactueel/wordpress-outbound-management-read/v1';
 
 	/**
@@ -41,7 +41,7 @@ final class OutboundManagementRead {
 		$catalog = $registry->catalog();
 		foreach ( self::ACTIONS as $action ) {
 			$descriptor = $catalog[ $action ] ?? null;
-			if ( ! is_array( $descriptor ) || $descriptor['mutation'] || $descriptor['sensitive'] || $descriptor['system_update'] ) {
+			if ( ! is_array( $descriptor ) || $descriptor['mutation'] !== ( OutboundManagementWrite::ACTION === $action ) || $descriptor['sensitive'] || $descriptor['system_update'] ) {
 				continue;
 			}
 			$grant = OutboundManagementAuthorization::authorization( $registry, $action );
@@ -110,7 +110,14 @@ final class OutboundManagementRead {
 				return null;
 			}
 			$job = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
-			if ( ! is_array( $job ) || 9 !== count( $job ) || array_diff( array( 'aud', 'site', 'grant', 'nonce', 'epoch', 'job', 'lease', 'exp', 'action' ), array_keys( $job ) ) ||
+			$keys = array( 'aud', 'site', 'grant', 'nonce', 'epoch', 'job', 'lease', 'exp', 'action' );
+			if ( is_array( $job ) && OutboundManagementWrite::ACTION === ( $job['action'] ?? null ) ) {
+				$keys[] = 'payload';
+				if ( ! OutboundManagementWrite::valid_payload( $job['payload'] ?? null ) ) {
+					return null;
+				}
+			}
+			if ( ! is_array( $job ) || count( $keys ) !== count( $job ) || array_diff( $keys, array_keys( $job ) ) ||
 				$job['aud'] !== $scope['aud'] || $job['site'] !== $scope['site'] || $job['grant'] !== $scope['grant'] ||
 				$job['nonce'] !== $nonce || ! self::hex( $job['epoch'], 64 ) || ! self::hex( $job['job'] ) || ! self::hex( $job['lease'] ) ||
 				! is_int( $job['exp'] ) || $job['exp'] <= time() || $job['exp'] > time() + 30 ||
@@ -222,7 +229,15 @@ final class OutboundManagementRead {
 			if ( ! $grants ) {
 				$epoch = OutboundManagementAuthorization::revocation_epoch();
 				if ( self::hex( $epoch, 64 ) ) {
-					self::send( 'revoke', $scope, array( 'nonce' => bin2hex( random_bytes( 16 ) ), 'epoch' => $epoch ), $site_key );
+					self::send(
+						'revoke',
+						$scope,
+						array(
+							'nonce' => bin2hex( random_bytes( 16 ) ),
+							'epoch' => $epoch,
+						),
+						$site_key
+					);
 				}
 				return;
 			}
@@ -264,29 +279,33 @@ final class OutboundManagementRead {
 				if ( ( $active[ $job['action'] ] ?? null ) !== $grant ) {
 					return;
 				}
-				$id     = 'management-read-' . $job['job'];
-				$result = $runner->run(
-					Request::fromArray(
-						array(
-							'version'    => 1,
-							'request_id' => $id,
-							'action'     => $job['action'],
-							'payload'    => array(),
-							'dry_run'    => true,
-							'confirm'    => false,
+				if ( OutboundManagementWrite::ACTION === $job['action'] ) {
+					$data = OutboundManagementWrite::execute( $registry, $runner, $job, $grant );
+				} else {
+					$id     = 'management-read-' . $job['job'];
+					$result = $runner->run(
+						Request::fromArray(
+							array(
+								'version'    => 1,
+								'request_id' => $id,
+								'action'     => $job['action'],
+								'payload'    => array(),
+								'dry_run'    => true,
+								'confirm'    => false,
+							)
 						)
-					)
-				);
-				if ( true !== ( $result['ok'] ?? false ) || ( $result['request_id'] ?? null ) !== $id ||
-					( $result['action'] ?? null ) !== $job['action'] || true !== ( $result['dry_run'] ?? null ) ||
-					! is_array( $result['data'] ?? null ) ) {
-					return;
+					);
+					if ( true !== ( $result['ok'] ?? false ) || ( $result['request_id'] ?? null ) !== $id ||
+						( $result['action'] ?? null ) !== $job['action'] || true !== ( $result['dry_run'] ?? null ) ||
+						! is_array( $result['data'] ?? null ) ) {
+						return;
+					}
+					$data = self::project( $registry, $job['action'], $result['data'] );
 				}
-				$data = self::project( $registry, $job['action'], $result['data'] );
 			} finally {
 				wp_set_current_user( $prior );
 			}
-			if ( null === $data || $job['exp'] <= time() || OutboundManagementAuthorization::authorization( $registry, $job['action'] ) !== $grant ) {
+			if ( null === $data || ( OutboundManagementWrite::ACTION !== $job['action'] && $job['exp'] <= time() ) || OutboundManagementAuthorization::authorization( $registry, $job['action'] ) !== $grant ) {
 				return;
 			}
 			self::send(

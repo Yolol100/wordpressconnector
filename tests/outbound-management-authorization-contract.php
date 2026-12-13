@@ -47,8 +47,10 @@ namespace {
 	require $root . 'Runtime/class-registry.php';
 	require $root . 'Security/class-outboundmanagementauthorization.php';
 	require $root . 'Runtime/class-request.php';
+	require $root . 'Security/class-outboundmanagementwrite.php';
 	require $root . 'Security/class-outboundmanagementread.php';
 	function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
+	function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 	function wp_cache_delete( $key, $group ) { return true; }
 	function get_option( $key, $default ) { return $GLOBALS['options'][ $key ] ?? $default; }
 	function add_option( $key, $value, $deprecated, $autoload ) {
@@ -194,5 +196,27 @@ namespace {
 		ManagementRead::tick( $registry, $runner );
 		check_grant( count( $GLOBALS['fixture_calls'] ) === 2 && 0 === get_current_user_id(), 'Signed lease denied: ' . $mode );
 	}
-	echo "PASS: native signed management inventory, actual catalog, bounded projection, wrong lease and revoked grant denial\n";
+	// A write is a different signed envelope, not an inventory job with arbitrary payload.
+	$scope = array( 'aud' => 'https://central.example.org', 'site' => $GLOBALS['origin'], 'grant' => $GLOBALS['binding'] );
+	$epoch = str_repeat( 'a', 64 );
+	$nonce = str_repeat( 'b', 32 );
+	$allowed = array( 'site.identity.update' => array( 'epoch' => $epoch, 'owner' => 42, 'expires_at' => time() + 60 ) );
+	$job = $scope + array( 'nonce' => $nonce, 'epoch' => $epoch, 'job' => str_repeat( 'c', 32 ), 'lease' => str_repeat( 'd', 32 ), 'exp' => time() + 25, 'action' => 'site.identity.update', 'payload' => array( 'fields' => array( 'blogname' => 'New fixture title' ), 'expected_fingerprint' => str_repeat( 'e', 64 ) ) );
+	$verify = static function ( array $job, array $grants ) use ( $scope, $nonce ) {
+		$body = wp_json_encode( $job );
+		$sig = sodium_bin2base64( sodium_crypto_sign_detached( "webactueel/wordpress-outbound-management-read/v1\njob\n" . $body, $GLOBALS['fixture_server_secret'] ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+		return ManagementRead::verify_job( $scope, $grants, $nonce, $body, $sig, $GLOBALS['fixture_keys'][1] );
+	};
+	check_grant( $job === $verify( $job, $allowed ), 'Exact signed write lease accepted' );
+	check_grant( null === $verify( $job, array() ), 'Write needs its own local grant' );
+	$bad = $job;
+	$bad['payload']['fields'] = array( 'siteurl' => 'https://other.example.org' );
+	check_grant( null === $verify( $bad, $allowed ), 'Signed generic option rejected' );
+	$bad = $job;
+	$bad['payload']['expected_fingerprint'] = 'bad';
+	check_grant( null === $verify( $bad, $allowed ), 'Signed write without exact state guard rejected' );
+	$bad = $job;
+	unset( $bad['payload'] );
+	check_grant( null === $verify( $bad, $allowed ), 'Signed write without payload rejected' );
+	echo "PASS: native signed management inventory, actual catalog, bounded projection, wrong lease and revoked grant denial; bounded signed write envelope\n";
 }

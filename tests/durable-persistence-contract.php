@@ -427,3 +427,68 @@ $GLOBALS['durable_fail_scan'] = false;
 
 echo 'durable persistence, recovery inspection, privacy and cleanup contract OK (' . $GLOBALS['durable_assertions'] . " assertions)\n";
 
+
+// Reuse this actual Runner and durable WordPress storage fixture. The only
+// stand-ins here are the pre-existing signed connection and admin identity.
+final class DurableManagementConnection {
+    public static function setup_available(): bool { return true; }
+    public static function configured_keys(): array { return array('', ''); }
+    public static function scheduled_binding($a,$b): string { return str_repeat('a',32); }
+}
+final class DurableManagementReadGrant {
+    public static function origin(): string { return 'https://fixture.example.org'; }
+    public static function current($a,$b): string { return str_repeat('b',32); }
+}
+class_alias(DurableManagementConnection::class, 'Webactueel\WordPressConnector\Security\OutboundReadClient');
+class_alias(DurableManagementReadGrant::class, 'Webactueel\WordPressConnector\Security\OutboundLocalAuthorization');
+if (!defined('WPCONNECTOR_VERSION')) define('WPCONNECTOR_VERSION','fixture');
+function get_current_user_id(): int { return 42; }
+function get_userdata($id) { return $id===42 ? (object)array('ID'=>42) : false; }
+function user_can($id,$capability): bool { return $id===42 && current_user_can($capability); }
+function is_admin(): bool { return true; }
+function is_multisite(): bool { return false; }
+function sanitize_text_field($value): string { return trim(strip_tags($value)); }
+
+foreach (array('/Adapters/class-siteidentityadapter.php','/Security/class-outboundmanagementauthorization.php','/Security/class-outboundmanagementwrite.php') as $file) require_once $root.$file;
+use Webactueel\WordPressConnector\Adapters\SiteIdentityAdapter;
+use Webactueel\WordPressConnector\Security\OutboundManagementAuthorization as ManagementGrant;
+use Webactueel\WordPressConnector\Security\OutboundManagementWrite as ManagementWrite;
+use Webactueel\WordPressConnector\Support\Fingerprint;
+
+$originalIdentity = array('blogname'=>'Fixture original title','blogdescription'=>'Fixture original tagline','timezone_string'=>'UTC','WPLANG'=>'nl_NL');
+foreach ($originalIdentity as $key=>$value) update_option($key,$value);
+update_option('admin_email','fixture@example.invalid');
+(new SiteIdentityAdapter())->register($registry);
+$expected=Fingerprint::make($originalIdentity);
+$writeFields=array('blogname'=>'Fixture updated title','blogdescription'=>'Fixture updated tagline');
+$writeJob=static function(string $letter, array $grant, string $fingerprint) use ($writeFields): array {
+    return array('action'=>'site.identity.update','job'=>str_repeat($letter,32),'epoch'=>$grant['epoch'],'exp'=>time()+25,
+        'payload'=>array('fields'=>$writeFields,'expected_fingerprint'=>$fingerprint));
+};
+$unapproved=array('epoch'=>str_repeat('a',64),'owner'=>42,'expires_at'=>time()+60);
+durableAssert(ManagementWrite::execute($registry,$runner,$writeJob('a',$unapproved,$expected),$unapproved)===array('status'=>'denied'), 'Existing read connection alone authorized a mutation.');
+durableAssert(ManagementGrant::approve($registry,array('site.identity.update')), 'Explicit native identity update grant not persisted.');
+$grant=ManagementGrant::authorization($registry,'site.identity.update');
+durableAssert(is_array($grant),'Exact native write grant unavailable.');
+$stale=$writeJob('b',$grant,str_repeat('0',64));
+durableAssert(ManagementWrite::execute($registry,$runner,$stale,$grant)===array('status'=>'denied')&&get_option('blogname')===$originalIdentity['blogname'], 'Stale write changed WordPress options.');
+$GLOBALS['durable_fail_update']='wpconnector_snapshot_';
+$noBackup=$writeJob('c',$grant,$expected);
+durableAssert(ManagementWrite::execute($registry,$runner,$noBackup,$grant)===array('status'=>'denied')&&get_option('blogname')===$originalIdentity['blogname'], 'Mutation proceeded without verified recovery snapshot.');
+$GLOBALS['durable_fail_update']='';
+$invalid=$writeJob('d',$grant,$expected);
+$invalid['payload']['fields']=array('admin_email'=>'not-allowed@example.invalid');
+durableAssert(ManagementWrite::execute($registry,$runner,$invalid,$grant)===array('status'=>'denied')&&get_option('admin_email')==='fixture@example.invalid','Generic sensitive option write accepted.');
+$valid=$writeJob('e',$grant,$expected);
+$receipt=ManagementWrite::execute($registry,$runner,$valid,$grant);
+$afterIdentity=array_replace($originalIdentity,$writeFields);
+$recovery='management-write-'.$valid['job'];
+durableAssert(($receipt['status']??null)==='verified'&&$receipt['before_fingerprint']===$expected&&$receipt['after_fingerprint']===Fingerprint::make($afterIdentity)&&$receipt['fields']===$writeFields&&$receipt['recovery_id']===$recovery, 'Actual native Runner write/readback receipt unavailable: '.json_encode($receipt));
+durableAssert(get_option('blogname')===$writeFields['blogname']&&get_option('blogdescription')===$writeFields['blogdescription']&&get_option('timezone_string')==='UTC'&&get_option('admin_email')==='fixture@example.invalid','Native site identity write touched unexpected state.');
+durableAssert(($proc->get($recovery)['state']??null)==='completed'&&($proc->get($recovery)['ok']??null)===true&&($snap->get($recovery)['payload']['fields']??null)===$originalIdentity,'Native durable result or exact recovery missing.');
+durableAssert(ManagementWrite::execute($registry,$runner,$valid,$grant)===array('status'=>'unknown')&&get_option('blogname')===$writeFields['blogname'], 'Repeated signed lease was not refused.');
+$restore=$runner->run(Request::fromArray(array('version'=>1,'request_id'=>'management-identity-fixture-restore','action'=>'connector.rollback','payload'=>array('request_id'=>$recovery),'dry_run'=>false,'confirm'=>true)));
+durableAssert(($restore['ok']??false)===true&&get_option('blogname')===$originalIdentity['blogname']&&get_option('blogdescription')===$originalIdentity['blogdescription'], 'Existing native rollback could not restore exact before-image.');
+durableAssert(ManagementGrant::revoke(),'Could not revoke native standing permission.');
+durableAssert(ManagementWrite::execute($registry,$runner,$writeJob('f',$grant,$expected),$grant)===array('status'=>'denied')&&get_option('blogname')===$originalIdentity['blogname'],'Revoked local write grant still usable.');
+echo "PASS: actual native Runner site identity mutation, stale denial, verified pre-write recovery, durable outcome, independent readback, replay denial and rollback\n";

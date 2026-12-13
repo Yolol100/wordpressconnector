@@ -26,6 +26,7 @@ For full historic release notes and security boundaries, see https://github.com/
 == Changelog ==
 
 = 1.20.31 =
+* Candidate only: signed native inventory and bounded title/tagline writes on the existing connection, separate explicit read/write scopes, native pre-write recovery, stale-state and readback checks. No live write enablement.
 * Unpublished candidate: native standing-management authorization foundation based on the existing action registry. No new remote write endpoints or automatically enabled permissions.
 
 = 1.20.30 =

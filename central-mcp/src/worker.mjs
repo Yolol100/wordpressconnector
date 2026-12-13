@@ -12,6 +12,7 @@ import {fileCanaryReady,fileCanaryTool,fileCanaryScopeChallenge,isFileCanaryRout
 import {FILE_CANARY_SCOPE} from './outbound-file-canary-policy.mjs';
 import {MANAGEMENT_READ_SCOPE,MANAGEMENT_READ_ACTIONS,managementReadReady,managementReadTool,managementReadScopeChallenge,isManagementReadRoute,handleManagementReadHttp} from './outbound-management-read.mjs';
 import {STAGING} from '../staging-config.mjs';
+import {MANAGEMENT_WRITE_SCOPE,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from './outbound-management-write.mjs';
 import { delegateDraftTitle, draftTitleAvailable, DRAFT_TITLE_SCOPE } from './draft-title-delegation.mjs';
 import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
 import {DIRECT_DRAFT_TITLE_SCOPE} from './direct-draft-title-broker.mjs';
@@ -118,6 +119,23 @@ function createServer() {
         if(!actor.scopes.includes(MANAGEMENT_READ_SCOPE))return await managementReadScopeChallenge(bindings,actor,site_url,action);
         return toolResponse(await managementReadTool(bindings,actor,site_url,action,job_id));
       }catch{return toolFailure();}
+    });
+  }
+
+  if(managementWriteReady(bindings)){
+    server.registerTool('wordpress_management_write_queued',{
+      description:'Queue or inspect an owner-authorized native site title/tagline update on the exact approved site. To enqueue, provide a unique request_id, fields, the current fingerprint from the site identity read, and confirm=true. To inspect, provide only the original site_url and request_id. A queued or dispatched job is not success. Never retry an unknown result. No generic options, arbitrary actions or credentials.',
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      _meta:scopedSchemes([MANAGEMENT_WRITE_SCOPE]),
+      inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
+        fields:z.object({blogname:z.string().max(100).optional(),blogdescription:z.string().max(240).optional()}).strict().optional(),
+        expected_fingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),confirm:z.literal(true).optional()},
+    },async(input,context)=>{
+      try{
+        const actor=requestActor(context);
+        if(!actor.scopes.includes(MANAGEMENT_WRITE_SCOPE))return await managementWriteScopeChallenge(bindings,actor,input.site_url);
+        return toolResponse(await managementWriteTool(bindings,actor,input));
+      }catch{return {isError:true,content:[{type:'text',text:'Management write unavailable. Inspect the existing request before attempting another change.'}]};}
     });
   }
 
@@ -289,7 +307,7 @@ export default {
     // Preserve the SDK's exact URL/method checks and baseline read challenge;
     // only augment its successful public discovery response for the optional
     // staging capability. Never make the file scope a global read requirement.
-    const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[])];
+    const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[]),...(managementWriteReady(env)?[MANAGEMENT_WRITE_SCOPE]:[])];
     if(optionalScopes.length&&request.method==='GET'&&response.status===200&&
       request.url===new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href){
       const metadata=await response.json();

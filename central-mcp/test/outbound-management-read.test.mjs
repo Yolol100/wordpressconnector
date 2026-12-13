@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {STAGING} from '../staging-config.mjs';
 import {OUTBOUND_AUDIENCE} from '../src/outbound-read-protocol.mjs';
 import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp} from '../src/outbound-management-read.mjs';
+import {MANAGEMENT_WRITE_SCOPE,MANAGEMENT_WRITE_ACTION,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from '../src/outbound-management-write.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
 
 const domain='webactueel/wordpress-outbound-management-read/v1';
@@ -16,7 +17,7 @@ const stamp=()=>Math.floor(Date.now()/1000);
 
 test('existing signed connection: separate inventory grant, native action selection, encrypted one-use receipt, isolation and retirement',async t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
- for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql'])
+ for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql'])
   db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
  const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
  const registry={
@@ -40,7 +41,7 @@ test('existing signed connection: separate inventory grant, native action select
  run("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active',CURRENT_TIMESTAMP)",subject,STAGING.tenant,subject);
  run("INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)",'f'.repeat(32),STAGING.tenant,origin,sitePublic);
  run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',binding,STAGING.tenant,siteId,subject,origin,sitePublic);
- let clock=stamp()-8,next=0;
+ let clock=stamp()-25,next=0;
  const signed=async(kind,fields,override={})=>{
   const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:binding,nonce:(++next).toString(16).padStart(32,'0'),ts:++clock,...fields,...override});
   const sig=Buffer.from(await crypto.subtle.sign('Ed25519',siteKeys.privateKey,new TextEncoder().encode(domain+'\n'+kind+'\n'+body))).toString('base64url');
@@ -100,6 +101,56 @@ test('existing signed connection: separate inventory grant, native action select
  // Old identity read grant remains current.
  assert.equal(get('SELECT count(*) AS n FROM outbound_current_bindings WHERE id=?',binding).n,1);
  assert.equal((await send(await poll(epoch2))).status,204);
+ // Same signed connection, separate local action and central write consent.
+ const writer={...baseActor,scopes:['sites:read',MANAGEMENT_WRITE_SCOPE]};
+ const update={site_url:origin,request_id:'fixture-write-0001',fields:{blogname:'Fixture updated title',blogdescription:'Fixture tagline'},expected_fingerprint:'d'.repeat(64),confirm:true};
+ const write=input=>managementWriteTool(env,writer,input);
+ const inspect=request_id=>write({site_url:origin,request_id});
+ const writeActions=['connector.actions','plugin.list','theme.list',MANAGEMENT_WRITE_ACTION];
+ assert.equal(managementWriteReady(env),false);
+ await assert.rejects(write(update));
+ env.OUTBOUND_MANAGEMENT_WRITE_ENABLED='1';
+ assert.equal(managementWriteReady(env),true);
+ assert.equal((await send(await poll(epoch2,writeActions))).status,204);
+ await assert.rejects(write(update)); // Local consent is not central write permission.
+ run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+ await assert.rejects(managementWriteTool(env,actor,update)); // Read scope is not write scope.
+ assert.match((await managementWriteScopeChallenge(env,actor,origin))._meta['mcp/www_authenticate'][0],/sites:management-write/);
+ await assert.rejects(write({...update,fields:{siteurl:'https://different.example.org'}}));
+ await assert.rejects(write({...update,confirm:false}));
+ await assert.rejects(write({...update,expected_fingerprint:'bad'}));
+ const w=await write(update);
+ assert.equal(w.executed,false);
+ assert.equal((await inspect(update.request_id)).status,'queued');
+ await assert.rejects(write(update));
+ await assert.rejects(write({...update,request_id:'fixture-write-0002'}));
+ assert.ok(!get('SELECT ciphertext FROM outbound_management_write_jobs WHERE id=?',w.job_id).ciphertext.includes(update.fields.blogname));
+ const dispatch=await send(await poll(epoch2,writeActions));
+ assert.equal(dispatch.status,200);
+ const wbody=await dispatch.text(),wj=JSON.parse(wbody);
+ assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(dispatch.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+wbody)));
+ assert.equal(wj.job,w.job_id);assert.equal(wj.action,MANAGEMENT_WRITE_ACTION);
+ assert.deepEqual(wj.payload,{fields:update.fields,expected_fingerprint:update.expected_fingerprint});
+ assert.equal((await send(await poll(epoch2,writeActions))).status,204); // Never re-lease a dispatched mutation.
+ assert.equal((await inspect(update.request_id)).executed,null);
+ const wdata={status:'verified',before_fingerprint:update.expected_fingerprint,after_fingerprint:'e'.repeat(64),recovery_id:'management-write-'+wj.job,fields:update.fields};
+ const wreceipt={epoch:epoch2,job:wj.job,lease:wj.lease,action:wj.action,data:wdata};
+ assert.equal((await send(await signed('result',{...wreceipt,data:{...wdata,fields:{...update.fields,blogname:'Wrong title'}}}))).status,403);
+ const completed=await signed('result',wreceipt);
+ assert.equal((await send(completed)).status,204);
+ assert.equal((await send(completed)).status,403);
+ assert.equal((await inspect(update.request_id)).status,'verified');
+ const terminal=get('SELECT ciphertext,receipt FROM outbound_management_write_jobs WHERE id=?',w.job_id);
+ assert.equal(terminal.ciphertext,null);assert.ok(!terminal.receipt.includes(update.fields.blogname));
+ assert.equal((await inspect(update.request_id)).receipt.readback_verified,true);
+ const uncertain=await write({...update,request_id:'fixture-write-0002'});
+ assert.equal((await send(await poll(epoch2,writeActions))).status,200);
+ run('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?',siteId);
+ assert.equal(get('SELECT state FROM outbound_management_write_jobs WHERE id=?',uncertain.job_id).state,'unknown');
+ await assert.rejects(inspect('fixture-write-0002'));
+ run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+ assert.equal((await inspect('fixture-write-0002')).status,'unknown');
+ await assert.rejects(write({...update,request_id:'fixture-write-0003'}));
  const fresh=await queue('plugin.list');
  assert.equal(fresh.executed,false);
  run('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?',siteId);
@@ -117,4 +168,10 @@ test('optional inventory OAuth scope is default-off, exact existing app client o
  assert.equal(p.accept({...request,clientId:'another-fixture-client'}),false);
  assert.equal(p.accept({...request,scope:[MANAGEMENT_READ_SCOPE]}),false);
  assert.equal(p.exchange({clientId:request.clientId,subjectClientId:request.clientId,grantType:'refresh_token',scope:['sites:read'],requestedScope:request.scope,resource:STAGING.resource}),false);
+ const writeRequest={...request,scope:['sites:read',MANAGEMENT_WRITE_SCOPE]};
+ assert.equal(p.accept(writeRequest),false);
+ const both=directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_READ_CLIENT_ID:request.clientId,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base);
+ assert.equal(both.accept(writeRequest),true);
+ assert.equal(both.accept({...writeRequest,clientId:'another-fixture-client'}),false);
+ assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base));
 });
