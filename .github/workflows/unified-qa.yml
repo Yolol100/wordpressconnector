@@ -1,0 +1,21 @@
+name: Unified offline QA
+on:
+  push:
+    branches:
+      - integration/cowboy-unified
+permissions:
+  contents: read
+jobs:
+  controlled-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Report environment
+        run: |
+          php --version
+          python3 --version
+      - name: Lint and run isolated contracts
+        run: python3 scripts/check-unified.py
