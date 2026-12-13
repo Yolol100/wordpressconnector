@@ -79,44 +79,50 @@ PY
 download elementor 4.4.3 f4132615ab68a50dcda3f00cbb0bde8b14e4fa70928710765b98bc1a5b0443fb
 download woocommerce 11.3.2 fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455
 download advanced-custom-fields 6.8.13 81a98b039075068324a794350c4272334526e0c2972a6892e89941c13f24bdae
-# CF7 exact public release: verify every extracted file against the official
-# WordPress.org SHA-256 inventory before activation. Log observed ZIP digest.
-cf7zip="$tmp/contact-form-7.zip"
-echo 'CF7_DOWNLOAD_PINNED_RELEASE 6.1.7'
-curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 \
-  --output "$cf7zip" 'https://downloads.wordpress.org/plugin/contact-form-7.6.1.7.zip'
-echo 'CF7_DOWNLOAD_PUBLISHED_CHECKSUMS 6.1.7'
-curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 \
-  --output "$tmp/cf7-checksums.json" 'https://downloads.wordpress.org/plugin-checksums/contact-form-7/6.1.7.json'
-python3 - "$cf7zip" "$tmp/cf7-checksums.json" "$tmp/providers" <<'PY'
+# Verify exact published provider files using the official SHA-256 inventory.
+download_published() {
+  slug="$1"; version="$2"; archive="$tmp/$slug.zip"
+  printf 'PROVIDER_DOWNLOAD_PINNED_RELEASE %s %s\n' "$slug" "$version"
+  curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 120 --output "$archive" \
+    "https://downloads.wordpress.org/plugin/$slug.$version.zip"
+  curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 120 --output "$tmp/$slug-checksums.json" \
+    "https://downloads.wordpress.org/plugin-checksums/$slug/$version.json"
+  python3 - "$archive" "$tmp/$slug-checksums.json" "$tmp/providers" "$slug" <<'PY'
 import hashlib, json, pathlib, stat, sys, zipfile
-archive, checksums, destination = sys.argv[1:]
+archive, checksums, destination, slug = sys.argv[1:]
 expected = json.loads(pathlib.Path(checksums).read_text())['files']
-seen = set(); total = 0
+seen = set(); paths = set(); total = 0
 with zipfile.ZipFile(archive) as z:
     for member in z.infolist():
         p = pathlib.PurePosixPath(member.filename)
-        if (not p.parts or p.parts[0] != 'contact-form-7' or p.is_absolute()
-                or '..' in p.parts or '\\' in member.filename or stat.S_ISLNK(member.external_attr >> 16)):
-            raise SystemExit('Unsafe CF7 archive member')
+        if (not p.parts or p.parts[0] != slug or p.is_absolute()
+                or '..' in p.parts or '\\' in member.filename or stat.S_ISLNK(member.external_attr >> 16)
+                or str(p) in paths):
+            raise SystemExit('Unsafe or duplicate provider archive member')
+        paths.add(str(p))
         if member.is_dir(): continue
         name = '/'.join(p.parts[1:])
         if not name or name in seen or name not in expected:
-            raise SystemExit('Unexpected or duplicate CF7 archive member')
+            raise SystemExit('Unexpected provider archive member')
         seen.add(name)
         total += member.file_size
-        if total > 64 * 1024 * 1024:
-            raise SystemExit('CF7 archive size limit exceeded')
+        if total > 300 * 1024 * 1024:
+            raise SystemExit('Provider archive size limit exceeded')
         digest = hashlib.sha256(z.read(member)).hexdigest()
         hashes = expected[name].get('sha256')
         if isinstance(hashes, str): hashes = [hashes]
         if not isinstance(hashes, list) or digest not in hashes:
-            raise SystemExit('CF7 published checksum mismatch')
+            raise SystemExit('Provider published checksum mismatch: ' + slug)
     if seen != set(expected):
-        raise SystemExit('CF7 published inventory mismatch')
+        raise SystemExit('Provider published inventory mismatch: ' + slug)
     z.extractall(destination)
-print('CF7_PROVIDER_BYTES_PASS', len(seen), hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest())
+print('PROVIDER_BYTES_PASS', slug, len(seen), hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest())
 PY
+}
+download_published contact-form-7 6.1.7
+download_published updraftplus 1.26.17
 git archive --output="$tmp/source.tar" "$sha"
 tar -xf "$tmp/source.tar" -C "$tmp/source"
 password="$(python3 -c 'import secrets;print(secrets.token_hex(24))')"
@@ -265,6 +271,10 @@ docker cp "$tmp/providers/contact-form-7" "$wp:/var/www/html/wp-content/plugins/
 docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/contact-form-7
 activate contact-form-7/wp-contact-form-7.php
 run_contract cf7-contract
+docker cp "$tmp/providers/updraftplus" "$wp:/var/www/html/wp-content/plugins/"
+docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/updraftplus
+activate updraftplus/updraftplus.php
+run_contract updraft-contract
 # Native version transitions between the pinned proven baseline and this candidate.
 baseline_sha='9e801d906e86add8a18420f16ffe33c2834aab4f'
 baseline_dir="$PWD/.qa-baseline"
