@@ -43,9 +43,9 @@ cleanup() {
 trap cleanup 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# Exact image digests and provider checksums from the historical native test.
+# WordPress and provider checksums from the historical native test; MariaDB exact patch tag (digest recorded by pull, version asserted below).
 wpimage='wordpress@sha256:5514072bf6fadd563e98959724880fbc0afb99455a8644e878d373aabf7706d5'
-dbimage='mariadb@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e3124a476'
+dbimage='mariadb:11.4.14'
 docker pull "$wpimage"
 docker pull "$dbimage"
 mkdir "$tmp/providers" "$tmp/source"
