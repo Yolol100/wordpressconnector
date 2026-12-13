@@ -142,9 +142,18 @@ namespace {
 		$body = $args['body'];
 		$p = json_decode( $body, true );
 		$kind = basename( $url );
-		check_canary( in_array( $kind, array( 'poll', 'result' ), true ) && $url === Protocol::audience() . '/wordpress/outbound/file-canary/' . $kind, 'No generic transport' );
+		$g = $GLOBALS['opts'][ Canary::OPTION ];
+		$successor = isset( $g['job'] );
+		$domain = $successor ? 'webactueel/wordpress-outbound-file-canary/v2' : 'webactueel/wordpress-outbound-file-canary/v1';
+		check_canary( in_array( $kind, array( 'poll', 'result' ), true ) && $url === Protocol::audience() . '/wordpress/outbound/file-canary/' . ( $successor ? 'v2/' : '' ) . $kind, 'No generic transport' );
+		if ( $successor ) {
+			check_canary( $p['job'] === $g['job'], 'Exact new job ID' );
+			if ( 'poll' === $kind ) {
+				check_canary( $p['approved_at'] === $g['approved_at'] && $p['consent_exp'] === $g['approved_at'] + 1800, 'Fresh owner timestamp bound to poll' );
+			}
+		}
 		check_canary( $p['grant'] === $GLOBALS['binding'] && $args['headers']['X-WP-Read-Binding'] === $p['grant'], 'Exact signed binding' );
-		check_canary( sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), "webactueel/wordpress-outbound-file-canary/v1\n" . $kind . "\n" . $body, $GLOBALS['site_public'] ), 'Real site signature' );
+		check_canary( sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $domain . "\n" . $kind . "\n" . $body, $GLOBALS['site_public'] ), 'Real site signature' );
 		++$GLOBALS['requests'];
 		if ( 'result' === $kind ) {
 			$GLOBALS['receipt'] = $p['result'];
@@ -152,7 +161,7 @@ namespace {
 		}
 		$j = array(
 			'aud' => $p['aud'], 'site' => $p['site'], 'grant' => $p['grant'], 'nonce' => $p['nonce'],
-			'consent' => $p['consent'], 'path' => $p['path'], 'job' => str_repeat( 'c', 32 ),
+			'consent' => $p['consent'], 'path' => $p['path'], 'job' => $successor ? $g['job'] : str_repeat( 'c', 32 ),
 			'exp' => time() + 20, 'action' => Canary::ACTION,
 		);
 		if ( 'server-denied' === $GLOBALS['mode'] ) { return array( 'status' => 403 ); }
@@ -161,7 +170,9 @@ namespace {
 		if ( 'wrong-nonce' === $GLOBALS['mode'] ) { $j['nonce'] = str_repeat( 'd', 32 ); }
 		if ( 'expired' === $GLOBALS['mode'] ) { $j['exp'] = time() - 1; }
 		if ( 'revoke' === $GLOBALS['mode'] ) { unset( $GLOBALS['opts'][ Canary::OPTION ] ); }
-		return sign_canary_job( $j, 'read-frame' === $GLOBALS['mode'] ? 'webactueel/wordpress-outbound-read/v1' : 'webactueel/wordpress-outbound-file-canary/v1' );
+		if ( 'wrong-job' === $GLOBALS['mode'] ) { $j['job'] = str_repeat( 'd', 32 ); }
+		if ( 'old-frame' === $GLOBALS['mode'] ) { $domain = 'webactueel/wordpress-outbound-file-canary/v1'; }
+		return sign_canary_job( $j, 'read-frame' === $GLOBALS['mode'] ? 'webactueel/wordpress-outbound-read/v1' : $domain );
 	}
 	function reset_canary(): void {
 		$GLOBALS['opts'] = array();
@@ -284,5 +295,28 @@ namespace {
 	$before = count( $GLOBALS['calls'] );
 	tick_canary();
 	check_canary( count( $GLOBALS['calls'] ) === $before, 'Unknown outcome not retried' );
+	reset_canary();
+	$job = str_repeat( 'e', 32 );
+	check_canary( ! Canary::approve( Canary::approval_path(), 'INVALID' ), 'Malformed successor ID denied' );
+	check_canary( Canary::approve( Canary::approval_path(), $job ), 'Fresh explicit successor owner consent' );
+	check_canary( ! Canary::approve( $path, str_repeat( 'f', 32 ) ), 'Cannot replace a saved grant' );
+	tick_canary();
+	check_canary( 'complete' === $GLOBALS['receipt']['status'] && null === $GLOBALS['file'], 'V2 signed successor completes existing native roundtrip' );
+	$before = count( $GLOBALS['calls'] );
+	tick_canary();
+	check_canary( count( $GLOBALS['calls'] ) === $before, 'V2 replay denied locally' );
+	foreach ( array( 'wrong-job', 'old-frame', 'wrong-path', 'wrong-origin', 'wrong-nonce', 'revoke' ) as $case ) {
+		reset_canary();
+		check_canary( Canary::approve( Canary::approval_path(), $job ), 'Explicit successor approval' );
+		$GLOBALS['mode'] = $case;
+		tick_canary();
+		check_canary( array() === $GLOBALS['calls'] && array() === $GLOBALS['claims'] && null === $GLOBALS['file'], 'V2 invalid job cannot reach I/O: ' . $case );
+	}
+	reset_canary();
+	check_canary( Canary::approve( Canary::approval_path(), $job ), 'Successor grant' );
+	$GLOBALS['opts'][ Canary::OPTION ]['approved_at'] -= 1;
+	tick_canary();
+	check_canary( 0 === $GLOBALS['requests'] && array() === $GLOBALS['calls'], 'Altered timestamp is not accepted' );
+	echo "PASS: successor job identity, new signed domain, owner timestamp, invalid and replay cases\n";
 	echo "PASS: local native policy preflight, visible denial reasons, no blocked dispatch, exact signed consent, fixed Runner actions, readback, restoration and no replay\n";
 }

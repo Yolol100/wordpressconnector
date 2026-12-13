@@ -20,12 +20,13 @@ use Webactueel\WordPressConnector\Runtime\Runner;
  * shares its keys, binding and cron hook but has distinct consent and frames.
  */
 final class OutboundFileCanary {
-	public const OPTION    = 'wpconnector_outbound_file_canary';
-	public const ACTION    = 'filesystem.canary.roundtrip';
-	private const DOMAIN   = 'webactueel/wordpress-outbound-file-canary/v1';
-	private const ORIGINAL = "Webactueel connector canary: original\n";
-	private const CHANGED  = "Webactueel connector canary: changed\n";
-	private const TTL      = 1800;
+	public const OPTION            = 'wpconnector_outbound_file_canary';
+	public const ACTION            = 'filesystem.canary.roundtrip';
+	private const DOMAIN           = 'webactueel/wordpress-outbound-file-canary/v1';
+	private const SUCCESSOR_DOMAIN = 'webactueel/wordpress-outbound-file-canary/v2';
+	private const ORIGINAL         = "Webactueel connector canary: original\n";
+	private const CHANGED          = "Webactueel connector canary: changed\n";
+	private const TTL              = 1800;
 
 	/** Local eligibility is independent of the WordPress environment label. */
 	public static function available(): bool {
@@ -187,10 +188,11 @@ final class OutboundFileCanary {
 	 * Called only after the distinct authenticated admin form nonce.
 	 *
 	 * @param string $path Exact target shown in the owner's form.
+	 * @param string $job Fresh successor job ID, or empty for the original test.
 	 * @return bool
 	 */
-	public static function approve( string $path ): bool {
-		if ( '' === $path || self::approval_path() !== $path || get_current_user_id() <= 0 ) {
+	public static function approve( string $path, string $job = '' ): bool {
+		if ( ( '' !== $job && ! self::hex( $job ) ) || '' === $path || self::approval_path() !== $path || get_current_user_id() <= 0 ) {
 			return false;
 		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
@@ -198,10 +200,15 @@ final class OutboundFileCanary {
 		if ( null === $context || $path !== $context['path'] ) {
 			return false;
 		}
+		$now    = time();
 		$record = $context + array(
 			'owner'   => get_current_user_id(),
-			'expires' => time() + self::TTL,
+			'expires' => $now + self::TTL,
 		);
+		if ( '' !== $job ) {
+			$record['job']         = $job;
+			$record['approved_at'] = $now;
+		}
 		return add_option( self::OPTION, $record, '', false ) && self::saved() === $record;
 	}
 
@@ -227,9 +234,14 @@ final class OutboundFileCanary {
 	 * @return array|null
 	 */
 	private static function current( string $site_key, string $server_key ): ?array {
-		$context = self::context( $site_key, $server_key );
-		$g       = self::saved();
-		if ( null === $context || ! is_array( $g ) || count( $g ) !== count( $context ) + 2 ||
+		$context   = self::context( $site_key, $server_key );
+		$g         = self::saved();
+		$successor = is_array( $g ) && ( array_key_exists( 'job', $g ) || array_key_exists( 'approved_at', $g ) );
+		if ( $successor && ( ! self::hex( $g['job'] ?? null ) || ! is_int( $g['approved_at'] ?? null ) ||
+			! is_int( $g['expires'] ?? null ) || $g['approved_at'] > time() || $g['expires'] !== $g['approved_at'] + self::TTL ) ) {
+			return null;
+		}
+		if ( null === $context || ! is_array( $g ) || count( $g ) !== count( $context ) + ( $successor ? 4 : 2 ) ||
 			! is_int( $g['owner'] ?? null ) || $g['owner'] <= 0 ||
 			! is_int( $g['expires'] ?? null ) || $g['expires'] <= time() || $g['expires'] > time() + self::TTL ||
 			! get_userdata( $g['owner'] ) || ! user_can( $g['owner'], 'manage_options' ) || ! user_can( $g['owner'], 'edit_themes' ) ) {
@@ -259,10 +271,11 @@ final class OutboundFileCanary {
 			1 !== preg_match( '/^[A-Za-z0-9_-]{86}\z/', $proof ) ) {
 			return null;
 		}
+		$domain = isset( $grant['job'] ) ? self::SUCCESSOR_DOMAIN : self::DOMAIN;
 		try {
 			$sig = sodium_base642bin( $proof, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 			if ( strlen( $sig ) !== 64 || sodium_bin2base64( $sig, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) !== $proof ||
-				! sodium_crypto_sign_verify_detached( $sig, self::DOMAIN . "\njob\n" . $body, $server_key ) ) {
+				! sodium_crypto_sign_verify_detached( $sig, $domain . "\njob\n" . $body, $server_key ) ) {
 				return null;
 			}
 		} catch ( Throwable $error ) {
@@ -280,6 +293,9 @@ final class OutboundFileCanary {
 		);
 		if ( ! is_array( $j ) || count( $j ) !== count( $expected ) + 2 || ! self::hex( $j['job'] ?? null ) ||
 			! is_int( $j['exp'] ?? null ) || $j['exp'] <= $now || $j['exp'] > $now + 30 || $j['exp'] > $grant['expires'] ) {
+			return null;
+		}
+		if ( isset( $grant['job'] ) && $j['job'] !== $grant['job'] ) {
 			return null;
 		}
 		foreach ( $expected as $key => $value ) {
@@ -303,6 +319,15 @@ final class OutboundFileCanary {
 		if ( ! in_array( $kind, array( 'poll', 'result' ), true ) ) {
 			return null;
 		}
+		$successor = isset( $g['job'] );
+		$domain    = $successor ? self::SUCCESSOR_DOMAIN : self::DOMAIN;
+		if ( $successor && 'poll' === $kind ) {
+			$fields['job']         = $g['job'];
+			$fields['approved_at'] = $g['approved_at'];
+		}
+		if ( $successor && 'result' === $kind && ( $fields['job'] ?? null ) !== $g['job'] ) {
+			return null;
+		}
 		$body = wp_json_encode(
 			array(
 				'aud'     => OutboundReadProtocol::audience(),
@@ -318,9 +343,9 @@ final class OutboundFileCanary {
 		if ( ! is_string( $body ) || strlen( $body ) > 2048 ) {
 			return null;
 		}
-		$proof = sodium_bin2base64( sodium_crypto_sign_detached( self::DOMAIN . "\n" . $kind . "\n" . $body, $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+		$proof = sodium_bin2base64( sodium_crypto_sign_detached( $domain . "\n" . $kind . "\n" . $body, $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 		return wp_safe_remote_post(
-			OutboundReadProtocol::audience() . '/wordpress/outbound/file-canary/' . $kind,
+			OutboundReadProtocol::audience() . '/wordpress/outbound/file-canary/' . ( $successor ? 'v2/' : '' ) . $kind,
 			array(
 				'headers'             => array(
 					'Content-Type'        => 'application/json',

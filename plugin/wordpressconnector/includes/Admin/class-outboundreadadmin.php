@@ -189,7 +189,16 @@ final class OutboundReadAdmin {
 				? sanitize_text_field( wp_unslash( $_POST['wpconnector_canary_path'] ) ) : '';
 			// The sanitized path is not a free-form target. It must also match
 			// the exact locally derived path shown by this form.
-			self::back( OutboundFileCanary::approve( $path ) ? 'canary_approved' : 'canary_unavailable' );
+			$job = '';
+			if ( isset( $_POST['wpconnector_canary_job'] ) ) {
+				$job = is_string( $_POST['wpconnector_canary_job'] )
+					? filter_var( wp_unslash( $_POST['wpconnector_canary_job'] ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/^(?:[a-f0-9]{32})?\\z/' ) ) ) : false;
+				if ( false === $job ) {
+					self::back( 'canary_unavailable' );
+					return;
+				}
+			}
+			self::back( OutboundFileCanary::approve( $path, $job ) ? 'canary_approved' : 'canary_unavailable' );
 		}
 		check_admin_referer( self::CONNECT );
 		if ( 'disconnect' === $decision ) {
@@ -516,6 +525,8 @@ final class OutboundReadAdmin {
 		if ( '' !== $path ) {
 			echo '<p>Exact testbestand: <code>' . esc_html( $path ) . '</code></p>';
 			echo '<input type="hidden" name="wpconnector_canary_path" value="' . esc_attr( $path ) . '">';
+			echo '<p><label>Opvolgopdracht-ID (alleen bij een verlopen, nooit uitgevoerde centrale opdracht): <input type="text" name="wpconnector_canary_job" maxlength="32" pattern="[a-f0-9]{32}" autocomplete="off"></label></p>';
+			echo '<p>Vul uitsluitend het nieuwe centrale opdracht-ID in. Leeg laten geldt alleen voor de oorspronkelijke test. De toestemming is gebonden aan dit exacte bestand en het opgegeven opvolgopdracht-ID.</p>';
 			echo '<button name="wpconnector_outbound_decision" value="canary_approve" class="button">Sta eenmalige bestandstest toe</button>';
 		}
 		if ( $existing ) {

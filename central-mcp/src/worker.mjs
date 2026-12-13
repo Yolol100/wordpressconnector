@@ -94,15 +94,15 @@ function createServer() {
   // can be supplied by the MCP caller. Separate owner consent is signed by WP.
   if(fileCanaryReady(bindings)){
     server.registerTool('wordpress_file_canary_queued',{
-      description:'Request one disposable inert TXT-file roundtrip on the exact operator-approved staging site, or inspect the existing job by ID. The WordPress administrator must separately approve the generated file in the existing settings screen. Creates, reads, changes, verifies, restores and removes only that file. No existing files, active code, production or general write access. Never retry an unknown outcome.',
+      description:'Request one disposable inert TXT-file roundtrip on the exact operator-approved staging site, or inspect the existing job by ID. The WordPress administrator must separately approve the generated file in the existing settings screen. Creates, reads, changes, verifies, restores and removes only that file. No existing files, active code, production or general write access. Never retry an unknown outcome. An explicitly enabled successor can be requested only with retry_of_job_id for an expired never-dispatched job; fresh local approval of the returned job ID is required.',
       annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
       _meta:scopedSchemes([FILE_CANARY_SCOPE]),
-      inputSchema:{site_url:z.string().max(253),job_id:z.string().length(32).regex(/^[a-f0-9]+$/).optional()},
-    },async({site_url,job_id},context)=>{
+      inputSchema:{site_url:z.string().max(253),job_id:z.string().length(32).regex(/^[a-f0-9]+$/).optional(),retry_of_job_id:z.string().length(32).regex(/^[a-f0-9]+$/).optional()},
+    },async({site_url,job_id,retry_of_job_id},context)=>{
       try{
         const actor=requestActor(context);
         if(!actor.scopes.includes(FILE_CANARY_SCOPE))return await fileCanaryScopeChallenge(bindings,actor,site_url);
-        return toolResponse(await fileCanaryTool(bindings,actor,site_url,job_id));
+        return toolResponse(await fileCanaryTool(bindings,actor,site_url,job_id,retry_of_job_id));
       }catch{return {isError:true,content:[{type:'text',text:'File canary unavailable. Do not enqueue a duplicate or retry an unknown outcome.'}]};}
     });
   }

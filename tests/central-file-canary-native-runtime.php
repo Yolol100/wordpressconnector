@@ -55,7 +55,8 @@ CONFIG;
 	echo "Fixture installed.\n";
 	exit;
 }
-if ( 'test' !== $mode ) {
+$successor = 'test-successor' === $mode;
+if ( 'test' !== $mode && ! $successor ) {
 	throw new RuntimeException( 'Unknown fixture mode.' );
 }
 require '/tmp/wp/wp-load.php';
@@ -94,17 +95,21 @@ $polls = 0;
 $receipt = null;
 $actual_path = '';
 $mode = 'normal';
-add_filter( 'pre_http_request', static function ( $pre, array $args, string $url ) use ( $secret, $site_public, $binding, $job_id, &$polls, &$receipt, &$actual_path, &$mode ) {
+add_filter( 'pre_http_request', static function ( $pre, array $args, string $url ) use ( $secret, $site_public, $binding, $job_id, $successor, &$polls, &$receipt, &$actual_path, &$mode ) {
 	if ( Protocol::audience() . '/wordpress/outbound/read/poll' === $url ) {
 		return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 204, 'message' => 'No Content' ), 'cookies' => array(), 'filename' => null );
 	}
 	$kind = basename( $url );
-	if ( ! in_array( $kind, array( 'poll', 'result' ), true ) || Protocol::audience() . '/wordpress/outbound/file-canary/' . $kind !== $url ) {
+	$domain = $successor ? 'webactueel/wordpress-outbound-file-canary/v2' : 'webactueel/wordpress-outbound-file-canary/v1';
+	if ( ! in_array( $kind, array( 'poll', 'result' ), true ) || Protocol::audience() . '/wordpress/outbound/file-canary/' . ( $successor ? 'v2/' : '' ) . $kind !== $url ) {
 		return new WP_Error( 'fixture_no_external_http' );
 	}
 	$p = json_decode( $args['body'], true );
-	if ( $p['grant'] !== $binding || $p['site'] !== 'https://file-canary.example.org' || ! sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), "webactueel/wordpress-outbound-file-canary/v1\n" . $kind . "\n" . $args['body'], $site_public ) ) {
+	if ( $p['grant'] !== $binding || $p['site'] !== 'https://file-canary.example.org' || ! sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $domain . "\n" . $kind . "\n" . $args['body'], $site_public ) ) {
 		throw new RuntimeException( 'Invalid local signature or identity.' );
+	}
+	if ( $successor && ( ( $p['job'] ?? '' ) !== $job_id || ( 'poll' === $kind && ( ! is_int( $p['approved_at'] ?? null ) || $p['consent_exp'] !== $p['approved_at'] + 1800 ) ) ) ) {
+		throw new RuntimeException( 'Fresh job-specific consent missing.' );
 	}
 	if ( 'result' === $kind ) {
 		$receipt = $p['result'];
@@ -120,7 +125,7 @@ add_filter( 'pre_http_request', static function ( $pre, array $args, string $url
 		$j['path'] = 'wp-content/themes/' . get_stylesheet() . '/style.css';
 	}
 	$body = wp_json_encode( $j, JSON_UNESCAPED_SLASHES );
-	$sig = sodium_bin2base64( sodium_crypto_sign_detached( "webactueel/wordpress-outbound-file-canary/v1\njob\n" . $body, $secret ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+	$sig = sodium_bin2base64( sodium_crypto_sign_detached( $domain . "\njob\n" . $body, $secret ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 	return array( 'headers' => array( 'content-type' => 'application/json', 'x-wp-read-signature' => $sig ), 'body' => $body, 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
 }, 10, 3 );
 require_canary( Client::start( $read, $binding, $site_secret, $server_public ), 'native signed read cron scheduled' );
@@ -161,7 +166,7 @@ require_canary( 'file_modifications_denied' === Canary::approval_status()['statu
 remove_filter( 'file_mod_allowed', $deny_files, 99 );
 $style = get_stylesheet_directory() . '/style.css';
 $before = hash_file( 'sha256', $style );
-require_canary( Canary::approve( $path ), 'separate real local file approval' );
+require_canary( Canary::approve( $path, $successor ? $job_id : '' ), 'separate real local file approval' );
 add_filter( 'file_mod_allowed', $deny_files, 99, 2 );
 wp_set_current_user( 0 );
 do_action( Client::CRON_HOOK );
@@ -187,4 +192,4 @@ require_canary( 0 === get_current_user_id(), 'original cron identity restored' )
 $last = $polls;
 do_action( Client::CRON_HOOK );
 require_canary( $last === $polls && ! file_exists( ABSPATH . $path ), 'repeat hook cannot dispatch second write' );
-echo "REAL_WORDPRESS_FILE_CANARY_PASS\n";
+echo $successor ? "REAL_WORDPRESS_FILE_CANARY_SUCCESSOR_PASS\n" : "REAL_WORDPRESS_FILE_CANARY_PASS\n";

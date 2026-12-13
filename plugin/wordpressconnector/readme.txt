@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.31
+Stable tag: 1.20.32
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,9 @@ For full historic release notes and security boundaries, see https://github.com/
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
 == Changelog ==
+
+= 1.20.32 =
+* Unpublished staging candidate: one strictly job-bound successor for an expired, never-dispatched temporary TXT test. Preserve the previous record and require fresh, separate owner consent. No general write grants or automatic retry of dispatched jobs.
 
 = 1.20.31 =
 * Candidate only: signed native inventory of builders, filesystem prerequisites, published content, ACF group summaries, catalogue products, plugins and themes, plus bounded title/tagline writes. Separate explicit read/write grants; no live write enablement.

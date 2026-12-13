@@ -115,4 +115,12 @@ $check(strpos($outbound, 'redirect_legacy_page') !== false && strpos($outbound, 
 $check(strpos($settings, '$this->registry->catalog()') !== false, 'Management catalog uses actual runtime registry.');
 $check(strpos($js, 'SearchControl') !== false && strpos($js, 'SelectControl') !== false, 'Native WordPress filter components.');
 $check(strpos($outbound, 'OutboundFileCanary::approval_status()') !== false && strpos($outbound, "'theme_capability_denied'") !== false && strpos($outbound, "'file_modifications_denied'") !== false, 'Existing connection screen renders explicit local policy denial without granting permission.');
+$check(strpos($outbound, 'wpconnector_canary_job') !== false && strpos($outbound, 'FILTER_VALIDATE_REGEXP') !== false && strpos($outbound, 'OutboundFileCanary::approve( $path, $job )') !== false, 'Successor consent input is validated and bound to the exact job.');
+$jobPattern = array('options' => array('regexp' => '/^(?:[a-f0-9]{32})?\\z/'));
+foreach (array('', str_repeat('a', 32)) as $validJob) {
+    $check(filter_var($validJob, FILTER_VALIDATE_REGEXP, $jobPattern) === $validJob, 'Exact optional successor ID remains unchanged.');
+}
+foreach (array(' ', str_repeat('A', 32), '<b></b>', str_repeat('a', 32) . "\n", str_repeat('a', 31), array('')) as $badJob) {
+    $check(filter_var($badJob, FILTER_VALIDATE_REGEXP, $jobPattern) === false, 'Malformed successor ID cannot fall back to original consent.');
+}
 echo "WordPress-native admin UI contract PASS: scoped React, safe forms, accessible tabs and no secrets.\n";
