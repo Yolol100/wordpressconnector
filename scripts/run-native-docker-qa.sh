@@ -123,6 +123,7 @@ PY
 }
 download_published contact-form-7 6.1.7
 download_published updraftplus 1.26.17
+download_published redirection 5.10.1
 git archive --output="$tmp/source.tar" "$sha"
 tar -xf "$tmp/source.tar" -C "$tmp/source"
 password="$(python3 -c 'import secrets;print(secrets.token_hex(24))')"
@@ -275,6 +276,10 @@ docker cp "$tmp/providers/updraftplus" "$wp:/var/www/html/wp-content/plugins/"
 docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/updraftplus
 activate updraftplus/updraftplus.php
 run_contract updraft-contract
+docker cp "$tmp/providers/redirection" "$wp:/var/www/html/wp-content/plugins/"
+docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/redirection
+activate redirection/redirection.php
+run_contract redirection-contract
 # Native version transitions between the pinned proven baseline and this candidate.
 baseline_sha='9e801d906e86add8a18420f16ffe33c2834aab4f'
 baseline_dir="$PWD/.qa-baseline"
