@@ -1,6 +1,7 @@
 <?php
 // Offline fixture: actual Cowboy cache domain, stubbed providers. No purge.
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { exit; }
 define('ABSPATH',__DIR__);
 define('BREEZE_VERSION','fixture');
 define('AUTOPTIMIZE_PLUGIN_VERSION','fixture');

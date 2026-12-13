@@ -1,6 +1,7 @@
 <?php
 // Offline contract fixture for the actual domain; no WordPress/provider mutations.
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { exit; }
 define('ABSPATH',__DIR__);
 define('COWBOY_MCP_PATH',dirname(__DIR__).'/');
 class WP_Error {public function __construct(public string $code, public string $message) {}}

@@ -1,4 +1,5 @@
 <?php
+if (PHP_SAPI !== 'cli') { exit; }
 // Offline defaults contract; no connections, credentials or real WordPress settings.
 define('ABSPATH',__DIR__);
 function get_option($name,$default=false){return $GLOBALS['settings'];}

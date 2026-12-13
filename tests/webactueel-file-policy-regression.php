@@ -1,6 +1,7 @@
 <?php
 // Offline domain contract using synthetic WordPress functions and temporary fixture files.
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { exit; }
 define('ABSPATH',__DIR__);
 class WP_Error {
     public function __construct(private string $code, private string $message) {}
