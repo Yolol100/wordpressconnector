@@ -163,3 +163,26 @@ De oude `connector.read_batch` (maximaal 25 niet-muterende, niet-gevoelige actie
 - [Actions 49177469306](https://github.com/Yolol100/wordpressconnector/actions/runs/49177469306) old/new comparison benchmark first attempt: prior 20-request comparison passed; the added batch measurement stopped in the test harness because the batch sample omitted its end-to-end elapsed field, leaving a null percentile input. No connector call failed and cleanup passed. Corrected the harness to measure elapsed time around the single batch request and added explicit numeric/sample-count guards. Rerun pending.
 
 - Offline provider-dispatch contract added for WP Rocket and LiteSpeed Cache: exact provider detection, all/post/home API mapping, preload route, allowlisted settings, secret omission, provider failure and no broader fallback. LiteSpeed missing URL-purge hook is refused. These are mocked API-contract checks only; they do not replace an actual WP Rocket licensed install or live LiteSpeed server acceptance.
+
+
+## Latest verified acceptance — 2026-12-14
+
+- Candidate branch: `integration/cowboy-unified`; no merge, release, or production deployment.
+- Browser: [Actions 49175544910](https://github.com/Yolol100/wordpressconnector/actions/runs/49175544910) PASS. Native browser OAuth approve/deny + PKCE, WordPress admin tabs, read-only gateway including `wp_read_batch`, desktop/mobile Elementor V4 page and editor preview. Synthetic local OAuth client/callback only; external ChatGPT consent NOT_RUN.
+- Native Docker: [Actions 49177564002](https://github.com/Yolol100/wordpressconnector/actions/runs/49177564002) native-docker job PASS. WordPress 7.1.5 / PHP 8.3.37 / MariaDB 11.4.14; core 69/69, OAuth 28/28, provider 34/34, Elementor V4/workflow 33/33, concurrency 27/27, CF7 10/10, UpdraftPlus 10/10, Redirection 14/14, checkpoint/recovery 16/16, W3TC 43/43. The run's separate comparison job failed on an elapsed-time field in its test harness; the fixed comparison rerun below passed.
+- W3 Total Cache frontend: actual anonymous HTTP page-cache miss/hit verified by changing only the disposable DB row without WordPress purge hooks. Cached old response persisted; Connector `scope=post` purge invalidated the real frontend key and the next request served the new DB content. [Actions 49177564002](https://github.com/Yolol100/wordpressconnector/actions/runs/49177564002). Latest p50 HIT 2.264 ms vs MISS 88.989 ms; p95 HIT 2.647 ms vs MISS 105.316 ms; approximately 97.5% lower median in this local Docker fixture. This is not a hosted-site SLA.
+- Old/new Connector comparison and read-batch benchmark: [Actions 49177920252](https://github.com/Yolol100/wordpressconnector/actions/runs/49177920252) PASS; 20 matched pages, same WordPress/PHP/DB runtime and fixture SHA. ID ASC/DESC old FAIL, candidate PASS. Individual candidate reads are slower (catalog +13.3%, get +28.8%, list +18.9% p50) but response payloads are materially smaller (catalog 75.7%, get 18.7%, list 86.3%). Old 219 semantic actions vs new 104 tools is not a one-to-one parity proof.
+- `wp_read_batch`: 20 public post/page reads in one HTTPS MCP request vs 20 individual requests, five samples each. Candidate batch p50 42.137 ms / 606.597 ms end-to-end / 41,023 bytes; candidate sequential p50 sum 540.347 ms / 11,993.082 ms end-to-end / 71,628 bytes. One request instead of 20; 94.9% lower end-to-end time under the same 600 ms request spacing. The batch intentionally omits author/meta fields, so payload semantics are narrower. No hosted SLA claim.
+- Offline provider dispatch: [Actions 49178987359](https://github.com/Yolol100/wordpressconnector/actions/runs/49178987359) PASS; PHP lint 104 files, WP Rocket API mock 9/9, LiteSpeed API mock 10/10. These are exact dispatch/allowlist/failure-fallback contracts only, not real provider/server acceptance.
+
+### Still NOT_RUN / release blockers
+
+- External ChatGPT OAuth client discovery and real external consent/callback.
+- Actual WP Rocket install/cache test: no licensed package/credential was present; only the provider API mock passed.
+- Actual LiteSpeed/OpenLiteSpeed server page-cache and purge test: only the LiteSpeed plugin API mock passed; the native WordPress suite ran on Apache.
+- Full 219-action legacy to 104-tool candidate semantic/provider parity; raw counts are not directly comparable and the remaining legacy feature map is not accepted.
+- Full PHP/WordPress version matrix, multisite and role matrix; only the exact native runtime above was exercised.
+- External payment provider checkout; offline synthetic WooCommerce checkout/HPOS only.
+- Release packaging on a live staging site, release/rollback from a published version, and production acceptance.
+
+No production site, credentials, cache, or settings were changed. All disposable Docker resources were cleaned up in the passing native/comparison jobs.
