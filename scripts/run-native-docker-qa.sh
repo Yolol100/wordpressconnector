@@ -145,6 +145,7 @@ run_contract() {
     "/var/www/html/wp-content/plugins/webactueel-mcp/tests/docker/$1.php"
 }
 run_contract native-contract
+run_contract oauth-contract
 for provider in elementor woocommerce advanced-custom-fields; do
   docker cp "$tmp/providers/$provider" "$wp:/var/www/html/wp-content/plugins/"
   docker exec "$wp" chown -R www-data:www-data "/var/www/html/wp-content/plugins/$provider"
