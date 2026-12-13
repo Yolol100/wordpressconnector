@@ -499,20 +499,20 @@ final class OutboundReadAdmin {
 			return;
 		}
 		$messages = array(
-			'connected'          => __( 'Controleer de lokale status hieronder en laat ChatGPT een leesopdracht uitvoeren.', 'wordpressconnector' ),
-			'disconnected'       => __( 'Controleer hieronder of de lokale verbinding is ingetrokken.', 'wordpressconnector' ),
-			'canary_approved'    => __( 'Controleer de afzonderlijke toestemming hieronder. Dit is geen bewijs van een uitgevoerde schrijftest.', 'wordpressconnector' ),
-			'canary_revoked'     => __( 'Controleer de status van de afzonderlijke toestemming hieronder.', 'wordpressconnector' ),
-			'canary_unavailable' => __( 'Bestandstest niet beschikbaar. Controleer de lokale verbinding, beheerrechten en afzonderlijke toestemming.', 'wordpressconnector' ),
-			'pending'            => __( 'Een eerdere verbindingspoging is nog niet afgerond.', 'wordpressconnector' ),
-			'consent_required'   => __( 'Afzonderlijke toestemming is vereist.', 'wordpressconnector' ),
-			'unconfirmed'        => __( 'De verbinding is niet bevestigd. Controleer de status voordat je opnieuw verbindt.', 'wordpressconnector' ),
-			'unavailable'        => __( 'De verbinding is niet beschikbaar.', 'wordpressconnector' ),
+			'connected'              => __( 'Controleer de lokale status hieronder en laat ChatGPT een leesopdracht uitvoeren.', 'wordpressconnector' ),
+			'disconnected'           => __( 'Controleer hieronder of de lokale verbinding is ingetrokken.', 'wordpressconnector' ),
+			'canary_approved'        => __( 'Controleer de afzonderlijke toestemming hieronder. Dit is geen bewijs van een uitgevoerde schrijftest.', 'wordpressconnector' ),
+			'canary_revoked'         => __( 'Controleer de status van de afzonderlijke toestemming hieronder.', 'wordpressconnector' ),
+			'canary_unavailable'     => __( 'Bestandstest niet beschikbaar. Controleer de lokale verbinding, beheerrechten en afzonderlijke toestemming.', 'wordpressconnector' ),
+			'pending'                => __( 'Een eerdere verbindingspoging is nog niet afgerond.', 'wordpressconnector' ),
+			'consent_required'       => __( 'Afzonderlijke toestemming is vereist.', 'wordpressconnector' ),
+			'unconfirmed'            => __( 'De verbinding is niet bevestigd. Controleer de status voordat je opnieuw verbindt.', 'wordpressconnector' ),
+			'unavailable'            => __( 'De verbinding is niet beschikbaar.', 'wordpressconnector' ),
 			'read_check_idle'        => __( 'De beveiligde leesverbinding antwoordt. Er was geen leesopdracht beschikbaar.', 'wordpressconnector' ),
 			'read_check_submitted'   => __( 'Een leesresultaat is verzonden. Controleer het resultaat in ChatGPT.', 'wordpressconnector' ),
 			'read_check_repaired'    => __( 'De leesverbinding antwoordt en de automatische planning is hersteld. Controleer een leesopdracht in ChatGPT.', 'wordpressconnector' ),
 			'read_check_unavailable' => __( 'Leescontrole niet beschikbaar. Controleer de bestaande toestemming, HTTPS-verbinding en planning. Er is geen nieuwe toegang aangemaakt.', 'wordpressconnector' ),
-			'revocation_pending' => __( 'Intrekking is nog niet centraal bevestigd.', 'wordpressconnector' ),
+			'revocation_pending'     => __( 'Intrekking is nog niet centraal bevestigd.', 'wordpressconnector' ),
 		);
 		if ( isset( $messages[ $status ] ) ) {
 			echo '<div class="notice notice-info inline"><p role="status">' . esc_html( $messages[ $status ] ) . '</p></div>';
