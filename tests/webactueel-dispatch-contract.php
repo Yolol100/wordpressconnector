@@ -45,7 +45,9 @@ class Cowboy_MCP_Rollback {
         $p=$GLOBALS['tmp'].'/'.$args['path'];
         return ['type'=>'file','before'=>is_file($p)?['content_b64'=>base64_encode(self::$mode==='mismatch'?'wrong':file_get_contents($p))]:null,'reason'=>null];
     }
-    public static function commit($capture,$result){if($GLOBALS['wpdb']->held===null)throw new RuntimeException('Commit without lock');return self::$mode==='commit_fail'?null:123;}
+    public static function reserve_file($capture,$args,$lock){if($GLOBALS['wpdb']->held!==$lock)throw new RuntimeException('Reservation without lock');return self::$mode==='reserve_fail'?new WP_Error('recovery_unavailable','Fixture reservation failure'):123;}
+    public static function settle_file($id,$lock,$success){if($GLOBALS['wpdb']->held!==$lock)throw new RuntimeException('Settle without lock');return self::$mode==='commit_fail'?null:($success?'active':'not_undoable');}
+    public static function commit($capture,$result){throw new RuntimeException('File path must use pre-mutation reservation');}
     public static function discard($capture){}
 }
 class Cowboy_MCP_Security {
@@ -96,6 +98,9 @@ try {
     Cowboy_MCP_Rollback::$mode='lock_lost';
     $res=$call($params);
     check(!empty($res['isError'])&&file_get_contents($path)==='original','lock loss refuses mutation');
+    Cowboy_MCP_Rollback::$mode='reserve_fail';
+    $res=$call($params);
+    check(!empty($res['isError'])&&file_get_contents($path)==='original','durable reservation failure refuses mutation');
     Cowboy_MCP_Rollback::$mode='normal';
     $res=$call($params);
     $body=json_decode($res['content'][0]['text'],true);
@@ -107,9 +112,9 @@ try {
     $params['arguments']['content']='original';
     $res=$call($params);
     $body=json_decode($res['content'][0]['text'],true);
-    check(!empty($res['isError'])&&$body['status']==='unknown'&&!$body['recovery_recorded']&&file_get_contents($path)==='original','journal failure never reported as verified success');
+    check(!empty($res['isError'])&&$body['status']==='unknown'&&$body['recovery_recorded']&&$body['pending_change_id']===123&&empty($body['change_id'])&&file_get_contents($path)==='original','journal failure never reported as verified success');
     check($GLOBALS['wpdb']->held===null&&!$GLOBALS['wpdb']->suppressed,'lock and database error mode restored');
-    echo 'DISPATCH_CONTRACT_PASS '.$GLOBALS['checks']."/11\n";
+    echo 'DISPATCH_CONTRACT_PASS '.$GLOBALS['checks']."/12\n";
 } finally {
     foreach ([$path,$root.'/themes/fixture/new.css'] as $p) if (is_file($p)) unlink($p);
     rmdir($root.'/themes/fixture');rmdir($root.'/themes');rmdir($root);

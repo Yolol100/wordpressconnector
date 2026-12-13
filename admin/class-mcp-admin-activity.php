@@ -24,7 +24,7 @@ class Cowboy_MCP_Admin_Activity {
         ];
         $page = max( 1, absint( wp_unslash( $_GET['activity_page'] ?? 1 ) ) );
         // phpcs:enable WordPress.Security.NonceVerification.Recommended
-        if ( ! in_array( $filters['status'], [ '', 'active', 'undone', 'not_undoable' ], true ) ) {
+        if ( ! in_array( $filters['status'], [ '', 'active', 'pending', 'undone', 'not_undoable' ], true ) ) {
             $filters['status'] = '';
         }
 
@@ -103,7 +103,7 @@ class Cowboy_MCP_Admin_Activity {
         $by      = 'undone' === $status ? (int) ( $undone_by[ $id ] ?? 0 ) : 0;
         $pair    = $undo_of ?: $by;
         $object  = (string) ( $e['object_label'] ?: $e['object_id'] );
-        $badge   = [ 'undone' => '', 'not_undoable' => 'cmcp-bdg--warn' ][ $status ] ?? '';
+        $badge   = [ 'undone' => '', 'not_undoable' => 'cmcp-bdg--warn', 'pending' => 'cmcp-bdg--warn' ][ $status ] ?? '';
         ?>
         <tr id="cmcp-change-<?php echo esc_attr( (string) $id ); ?>" class="<?php echo esc_attr( 'undone' === $status ? 'is-undone' : '' ); ?>"<?php echo $pair ? ' data-cmcp-pair="' . esc_attr( (string) $pair ) . '"' : ''; ?>>
             <td class="cmcp-mono">#<?php echo esc_html( (string) $id ); ?></td>
@@ -140,7 +140,7 @@ class Cowboy_MCP_Admin_Activity {
                 <?php endif; ?>
             </td>
             <td class="cmcp-acts-cell">
-                <?php if ( 'active' === $status ) : ?>
+                <?php if ( in_array( $status, [ 'active', 'pending' ], true ) ) : ?>
                     <div class="cmcp-acts">
                         <form method="post" data-cmcp-confirm="<?php
                             /* translators: 1: change ID number, 2: object name, 3: date and time of the change */
@@ -150,7 +150,7 @@ class Cowboy_MCP_Admin_Activity {
                             <input type="hidden" name="change_id" value="<?php echo esc_attr( (string) $id ); ?>">
                             <button type="submit" name="cowboy_mcp_undo_change" value="1" class="cmcp-btn cmcp-btn--sm"><?php esc_html_e( 'Undo', 'cowboy-mcp' ); ?></button>
                         </form>
-                        <?php if ( ! empty( $e['batch_id'] ) ) : ?>
+                        <?php if ( 'active' === $status && ! empty( $e['batch_id'] ) ) : ?>
                             <form method="post" data-cmcp-confirm="<?php esc_attr_e( 'Undo ALL active changes in this batch (newest first)?', 'cowboy-mcp' ); ?>" data-cmcp-confirm-label="<?php esc_attr_e( 'Undo batch', 'cowboy-mcp' ); ?>">
                                 <input type="hidden" name="_wpnonce" value="<?php echo esc_attr( $nonce ); ?>">
                                 <input type="hidden" name="batch_id" value="<?php echo esc_attr( (string) $e['batch_id'] ); ?>">
@@ -265,6 +265,7 @@ class Cowboy_MCP_Admin_Activity {
         $chips = [
             ''             => __( 'All', 'cowboy-mcp' ),
             'active'       => __( 'Active', 'cowboy-mcp' ),
+            'pending'      => __( 'Pending recovery', 'cowboy-mcp' ),
             'undone'       => __( 'Undone', 'cowboy-mcp' ),
             'not_undoable' => __( 'Not undoable', 'cowboy-mcp' ),
         ];

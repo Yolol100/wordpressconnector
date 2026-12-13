@@ -28,6 +28,29 @@ function calltool(string $key,string $name,array $args=[],?string $session=null)
 }
 if(getenv('WEBACTUEEL_DOCKER_QA')!=='1'||get_bloginfo('name')!=='Webactueel Docker QA'||wp_parse_url(home_url(),PHP_URL_HOST)!=='qa.invalid')exit(3);
 wp_set_current_user(1);
+// An independent PHP worker deliberately exits without the journal finalizer.
+// The Docker/site guards above also apply to this branch.
+if (($argv[1]??'')==='--journal-interrupt'){
+  $mode=$argv[2]??'';
+  if(!in_array($mode,['before','after','conflict'],true))exit(4);
+  Cowboy_MCP_Tools::boot_domains();
+  $rel='themes/wa-qa-fixture/style.css';$path=WP_CONTENT_DIR.'/'.$rel;
+  $lock=cowboy_mcp_webactueel_acquire_file_lock($rel);
+  if(is_wp_error($lock))exit(5);
+  $args=['path'=>$rel,'content'=>'/* interrupted candidate */','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true,'_wa_file_lock'=>$lock];
+  $cap=Cowboy_MCP_Rollback::begin('wp_write_file',$args,['readOnlyHint'=>false]);
+  if(!is_array($cap))exit(6);
+  $rid=Cowboy_MCP_Rollback::reserve_file($cap,$args,$lock);
+  if(is_wp_error($rid))exit(7);
+  if($mode==='after'||$mode==='conflict'){
+    $registry=new ReflectionClass(Cowboy_MCP_Tools::class);
+    $handler=$registry->getProperty('handlers')->getValue()['wp_write_file'];
+    $r=$handler($args);
+    if(!is_array($r)||empty($r['readback_verified']))exit(8);
+  }
+  echo json_encode(['id'=>$rid],JSON_THROW_ON_ERROR).PHP_EOL;
+  exit(77);
+}
 expect(is_plugin_active('webactueel-mcp/cowboy-mcp.php')&&class_exists('Cowboy_MCP_Tools'),'plugin_loaded');
 global $wpdb;
 expect((int)$wpdb->get_var('SELECT 1')===1,'mariadb_connection');
@@ -80,6 +103,32 @@ try {
     $c=calltool($key,'wp_undo_change',['change_id'=>$deleteId,'confirm'=>true],$session);
     expect($c['ok']&&is_file($path)&&hash_file('sha256',$path)===$sha,'real_journal_undo_delete');
   }else $fail[]='real_journal_undo_delete:dependency';
+  // Reconcile interruptions before and after actual handler placement.
+  foreach(['before','after','conflict'] as $mode){
+    file_put_contents($path,'/* interruption baseline */');clearstatcache(true,$path);
+    $proc=proc_open([PHP_BINARY,__FILE__,'--journal-interrupt',$mode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($proc)){$fail[]='journal_worker_start_'.$mode;continue;}
+    fclose($pipes[0]);$out=stream_get_contents($pipes[1]);$stderr=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+    $exit=proc_close($proc);$j=json_decode($out,true);$pendingId=(int)($j['id']??0);
+    $row=$pendingId?Cowboy_MCP_Rollback::get_row($pendingId):null;
+    $ready=expect($exit===77&&$row&&$row['status']==='pending'&&base64_decode($row['before_state']['content_b64'],true)==='/* interruption baseline */','durable_interrupted_'.$mode);
+    if(!$ready)continue;
+    clearstatcache(true,$path);
+    $expected=$mode==='before'?'/* interruption baseline */':'/* interrupted candidate */';
+    expect(file_get_contents($path)===$expected,'interrupted_bytes_'.$mode);
+    $blocked=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'must not land','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true],$session);
+    expect(!$blocked['ok']&&file_get_contents($path)===$expected,'pending_blocks_new_write_'.$mode);
+    if($mode==='conflict'){
+      file_put_contents($path,'/* independent later change */');clearstatcache(true,$path);
+      $u=calltool($key,'wp_undo_change',['change_id'=>$pendingId,'force'=>true,'confirm'=>true],$session);
+      expect(!$u['ok']&&file_get_contents($path)==='/* independent later change */'&&Cowboy_MCP_Rollback::get_row($pendingId)['status']==='pending','pending_force_conflict_preserved');
+      file_put_contents($path,$expected);clearstatcache(true,$path);
+    }
+    $u=calltool($key,'wp_undo_change',['change_id'=>$pendingId,'confirm'=>true],$session);
+    clearstatcache(true,$path);
+    $status=Cowboy_MCP_Rollback::get_row($pendingId)['status']??null;
+    expect($u['ok']&&file_get_contents($path)==='/* interruption baseline */'&&$status===($mode==='before'?'not_undoable':'undone'),'reconcile_interrupted_'.$mode);
+  }
   $c=calltool($key,'wp_create_post',['title'=>'QA synthetic page','content'=>'Initial fixture','status'=>'draft','post_type'=>'page'],$session);
   $post=(int)($c['data']['id']??$c['data']['ID']??0);
   if($post===0){$p=get_page_by_title('QA synthetic page',OBJECT,'page');$post=$p?(int)$p->ID:0;}

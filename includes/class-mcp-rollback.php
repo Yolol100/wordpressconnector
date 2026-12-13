@@ -13,6 +13,7 @@ defined( 'ABSPATH' ) || exit;
 class Cowboy_MCP_Rollback {
 
 	const STATUS_ACTIVE       = 'active';
+	const STATUS_PENDING      = 'pending';
 	const STATUS_UNDONE       = 'undone';
 	const STATUS_NOT_UNDOABLE = 'not_undoable';
 
@@ -411,6 +412,100 @@ class Cowboy_MCP_Rollback {
 		// A checkpoint id set by a handler that then failed must not be attributed
 		// to a later not-undoable row (e.g. a wp_cli call in the same batch).
 		self::$last_checkpoint_id = null;
+	}
+
+
+	/** Distinguish a genuinely absent file from a failed or inconsistent read. */
+	private static function exact_file_state( string $relative ): array|WP_Error|null {
+		$full = cowboy_mcp_webactueel_resolve_file_target( $relative );
+		if ( is_wp_error( $full ) ) return $full;
+		clearstatcache( true, $full );
+		if ( ! file_exists( $full ) && ! is_link( $full ) ) return null;
+		if ( ! is_file( $full ) || is_link( $full ) ) return new WP_Error( 'recovery_unavailable', 'Target is not an exact regular file.' );
+		$size = filesize( $full );
+		if ( $size === false || $size > 10 * 1024 * 1024 ) return new WP_Error( 'recovery_unavailable', 'File recovery size limit exceeded.' );
+		$bytes = file_get_contents( $full, false, null, 0, 10 * 1024 * 1024 + 1 );
+		if ( $bytes === false || strlen( $bytes ) !== $size ) return new WP_Error( 'recovery_unavailable', 'Cannot capture exact file state.' );
+		$hash = cowboy_mcp_webactueel_current_file_hash( $full );
+		if ( ! is_string( $hash ) || ! hash_equals( hash( 'sha256', $bytes ), $hash ) ) return new WP_Error( 'recovery_unavailable', 'File changed during capture.' );
+		return [ 'content_b64' => base64_encode( $bytes ), 'size' => $size ];
+	}
+
+	/** Persist and verify the before-image and intended after-state before placement. */
+	public static function reserve_file( array $capture, array $args, string $lock ): int|WP_Error {
+		global $wpdb;
+		try {
+			$relative = $capture['object_id'] ?? '';
+			$tool = $capture['tool'] ?? '';
+			if ( ! is_string( $relative ) || $relative === '' || strlen( $relative ) > 191 ||
+			     $relative !== ( $args['path'] ?? null ) || ( $capture['type'] ?? '' ) !== 'file' ||
+			     ( $capture['reason'] ?? null ) !== null ||
+			     ! in_array( $tool, [ 'wp_write_file', 'wp_delete_file' ], true ) ) {
+				return new WP_Error( 'recovery_unavailable', 'Exact journal target or capture is invalid.' );
+			}
+			$full = cowboy_mcp_webactueel_resolve_file_target( $relative );
+			if ( is_wp_error( $full ) ) return $full;
+			if ( ! cowboy_mcp_webactueel_check_owned_file_lock( $full, $lock ) ) return new WP_Error( 'file_lock_lost', 'File lock lost before recovery reservation.' );
+			$policy = cowboy_mcp_webactueel_check_file_policy( $full );
+			if ( is_wp_error( $policy ) ) return $policy;
+			$live = self::exact_file_state( $relative );
+			if ( is_wp_error( $live ) ) return $live;
+			$before = $capture['before'] ?? null;
+			if ( $live !== $before ) return new WP_Error( 'recovery_unavailable', 'The before-image no longer matches the exact file.' );
+			$prior = $wpdb->get_var( $wpdb->prepare(
+				'SELECT id FROM %i WHERE object_type = %s AND object_id = %s AND status = %s LIMIT 1',
+				self::table(), 'file', $relative, self::STATUS_PENDING
+			) );
+			if ( ! empty( $wpdb->last_error ) ) return new WP_Error( 'recovery_unavailable', 'Pending recovery records could not be checked.' );
+			if ( $prior !== null ) return new WP_Error( 'recovery_pending', 'Resolve pending change #' . (int) $prior . ' with wp_undo_change before another file mutation.' );
+			if ( $tool === 'wp_write_file' && ! is_string( $args['content'] ?? null ) ) return new WP_Error( 'recovery_unavailable', 'No exact intended file content.' );
+			$after = $tool === 'wp_delete_file' ? null : [ 'content_b64' => base64_encode( $args['content'] ), 'size' => strlen( $args['content'] ) ];
+			$hash = self::state_hash( $after );
+			$id = self::insert_row( [
+				'tool' => $tool, 'action' => $tool === 'wp_delete_file' ? 'delete' : ( $before === null ? 'create' : 'update' ),
+				'object_type' => 'file', 'object_id' => $relative, 'object_label' => $capture['object_label'] ?? $relative,
+				'before_state' => $before, 'after_hash' => $hash, 'status' => self::STATUS_PENDING,
+			] );
+			$row = $id ? self::get_row( $id ) : null;
+			if ( $row === null || $row['status'] !== self::STATUS_PENDING ||
+			     $row['object_id'] !== $relative || $row['object_type'] !== 'file' ||
+			     ! empty( $row['before_state_corrupt'] ) || $row['before_state'] !== $before ||
+			     $row['after_hash'] !== $hash || ! cowboy_mcp_webactueel_check_owned_file_lock( $full, $lock ) ) {
+				return new WP_Error( 'recovery_unavailable', 'Persistent before-image reservation could not be verified. No mutation was attempted.' );
+			}
+			return $id;
+		} catch ( \Throwable $e ) {
+			return new WP_Error( 'recovery_unavailable', 'Persistent recovery reservation failed. No mutation was attempted.' );
+		}
+	}
+
+	/** Settle only independently verified states; leave unknown outcomes pending. */
+	public static function settle_file( int $id, string $lock, bool $success ): ?string {
+		global $wpdb;
+		try {
+			$row = self::get_row( $id );
+			if ( $row === null || $row['object_type'] !== 'file' || $row['status'] !== self::STATUS_PENDING ||
+			     ! empty( $row['before_state_corrupt'] ) ) return null;
+			$full = cowboy_mcp_webactueel_resolve_file_target( $row['object_id'] );
+			if ( is_wp_error( $full ) || ! cowboy_mcp_webactueel_check_owned_file_lock( $full, $lock ) ) return null;
+			$live = self::exact_file_state( $row['object_id'] );
+			if ( is_wp_error( $live ) ) return null;
+			$hash = self::state_hash( $live );
+			if ( $success && $hash === $row['after_hash'] ) {
+				$status = self::STATUS_ACTIVE; $reason = null;
+			} elseif ( ! $success && $live === $row['before_state'] ) {
+				$status = self::STATUS_NOT_UNDOABLE; $reason = 'Prepared file change did not alter the verified before-state.';
+			} else {
+				return null;
+			}
+			if ( ! cowboy_mcp_webactueel_check_owned_file_lock( $full, $lock ) ) return null;
+			$updated = $wpdb->update( self::table(), [ 'status' => $status, 'not_undoable_reason' => $reason ],
+				[ 'id' => $id, 'status' => self::STATUS_PENDING ] );
+			$verified = $updated === 1 ? self::get_row( $id ) : null;
+			return $verified !== null && $verified['status'] === $status ? $status : null;
+		} catch ( \Throwable $e ) {
+			return null;
+		}
 	}
 
 	public static function commit( ?array $capture, mixed $result ): ?int {
@@ -1810,7 +1905,7 @@ class Cowboy_MCP_Rollback {
 
 	public static function undo( int $change_id, bool $force = false, string $actor = 'mcp' ): array|WP_Error {
 		$row = self::get_row( $change_id );
-		if ( $row === null || $row['object_type'] !== 'file' || $row['status'] !== self::STATUS_ACTIVE ) {
+		if ( $row === null || $row['object_type'] !== 'file' || ! in_array( $row['status'], [ self::STATUS_ACTIVE, self::STATUS_PENDING ], true ) ) {
 			return self::undo_locked( $change_id, $force, $actor );
 		}
 		if ( 'admin' !== $actor ) {
@@ -1835,6 +1930,8 @@ class Cowboy_MCP_Rollback {
 		if ( $row === null ) {
 			return new WP_Error( 'not_found', "Change #{$change_id} not found in the undo journal." );
 		}
+		if ( ! empty( $row['before_state_corrupt'] ) ) return new WP_Error( 'recovery_corrupt', 'Captured before-state is corrupt; no restore was attempted.' );
+		if ( $row['status'] === self::STATUS_PENDING && $row['object_type'] !== 'file' ) return new WP_Error( 'recovery_pending', 'Unsupported pending recovery record.' );
 		if ( $row['status'] === self::STATUS_UNDONE ) {
 			return new WP_Error( 'already_undone', "Change #{$change_id} was already undone (by {$row['undone_by']} at {$row['undone_at']})." );
 		}
@@ -1863,8 +1960,18 @@ class Cowboy_MCP_Rollback {
 			$current_hash = self::state_hash( $current );
 			$pre_undo     = null; // redo state built by swapping old/new below
 		} else {
-			$pre_undo     = self::snapshot( $type, $id );
+			$pre_undo = 'file' === $type ? self::exact_file_state( $id ) : self::snapshot( $type, $id );
+			if ( is_wp_error( $pre_undo ) ) return $pre_undo;
 			$current_hash = self::state_hash( $pre_undo );
+		}
+		if ( $row['status'] === self::STATUS_PENDING ) {
+			if ( $pre_undo === $row['before_state'] ) {
+				if ( self::settle_file( $change_id, $file_lock, false ) !== self::STATUS_NOT_UNDOABLE ) return new WP_Error( 'recovery_pending', 'No mutation found, but journal reconciliation failed.' );
+				return [ 'undone' => false, 'reconciled' => true, 'verified' => true, 'change_id' => $change_id, 'note' => 'No file change occurred.' ];
+			}
+			if ( $current_hash !== $row['after_hash'] ) return new WP_Error( 'recovery_conflict', 'Pending recovery does not match the intended after-state; manual reconciliation required.' );
+			if ( self::settle_file( $change_id, $file_lock, true ) !== self::STATUS_ACTIVE ) return new WP_Error( 'recovery_pending', 'Could not activate the verified pending recovery.' );
+			$row['status'] = self::STATUS_ACTIVE;
 		}
 		// The creation of a drafts-only connection's draft copy is hashed without
 		// post_modified*: undoing the edit made with it re-stamps them (draft_copy_hash()).
@@ -2409,7 +2516,9 @@ class Cowboy_MCP_Rollback {
 		if ( ! $row ) {
 			return null;
 		}
-		$row['before_state'] = self::decode_blob( $row['before_state'] );
+		$raw_before = $row['before_state'];
+		$row['before_state'] = self::decode_blob( $raw_before );
+		$row['before_state_corrupt'] = $raw_before !== null && $row['before_state'] === null;
 		return $row;
 	}
 
@@ -2579,9 +2688,10 @@ class Cowboy_MCP_Rollback {
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query( $wpdb->prepare(
-			'DELETE FROM %i WHERE timestamp < DATE_SUB(NOW(), INTERVAL %d DAY)',
+			'DELETE FROM %i WHERE timestamp < DATE_SUB(NOW(), INTERVAL %d DAY) AND status <> %s',
 			self::table(),
-			$days
+			$days,
+			self::STATUS_PENDING
 		) );
 		return (int) $wpdb->rows_affected;
 	}

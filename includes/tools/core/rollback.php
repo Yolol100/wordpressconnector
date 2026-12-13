@@ -9,14 +9,14 @@ return [
             'tool'        => [ 'type' => 'string', 'description' => 'Filter by tool name' ],
             'batch_id'    => [ 'type' => 'string', 'description' => 'Filter by batch UUID' ],
             'session_id'  => [ 'type' => 'string', 'description' => 'Filter by MCP session id' ],
-            'status'      => [ 'type' => 'string', 'description' => 'Filter by status', 'enum' => [ 'active', 'undone', 'not_undoable' ] ],
+            'status'      => [ 'type' => 'string', 'description' => 'Filter by status', 'enum' => [ 'active', 'pending', 'undone', 'not_undoable' ] ],
             'date_from'   => [ 'type' => 'string', 'description' => 'Start date (YYYY-MM-DD)' ],
             'date_to'     => [ 'type' => 'string', 'description' => 'End date (YYYY-MM-DD)' ],
             'per_page'    => [ 'type' => 'integer', 'description' => 'Results per page, max 200 (default 50)', 'default' => 50 ],
             'page'        => [ 'type' => 'integer', 'description' => 'Page number', 'default' => 1 ],
         ], [ 'title' => 'List Changes', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ]),
 
-        Cowboy_MCP_Tools::tool( 'wp_undo_change', '[Rollback] Undo journaled changes by restoring their captured before-state. Provide exactly ONE of: change_id, change_ids, or batch_id. Multiple entries are undone newest-first, stopping at the first failure. If a later edit touched the same object you get a conflict error — resend with force: true to override. Undoing is itself journaled, so an undo can be undone (redo).', [
+        Cowboy_MCP_Tools::tool( 'wp_undo_change', '[Rollback] Undo journaled changes by restoring their captured before-state. Provide exactly ONE of: change_id, change_ids, or batch_id. Multiple entries are undone newest-first, stopping at the first failure. If a later edit touched the same object you get a conflict error — resend with force: true to override. Undoing is itself journaled, so an undo can be undone (redo). Resolve a pending file record individually; only the exact intended after-state may be undone, and force cannot bypass an unknown pending state.', [
             'change_id'  => [ 'type' => 'integer', 'description' => 'Single journal entry id to undo' ],
             'change_ids' => [ 'type' => 'array',   'description' => 'Several entry ids to undo (applied newest-first)', 'items' => [ 'type' => 'integer' ] ],
             'batch_id'   => [ 'type' => 'string',  'description' => 'Undo every active entry of this batch' ],

@@ -494,6 +494,7 @@ class Cowboy_MCP_Tools {
 
         $capture = null;
         $file_lock = null;
+        $file_reservation = null;
         try {
             if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) ) {
                 // Hold through before-image capture, placement, readback and journal.
@@ -531,6 +532,14 @@ class Cowboy_MCP_Tools {
                 if ( $capture !== null ) Cowboy_MCP_Rollback::discard( $capture );
                 return self::tool_error_result( $name, new WP_Error( 'file_lock_lost', 'File lock was lost before execution.' ), $log_id );
             }
+            if ( $file_lock !== null ) {
+                $reserved = Cowboy_MCP_Rollback::reserve_file( $capture, $args, $file_lock );
+                if ( is_wp_error( $reserved ) ) {
+                    Cowboy_MCP_Rollback::discard( $capture );
+                    return self::tool_error_result( $name, $reserved, $log_id );
+                }
+                $file_reservation = $reserved;
+            }
             ++self::$handler_depth;
             try {
                 $result = call_user_func( $handler, $args );
@@ -538,6 +547,10 @@ class Cowboy_MCP_Tools {
                 --self::$handler_depth;
             }
             if ( is_wp_error( $result ) ) {
+                if ( $file_reservation !== null ) {
+                    $settled = Cowboy_MCP_Rollback::settle_file( $file_reservation, $file_lock, false );
+                    if ( $settled === null ) $result = new WP_Error( 'recovery_pending', $result->get_error_message() . ' Pending recovery #' . $file_reservation . '; reconcile before retrying.' );
+                }
                 if ( $capture !== null ) {
                     Cowboy_MCP_Rollback::discard( $capture );
                 }
@@ -553,7 +566,14 @@ class Cowboy_MCP_Tools {
             }
 
             if ( $capture !== null ) {
-                $change_id = Cowboy_MCP_Rollback::commit( $capture, $result );
+                if ( $file_reservation !== null ) {
+                    $settled = Cowboy_MCP_Rollback::settle_file( $file_reservation, $file_lock, is_array( $result ) && ! empty( $result['readback_verified'] ) );
+                    $change_id = $settled === 'active' ? $file_reservation : null;
+                    Cowboy_MCP_Rollback::discard( $capture );
+                    if ( $change_id === null && is_array( $result ) ) $result['pending_change_id'] = $file_reservation;
+                } else {
+                    $change_id = Cowboy_MCP_Rollback::commit( $capture, $result );
+                }
                 if ( $change_id !== null && is_array( $result ) ) {
                     $result['change_id'] = $change_id;
                     if ( Cowboy_MCP_Rollback::$batch_id !== null ) {
@@ -564,9 +584,9 @@ class Cowboy_MCP_Tools {
 
             $unverified_write = false;
             if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) && is_array( $result ) ) {
-                $result['recovery_recorded'] = ! empty( $result['change_id'] );
+                $result['recovery_recorded'] = $file_reservation !== null;
                 $result['lock_verified'] = $file_lock !== null && cowboy_mcp_webactueel_file_lock_owned( $file_lock );
-                $unverified_write = empty( $result['readback_verified'] ) || ! $result['recovery_recorded'] || ! $result['lock_verified'];
+                $unverified_write = empty( $result['readback_verified'] ) || empty( $result['change_id'] ) || ! $result['recovery_recorded'] || ! $result['lock_verified'];
                 if ( $unverified_write ) {
                     $result['status'] = 'unknown';
                     $result['message'] = 'Do not retry. Reconcile the actual file and recovery record first.';
@@ -597,6 +617,7 @@ class Cowboy_MCP_Tools {
             Cowboy_MCP_Audit_Log::set_result( $log_id, $unverified_write ? 'error' : 'success' );
             return $response;
         } catch ( \Throwable $e ) {
+            if ( $file_reservation !== null ) Cowboy_MCP_Rollback::settle_file( $file_reservation, $file_lock, false );
             if ( $capture !== null ) {
                 Cowboy_MCP_Rollback::discard( $capture );
             }
@@ -608,7 +629,7 @@ class Cowboy_MCP_Tools {
             Cowboy_MCP_Audit_Log::add_detail( $log_id, [ 'exception' => $e->getMessage() ] );
             return [
                 'content' => [
-                    [ 'type' => 'text', 'text' => 'Exception: ' . $e->getMessage() ],
+                    [ 'type' => 'text', 'text' => 'Exception: ' . $e->getMessage() . ( $file_reservation !== null ? ' Check recovery record #' . $file_reservation . ' before retrying.' : '' ) ],
                 ],
                 'isError' => true,
             ];
