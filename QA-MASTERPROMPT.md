@@ -18,14 +18,36 @@ Werk autonoom op de actuele, teruggelezen integratiebranch van Yolol100/wordpres
 - https://developer.wordpress.org/plugins/plugin-basics/header-requirements/
 - https://modelcontextprotocol.io/specification/
 
-## Audit 2026-12-14
+## Historische offline audit 2026-12-14
 Baseline 5d122a9be098d033429ae99113888335672a3232. 115 Cowboy-bestanden behouden, 107 ongewijzigd, 8 gewijzigd en 8 toegevoegd (123 totaal). 77/77 oorspronkelijke PHP-bestanden byte-identiek opgehaald en gelint. Archief en main behouden.
 
 Herstelcommit a5083735f42b7a911a0f8f1f8b779985904c1cd6: tien bestandsregressies en drie Elementor-regressies opgelost in gecontroleerde fixtures. Native rechten/checksum bij verwijderen, weigering van bekende geheim-bestanden en symbolische links, ongeldige UTF-8 niet als exacte tekst, verificatie na verwijderen en Elementor-metaopslag.
 
 Controlebundel: PHP 8.5.13, 80 PHP-bestanden syntactisch geldig, 63 assertions (46 bestaande + 17 nieuwe), alle geslaagd; twee registry-profielen: 90/90 en 196/196 definities/handlers zonder dubbele namen. Registry-load circa 36,3/36,4 ms, piekgeheugen 4/6 MiB, geen vergelijkbare live baseline. Fixtures CLI-only. Geen echte WordPress, MySQL, OAuth, Elementor-editor of providers. NovaCloud heeft geen Docker, mysqli, SQLite of DNS naar GitHub in de gebruikte omgeving.
 
-## Open releaseblokkades
-- Volledige unieke Royal/GoBuildWP/legacy-capabilitymapping en port; drie extra toolfuncties zijn geen volledige samenvoeging.
-- De bestaande file rollback-route moet dezelfde native path/capability-policy en onafhankelijke herstel-readback toepassen. Duurzame vóór-mutatiereservering van herstelgegevens en exclusiviteit tegen parallelle writes niet bewezen. Bij onverwachte Elementor partial mutation moet herstelrecord behouden blijven. Oude Power Mode, key-fallback en overige gevoelige upstreamacties vereisen review.
-- Echte WordPress/PHP-compatibiliteitsmatrix, providerfuncties, OAuth, browser, echte database-journal, herstel, releasepakket/updater, prestatievergelijking en siteacceptatie ontbreken. Geen installatie-GO.
+## Actuele acceptatie en vervolg — 2026-12-14
+
+Volg de tien stappen: begrijpen, onderzoeken, analyseren, beslissen, plannen, uitvoeren, testen, verbeteren, hertesten, afronden. Hergebruik aantoonbaar bewijs; herhaal testen alleen bij relevante wijzigingen of een nieuwe acceptatie-eis. De eerste kwaliteitscyclus is doorlopen, de productacceptatie niet.
+
+Gecontroleerde code: `7185c03985cb32383c62799c11565bcb5453744a`. Main en de oude archiefbranch blijven ongewijzigd. Historische native Docker-resultaten staan in [tests/docker/README.md](tests/docker/README.md): 63 offline + 26 native + 32 provider + 13 conflictchecks = 134/134; 155 geregistreerde tools met echte Elementor, WooCommerce en ACF. Het rollback-policydefect is in deze commit hersteld. GitHub Actions [49161769827](https://github.com/Yolol100/wordpressconnector/actions/runs/49161769827) meldt succes op exact deze SHA: 83 PHP-bestanden gelint, 63 offline assertions, 90/90 en 196/196 synthetische tool/handler-profielen zonder duplicaten. Dit is geen nieuwe native Docker-proef.
+
+### Gecontroleerde capability-gaten
+
+- Royal: negen cacheproviders herkenbaar; purge/preload blijft beperkt tot de expliciet geïmplementeerde providers. Inventariseer overige adapters op daadwerkelijk unieke, benodigde functies; bron [Royal Integrations](https://github.com/royalplugins/royal-mcp/tree/938cc157a18792063359c27c646e2691443d6b44/includes/Integrations). Prioriteit: gerichte cache, redirects, back-upstatus, extra formproviders, Divi en veiligheidsdiagnostiek. Bestaande SEO/ACF/WooCommerce-adapters niet dupliceren.
+- GoBuildWP: de [17 vrije Elementor-abilities](https://github.com/gobuildwp/wordpress-mcp-ai-gobuildwp/blob/1cd77f670ee88a2176c97097537d646bd9a214ee/docs/elementor-mcp.md) vergelijken met de bestaande negen Elementor-tools. Reeds aanwezig: structuur-audit, documentlezen, template-update, widgets en globale styles; nog niet aangetoond: live control- en atomic-styleschema, afzonderlijke elementbewerkingen (toevoegen/wijzigen/verplaatsen/dupliceren/herordenen/verwijderen), pagina-instellingen, editor- en renderpariteit. Geen Pro-code of automatische conversie claimen.
+- Legacy: filepolicy bij undo nu gecontroleerd; duurzame pre-mutation journal, procesoverstijgende exclusiviteit, crashrecovery, grote bestanden en verdere unieke legacyfuncties blijven open. Gebruik de bestaande runtime, geen tweede transport.
+- OAuth: bron bevat registratie, autorisatie, access- en refresh-tokenroutes; externe HTTPS/ChatGPT consent, discovery, intrekking, scopes en sitebinding blijven NOT_RUN. Gebruik een afzonderlijk goedgekeurd testendpoint; geen echte clientautorisatie simuleren als bewijs.
+- Release: plugin heeft een afzonderlijke Update URI en ontwikkelidentiteit, maar een veilige fork-releasefeed, reproduceerbare ZIP, downgrade/weigerbeleid, automatische update en restore moeten echt worden bewezen. Bestaande generieke plugininstaller is niet hetzelfde als eigen veilige updater.
+- Performance: Docker-paarmetingen mediaan 110,67 ms en maximum 125,15 ms gelden alleen voor die fixture. Meet oud en nieuw op dezelfde WordPress/PHP/DB-versie, data en hardware; registreer p50/p95, geheugen, fouten en herstel. Geen snelheidswinst claimen zonder vergelijking.
+
+### Resterende acceptatievolgorde
+
+1. Exacte unieke functie-inventaris met licentie en native API; selecteer noodzakelijke toevoegingen en veilige uitsluitingen.
+2. Prioriteer duurzame mutatie/herstel en autorisatie, daarna provider- en Elementor-functies; bouw een regressie bij ieder aangetoond defect.
+3. Draai een geïsoleerde echte WordPress/Docker-matrix inclusief crash/conflict, OAuth-browserproef, echte Elementor editor/render, WooCommerce en overige gekozen providers. Gebruik synthetische data en geen gepubliceerde poorten tenzij expliciet goedgekeurd voor de OAuth-test.
+4. Bouw en test versiegebonden release/update/herstel en identieke old-vs-new benchmark.
+5. Controleer definitieve SHA/CI, herlees bewijs, verwijder alleen eigen tijdelijke middelen. Siteacceptatie op andrewbaeten.nl uitsluitend na afzonderlijke toestemming en herstelplan. Geen merge of live-installatie vóór alle toepasselijke gates PASS.
+
+### Huidige uitvoeringsgrens
+
+NovaCloud Commander meldt de MSI-computer offline; de geïsoleerde Linux-werkruimte heeft geen Docker en GitHub DNS faalt. Nieuwe echte runtimeproeven zijn daarom NOT_RUN. GitHub-reads en broninventaris zijn uitgevoerd. Dit document actualiseert bewijs en prioriteiten, niet de runtimecode. Release blijft NOT READY.
