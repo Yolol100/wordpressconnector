@@ -37,6 +37,7 @@ run_php tests/outbound-management-authorization-contract.php
 run_php tests/outbound-read-enrollment-contract.php
 run_php tests/outbound-read-enrollment-contract.php --opt-out
 run_php tests/outbound-one-click-contract.php
+run_php tests/central-read-owner-check-contract.php
 run_php tests/release-owner-approval-contract.php
 run_php tests/action-catalog.php
 run_php tests/cli-helper-contract.php
