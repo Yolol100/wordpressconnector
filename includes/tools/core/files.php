@@ -168,8 +168,32 @@ function cowboy_mcp_webactueel_current_file_hash( string $path ): string|WP_Erro
     return is_string( $hash ) ? $hash : new WP_Error( 'file_hash_unavailable', 'Cannot hash current file bytes.' );
 }
 
-/** No blind overwrite or native file-policy override, even in Power mode. */
-function cowboy_mcp_webactueel_check_file_write( string $path, array $a ): ?WP_Error {
+/**
+ * Resolve exact file operations inside wp-content, never through symbolic links.
+ * The site's wp-content root itself may be mounted or symlinked by its host.
+ * This check is intentionally independent of Power mode.
+ */
+function cowboy_mcp_webactueel_resolve_file_target( string $relative ): string|WP_Error {
+    if ( $relative === '' || strlen( $relative ) > 2048 || str_contains( $relative, '\\' ) ||
+         preg_match( '/[\x00-\x1f\x7f:]/', $relative ) ) {
+        return new WP_Error( 'invalid_path', 'Use a relative wp-content file path.' );
+    }
+    $root = realpath( Cowboy_MCP_Compat::content_dir() );
+    if ( $root === false ) return new WP_Error( 'invalid_path', 'wp-content is unavailable.' );
+    $candidate = $root;
+    foreach ( explode( '/', $relative ) as $part ) {
+        if ( $part === '' || $part === '.' || $part === '..' ) {
+            return new WP_Error( 'path_escape', 'Empty, absolute and dot path segments are not allowed.' );
+        }
+        $candidate .= DIRECTORY_SEPARATOR . $part;
+        clearstatcache( true, $candidate );
+        if ( is_link( $candidate ) ) return new WP_Error( 'path_link', 'Symbolic links are not allowed for exact file operations.' );
+    }
+    return cowboy_mcp_resolve_wp_content_path( $relative );
+}
+
+/** Native file policy shared by guarded writes, deletes and recovery. */
+function cowboy_mcp_webactueel_check_file_policy( string $path ): ?WP_Error {
     if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ||
          ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ||
          ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) ||
@@ -179,17 +203,25 @@ function cowboy_mcp_webactueel_check_file_write( string $path, array $a ): ?WP_E
     $root = realpath( Cowboy_MCP_Compat::content_dir() );
     $parent = realpath( dirname( $path ) );
     if ( $root === false || $parent === false || ! str_starts_with( $parent . '/', $root . '/' ) ||
+         ! str_starts_with( $path, $root . '/' ) || is_link( $path ) ||
          ( defined( 'COWBOY_MCP_PATH' ) && Cowboy_MCP_Security::path_within_folded( $path, realpath( COWBOY_MCP_PATH ) ?: COWBOY_MCP_PATH ) ) ) {
-        return new WP_Error( 'file_policy_denied', 'Guarded writes require an existing directory within wp-content, outside this Connector.' );
+        return new WP_Error( 'file_policy_denied', 'Guarded file changes require an existing directory within wp-content, outside this Connector.' );
     }
     if ( cowboy_mcp_is_secret_file( $path ) ) {
-        return new WP_Error( 'secret_file', 'Credential, configuration and backup files cannot be overwritten by this tool.' );
+        return new WP_Error( 'secret_file', 'Credential, configuration and backup files cannot be changed by this tool.' );
     }
-    $relative = substr( $path, strlen( $root ) + 1 );
+    $relative = strtolower( substr( $path, strlen( $root ) + 1 ) );
     if ( ( str_starts_with( $relative, 'themes/' ) && ! current_user_can( 'edit_themes' ) ) ||
          ( str_starts_with( $relative, 'plugins/' ) && ! current_user_can( 'edit_plugins' ) ) ) {
         return new WP_Error( 'file_policy_denied', 'Native theme or plugin edit capability is missing.' );
     }
+    return null;
+}
+
+/** Verify the exact before-image immediately before a mutation. */
+function cowboy_mcp_webactueel_check_file_write( string $path, array $a ): ?WP_Error {
+    $policy = cowboy_mcp_webactueel_check_file_policy( $path );
+    if ( is_wp_error( $policy ) ) return $policy;
     clearstatcache( true, $path );
     $expected = $a['expected_sha256'] ?? null;
     if ( ! file_exists( $path ) ) {
@@ -208,10 +240,28 @@ function cowboy_mcp_webactueel_write_args( array $a ): array|WP_Error {
          strlen( $a['content'] ) > 10 * 1024 * 1024 ) {
         return new WP_Error( 'invalid_params', 'A path and at most 10 MiB of text are required.' );
     }
-    $path = cowboy_mcp_resolve_wp_content_path( $a['path'] );
+    $path = cowboy_mcp_webactueel_resolve_file_target( $a['path'] );
     if ( is_wp_error( $path ) ) return $path;
     $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
     return is_wp_error( $guard ) ? $guard : $a;
+}
+
+/** Validate deletion with the same policy and checksum as an overwrite. */
+function cowboy_mcp_webactueel_delete_args( array $a ): array|WP_Error {
+    if ( ! is_string( $a['path'] ?? null ) ||
+         ! is_string( $a['expected_sha256'] ?? null ) ||
+         ! preg_match( '/^[a-f0-9]{64}$/D', $a['expected_sha256'] ) ) {
+        return new WP_Error( 'file_checksum_required', 'Deletion requires a relative path and its current SHA-256.' );
+    }
+    $path = cowboy_mcp_webactueel_resolve_file_target( $a['path'] );
+    if ( is_wp_error( $path ) ) return $path;
+    if ( ! is_file( $path ) ) return new WP_Error( 'not_found', 'The exact file does not exist.' );
+    $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
+    if ( is_wp_error( $guard ) ) return $guard;
+    if ( cowboy_mcp_is_blocked_mu_plugin_write( $path ) ) {
+        return new WP_Error( 'mu_plugins_blocked', 'Must-use plugin deletion is refused by the current policy.' );
+    }
+    return $a;
 }
 
 /**
@@ -224,7 +274,7 @@ function cowboy_mcp_write_file_plan( array $a ): array {
     $content = (string) ( $a['content'] ?? '' );
     $plan    = [ 'path' => $rel, 'bytes' => strlen( $content ), 'would_fail' => null, 'reason' => null ];
 
-    $full = cowboy_mcp_resolve_wp_content_path( $rel );
+    $full = cowboy_mcp_webactueel_resolve_file_target( $rel );
     if ( is_wp_error( $full ) ) {
         $plan['would_fail'] = $full->get_error_code();
         $plan['reason']     = $full->get_error_message();
@@ -285,32 +335,33 @@ return [
             'recursive' => [ 'type' => 'boolean', 'description' => 'Include subdirectories', 'default' => false ],
         ], [ 'title' => 'List Directory', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ]),
 
-        Cowboy_MCP_Tools::tool( 'wp_delete_file', '[Files] Delete a file inside wp-content.', [
+        Cowboy_MCP_Tools::tool( 'wp_delete_file', '[Files] Delete an exact file inside wp-content with its current checksum and a matching recovery capture.', [
             'path' => [ 'type' => 'string', 'description' => 'Path relative to wp-content/', 'required' => true ],
+            'expected_sha256' => [ 'type' => 'string', 'description' => 'Exact SHA-256 of the current file.', 'required' => true ],
         ], [ 'title' => 'Delete File', 'readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => true, 'openWorldHint' => false ]),
     ],
     'handlers' => [
         'wp_read_file' => function ( array $a ) {
-            $path = cowboy_mcp_resolve_wp_content_path( (string) $a['path'] );
+            if ( ! is_string( $a['path'] ?? null ) ) return new WP_Error( 'invalid_path', 'A relative file path is required.' );
+            $path = cowboy_mcp_webactueel_resolve_file_target( $a['path'] );
             if ( is_wp_error( $path ) ) return $path;
             if ( ! is_file( $path ) ) {
                 return new WP_Error( 'not_found', "File not found: {$a['path']}" );
             }
-            // A read-only or custom-scoped credential that cannot write files reads code
-            // and assets, not the site's credentials: files whose job is to hold them
-            // (database dumps, env and key files, wp-config copies) are refused, and
-            // the rest get the wp_cli output backstop (password hashes, tokens, URL
-            // credentials, wp-config secret values). Credentials that may also write
-            // files read raw, so a read-modify-write never writes a mask back.
-            $confined = null !== Cowboy_MCP_Security::current_scope() && ! Cowboy_MCP_Tools::tool_permitted( 'wp_write_file' );
-            if ( $confined && cowboy_mcp_is_secret_file( $path ) ) {
-                return new WP_Error( 'secret_file', "{$a['path']} looks like a database dump, key or config file; this credential's scope cannot read it." );
+            // Never disclose known credential or backup files, regardless of scope.
+            if ( cowboy_mcp_is_secret_file( $path ) ) {
+                return new WP_Error( 'secret_file', 'Credential, configuration and backup files cannot be read by this tool.' );
             }
+            // Read-only credentials still receive the existing output redaction.
+            $confined = null !== Cowboy_MCP_Security::current_scope() && ! Cowboy_MCP_Tools::tool_permitted( 'wp_write_file' );
             clearstatcache( true, $path );
             $size = filesize( $path );
             if ( $size === false ) return new WP_Error( 'read_failed', 'Cannot stat file.' );
             $raw = $size > 512000 ? null : file_get_contents( $path, false, null, 0, 512001 );
             if ( $raw === false ) return new WP_Error( 'read_failed', 'Cannot read file.' );
+            if ( is_string( $raw ) && ( preg_match( '//u', $raw ) !== 1 || str_contains( $raw, "\0" ) ) ) {
+                return new WP_Error( 'binary_file_unsupported', 'Binary or invalid UTF-8 bytes cannot be returned as exact text.' );
+            }
             $complete = is_string( $raw ) && strlen( $raw ) === $size && strlen( $raw ) <= 512000;
             $content = $complete ? $raw : '(File too large or changed during read.)';
             $exact = $complete && ! $confined && ! cowboy_mcp_is_secret_file( $path );
@@ -332,7 +383,7 @@ return [
                 return new WP_Error( 'file_too_large', 'Content exceeds 10 MB write limit (' . size_format( $content_len ) . ').' );
             }
 
-            $path = cowboy_mcp_resolve_wp_content_path( $a['path'] );
+            $path = cowboy_mcp_webactueel_resolve_file_target( $a['path'] );
             if ( is_wp_error( $path ) ) return $path;
 
             if ( cowboy_mcp_is_blocked_upload_write( $path ) ) {
@@ -370,6 +421,11 @@ return [
             if ( is_wp_error( $tmp_hash ) || ! hash_equals( hash( 'sha256', $a['content'] ), $tmp_hash ) ) {
                 wp_delete_file( $tmp );
                 return new WP_Error( 'write_failed', 'Temporary file checksum failed; original was not replaced.' );
+            }
+            $current = cowboy_mcp_webactueel_resolve_file_target( $a['path'] );
+            if ( is_wp_error( $current ) || $current !== $path ) {
+                wp_delete_file( $tmp );
+                return new WP_Error( 'stale_file', 'The exact target path changed before placement.' );
             }
             $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
             if ( is_wp_error( $guard ) ) {
@@ -446,16 +502,21 @@ return [
         },
 
         'wp_delete_file' => function ( array $a ) {
-            $path = cowboy_mcp_resolve_wp_content_path( $a['path'] );
+            $checked = cowboy_mcp_webactueel_delete_args( $a );
+            if ( is_wp_error( $checked ) ) return $checked;
+            $path = cowboy_mcp_webactueel_resolve_file_target( $a['path'] );
             if ( is_wp_error( $path ) ) return $path;
-            if ( ! file_exists( $path ) ) {
-                return new WP_Error( 'not_found', "File not found: {$a['path']}" );
-            }
-            if ( is_dir( $path ) ) {
-                return new WP_Error( 'is_directory', 'Cannot delete directories. Remove files individually.' );
-            }
+            $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
+            if ( is_wp_error( $guard ) ) return $guard;
             wp_delete_file( $path );
-            return [ 'deleted' => true, 'path' => $a['path'] ];
+            clearstatcache( true, $path );
+            $verified = ! file_exists( $path ) && ! is_link( $path );
+            return [
+                'deleted' => $verified,
+                'status' => $verified ? 'verified' : 'unknown',
+                'path' => $a['path'],
+                'readback_verified' => $verified,
+            ];
         },
     ],
 ];

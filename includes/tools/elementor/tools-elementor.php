@@ -44,7 +44,16 @@ function cowboy_mcp_elementor_save_content( int $post_id, array $data ): bool|WP
         return new WP_Error( 'encode_error', 'Failed to encode Elementor data to JSON.' );
     }
 
+    if ( ! current_user_can( 'edit_post', $post_id ) ) {
+        return new WP_Error( 'insufficient_caps', 'This Elementor document is not editable by the current user.' );
+    }
     update_post_meta( $post_id, '_elementor_data', wp_slash( $json ) );
+    // WordPress returns false for both a failed write and an unchanged value.
+    // Verify the persisted document instead of relying on that return value.
+    $actual = cowboy_mcp_elementor_get_content( $post_id );
+    if ( is_wp_error( $actual ) || $actual !== $data ) {
+        return new WP_Error( 'elementor_write_unverified', 'Elementor document readback did not match the requested data. Reconcile the current document before retrying.' );
+    }
 
     // Trigger CSS regeneration.
     if ( class_exists( '\Elementor\Plugin' ) && isset( \Elementor\Plugin::$instance->files_manager ) ) {
@@ -480,6 +489,9 @@ return [
                 return new WP_Error( 'elementor_error', 'No active Elementor kit found.' );
             }
 
+            if ( ! current_user_can( 'edit_post', (int) $kit_id ) ) {
+                return new WP_Error( 'insufficient_caps', 'This Elementor kit is not editable by the current user.' );
+            }
             $settings = get_post_meta( $kit_id, '_elementor_page_settings', true );
             if ( ! is_array( $settings ) ) {
                 $settings = [];
@@ -518,7 +530,11 @@ return [
                 return new WP_Error( 'no_changes', 'Supply at least one of: colors, typography.' );
             }
 
-            update_post_meta( $kit_id, '_elementor_page_settings', $settings );
+            update_post_meta( $kit_id, '_elementor_page_settings', wp_slash( $settings ) );
+            $actual = get_post_meta( $kit_id, '_elementor_page_settings', true );
+            if ( $actual !== $settings ) {
+                return new WP_Error( 'elementor_write_unverified', 'Elementor kit readback did not match the requested settings. Reconcile the current kit before retrying.' );
+            }
 
             // Clear CSS cache.
             if ( isset( \Elementor\Plugin::$instance->files_manager ) ) {

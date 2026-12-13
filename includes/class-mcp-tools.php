@@ -85,6 +85,7 @@ class Cowboy_MCP_Tools {
      */
     private const PRE_DISPATCH = [
         'wp_write_file' => 'cowboy_mcp_webactueel_write_args',
+        'wp_delete_file' => 'cowboy_mcp_webactueel_delete_args',
         'wp_search_replace'   => 'cowboy_mcp_search_replace_normalize_args',
         'wp_upload_media'     => 'cowboy_mcp_media_check_args',
         'wp_acf_update_field' => 'cowboy_mcp_acf_check_args',
@@ -495,7 +496,7 @@ class Cowboy_MCP_Tools {
             ? Cowboy_MCP_Rollback::begin( $name, $args, self::$tool_map[ $name ]['annotations'] ?? [] )
             : null;
 
-        if ( $name === 'wp_write_file' ) {
+        if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) ) {
             // Compare the native rollback before-image with the caller's exact hash.
             $expected = $args['expected_sha256'] ?? null;
             $before = is_array( $capture ) ? ( $capture['before'] ?? null ) : null;
@@ -507,7 +508,7 @@ class Cowboy_MCP_Tools {
                   ( is_string( $expected ) && is_string( $captured_bytes ) && hash_equals( hash( 'sha256', $captured_bytes ), $expected ) ) );
             if ( ! $ready ) {
                 if ( $capture !== null ) Cowboy_MCP_Rollback::discard( $capture );
-                return self::tool_error_result( $name, new WP_Error( 'recovery_unavailable', 'File write requires a matching rollback capture and exact existing checksum.' ), $log_id );
+                return self::tool_error_result( $name, new WP_Error( 'recovery_unavailable', 'File mutation requires a matching rollback capture and exact existing checksum.' ), $log_id );
             }
         }
 
@@ -544,7 +545,7 @@ class Cowboy_MCP_Tools {
             }
 
             $unverified_write = false;
-            if ( $name === 'wp_write_file' && is_array( $result ) ) {
+            if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) && is_array( $result ) ) {
                 $result['recovery_recorded'] = ! empty( $result['change_id'] );
                 $unverified_write = empty( $result['readback_verified'] ) || ! $result['recovery_recorded'];
                 if ( $unverified_write ) {
