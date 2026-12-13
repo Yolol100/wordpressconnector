@@ -1,17 +1,19 @@
-=== Cowboy MCP - Free MCP Server with Undo for Claude & ChatGPT ===
+=== Webactueel MCP (development candidate) ===
 Contributors: februality
 Donate link: https://cowboymcp.com/tip
 Tags: mcp, mcp-server, model-context-protocol, claude, ai-agent
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 1.7.10
+Stable tag: 1.7.11-dev.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Connect Claude, ChatGPT, Gemini, Cursor & any AI agent to your site. Free, secure WordPress MCP server (Model Context Protocol). Undo any change.
 
 == Description ==
+
+**Development candidate, not approved for production.** Fork of Cowboy MCP 1.7.10 by februality, with GPL-derived Webactueel integration changes. Install only in a disposable test site. OAuth is off by default. The original upstream description below is preserved for attribution and does not constitute Webactueel acceptance or feature-parity evidence. See NOTICE.md for provenance. No public release or automatic fork update feed has been approved.
 
 Cowboy MCP connects your WordPress site to Claude, ChatGPT, Cursor, Gemini or any other AI agent, so your AI assistant can run the site for you - and you can undo anything it changed. It is a free, open-source, secure **WordPress MCP server** (Model Context Protocol) that runs inside your own site: no relay, no account. The agent talks straight to your site.
 

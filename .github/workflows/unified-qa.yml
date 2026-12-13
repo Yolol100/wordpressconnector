@@ -19,6 +19,15 @@ jobs:
           python3 --version
       - name: Lint and run isolated contracts
         run: python3 scripts/check-unified.py
+      - name: Reproducible candidate ZIP (no release)
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          python3 scripts/build-candidate.py --ref "$GITHUB_SHA" --output-dir "$tmp/first"
+          python3 scripts/build-candidate.py --ref "$GITHUB_SHA" --output-dir "$tmp/second"
+          diff -qr "$tmp/first" "$tmp/second"
+          echo CANDIDATE_REPRODUCIBLE_PASS
 
   native-docker:
     if: contains(github.event.head_commit.message, '[native-qa]')

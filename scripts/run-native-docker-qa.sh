@@ -121,9 +121,65 @@ $actual=[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()];
 echo 'NATIVE_RUNTIME='.json_encode($actual,JSON_THROW_ON_ERROR).PHP_EOL;
 if($actual!==['7.1.5','8.3.37','11.4.14']||!get_user_by('id',1))exit(1);
 PHP
-docker exec "$wp" mkdir -p /var/www/html/wp-content/plugins/webactueel-mcp
-docker cp "$tmp/source/." "$wp:/var/www/html/wp-content/plugins/webactueel-mcp/"
-docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/webactueel-mcp
+# Build twice from the exact Git commit; byte-identical archive and manifest.
+python3 scripts/build-candidate.py --ref "$sha" --output-dir "$tmp/package-a"
+python3 scripts/build-candidate.py --ref "$sha" --output-dir "$tmp/package-b"
+archive="$(find "$tmp/package-a" -maxdepth 1 -type f -name '*.zip' -print)"
+test -f "$archive"
+cmp "$archive" "$tmp/package-b/$(basename "$archive")"
+cmp "$tmp/package-a/manifest.json" "$tmp/package-b/manifest.json"
+echo 'CANDIDATE_REPRODUCIBLE_PASS'
+expected="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+docker cp "$archive" "$wp:/tmp/webactueel-candidate.zip"
+actual="$(docker exec "$wp" sha256sum /tmp/webactueel-candidate.zip | cut -d ' ' -f 1)"
+test "$actual" = "$expected"
+# Native WordPress installer, not a direct source copy.
+docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
+require '/var/www/html/wp-load.php';
+if(get_bloginfo('name')!=='Webactueel Docker QA'||wp_parse_url(home_url(),PHP_URL_HOST)!=='qa.invalid')exit(3);
+wp_set_current_user(1);
+define('FS_METHOD','direct');
+require_once ABSPATH.'wp-admin/includes/admin.php';
+require_once ABSPATH.'wp-admin/includes/class-wp-upgrader.php';
+if(is_dir(WP_PLUGIN_DIR.'/webactueel-mcp'))exit(4);
+$skin=new Automatic_Upgrader_Skin();
+$upgrader=new Plugin_Upgrader($skin);
+$result=$upgrader->install('/tmp/webactueel-candidate.zip');
+if(is_wp_error($result)||$result!==true||$upgrader->plugin_info()!=='webactueel-mcp/cowboy-mcp.php') {
+    fwrite(STDERR,"Candidate install failed\n");exit(1);
+}
+$plugin=WP_PLUGIN_DIR.'/webactueel-mcp/cowboy-mcp.php';
+$info=get_plugin_data($plugin,false,false);
+if(($info['Version']??'')!=='1.7.11-dev.1'||($info['UpdateURI']??'')!=='https://github.com/Yolol100/wordpressconnector'||
+   !is_file(dirname($plugin).'/LICENSE')||!is_file(dirname($plugin).'/NOTICE.md')||
+   is_dir(dirname($plugin).'/tests')||is_dir(dirname($plugin).'/scripts')||is_dir(dirname($plugin).'/.git'))exit(5);
+echo 'NATIVE_PACKAGE_INSTALL_PASS'.PHP_EOL;
+PHP
+# Compare every installed file to the archive manifest and reject extra entries.
+docker cp "$tmp/package-a/manifest.json" "$wp:/tmp/wa-candidate-manifest.json"
+docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$manifest=json_decode(file_get_contents('/tmp/wa-candidate-manifest.json'),true,512,JSON_THROW_ON_ERROR);
+$root='/var/www/html/wp-content/plugins';
+$expected=[];
+foreach($manifest['files'] as $entry){
+    $path=$root.'/'.$entry['path'];
+    if(!is_file($path)||is_link($path)||filesize($path)!==$entry['bytes']||hash_file('sha256',$path)!==$entry['sha256'])exit(1);
+    $expected[]=$path;
+}
+$actual=[];
+$it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root.'/webactueel-mcp',FilesystemIterator::SKIP_DOTS));
+foreach($it as $item){if(!$item->isFile()||$item->isLink())exit(1);$actual[]=$item->getPathname();}
+sort($actual);sort($expected);
+if($actual!==$expected)exit(1);
+echo 'NATIVE_PACKAGE_BYTE_MATCH '.count($expected).PHP_EOL;
+PHP
+docker exec "$wp" rm -f /tmp/webactueel-candidate.zip /tmp/wa-candidate-manifest.json
+# Test harness stays outside the installed plugin tree.
+docker cp "$tmp/source/tests/docker" "$wp:/tmp/wa-native-qa-tests"
+docker exec "$wp" chmod -R a+rX /tmp/wa-native-qa-tests
 activate() {
   docker exec -i -u www-data -e "QA_PLUGIN=$1" "$wp" php <<'PHP'
 <?php
@@ -142,7 +198,7 @@ PHP
 activate webactueel-mcp/cowboy-mcp.php
 run_contract() {
   docker exec -e WEBACTUEEL_DOCKER_QA=1 -u www-data "$wp" php \
-    "/var/www/html/wp-content/plugins/webactueel-mcp/tests/docker/$1.php"
+    "/tmp/wa-native-qa-tests/$1.php"
 }
 run_contract native-contract
 run_contract oauth-contract
