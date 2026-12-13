@@ -94,10 +94,11 @@ test('exact staging scope, signed independent consent, one dispatch, verified re
 
 test('multiple exact operator-approved staging origins share the same signed canary without widening targets',async t=>{
   const {env,db,siteKeys,message,send,now}=await fixture(t);
+  const secondSiteKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const secondOrigin='https://andrewbaeten.nl',secondSite='fixture-site-second';
   const secondBinding='d'.repeat(32),secondConsent='e'.repeat(32);
   const secondPath='wp-content/themes/fixture/wpconnector-canary-'+secondConsent+'.txt';
-  const secondPublic=(await crypto.subtle.exportKey('jwk',siteKeys.publicKey)).x;
+  const secondPublic=(await crypto.subtle.exportKey('jwk',secondSiteKeys.publicKey)).x;
   db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES (?,?,?,'active',1)").run(secondSite,tenant,secondOrigin);
   db.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted) VALUES (?,?,?,1,0)').run(secondSite,tenant,subject);
   db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES (?,?,?,?,1)').run('f'.repeat(32),tenant,secondOrigin,secondPublic);
@@ -108,7 +109,7 @@ test('multiple exact operator-approved staging origins share the same signed can
   assert.equal(queued.status,'awaiting_local_owner_consent');
   assert.equal(queued.executed,false);
   await assert.rejects(fileCanaryTool(multi,actor,'https://unlisted.example.org'));
-  const packet=await message('poll',{site:secondOrigin,grant:secondBinding,consent:secondConsent,path:secondPath});
+  const packet=await message('poll',{site:secondOrigin,grant:secondBinding,consent:secondConsent,path:secondPath},FILE_CANARY_DOMAIN,secondSiteKeys.privateKey);
   const response=await send('poll',packet,multi);
   assert.equal(response.status,200);
   const body=await response.text(),job=JSON.parse(body);
@@ -116,7 +117,7 @@ test('multiple exact operator-approved staging origins share the same signed can
   assert.equal(job.grant,secondBinding);
   assert.equal(job.job,queued.job_id);
   assert.equal(job.path,secondPath);
-  const receipt=await message('result',{site:secondOrigin,grant:secondBinding,consent:secondConsent,path:secondPath,job:job.job,result:proof});
+  const receipt=await message('result',{site:secondOrigin,grant:secondBinding,consent:secondConsent,path:secondPath,job:job.job,result:proof},FILE_CANARY_DOMAIN,secondSiteKeys.privateKey);
   assert.equal((await send('result',receipt,multi)).status,204);
   assert.equal((await fileCanaryTool(multi,actor,secondOrigin,queued.job_id)).executed,true);
   assert.equal(db.prepare('SELECT write_granted FROM central_site_grants WHERE site_id=?').get(secondSite).write_granted,0);
