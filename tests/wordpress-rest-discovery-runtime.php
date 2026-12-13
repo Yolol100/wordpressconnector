@@ -314,6 +314,8 @@ $server = null;
 $snapshotReady = false;
 $restoreNeeded = false;
 $httpMock = null;
+$originalAutoUpdate = null;
+$originalAutoUpdateCaptured = false;
 $cronContext = static function () { return true; };
 $blockRemote = static function () { return new WP_Error('fixture_external_http_blocked'); };
 $run = static function (array $command, string $label, ?string $input = null, ?string $output = null, ?array $env = null) use ($log): void {
@@ -552,6 +554,7 @@ try {
     $updateAdapter = new \Webactueel\WordPressConnector\Adapters\ConnectorUpdateAdapter();
     $autoReleaseVersion = $nextVersion;
     $originalAutoUpdate = get_site_option('auto_update_plugins', $absent);
+    $originalAutoUpdateCaptured = true;
     $originalUpdateTransient = get_site_transient('update_plugins');
     $originalUpdateTransientSerialized = serialize($originalUpdateTransient);
     $originalRefreshTransient = get_site_transient('wpconnector_github_update_notice_v1');
@@ -642,10 +645,8 @@ try {
     } finally {
         remove_filter('pre_http_request', $autoReleaseMock, 10);
         add_filter('pre_http_request', $blockRemote, 100, 0);
-        if ($originalAutoUpdate === $absent) {
-            delete_site_option('auto_update_plugins');
-        } else {
-            update_site_option('auto_update_plugins', $originalAutoUpdate);
+        if (get_site_option('auto_update_plugins', $absent) !== array($nativeFile)) {
+            throw new RuntimeException('Native auto-update opt-in was not retained for the following Core install/rollback test.');
         }
         foreach (array(
             'update_plugins' => $originalUpdateTransient,
@@ -657,8 +658,7 @@ try {
                 set_site_transient($transientName, $value);
             }
         }
-        if (get_site_option('auto_update_plugins', $absent) !== $originalAutoUpdate
-            || serialize(get_site_transient('update_plugins')) !== $originalUpdateTransientSerialized
+        if (serialize(get_site_transient('update_plugins')) !== $originalUpdateTransientSerialized
             || serialize(get_site_transient('wpconnector_github_update_notice_v1')) !== $originalRefreshTransientSerialized) {
             throw new RuntimeException('Native updater integration test failed to restore its original options/transients.');
         }
@@ -932,6 +932,16 @@ try {
         }
         if (! rmdir($work)) {
             throw new RuntimeException('Isolated recovery directory cleanup failed.');
+        }
+        if ($originalAutoUpdateCaptured) {
+            if ($originalAutoUpdate === $absent) {
+                delete_site_option('auto_update_plugins');
+            } else {
+                update_site_option('auto_update_plugins', $originalAutoUpdate);
+            }
+            if (get_site_option('auto_update_plugins', $absent) !== $originalAutoUpdate) {
+                throw new RuntimeException('Failed to restore the original native auto-update preference after the Core recovery test.');
+            }
         }
     }
 }
