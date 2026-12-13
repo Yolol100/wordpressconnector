@@ -146,7 +146,7 @@ namespace {
 		$pub = sodium_crypto_sign_publickey_from_secretkey( $GLOBALS['fixture_keys'][0] );
 		if ( ! sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $domain . "\n" . $kind . "\n" . $args['body'], $pub ) ) { throw new RuntimeException( 'Wrong local signature' ); }
 		$GLOBALS['fixture_messages'][] = $p + array( 'kind' => $kind );
-		if ( 'poll' !== $kind ) { return array( 'code' => 204 ); }
+		if ( 'poll' !== $kind ) { return array( 'code' => 'revoke' === $kind ? ( $GLOBALS['fixture_revoke_code'] ?? 204 ) : 204 ); }
 		$job = array( 'aud' => $p['aud'], 'site' => $p['site'], 'grant' => $p['grant'], 'nonce' => $p['nonce'], 'epoch' => $p['epoch'], 'job' => str_repeat( 'e', 32 ), 'lease' => str_repeat( 'f', 32 ), 'exp' => time() + 25, 'action' => $GLOBALS['fixture_action'] );
 		if ( 'wrong_nonce' === $GLOBALS['fixture_mode'] ) { $job['nonce'] = str_repeat( '1', 32 ); }
 		if ( 'wrong_epoch' === $GLOBALS['fixture_mode'] ) { $job['epoch'] = str_repeat( '2', 64 ); }
@@ -294,5 +294,29 @@ namespace {
 			check_grant( 1 === count( $items ) && ( 'post.list' === $action ? 11 : 13 ) === $items[0]['id'], 'Password protected and hidden objects excluded' );
 		}
 	}
+	// Same native owner form saves an explicit selection with no new transport.
+	$GLOBALS['admin'] = true;
+	$GLOBALS['owner'] = 42;
+	$previous = $GLOBALS['options'][ Grant::OPTION ];
+	$messages = count( $GLOBALS['fixture_messages'] );
+	$selection = array_reverse( array_keys( $extended ) );
+	check_grant( 'unchanged' === ManagementRead::save_selection( $extended_registry, $selection ), 'Unchanged selection is a no-op' );
+	check_grant( $previous === $GLOBALS['options'][ Grant::OPTION ] && $messages === count( $GLOBALS['fixture_messages'] ), 'Unchanged save preserves grant and existing jobs' );
+	foreach ( array( array(), array( '*' ), array( 'post.list', 'post.list' ), array( 'site.identity.update' ), array( 'post.update' ) ) as $bad ) {
+		check_grant( 'unavailable' === ManagementRead::save_selection( $extended_registry, $bad ), 'Invalid selection refused before retiring grant' );
+		check_grant( $previous === $GLOBALS['options'][ Grant::OPTION ] && $messages === count( $GLOBALS['fixture_messages'] ), 'Invalid selection never changes current grant' );
+	}
+	$selection = array( 'post.list', 'filesystem.inspect' );
+	check_grant( 'approved' === ManagementRead::save_selection( $extended_registry, $selection ), 'Explicit changed selection saved in one submit' );
+	$last = end( $GLOBALS['fixture_messages'] );
+	check_grant( $messages + 1 === count( $GLOBALS['fixture_messages'] ) && 'revoke' === $last['kind'] && $previous['epoch'] === $last['epoch'], 'Previous epoch retired through existing signed route' );
+	$next = $GLOBALS['options'][ Grant::OPTION ];
+	check_grant( $previous['epoch'] !== $next['epoch'] && null !== Grant::authorization( $extended_registry, 'post.list' ) && null === Grant::authorization( $extended_registry, 'acf.field_groups' ), 'Only explicitly selected current actions retained' );
+	check_grant( $previous['binding'] === $next['binding'] && $previous['read'] === $next['read'], 'No new connection or read authorization required' );
+	$GLOBALS['fixture_revoke_code'] = 403;
+	check_grant( 'local_revoked' === ManagementRead::save_selection( $extended_registry, array( 'acf.field_groups' ) ), 'No fresh grant when central retirement is unconfirmed' );
+	check_grant( ! Grant::has_consent() && null === Grant::authorization( $extended_registry, 'acf.field_groups' ), 'Failed retirement cannot widen grant' );
+	unset( $GLOBALS['fixture_revoke_code'] );
 	echo "PASS: extended signed read-only inventory for builders, filesystem, posts, ACF and WooCommerce; exact fixed queries, restricted output, protected objects excluded\n";
+	echo "PASS: one-form explicit management selection, unchanged no-op, old epoch retirement, failed retirement denial\n";
 }

@@ -240,7 +240,7 @@ final class Settings {
 		if ( ! OutboundReadAdmin::available() || null === $this->registry || 'POST' !== self::request_method() ) {
 			wp_die( 'Geen toegang.' );
 		}
-		check_admin_referer( 'wpconnector_management_read' );
+		check_admin_referer( 'wpconnector_management_read:' . OutboundManagementAuthorization::revocation_epoch() );
 		$decision = isset( $_POST['wpconnector_management_decision'] ) && is_string( $_POST['wpconnector_management_decision'] )
 			? sanitize_key( wp_unslash( $_POST['wpconnector_management_decision'] ) ) : '';
 		$status   = 'unavailable';
@@ -248,19 +248,7 @@ final class Settings {
 			$status = OutboundManagementRead::revoke();
 		} elseif ( 'approve' === $decision && isset( $_POST['wpconnector_management_actions'] ) && is_array( $_POST['wpconnector_management_actions'] ) ) {
 			$actions = array_map( 'sanitize_text_field', wp_unslash( $_POST['wpconnector_management_actions'] ) );
-			if ( $actions && count( $actions ) <= count( OutboundManagementRead::ACTIONS ) &&
-				array_values( $actions ) === $actions ) {
-				$valid = true;
-				foreach ( $actions as $action ) {
-					if ( ! is_string( $action ) || ! in_array( $action, OutboundManagementRead::ACTIONS, true ) ) {
-						$valid = false;
-						break;
-					}
-				}
-				if ( $valid && OutboundManagementAuthorization::approve( $this->registry, $actions ) ) {
-					$status = 'approved';
-				}
-			}
+			$status  = OutboundManagementRead::save_selection( $this->registry, $actions );
 		}
 		$url = add_query_arg( 'wpconnector_management_status', $status, admin_url( 'options-general.php?page=wordpressconnector' ) );
 		$url = add_query_arg( '_wpnonce', wp_create_nonce( 'wpconnector_management_status:' . $status ), $url );
@@ -279,50 +267,61 @@ final class Settings {
 			return;
 		}
 		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Centrale beheerrechten', 'wordpressconnector' ) . '</h3>';
-		echo '<p>' . esc_html__( 'Sta geselecteerde beheeracties toe gedurende 30 dagen. Lezen en schrijven zijn afzonderlijk. Schrijven vereist daarnaast centrale toestemming, een bevestigde opdracht en een actuele toestand. Lokale toestemming alleen bewijst geen centrale toegang.', 'wordpressconnector' ) . '</p>';
+		echo '<p>' . esc_html__( 'Kies de gewenste beheeracties en sla ze in één keer op. Ongewijzigde geldige rechten blijven behouden. Bij een gewijzigde selectie worden de oude rechten eerst ingetrokken en de nieuwe opgeslagen. Toestemming geldt maximaal 30 dagen en blijft afhankelijk van de centrale verbinding en WordPress-rechten.', 'wordpressconnector' ) . '</p>';
 		$status = isset( $_GET['wpconnector_management_status'] ) && is_string( $_GET['wpconnector_management_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_management_status'] ) ) : '';
 		if ( isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'wpconnector_management_status:' . $status ) ) {
 			$messages = array(
-				'approved'      => __( 'Lokale toestemming opgeslagen; centrale synchronisatie is nog niet bewezen.', 'wordpressconnector' ),
-				'revoked'       => __( 'Lokale toestemming ingetrokken en centrale intrekking bevestigd.', 'wordpressconnector' ),
-				'local_revoked' => __( 'Lokaal ingetrokken. Centrale bevestiging ontbreekt; eerder ontvangen resultaten kunnen kort beschikbaar blijven.', 'wordpressconnector' ),
-				'unconfirmed'   => __( 'Intrekking niet bevestigd. Controleer de huidige status.', 'wordpressconnector' ),
-				'unavailable'   => __( 'Toestemming niet gewijzigd.', 'wordpressconnector' ),
+				'approved'          => __( 'Lokale toestemming opgeslagen; centrale synchronisatie is nog niet bewezen.', 'wordpressconnector' ),
+				'unchanged'         => __( 'De geselecteerde rechten zijn al geldig. Er is niets gewijzigd.', 'wordpressconnector' ),
+				'revoked_not_saved' => __( 'De oude rechten zijn ingetrokken, maar de nieuwe selectie is niet opgeslagen. Controleer de huidige rechten.', 'wordpressconnector' ),
+				'revoked'           => __( 'Lokale toestemming ingetrokken en centrale intrekking bevestigd.', 'wordpressconnector' ),
+				'local_revoked'     => __( 'Lokaal ingetrokken. Centrale bevestiging ontbreekt; eerder ontvangen resultaten kunnen kort beschikbaar blijven.', 'wordpressconnector' ),
+				'unconfirmed'       => __( 'Intrekking niet bevestigd. Controleer de huidige status.', 'wordpressconnector' ),
+				'unavailable'       => __( 'Toestemming niet gewijzigd.', 'wordpressconnector' ),
 			);
 			if ( isset( $messages[ $status ] ) ) {
 				echo '<p role="status">' . esc_html( $messages[ $status ] ) . '</p>';
 			}
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
-		wp_nonce_field( 'wpconnector_management_read' );
+		wp_nonce_field( 'wpconnector_management_read:' . OutboundManagementAuthorization::revocation_epoch() );
 		echo '<input type="hidden" name="action" value="wpconnector_management_read">';
+		$read_labels = array(
+			'connector.discover'       => __( 'Beschikbaarheid en versies van Gutenberg, Elementor, ACF en WooCommerce.', 'wordpressconnector' ),
+			'filesystem.inspect'       => __( 'Bestandsrechten en leeslimiet; geen bestandsinhoud.', 'wordpressconnector' ),
+			'post.list'                => __( 'Maximaal 50 gepubliceerde berichten en pagina’s, alleen identificatiegegevens.', 'wordpressconnector' ),
+			'acf.field_groups'         => __( 'Veldgroepen en aantallen velden; geen veldwaarden.', 'wordpressconnector' ),
+			'woocommerce.product.list' => __( 'Maximaal 50 gepubliceerde catalogusproducten, alleen identificatiegegevens.', 'wordpressconnector' ),
+		);
+		$selectable  = false;
 		foreach ( OutboundManagementRead::ACTIONS as $action ) {
 			$eligible = ! empty( $catalog[ $action ]['eligible'] ) && ( ( OutboundManagementWrite::ACTION === $action ) === $catalog[ $action ]['mutation'] ) &&
 				empty( $catalog[ $action ]['sensitive'] ) && empty( $catalog[ $action ]['system_update'] );
-			if ( $stored ) {
-				$approved = null !== OutboundManagementAuthorization::authorization( $this->registry, $action );
-				echo '<p><code>' . esc_html( $action ) . '</code> — ' . esc_html( $approved ? __( 'Lokaal toegestaan', 'wordpressconnector' ) : __( 'Niet toegestaan', 'wordpressconnector' ) ) . '</p>';
-			} elseif ( $eligible ) {
-				echo '<p><label><input type="checkbox" name="wpconnector_management_actions[]" value="' . esc_attr( $action ) . '"> <code>' . esc_html( $action ) . '</code>';
-				$read_labels = array(
-					'connector.discover'       => __( 'Beschikbaarheid en versies van Gutenberg, Elementor, ACF en WooCommerce.', 'wordpressconnector' ),
-					'filesystem.inspect'       => __( 'Bestandsrechten en leeslimiet; geen bestandsinhoud.', 'wordpressconnector' ),
-					'post.list'                => __( 'Maximaal 50 gepubliceerde berichten en pagina’s, alleen identificatiegegevens.', 'wordpressconnector' ),
-					'acf.field_groups'         => __( 'Veldgroepen en aantallen velden; geen veldwaarden.', 'wordpressconnector' ),
-					'woocommerce.product.list' => __( 'Maximaal 50 gepubliceerde catalogusproducten, alleen identificatiegegevens.', 'wordpressconnector' ),
-				);
+
+			$grant = $stored ? OutboundManagementAuthorization::authorization( $this->registry, $action ) : null;
+			if ( $eligible ) {
+				$selectable = true;
+				echo '<p><label><input type="checkbox" name="wpconnector_management_actions[]" value="' . esc_attr( $action ) . '"';
+				checked( null !== $grant && get_current_user_id() === $grant['owner'] );
+				echo '> <code>' . esc_html( $action ) . '</code>';
 				if ( OutboundManagementWrite::ACTION === $action ) {
 					echo ' — ' . esc_html__( 'Schrijven: uitsluitend sitetitel en slogan, inclusief noodzakelijke controle en herstelkopie.', 'wordpressconnector' );
 				} elseif ( isset( $read_labels[ $action ] ) ) {
 					echo ' — ' . esc_html( $read_labels[ $action ] );
 				}
+				if ( null !== $grant && get_current_user_id() !== $grant['owner'] ) {
+					echo ' — ' . esc_html__( 'Toegestaan via een andere beheerder; selecteer expliciet om onder jouw naam te autoriseren.', 'wordpressconnector' );
+				}
 				echo '</label></p>';
+			} elseif ( $stored ) {
+				echo '<p><code>' . esc_html( $action ) . '</code> — ' . esc_html__( 'Niet beschikbaar met de huidige rechten.', 'wordpressconnector' ) . '</p>';
 			}
 		}
+		if ( $selectable ) {
+			echo '<button name="wpconnector_management_decision" value="approve" class="button button-primary">' . esc_html__( 'Sla beheerrechten op', 'wordpressconnector' ) . '</button> ';
+		}
 		if ( $stored ) {
-			echo '<button name="wpconnector_management_decision" value="revoke" class="button">' . esc_html__( 'Trek beheerrechten in', 'wordpressconnector' ) . '</button>';
-		} else {
-			echo '<button name="wpconnector_management_decision" value="approve" class="button">' . esc_html__( 'Sta geselecteerde beheeracties toe', 'wordpressconnector' ) . '</button>';
+			echo '<button name="wpconnector_management_decision" value="revoke" class="button">' . esc_html__( 'Trek alle beheerrechten in', 'wordpressconnector' ) . '</button>';
 		}
 		echo '</form></div>';
 	}

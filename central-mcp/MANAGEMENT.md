@@ -45,6 +45,13 @@ lookup. Sensitive and system-update descriptors are excluded from routine
 standing grants. The class is a local authorization component, not a public
 route or unrestricted remote execution bridge. The existing Connection screen
 calls approve/revoke only after native authenticated nonce-protected consent.
+The same form can save an explicitly changed selection; unchanged valid
+selections keep the existing epoch, expiry and queued jobs. A changed
+selection retires the previous epoch through the existing signed revoke
+route before creating a new local approval. If central retirement cannot be
+confirmed, it must not create a new grant. No additional owner login or
+re-enrollment is introduced. The existing identity-read enrollment and
+management grant expiration/version checks remain unchanged.
 The management port must also enforce the distinct central and target grants,
 adapter-specific checks and recovery. The existing identity-read and
 canary protocols do not consume these grants. No deployment is authorized.

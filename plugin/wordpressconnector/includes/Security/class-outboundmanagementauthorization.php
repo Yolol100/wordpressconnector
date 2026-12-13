@@ -188,6 +188,36 @@ final class OutboundManagementAuthorization {
 		);
 	}
 
+	/**
+	 * Recognize an identical, still valid selection by the same administrator.
+	 * Saving an unchanged form must not rotate an active grant or cancel jobs.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @param array    $actions Validated explicit selection.
+	 * @return bool Whether the existing grant already matches exactly.
+	 */
+	public static function selection_is_current( Registry $registry, array $actions ): bool {
+		$record = self::saved();
+		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || ! is_array( $record ) ||
+			get_current_user_id() !== ( $record['owner'] ?? null ) ||
+			! is_array( $record['actions'] ?? null ) || ! $actions ) {
+			return false;
+		}
+		$stored = array_keys( $record['actions'] );
+		sort( $stored, SORT_STRING );
+		sort( $actions, SORT_STRING );
+		if ( $stored !== $actions ) {
+			return false;
+		}
+		foreach ( $actions as $action ) {
+			$grant = self::authorization( $registry, $action );
+			if ( null === $grant || ( $record['epoch'] ?? null ) !== $grant['epoch'] ) {
+				return false;
+			}
+		}
+		return self::saved() === $record;
+	}
+
 	/** Whether a stored grant can be explicitly retired. */
 	public static function has_consent(): bool {
 		return false !== self::saved();

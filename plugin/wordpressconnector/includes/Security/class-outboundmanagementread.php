@@ -488,6 +488,47 @@ final class OutboundManagementRead {
 	}
 
 	/**
+	 * Save an administrator's explicitly selected supported actions in one form.
+	 * Reuse the existing approval and revocation contracts. A replacement must
+	 * retire the old central epoch successfully before a fresh grant is created.
+	 * Caller must first authenticate the native admin session and form nonce.
+	 *
+	 * @param Registry $registry Installed native registry.
+	 * @param array    $actions Exact selected action names.
+	 * @return string Fixed, non-secret outcome.
+	 */
+	public static function save_selection( Registry $registry, array $actions ): string {
+		$catalog = OutboundManagementAuthorization::catalog( $registry );
+		$seen    = array();
+		if ( ! $actions || count( $actions ) > count( self::ACTIONS ) || array_values( $actions ) !== $actions ) {
+			return 'unavailable';
+		}
+		foreach ( $actions as $action ) {
+			if ( ! is_string( $action ) || isset( $seen[ $action ] ) || ! in_array( $action, self::ACTIONS, true ) ||
+				empty( $catalog[ $action ]['eligible'] ) ||
+				( OutboundManagementWrite::ACTION === $action ) !== $catalog[ $action ]['mutation'] ||
+				! empty( $catalog[ $action ]['sensitive'] ) || ! empty( $catalog[ $action ]['system_update'] ) ) {
+				return 'unavailable';
+			}
+			$seen[ $action ] = true;
+		}
+		if ( OutboundManagementAuthorization::selection_is_current( $registry, $actions ) ) {
+			return 'unchanged';
+		}
+		$replacing = OutboundManagementAuthorization::has_consent();
+		if ( $replacing ) {
+			$status = self::revoke();
+			if ( 'revoked' !== $status ) {
+				return $status;
+			}
+		}
+		if ( OutboundManagementAuthorization::approve( $registry, $actions ) ) {
+			return 'approved';
+		}
+		return $replacing ? 'revoked_not_saved' : 'unavailable';
+	}
+
+	/**
 	 * Revoke local permission first and separately acknowledge central retirement.
 	 * Caller must have authenticated the native administrator and form nonce.
 	 *
