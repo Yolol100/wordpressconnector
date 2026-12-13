@@ -18,7 +18,7 @@ function calltool(string $key,string $name,array $args=[]):array{
  return ['ok'=>$status===200&&isset($json['result'])&&empty($result['isError']),'data'=>is_array($data)?$data:[]];
 }
 try{
- check(defined('WPCF7_VERSION')&&WPCF7_VERSION==='6.2.0'&&class_exists('WPCF7_ContactForm'),'cf7_native_version');
+ check(defined('WPCF7_VERSION')&&WPCF7_VERSION==='6.1.7'&&class_exists('WPCF7_ContactForm'),'cf7_native_version');
  $form=WPCF7_ContactForm::get_template(['title'=>'Disposable WA form fixture']);
  $props=$form->get_properties();
  $props['form']='[email* your-email] [text your-name "PRIVATE_FIXTURE_DEFAULT"] [select topic "SECRET_OPTION"] [submit "Send"]';

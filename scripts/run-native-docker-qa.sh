@@ -82,10 +82,12 @@ download advanced-custom-fields 6.8.13 81a98b039075068324a794350c4272334526e0c29
 # CF7 exact public release: verify every extracted file against the official
 # WordPress.org SHA-256 inventory before activation. Log observed ZIP digest.
 cf7zip="$tmp/contact-form-7.zip"
+echo 'CF7_DOWNLOAD_PINNED_RELEASE 6.1.7'
 curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 \
-  --output "$cf7zip" 'https://downloads.wordpress.org/plugin/contact-form-7.6.2.0.zip'
+  --output "$cf7zip" 'https://downloads.wordpress.org/plugin/contact-form-7.6.1.7.zip'
+echo 'CF7_DOWNLOAD_PUBLISHED_CHECKSUMS 6.1.7'
 curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 \
-  --output "$tmp/cf7-checksums.json" 'https://downloads.wordpress.org/plugin-checksums/contact-form-7/6.2.0.json'
+  --output "$tmp/cf7-checksums.json" 'https://downloads.wordpress.org/plugin-checksums/contact-form-7/6.1.7.json'
 python3 - "$cf7zip" "$tmp/cf7-checksums.json" "$tmp/providers" <<'PY'
 import hashlib, json, pathlib, stat, sys, zipfile
 archive, checksums, destination = sys.argv[1:]
