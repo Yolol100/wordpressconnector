@@ -131,6 +131,8 @@ cmp "$tmp/package-a/manifest.json" "$tmp/package-b/manifest.json"
 echo 'CANDIDATE_REPRODUCIBLE_PASS'
 expected="$(sha256sum "$archive" | cut -d ' ' -f 1)"
 docker cp "$archive" "$wp:/tmp/webactueel-candidate.zip"
+docker exec "$wp" chown www-data:www-data /tmp/webactueel-candidate.zip
+docker exec "$wp" chmod 600 /tmp/webactueel-candidate.zip
 actual="$(docker exec "$wp" sha256sum /tmp/webactueel-candidate.zip | cut -d ' ' -f 1)"
 test "$actual" = "$expected"
 # Native WordPress installer, not a direct source copy.
@@ -159,6 +161,8 @@ echo 'NATIVE_PACKAGE_INSTALL_PASS'.PHP_EOL;
 PHP
 # Compare every installed file to the archive manifest and reject extra entries.
 docker cp "$tmp/package-a/manifest.json" "$wp:/tmp/wa-candidate-manifest.json"
+docker exec "$wp" chown www-data:www-data /tmp/wa-candidate-manifest.json
+docker exec "$wp" chmod 600 /tmp/wa-candidate-manifest.json
 docker exec -i -u www-data "$wp" php <<'PHP'
 <?php
 $manifest=json_decode(file_get_contents('/tmp/wa-candidate-manifest.json'),true,512,JSON_THROW_ON_ERROR);
