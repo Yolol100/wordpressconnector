@@ -290,6 +290,7 @@ docker cp "$tmp/providers/redirection" "$wp:/var/www/html/wp-content/plugins/"
 docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/redirection
 activate redirection/redirection.php
 run_contract redirection-contract
+run_contract checkpoint-acceptance
 # Native version transitions between the pinned proven baseline and this candidate.
 baseline_sha='9e801d906e86add8a18420f16ffe33c2834aab4f'
 baseline_dir="$PWD/.qa-baseline"
