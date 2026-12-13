@@ -267,6 +267,16 @@ echo 'NATIVE_PROVIDERS='.json_encode($actual,JSON_THROW_ON_ERROR).PHP_EOL;
 if($actual!==['4.4.3','11.3.2','6.8.13'])exit(1);
 PHP
 run_contract provider-contract
+# Enable the native V4 atomic feature only in this disposable site before a
+# fresh PHP process. Do not change production configuration.
+docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';
+require '/var/www/html/wp-load.php';
+if(get_bloginfo('name')!=='Webactueel Docker QA'||wp_parse_url(home_url(),PHP_URL_HOST)!=='qa.invalid'||is_multisite())exit(3);
+update_option('elementor_experiment-e_atomic_elements','active');
+PHP
+run_contract workflow-acceptance
 run_contract concurrency-contract
 docker cp "$tmp/providers/contact-form-7" "$wp:/var/www/html/wp-content/plugins/"
 docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/contact-form-7
