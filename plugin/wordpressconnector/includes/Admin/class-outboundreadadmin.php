@@ -201,6 +201,26 @@ final class OutboundReadAdmin {
 			self::back( OutboundFileCanary::approve( $path, $job ) ? 'canary_approved' : 'canary_unavailable' );
 		}
 		check_admin_referer( self::CONNECT );
+		if ( 'read_check' === $decision ) {
+			// Existing identity read only: never renew a grant or enroll here.
+			list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+			if ( 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ||
+				! function_exists( 'sodium_bin2base64' ) ||
+				! hash_equals( CentralService::staging_public_key(), sodium_bin2base64( $server_key, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ) ) ) {
+				self::back( 'read_check_unavailable' );
+			}
+			$grant   = OutboundLocalAuthorization::current( $site_key, $server_key );
+			$binding = OutboundReadClient::scheduled_binding( $site_key, $server_key );
+			if ( '' === $grant || '' === $binding ) {
+				self::back( 'read_check_unavailable' );
+			}
+			if ( false === wp_next_scheduled( OutboundReadClient::CRON_HOOK ) ) {
+				// start() performs one signed identity cycle before repairing the event.
+				self::back( OutboundReadClient::start( $grant, $binding, $site_key, $server_key ) ? 'read_check_repaired' : 'read_check_unavailable' );
+			}
+			$status = OutboundReadClient::run( $grant, $binding, $site_key, $server_key );
+			self::back( in_array( $status, array( 'idle', 'submitted' ), true ) ? 'read_check_' . $status : 'read_check_unavailable' );
+		}
 		if ( 'disconnect' === $decision ) {
 			if ( class_exists( \Webactueel\WordPressConnector\Security\OutboundManagementAuthorization::class ) &&
 				! \Webactueel\WordPressConnector\Security\OutboundManagementAuthorization::revoke() ) {
@@ -457,6 +477,9 @@ final class OutboundReadAdmin {
 		if ( ! $connected ) {
 			echo '<button name="wpconnector_outbound_decision" value="connect" class="button button-primary">Verbinden met Webactueel</button> ';
 		}
+		if ( '' !== $grant && '' !== $scheduled ) {
+			echo '<button name="wpconnector_outbound_decision" value="read_check" class="button">' . esc_html__( 'Controleer leesverbinding', 'wordpressconnector' ) . '</button> ';
+		}
 		if ( '' !== $grant || '' !== $binding || false !== self::pending() ) {
 			echo '<button name="wpconnector_outbound_decision" value="disconnect" class="button">Trek toegang in</button>';
 		}
@@ -485,6 +508,10 @@ final class OutboundReadAdmin {
 			'consent_required'   => __( 'Afzonderlijke toestemming is vereist.', 'wordpressconnector' ),
 			'unconfirmed'        => __( 'De verbinding is niet bevestigd. Controleer de status voordat je opnieuw verbindt.', 'wordpressconnector' ),
 			'unavailable'        => __( 'De verbinding is niet beschikbaar.', 'wordpressconnector' ),
+			'read_check_idle'        => __( 'De beveiligde leesverbinding antwoordt. Er was geen leesopdracht beschikbaar.', 'wordpressconnector' ),
+			'read_check_submitted'   => __( 'Een leesresultaat is verzonden. Controleer het resultaat in ChatGPT.', 'wordpressconnector' ),
+			'read_check_repaired'    => __( 'De leesverbinding antwoordt en de automatische planning is hersteld. Controleer een leesopdracht in ChatGPT.', 'wordpressconnector' ),
+			'read_check_unavailable' => __( 'Leescontrole niet beschikbaar. Controleer de bestaande toestemming, HTTPS-verbinding en planning. Er is geen nieuwe toegang aangemaakt.', 'wordpressconnector' ),
 			'revocation_pending' => __( 'Intrekking is nog niet centraal bevestigd.', 'wordpressconnector' ),
 		);
 		if ( isset( $messages[ $status ] ) ) {
