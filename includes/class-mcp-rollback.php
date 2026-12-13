@@ -1007,8 +1007,8 @@ class Cowboy_MCP_Rollback {
 				if ( $state === null ) {
 					return new WP_Error( 'undo_unsupported', 'No captured plugin state.' );
 				}
-				if ( empty( $state['active'] ) && Cowboy_MCP_Security::is_own_plugin( plugin_basename( trim( $id ) ) ) ) {
-					return new WP_Error( 'self_target', 'Refusing to deactivate Cowboy MCP itself: this connection would drop and only wp-admin could bring it back.' );
+				if ( Cowboy_MCP_Security::is_own_plugin( plugin_basename( trim( $id ) ) ) ) {
+					return new WP_Error( 'self_target', 'Refusing to change the Connector activation state through recovery.' );
 				}
 				if ( ! empty( $state['active'] ) ) {
 					$r = Cowboy_MCP_Compat::activate_plugin( $id );
@@ -1066,6 +1066,9 @@ class Cowboy_MCP_Rollback {
 
 			case 'plugin_files':
 			case 'theme_files': {
+				if ( $type === 'plugin_files' && Cowboy_MCP_Security::is_own_plugin( $id ) ) {
+					return new WP_Error( 'self_target', 'Refusing to replace or remove the Connector package through recovery.' );
+				}
 				$root    = $type === 'plugin_files' ? Cowboy_MCP_Compat::plugins_dir() : get_theme_root();
 				$current = $root . '/' . $id;
 				$flush   = static function () use ( $type ) {

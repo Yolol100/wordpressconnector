@@ -507,15 +507,21 @@ class Cowboy_MCP_Security {
      * Whether a plugin slug or folder/file.php names this plugin — under its own
      * folder name too, for installs unzipped into a renamed folder.
      */
-    public static function is_own_plugin( string $slug_or_file ): bool {
-        $given = strtolower( trim( $slug_or_file ) );
-        if ( '' === $given ) {
-            return false;
+    public static function protected_plugin_folders(): array {
+        // Both distributions share PHP class names, options and REST routes.
+        $folders = [ 'cowboy-mcp', 'webactueel-mcp' ];
+        if ( defined( 'COWBOY_MCP_PATH' ) && function_exists( 'plugin_basename' ) ) {
+            $own = strtolower( plugin_basename( COWBOY_MCP_PATH . 'cowboy-mcp.php' ) );
+            $folder = strstr( $own, '/', true ) ?: $own;
+            if ( $folder !== '' ) $folders[] = $folder;
         }
-        $own        = strtolower( plugin_basename( COWBOY_MCP_PATH . 'cowboy-mcp.php' ) );
-        $own_folder = strstr( $own, '/', true ) ?: $own;
-        $folder     = strstr( $given, '/', true ) ?: $given;
-        return $given === $own || $folder === $own_folder || $folder === 'cowboy-mcp';
+        return array_values( array_unique( $folders ) );
+    }
+
+    public static function is_own_plugin( string $slug_or_file ): bool {
+        $given = strtolower( trim( str_replace( '\\', '/', $slug_or_file ) ) );
+        $folder = strstr( $given, '/', true ) ?: $given;
+        return in_array( $folder, self::protected_plugin_folders(), true );
     }
 
     /* ── Meta safety ───────────────────────────────────────── */
@@ -1410,36 +1416,35 @@ class Cowboy_MCP_Security {
             }
         }
 
-        // 2c. Never let the agent switch this plugin off, Power mode included: the
-        //     connection drops mid-call and only a human in wp-admin can bring it back.
-        //     Pure-function rule: matches the `cowboy-mcp` folder slug (a renamed-folder
-        //     install is still covered by the wp_deactivate_plugin handler guard).
+        // Protect the actual installed folder and both known distribution slugs.
+        // A renamed fork must not be updated to upstream, duplicated or disabled
+        // by the ordinary package-management routes, including Power mode.
         if ( 'plugin' === $noun ) {
-            $pverb = isset( $positionals[1] ) ? strtolower( $positionals[1] ) : '';
-            if ( in_array( $pverb, [ 'deactivate', 'delete', 'uninstall', 'toggle' ], true ) ) {
+            $pverb = strtolower( (string) ( $positionals[1] ?? '' ) );
+            $auto_enable = 'auto-updates' === $pverb && 'enable' === strtolower( (string) ( $positionals[2] ?? '' ) );
+            if ( $auto_enable || in_array( $pverb, [ 'activate', 'deactivate', 'delete', 'uninstall', 'toggle', 'update', 'install' ], true ) ) {
                 $hits_self = false;
-                foreach ( array_slice( $positionals, 2 ) as $p ) {
-                    $first = strtolower( strstr( $p, '/', true ) ?: $p );
-                    if ( 'cowboy-mcp' === $first ) {
-                        $hits_self = true;
-                    }
+                $targets = array_slice( $positionals, $auto_enable ? 3 : 2 );
+                foreach ( $targets as $p ) {
+                    if ( self::is_own_plugin( (string) $p ) ) $hits_self = true;
+                    // An opaque ZIP/URL with --force can contain any folder.
+                    if ( 'install' === $pverb && preg_grep( '/^--force(=.*)?$/i', $t['flags'] ) &&
+                         ! preg_match( '/^[a-z0-9-]+$/D', (string) $p ) ) $hits_self = true;
                 }
                 if ( ! $hits_self && preg_grep( '/^--all(=.*)?$/i', $t['flags'] ) ) {
-                    $hits_self = true;
+                    $excluded = [];
                     foreach ( $t['flags'] as $flag ) {
                         if ( preg_match( '/^--exclude=(.*)$/i', $flag, $m ) ) {
                             $excluded = array_map( fn( $s ) => strtolower( trim( $s ) ), explode( ',', $m[1] ) );
-                            if ( in_array( 'cowboy-mcp', $excluded, true ) ) {
-                                $hits_self = false;
-                            }
                         }
                     }
+                    $hits_self = (bool) array_diff( self::protected_plugin_folders(), $excluded );
                 }
                 if ( $hits_self ) {
                     return [
                         'blocked' => true,
                         'code'    => 'self_target',
-                        'message' => 'Refusing to deactivate or remove Cowboy MCP itself: this connection would drop and only wp-admin could bring it back. Use --exclude=cowboy-mcp with --all.',
+                        'message' => 'Refusing to install, activate, replace or remove the Connector itself. Manage it from wp-admin. For bulk actions exclude: ' . implode( ',', self::protected_plugin_folders() ) . '.',
                     ];
                 }
             }

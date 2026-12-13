@@ -54,6 +54,9 @@ if (($argv[1]??'')==='--journal-interrupt'){
 expect(is_plugin_active('webactueel-mcp/cowboy-mcp.php')&&class_exists('Cowboy_MCP_Tools'),'plugin_loaded');
 global $wpdb;
 expect((int)$wpdb->get_var('SELECT 1')===1,'mariadb_connection');
+expect(Cowboy_MCP_Installer::is_self('webactueel-mcp/cowboy-mcp.php')&&Cowboy_MCP_Installer::is_self('cowboy-mcp'),'native_package_self_aliases');
+expect(Cowboy_MCP_Security::wp_cli_gate('plugin update webactueel-mcp',true,true,true)['code']==='self_target','native_self_update_cli_denied');
+expect(Cowboy_MCP_Security::wp_cli_gate('plugin deactivate --all --exclude=cowboy-mcp',true,true,true)['code']==='self_target','native_bulk_self_deactivate_denied');
 $opts=get_option('cowboy_mcp_settings');
 expect(!empty($opts['safe_mode'])&&!empty($opts['undo_enabled'])&&empty($opts['oauth_enabled'])&&empty($opts['hub_connections']),'secure_defaults');
 $full=Cowboy_MCP_Auth::generate_key('Docker QA owner');$ro=Cowboy_MCP_Auth::generate_key('Docker QA readonly',['mode'=>'read_only']);

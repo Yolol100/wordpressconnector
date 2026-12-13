@@ -309,8 +309,7 @@ class Cowboy_MCP_Installer {
 
 	/** Self-protection: never let the agent touch cowboy-mcp itself. */
 	public static function is_self( string $slug_or_file ): bool {
-		$first = strstr( $slug_or_file, '/', true ) ?: $slug_or_file;
-		return strtolower( $first ) === 'cowboy-mcp';
+		return Cowboy_MCP_Security::is_own_plugin( $slug_or_file );
 	}
 
 	/* ── Journal + settings helpers ────────────────────────── */

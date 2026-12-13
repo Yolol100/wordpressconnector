@@ -104,6 +104,9 @@ return [
             }
 
             $plugin_file = sanitize_text_field( $a['plugin_file'] );
+            if ( Cowboy_MCP_Security::is_own_plugin( $plugin_file ) ) {
+                return new WP_Error( 'self_target', 'Manage the Connector and upstream distribution from wp-admin; concurrent activation is not supported.' );
+            }
 
             // Verify plugin exists.
             $all_plugins = Cowboy_MCP_Compat::get_plugins();
