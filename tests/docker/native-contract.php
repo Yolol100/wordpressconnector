@@ -92,7 +92,7 @@ try {
     $items=$b['data']['results']??[];
     expect($b['ok']&&($b['data']['all_succeeded']??false)&&count($items)===2&&($items[0]['index']??null)===0&&($items[1]['index']??null)===1&&
       ($items[0]['data']['ID']??null)===$readPosts[0]&&($items[0]['data']['content']??null)==='WABatchContent 0'&&
-      !isset($items[0]['data']['meta'],$items[0]['data']['author'])&&array_column($items[1]['data']['posts']??[],'ID')===[$readPosts[0]]&&
+      !array_key_exists('meta',$items[0]['data'])&&!array_key_exists('author',$items[0]['data'])&&!array_key_exists('author_id',$items[0]['data'])&&array_column($items[1]['data']['posts']??[],'ID')===[$readPosts[0]]&&
       ($items[1]['data']['filtered']??null)===1,'read_batch_native_readonly_exact_order_and_projection');
     $cases=[
       'mutation'=>['name'=>'wp_update_post','arguments'=>['post_id'=>$readPosts[0],'title'=>'not allowed']],

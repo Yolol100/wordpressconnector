@@ -9,6 +9,14 @@ wp_set_current_user(1);
 add_filter('pre_wp_mail','__return_true');
 $mode=$argv[1]??'';
 if($mode==='prepare'){
+ // The browser suite models an installed provider, not its optional first-run
+ // account/theme wizard. Use the pinned provider's own onboarding option in
+ // this disposable database only, just as its completion handler does.
+ $onboarding='Elementor\\App\\Modules\\Onboarding\\Module::ONBOARDING_OPTION';
+ if(!defined($onboarding)||constant($onboarding)!=='elementor_onboarded')exit(7);
+ update_option(constant($onboarding),true);
+ if(!get_option(constant($onboarding)))exit(8);
+ echo "BROWSER_PROVIDER_FIXTURE_ONBOARDED\n";
  update_option('elementor_experiment-e_atomic_elements','active');
  update_option('permalink_structure','/%postname%/');
  global $wp_rewrite;

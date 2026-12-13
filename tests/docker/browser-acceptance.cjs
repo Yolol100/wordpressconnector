@@ -112,6 +112,13 @@ async function main() {
     r=await rpc('tools/call',{name:'cowboy_run',arguments:{tool:'wp_get_post',arguments:{post_id:fixture.pageId}}});
     let data=JSON.parse(r.data?.result?.content?.[0]?.text||'{}');
     check('browser_grant_read',r.status===200&&!r.data?.result?.isError&&data.ID===fixture.pageId);
+    r=await rpc('tools/call',{name:'cowboy_run',arguments:{tool:'wp_read_batch',arguments:{calls:[
+      {name:'wp_get_post',arguments:{post_id:fixture.pageId}},
+      {name:'wp_list_posts',arguments:{post_type:'page',search:'Disposable browser V4 page',per_page:5}}
+    ]}}});
+    data=JSON.parse(r.data?.result?.content?.[0]?.text||'{}');
+    check('browser_grant_batch_read',r.status===200&&!r.data?.result?.isError&&data.all_succeeded===true&&data.results?.length===2&&data.results[0]?.data?.ID===fixture.pageId&&data.results[1]?.data?.posts?.some(p=>p.ID===fixture.pageId));
+    check('browser_batch_projection_no_metadata',!Object.hasOwn(data.results[0].data,'meta')&&!Object.hasOwn(data.results[0].data,'author')&&!Object.hasOwn(data.results[0].data,'author_id'));
     r=await rpc('tools/call',{name:'cowboy_run',arguments:{tool:'wp_write_file',arguments:{path:'themes/wa-browser-denied.css',content:'/* disposable fixture */',confirm:true,dry_run:false}}});
     check('browser_readonly_write_refused',r.status!==200||!!r.data?.error||r.data?.result?.isError===true);
   });
@@ -132,7 +139,7 @@ async function main() {
         denied:/not allowed to access this page/i.test(document.body?.innerText||''),
         ready:document.readyState
       }));
-      console.log('BROWSER_ADMIN_DIAGNOSTIC '+JSON.stringify({label,status:response?.status()??null,local:u.origin===base,path:u.origin===base?u.pathname:'nonlocal',tab:u.searchParams.get('tab')==='settings'?'settings':'other',...info}));
+      console.log('BROWSER_ADMIN_DIAGNOSTIC '+JSON.stringify({label,status:response?.status()??null,local:u.origin===base,path:u.origin===base?u.pathname:'nonlocal',tab:u.searchParams.get('tab')==='settings'?'settings':'other',providerOnboarding:u.searchParams.get('page')==='elementor-app'&&u.hash.includes('onboarding'),...info}));
       return info;
     };
     stage='admin_landing_navigation';
