@@ -13,6 +13,9 @@ if ( ! Cowboy_MCP_Tools::domain_available( __FILE__ ) ) {
  *  Helpers
  * ================================================================ */
 
+require_once COWBOY_MCP_PATH . 'includes/webactueel/elementor-atomic.php';
+require_once COWBOY_MCP_PATH . 'includes/webactueel/design-contrast.php';
+
 /**
  * Decode Elementor content from post meta.
  *
@@ -167,6 +170,13 @@ function cowboy_mcp_elementor_summarize( array $elements, int $depth = 0 ): arra
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_elementor_audit_atomic_readiness', '[Elementor] Read-only V3/V4 element inventory, duplicate IDs and structural mapping coverage; no conversion or style-parity claim.', [
+            'post_id' => [ 'type' => 'integer', 'required' => true ],
+        ], [ 'title' => 'Audit Elementor Atomic Readiness', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+        Cowboy_MCP_Tools::tool( 'wp_elementor_check_contrast', '[Elementor] WCAG 2.x contrast ratio for two solid hex colors. Not a full rendered-page accessibility audit.', [
+            'foreground' => [ 'type' => 'string', 'required' => true ],
+            'background' => [ 'type' => 'string', 'required' => true ],
+        ], [ 'title' => 'Check Color Contrast', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
         Cowboy_MCP_Tools::tool( 'wp_elementor_list_templates', '[Elementor] List Elementor templates, optionally filtered by type (page, section, popup, header, footer, etc.).', [
             'type'   => [ 'type' => 'string', 'description' => 'Template type filter (e.g. page, section, popup, header, footer, single, archive)' ],
             'limit'  => [ 'type' => 'integer', 'description' => 'Max templates to return', 'default' => 50 ],
@@ -270,6 +280,31 @@ return [
     ],
 
     'handlers' => [
+        'wp_elementor_audit_atomic_readiness' => function ( array $a ): array|WP_Error {
+            $id = $a['post_id'] ?? null;
+            if ( ! is_int( $id ) || $id <= 0 || ! get_post( $id ) || ! current_user_can( 'read_post', $id ) ) {
+                return new WP_Error( 'invalid_target', 'An authorized exact post ID is required.' );
+            }
+            $data = cowboy_mcp_elementor_get_content( $id );
+            if ( is_wp_error( $data ) ) return $data;
+            $report = \Webactueel\Cowboy\Elementor\audit_tree( $data );
+            if ( is_wp_error( $report ) ) return $report;
+            return [ 'post_id' => $id ] + $report;
+        },
+        'wp_elementor_check_contrast' => function ( array $a ): array|WP_Error {
+            if ( ! is_string( $a['foreground'] ?? null ) || ! is_string( $a['background'] ?? null ) ) {
+                return new WP_Error( 'invalid_color', 'Use #RGB or #RRGGBB solid colors.' );
+            }
+            $ratio = \Webactueel\Cowboy\Contrast\ratio( $a['foreground'], $a['background'] );
+            if ( $ratio === null ) return new WP_Error( 'invalid_color', 'Use #RGB or #RRGGBB solid colors.' );
+            return [
+                'ratio' => round( $ratio, 3 ),
+                'grade' => \Webactueel\Cowboy\Contrast\grade( $ratio ),
+                'aa_normal' => $ratio >= 4.5,
+                'aa_large' => $ratio >= 3.0,
+                'aaa_normal' => $ratio >= 7.0,
+            ];
+        },
         /* ---------- List Templates ---------- */
 
         'wp_elementor_list_templates' => function ( array $a ): array|WP_Error {
@@ -352,6 +387,15 @@ return [
             $elements = $a['elements'] ?? [];
             if ( ! is_array( $elements ) || empty( $elements ) ) {
                 return new WP_Error( 'invalid_params', 'elements must be a non-empty array of Elementor element objects.' );
+            }
+
+            if ( ! current_user_can( 'edit_post', $template_id ) ) {
+                return new WP_Error( 'insufficient_caps', 'This Elementor template is not editable by the current user.' );
+            }
+            $audit = \Webactueel\Cowboy\Elementor\audit_tree( $elements );
+            if ( is_wp_error( $audit ) ) return $audit;
+            if ( ! empty( $audit['duplicate_ids'] ) ) {
+                return new WP_Error( 'duplicate_element_ids', 'Element IDs must be unique within the document.' );
             }
 
             // Validate that all elements (including nested) have elType, and block raw
