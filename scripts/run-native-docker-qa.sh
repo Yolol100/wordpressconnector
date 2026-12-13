@@ -154,7 +154,7 @@ if(is_wp_error($result)||$result!==true||$upgrader->plugin_info()!=='webactueel-
 }
 $plugin=WP_PLUGIN_DIR.'/webactueel-mcp/cowboy-mcp.php';
 $info=get_plugin_data($plugin,false,false);
-if(($info['Version']??'')!=='1.7.11-dev.1'||($info['UpdateURI']??'')!=='https://github.com/Yolol100/wordpressconnector'||
+if(($info['Version']??'')!=='1.7.11-dev.2'||($info['UpdateURI']??'')!=='https://github.com/Yolol100/wordpressconnector'||
    !is_file(dirname($plugin).'/LICENSE')||!is_file(dirname($plugin).'/NOTICE.md')||
    is_dir(dirname($plugin).'/tests')||is_dir(dirname($plugin).'/scripts')||is_dir(dirname($plugin).'/.git'))exit(5);
 echo 'NATIVE_PACKAGE_INSTALL_PASS'.PHP_EOL;
@@ -223,4 +223,52 @@ if($actual!==['4.4.3','11.3.2','6.8.13'])exit(1);
 PHP
 run_contract provider-contract
 run_contract concurrency-contract
+# Native version transitions between the pinned proven baseline and this candidate.
+baseline_sha='9e801d906e86add8a18420f16ffe33c2834aab4f'
+baseline_dir="$PWD/.qa-baseline"
+test "$(git -C "$baseline_dir" rev-parse HEAD)" = "$baseline_sha"
+python3 "$baseline_dir/scripts/build-candidate.py" --ref "$baseline_sha" --output-dir "$tmp/package-baseline"
+baseline_archive="$(find "$tmp/package-baseline" -maxdepth 1 -type f -name '*.zip' -print)"
+test -f "$baseline_archive"
+package_qa() {
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -u www-data "$wp" php /tmp/wa-native-qa-tests/package-upgrade-contract.php "$@"
+}
+verify_package() {
+  local_manifest="$1"
+  docker cp "$local_manifest" "$wp:/tmp/wa-package-transition-manifest.json"
+  docker exec "$wp" chown www-data:www-data /tmp/wa-package-transition-manifest.json
+  docker exec "$wp" chmod 600 /tmp/wa-package-transition-manifest.json
+  docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$m=json_decode(file_get_contents('/tmp/wa-package-transition-manifest.json'),true,512,JSON_THROW_ON_ERROR);
+$root='/var/www/html/wp-content/plugins';$expected=[];$actual=[];
+foreach($m['files'] as $e){$p=$root.'/'.$e['path'];if(!is_file($p)||is_link($p)||filesize($p)!==$e['bytes']||hash_file('sha256',$p)!==$e['sha256'])exit(1);$expected[]=$p;}
+$it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root.'/webactueel-mcp',FilesystemIterator::SKIP_DOTS));
+foreach($it as $item){if(!$item->isFile()||$item->isLink())exit(1);$actual[]=$item->getPathname();}
+sort($actual);sort($expected);if($actual!==$expected)exit(1);
+echo 'PACKAGE_TRANSITION_BYTES_PASS '.$m['version'].' '.count($expected).PHP_EOL;
+PHP
+  docker exec "$wp" rm -f /tmp/wa-package-transition-manifest.json
+}
+swap_package() {
+  mode="$1"; target="$2"; local_archive="$3"; local_manifest="$4"
+  sha_package="$(sha256sum "$local_archive" | cut -d ' ' -f 1)"
+  docker cp "$local_archive" "$wp:/tmp/wa-package-update.zip"
+  docker exec "$wp" chown www-data:www-data /tmp/wa-package-update.zip
+  docker exec "$wp" chmod 600 /tmp/wa-package-update.zip
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -e "WA_PACKAGE_SHA256=$sha_package" -u www-data "$wp" php \
+    /tmp/wa-native-qa-tests/package-upgrade-contract.php "$mode" "$target"
+  docker exec "$wp" rm -f /tmp/wa-package-update.zip
+  package_qa verify "$target"
+  verify_package "$local_manifest"
+}
+package_qa seed
+# First restore the proven baseline, then update from it with WP's core upgrader.
+swap_package rollback 1.7.11-dev.1 "$baseline_archive" "$tmp/package-baseline/manifest.json"
+swap_package upgrade 1.7.11-dev.2 "$archive" "$tmp/package-a/manifest.json"
+# Restore the exact old package following the update and reapply the candidate.
+swap_package rollback 1.7.11-dev.1 "$baseline_archive" "$tmp/package-baseline/manifest.json"
+swap_package upgrade 1.7.11-dev.2 "$archive" "$tmp/package-a/manifest.json"
+package_qa cleanup
+echo 'NATIVE_PACKAGE_TRANSITIONS_PASS'
 echo 'NATIVE_QA_PASS'

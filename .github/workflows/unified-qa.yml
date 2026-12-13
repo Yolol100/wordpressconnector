@@ -38,5 +38,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check out known-good package baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '9e801d906e86add8a18420f16ffe33c2834aab4f'
+          path: .qa-baseline
+          persist-credentials: false
       - name: Disposable WordPress and real provider contracts
         run: sh scripts/run-native-docker-qa.sh

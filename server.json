@@ -3,7 +3,7 @@
   "name": "io.github.yolol100/wordpressconnector",
   "title": "Webactueel MCP (development candidate)",
   "description": "Development-only WordPress MCP connector based on Cowboy MCP; production acceptance pending.",
-  "version": "1.7.11-dev.1",
+  "version": "1.7.11-dev.2",
   "websiteUrl": "https://github.com/Yolol100/wordpressconnector",
   "repository": {
     "url": "https://github.com/Yolol100/wordpressconnector",
