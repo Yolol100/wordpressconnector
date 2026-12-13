@@ -158,5 +158,5 @@ finally{
 $clean=true;foreach($ids as $id)$clean=$clean&&!get_post($id);
 if($cache instanceof \W3TC\Cache_File)foreach($cacheKeys as $k){$r=$cache->get_with_old($k,'');$clean=$clean&&($r[0]??null)===null;}
 check($clean,'w3tc_native_fixture_cleanup');
-echo json_encode(['suite'=>'native-w3tc-acceptance','checks_passed'=>count($pass),'passed'=>$pass,'failed'=>$fail,'storage'=>'real_provider_disk_basic','frontend_cache_hit'=>'MEASURED_PASS','litespeed_server'=>'NOT_RUN','wp_rocket'=>'NOT_RUN'],JSON_THROW_ON_ERROR).PHP_EOL;
+echo json_encode(['suite'=>'native-w3tc-acceptance','checks_passed'=>count($pass),'passed'=>$pass,'failed'=>$fail,'storage'=>'real_provider_disk_basic','frontend_cache_hit'=>'NOT_RUN','litespeed_server'=>'NOT_RUN','wp_rocket'=>'NOT_RUN'],JSON_THROW_ON_ERROR).PHP_EOL;
 exit($fail?1:0);

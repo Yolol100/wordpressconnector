@@ -105,6 +105,7 @@ function operation(string $name):array{
 function pct(array $v,float $p):float{sort($v,SORT_NUMERIC);return round($v[max(0,(int)ceil(count($v)*$p)-1)],3);}
 function batch_read_operation():array{
  global $old,$ids;
+ $start=hrtime(true);
  if($old){
   $ops=[];foreach($ids as $id)$ops[]=['action'=>'post.get','payload'=>['id'=>$id]];
   [$r,$d]=call_tool('wordpress_connector_execute',['action'=>'connector.read_batch','payload'=>['operations'=>$ops],'dry_run'=>true,'confirm'=>false]);
@@ -119,6 +120,7 @@ function batch_read_operation():array{
   need(($d['all_succeeded']??false)===true&&is_array($items)&&count($items)===count($ids),'Candidate read batch failed');
   foreach($ids as $i=>$id){$post=$items[$i]['data']??[];need(($items[$i]['index']??null)===$i&&($items[$i]['ok']??false)===true&&($post['ID']??null)===$id&&($post['title']??null)==='WAQACOMPARISON '.($i+1)&&($post['content']??null)==='<p>'.str_repeat('Fixture content '.($i+1).'. ',64).'</p>','Candidate batch leaf mismatch '.$i);}
  }
+ $r['elapsed_ms']=round((hrtime(true)-$start)/1000000,3);
  return [$r,count($ids)];
 }
 function sequential_20_operation():array{
@@ -202,6 +204,8 @@ try{
   $batchSamples[]=$bat['ms'];$batchElapsed[]=$bat['elapsed_ms'];$batchBytes[]=$bat['bytes'];
   $sequentialSamples[]=$seq['ms'];$sequentialElapsed[]=$seq['elapsed_ms'];$sequentialBytes[]=$seq['bytes'];
  }
+ need(count($batchSamples)===5&&count($batchElapsed)===5&&count($batchBytes)===5&&count($sequentialSamples)===5&&count($sequentialElapsed)===5&&count($sequentialBytes)===5,'Read batch benchmark sample count mismatch');
+ foreach(array_merge($batchSamples,$batchElapsed,$batchBytes,$sequentialSamples,$sequentialElapsed,$sequentialBytes) as $sample)need(is_numeric($sample),'Read batch benchmark contains a non-numeric sample');
  $batchUnchanged=fixture_fingerprint($ids)===$hash;need($batchUnchanged,'Read batch modified fixture');
  echo 'COMPARISON_READ_BATCH_RESULT '.json_encode(['variant'=>$variant,'operations_per_sample'=>count($ids),'samples'=>5,'min_request_gap_ms'=>600,'fixture_unchanged'=>$batchUnchanged,'metrics'=>[
   'batch'=>['requests'=>1,'p50_request_ms'=>pct($batchSamples,.5),'p95_request_ms'=>pct($batchSamples,.95),'p50_elapsed_ms'=>pct($batchElapsed,.5),'median_response_bytes'=>(int)pct($batchBytes,.5)],
