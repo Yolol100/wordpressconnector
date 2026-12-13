@@ -2297,6 +2297,55 @@ class Cowboy_MCP_OAuth {
         return self::rest_json( $body );
     }
 
+    /**
+     * Consume one authorization code under a native cross-request lock.
+     * A competing request must not read the grant before its first redemption
+     * deletes it. A missing lock or failed deletion never authorizes tokens.
+     * The lock is per site options table and code; no change to consent/PKCE.
+     */
+    private static function consume_authorization_code( string $code ): array|WP_Error {
+        if ( ! preg_match( '/^[a-f0-9]{64}$/D', $code ) ) {
+            return new WP_Error( 'invalid_grant', 'Authorization code invalid or expired.' );
+        }
+        global $wpdb;
+        $name = hash( 'sha256', 'cowboy-oauth-code-v1:' . $wpdb->options . ':' . $code );
+        $previous = $wpdb->suppress_errors( true );
+        $held = false;
+        try {
+            $held = '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $name ) );
+            if ( ! $held ) {
+                return new WP_Error( 'temporarily_unavailable', 'Authorization code redemption is busy or unavailable. No code was consumed.' );
+            }
+            $key = self::CODE_PREFIX . $code;
+            $ctx = get_transient( $key );
+            if ( ! is_array( $ctx ) ) {
+                return new WP_Error( 'invalid_grant', 'Authorization code invalid or expired.' );
+            }
+            if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s) = CONNECTION_ID()', $name ) ) ) {
+                return new WP_Error( 'temporarily_unavailable', 'Authorization code lock was lost.' );
+            }
+            // Requiring actual deletion also rejects a stale request-cache read.
+            if ( ! delete_transient( $key ) ) {
+                return new WP_Error( 'invalid_grant', 'Authorization code could not be consumed exactly once.' );
+            }
+            if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s) = CONNECTION_ID()', $name ) ) ) {
+                return new WP_Error( 'temporarily_unavailable', 'Authorization code lock was lost during redemption. Start a new authorization.' );
+            }
+            return $ctx;
+        } catch ( \Throwable $e ) {
+            return new WP_Error( 'temporarily_unavailable', 'Authorization code storage is unavailable.' );
+        } finally {
+            if ( $held ) {
+                try {
+                    $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $name ) );
+                } catch ( \Throwable $e ) {
+                    // A disconnected database session also releases its lock.
+                }
+            }
+            $wpdb->suppress_errors( $previous );
+        }
+    }
+
     private static function token_authorization_code( WP_REST_Request $request ) {
         $code         = sanitize_text_field( (string) $request->get_param( 'code' ) );
         $verifier     = (string) $request->get_param( 'code_verifier' );
@@ -2313,10 +2362,10 @@ class Cowboy_MCP_OAuth {
             return self::rest_error( 'invalid_client', 'Unknown client. Register again.', 401 );
         }
 
-        $ctx = get_transient( self::CODE_PREFIX . $code );
-        delete_transient( self::CODE_PREFIX . $code ); // single use
-        if ( ! is_array( $ctx ) ) {
-            return self::rest_error( 'invalid_grant', 'Authorization code invalid or expired.', 400 );
+        $ctx = self::consume_authorization_code( $code );
+        if ( is_wp_error( $ctx ) ) {
+            $error = $ctx->get_error_code();
+            return self::rest_error( $error, $ctx->get_error_message(), 'temporarily_unavailable' === $error ? 503 : 400 );
         }
         if ( $client_id !== $ctx['client_id'] || $redirect_uri !== $ctx['redirect_uri'] ) {
             return self::rest_error( 'invalid_grant', 'Client or redirect_uri mismatch.', 400 );
