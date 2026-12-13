@@ -20,18 +20,28 @@ const methods=new Map([[prefix+'poll','poll'],[prefix+'result','result']]);
 const current='EXISTS(SELECT 1 FROM outbound_current_bindings b WHERE b.id=outbound_file_canary_jobs.binding_id AND b.origin=? AND b.tenant_id=?)';
 export const isFileCanaryRoute=request=>methods.has(new URL(request.url).pathname);
 
+function fileCanaryOrigins(env){
+  const raw=env.OUTBOUND_FILE_CANARY_ORIGIN;
+  if(typeof raw!=='string'||raw.length>2540)return null;
+  const values=raw.split(',');
+  if(!values.length||values.length>10||values.some(value=>!value||value!==value.trim()))return null;
+  try{
+    const origins=values.map(canonicalSiteOrigin);
+    return origins.every((origin,index)=>origin===values[index])&&new Set(origins).size===origins.length?origins:null;
+  }catch{return null;}
+}
+const fileCanaryOriginAllowed=(env,origin)=>fileCanaryOrigins(env)?.includes(origin)??false;
+
 export function fileCanaryReady(env){
-  if(!outboundReady(env)||env.DEPLOYMENT_MODE!=='staging'||env.OUTBOUND_FILE_CANARY_ENABLED!=='1')return false;
-  try{return canonicalSiteOrigin(env.OUTBOUND_FILE_CANARY_ORIGIN)===env.OUTBOUND_FILE_CANARY_ORIGIN;}catch{return false;}
+  return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&env.OUTBOUND_FILE_CANARY_ENABLED==='1'&&null!==fileCanaryOrigins(env);
 }
 
-// The operator pins exactly one approved staging origin. The separate OAuth
-// scope permits requesting a test, not creating consent or a general write grant.
-// A signed local administrator consent is still mandatory before dispatch.
+// The operator pins exact staging origins, never wildcards. Each site still
+// needs its own existing binding and signed local administrator consent.
 async function resolveFileCanaryTarget(env,actor,siteUrl){
   if(!fileCanaryReady(env))throw unavailable();
   assertReadPrincipal(actor);
-  if(actor.tenantId!==STAGING.tenant||siteUrl!==env.OUTBOUND_FILE_CANARY_ORIGIN)throw unavailable();
+  if(actor.tenantId!==STAGING.tenant||!fileCanaryOriginAllowed(env,siteUrl))throw unavailable();
   const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,siteUrl);
   if(sites.length!==1)throw unavailable();
   const db=env.REGISTRY,site=sites[0].site_id;
@@ -92,7 +102,7 @@ export async function handleFileCanaryHttp(request,env){
     const body=await limitedBody(request,2048),v=JSON.parse(body),t=time(),db=env.REGISTRY;
     const fields=['aud','site','grant','nonce','ts','consent','path'];
     if(!exact(v,[...fields,...(kind==='poll'?['consent_exp']:['job','result'])])||
-      v.aud!==OUTBOUND_AUDIENCE||v.site!==env.OUTBOUND_FILE_CANARY_ORIGIN||v.grant!==binding||
+      v.aud!==OUTBOUND_AUDIENCE||!fileCanaryOriginAllowed(env,v.site)||v.grant!==binding||
       !canaryHex(v.nonce)||!canaryPath(v.path,v.consent)||!Number.isSafeInteger(v.ts)||v.ts<t-30||v.ts>t+5)return empty(403);
     const site=await db.prepare('SELECT public_key FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=?').bind(binding,v.site,STAGING.tenant).first();
     if(!site||site.public_key===env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY)return empty(403);

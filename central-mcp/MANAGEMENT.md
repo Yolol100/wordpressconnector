@@ -347,7 +347,10 @@ The single existing app conditionally exposes `wordpress_file_canary_queued`.
 It accepts only the exact pinned HTTPS staging origin and optional existing job
 identifier. A distinct OAuth scope `sites:file-canary` is pinned to the same
 approved MCP OAuth client. The central resource additionally requires its
-own explicit staging flag and one exact operator-approved origin. Existing
+own explicit staging flag and a comma-separated list of exact, canonical,
+operator-approved staging origins (maximum ten; no wildcards). Each origin
+must still resolve to its own active site, tenant, read grant and outbound
+binding; the list does not grant WordPress writes. Existing
 read-only grants do not enable this tool; general site write grants remain
 unchanged. WordPress's `WP_ENVIRONMENT_TYPE` is descriptive, not an access grant
 or a prerequisite for local consent. The authenticated administrator must

@@ -37,7 +37,7 @@ async function fixture(t){
   async function message(kind,fields={},domain=FILE_CANARY_DOMAIN,key=siteKeys.privateKey){
     const v={aud,site:origin,grant:binding,nonce:randomBytes(16).toString('hex'),ts:now(),consent,path,...(kind==='poll'?{consent_exp:now()+900}:{}),...fields};
     const body=JSON.stringify(v),signature=Buffer.from(await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode(domain+'\n'+kind+'\n'+body))).toString('base64url');
-    return {body,headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':signature}};
+    return {body,headers:{'content-type':'application/json','x-wp-read-binding':v.grant,'x-wp-read-signature':signature}};
   }
   const send=(kind,init,config=env)=>handleFileCanaryHttp(new Request(aud+'/wordpress/outbound/file-canary/'+kind,{method:'POST',...init}),config);
   return {env,db,siteKeys,serverKeys,sitePublic,message,send,now};
@@ -48,6 +48,8 @@ test('exact staging scope, signed independent consent, one dispatch, verified re
   assert.equal(fileCanaryReady({...env,OUTBOUND_FILE_CANARY_ENABLED:'0'}),false);
   assert.equal(fileCanaryReady({...env,DEPLOYMENT_MODE:'production'}),false);
   assert.equal(fileCanaryReady({...env,OUTBOUND_FILE_CANARY_ORIGIN:origin+'/'}),false);
+  assert.equal(fileCanaryReady({...env,OUTBOUND_FILE_CANARY_ORIGIN:origin+','+origin}),false);
+  assert.equal(fileCanaryReady({...env,OUTBOUND_FILE_CANARY_ORIGIN:origin+', https://second.example.org'}),false);
   await assert.rejects(fileCanaryTool(env,{...actor,scopes:['sites:read']},origin));
   await assert.rejects(fileCanaryTool(env,{...actor,tenantId:'foreign-tenant'},origin));
   await assert.rejects(fileCanaryTool(env,actor,'https://other.example.org'));
@@ -88,6 +90,38 @@ test('exact staging scope, signed independent consent, one dispatch, verified re
   assert.equal(done.executed,true);assert.deepEqual(done.result,proof);
   assert.equal(db.prepare('SELECT write_granted FROM central_site_grants').get().write_granted,0);
   assert.equal(db.prepare('SELECT count(*) n FROM outbound_current_bindings').get().n,1);
+});
+
+test('multiple exact operator-approved staging origins share the same signed canary without widening targets',async t=>{
+  const {env,db,siteKeys,message,send,now}=await fixture(t);
+  const secondOrigin='https://andrewbaeten.nl',secondSite='fixture-site-second';
+  const secondBinding='d'.repeat(32),secondConsent='e'.repeat(32);
+  const secondPath='wp-content/themes/fixture/wpconnector-canary-'+secondConsent+'.txt';
+  const secondPublic=(await crypto.subtle.exportKey('jwk',siteKeys.publicKey)).x;
+  db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES (?,?,?,'active',1)").run(secondSite,tenant,secondOrigin);
+  db.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted) VALUES (?,?,?,1,0)').run(secondSite,tenant,subject);
+  db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES (?,?,?,?,1)').run('f'.repeat(32),tenant,secondOrigin,secondPublic);
+  db.prepare('INSERT INTO outbound_read_bindings VALUES (?,?,?,?,?,?,1)').run(secondBinding,tenant,secondSite,subject,secondOrigin,secondPublic);
+  const multi={...env,OUTBOUND_FILE_CANARY_ORIGIN:origin+','+secondOrigin};
+  assert.equal(fileCanaryReady(multi),true);
+  const queued=await fileCanaryTool(multi,actor,secondOrigin);
+  assert.equal(queued.status,'awaiting_local_owner_consent');
+  assert.equal(queued.executed,false);
+  await assert.rejects(fileCanaryTool(multi,actor,'https://unlisted.example.org'));
+  const packet=await message('poll',{site:secondOrigin,grant:secondBinding,consent:secondConsent,path:secondPath});
+  const response=await send('poll',packet,multi);
+  assert.equal(response.status,200);
+  const body=await response.text(),job=JSON.parse(body);
+  assert.equal(job.site,secondOrigin);
+  assert.equal(job.grant,secondBinding);
+  assert.equal(job.job,queued.job_id);
+  assert.equal(job.path,secondPath);
+  const receipt=await message('result',{site:secondOrigin,grant:secondBinding,consent:secondConsent,path:secondPath,job:job.job,result:proof});
+  assert.equal((await send('result',receipt,multi)).status,204);
+  assert.equal((await fileCanaryTool(multi,actor,secondOrigin,queued.job_id)).executed,true);
+  assert.equal(db.prepare('SELECT write_granted FROM central_site_grants WHERE site_id=?').get(secondSite).write_granted,0);
+  assert.equal(db.prepare('SELECT count(*) n FROM outbound_file_canary_jobs').get().n,1);
+  assert.equal(fileCanaryReady({...multi,OUTBOUND_FILE_CANARY_ORIGIN:origin+',https://unlisted.example.org/path'}),false);
 });
 
 test('OAuth reauthorization is limited to the already authorized pinned origin and creates no job',async t=>{
