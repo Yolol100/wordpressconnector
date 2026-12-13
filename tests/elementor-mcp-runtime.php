@@ -318,11 +318,12 @@ try {
         'element_id' => 'aabbcc02',
         'settings' => array('title' => 'Runtime after'),
     ), array('dry_run' => false));
-    if ('Runtime after' !== ($patch['after_element']['settings']['title'] ?? null)) {
+    if (true !== ($patch['readback_verified'] ?? null) || 'Runtime after' !== ($patch['after_element']['settings']['title'] ?? null)) {
         throw new RuntimeException('Elementor document patch readback failed.');
     }
     $changed = $documentAdapter->inspect(array('id' => $documentPostId));
-    if ('Runtime after' !== ($changed['document']['data'][0]['elements'][0]['settings']['title'] ?? null)) {
+    if (($patch['fingerprint'] ?? null) !== ($changed['fingerprint'] ?? null)
+        || 'Runtime after' !== ($changed['document']['data'][0]['elements'][0]['settings']['title'] ?? null)) {
         throw new RuntimeException('Elementor change was not persisted to the post.');
     }
     // Reject a renamed replacement before saving, even if Elementor accepts it.

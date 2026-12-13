@@ -299,8 +299,10 @@ final class FilesystemAdapter {
 			throw $failure;
 		}
 
-		$result['after']     = $this->state( $relative, $readback, $absolute );
-		$result['_rollback'] = array(
+		$result['after']             = $this->state( $relative, $readback, $absolute );
+		$result['fingerprint']       = Fingerprint::make( $result['after'] );
+		$result['readback_verified'] = true;
+		$result['_rollback']         = array(
 			'action'  => 'filesystem.write_text',
 			'payload' => array(
 				'path'                       => $relative,

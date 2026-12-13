@@ -67,7 +67,9 @@ function update_field($key, $value, $postId): bool
 {
     if (isset($GLOBALS['native_acf_guard_values'])) {
         ++$GLOBALS['native_acf_guard_writes'];
-        $GLOBALS['native_acf_guard_values'][(string) $key] = $value;
+        if (empty($GLOBALS['native_acf_guard_ignore_write'])) {
+            $GLOBALS['native_acf_guard_values'][(string) $key] = $value;
+        }
     }
     return true;
 }
@@ -224,8 +226,18 @@ if (0 !== $GLOBALS['native_acf_guard_writes'] || 'Concurrent' !== $GLOBALS['nati
 }
 $nativePreview = $nativeAcf->update($nativePayload, array('dry_run' => true));
 $nativeResult = $nativeAcf->update($nativePayload, array('dry_run' => false, 'expected_prewrite_fingerprint' => $nativePreview['_current_fingerprint']));
-if (1 !== $GLOBALS['native_acf_guard_writes'] || 'Proposed' !== $nativeResult['after'][$key] ||
+if (true !== ($nativeResult['readback_verified'] ?? null) || isset($nativePreview['readback_verified']) ||
+    ($nativeResult['fingerprint'] ?? null) !== $nativeAcf->get(array('post_id'=>4470,'fields'=>array($key)))['fingerprint'] ||
+    1 !== $GLOBALS['native_acf_guard_writes'] || 'Proposed' !== $nativeResult['after'][$key] ||
     'Concurrent' !== $nativeResult['_rollback']['payload']['fields'][$key]) {
     throw new RuntimeException('Native ACF guarded write, readback or rollback changed.');
 }
-echo "Public ACF update boundary and native prewrite guard contract OK.\n";
+$GLOBALS['native_acf_guard_ignore_write'] = true;
+$ignored = $nativeAcf->update(array('post_id'=>4470, 'fields'=>array($key=>'Not persisted')), array('dry_run'=>false));
+unset($GLOBALS['native_acf_guard_ignore_write']);
+if (false !== ($ignored['readback_verified'] ?? null)
+    || ($ignored['fingerprint'] ?? null) !== $nativeAcf->get(array('post_id'=>4470,'fields'=>array($key)))['fingerprint']
+    || 'Proposed' !== $GLOBALS['native_acf_guard_values'][$key]) {
+    throw new RuntimeException('Ignored ACF write produced a false verified receipt.');
+}
+echo "Public ACF update boundary, native prewrite guard and actual readback receipt contract OK.\n";

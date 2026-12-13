@@ -212,8 +212,10 @@ trait ElementorAdapterActions {
 			throw new RuntimeException( 'Elementor element readback verification failed; previous snapshot restored.' );
 		}
 
-		$result['after_element'] = $readback_element;
-		$result['_rollback']     = array(
+		$result['after_element']     = $readback_element;
+		$result['fingerprint']       = Fingerprint::make( $readback );
+		$result['readback_verified'] = true;
+		$result['_rollback']         = array(
 			'action'  => 'elementor.replace_document',
 			'payload' => $this->rollback_payload( $before ),
 		);

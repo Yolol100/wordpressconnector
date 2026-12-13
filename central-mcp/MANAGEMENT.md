@@ -116,9 +116,18 @@ image with Runner's confirmed prewrite fingerprint before provider mutation.
 This hardening closes a stale-state check gap in the existing native actions;
 it does not authorize or expose them through the central app. Filesystem
 replacement retains its existing mandatory byte-checksum and readback guard.
+The existing filesystem.write_text, post.update, elementor.patch_element,
+acf.update and woocommerce.product.update adapters now also report a
+readback_verified flag and the ordinary fingerprint of their actual native
+readback. No extra provider read or new action is introduced. File and
+Elementor writes already enforce matching readback; post, ACF and product
+updates report false when the expected values cannot be verified exactly,
+without changing existing mutation/rollback semantics. A dry run is not a
+verified write. These native fields are subject to the existing Result
+redaction policy and do not themselves authorize or expose remote writes.
 The general result redaction, grant model, and deployed transport remain
-unchanged. The remaining native management integration and recovery proofs
-are still required.
+unchanged. The remaining central integration and recovery proofs are still
+required.
 
 The currently deployed central app has only the limited identity-read and
 single approved staging-file-test surfaces; the native management port and

@@ -283,8 +283,10 @@ trait WooCommerceAdapterActions {
 		if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $before['type'] !== $saved->get_type() ) {
 			throw new RuntimeException( 'Updated WooCommerce product identity could not be verified.' );
 		}
-		$result['after']     = $this->product_snapshot( $saved );
-		$result['_rollback'] = array(
+		$result['after']             = $this->product_snapshot( $saved );
+		$result['fingerprint']       = Fingerprint::make( $result['after'] );
+		$result['readback_verified'] = hash_equals( Fingerprint::make( $after ), $result['fingerprint'] );
+		$result['_rollback']         = array(
 			'action'  => 'woocommerce.product.update',
 			'payload' => $this->product_rollback_payload( $before ),
 		);
