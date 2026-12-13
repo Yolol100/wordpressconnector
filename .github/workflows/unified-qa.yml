@@ -64,3 +64,17 @@ jobs:
           persist-credentials: false
       - name: Matched isolated HTTPS MCP benchmark
         run: sh scripts/run-connector-comparison.sh
+
+  browser-docker:
+    if: contains(github.event.head_commit.message, '[browser-qa]')
+    needs: controlled-runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      WA_QA_PROFILE: browser
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Isolated browser and native OAuth consent acceptance
+        run: sh scripts/run-native-docker-qa.sh

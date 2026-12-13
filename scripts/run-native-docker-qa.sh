@@ -7,7 +7,9 @@ sha="$(git rev-parse HEAD)"
 if [ -n "${GITHUB_SHA:-}" ] && [ "$sha" != "$GITHUB_SHA" ]; then
   echo "Checkout SHA mismatch" >&2; exit 1
 fi
-printf 'NATIVE_QA_SHA=%s\n' "$sha"
+qa_profile="${WA_QA_PROFILE:-native}"
+case "$qa_profile" in native|browser) ;; *) exit 2;; esac
+printf 'NATIVE_QA_SHA=%s profile=%s\n' "$sha" "$qa_profile"
 command -v docker >/dev/null
 command -v curl >/dev/null
 command -v python3 >/dev/null
@@ -15,14 +17,14 @@ docker info --format '{{.ServerVersion}}'
 tmp="$(mktemp -d)"
 suffix="$(python3 -c 'import secrets;print(secrets.token_hex(8))')"
 prefix="wa-native-qa-$suffix"
-net="$prefix-net"; db="$prefix-db"; wp="$prefix-wp"
+net="$prefix-net"; db="$prefix-db"; wp="$prefix-wp"; browser="$prefix-browser"
 dbvol="$prefix-dbdata"; wpvol="$prefix-wpdata"
 cleanup() {
   status=$?
   trap - 0
   set +e
   bad=0
-  for c in "$wp" "$db"; do
+  for c in "$browser" "$wp" "$db"; do
     if docker container inspect "$c" >/dev/null 2>&1; then
       docker rm -f "$c" >/dev/null || bad=1
     fi
@@ -77,8 +79,16 @@ with zipfile.ZipFile(archive) as z:
 PY
 }
 download elementor 4.4.3 f4132615ab68a50dcda3f00cbb0bde8b14e4fa70928710765b98bc1a5b0443fb
-download woocommerce 11.3.2 fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455
-download advanced-custom-fields 6.8.13 81a98b039075068324a794350c4272334526e0c2972a6892e89941c13f24bdae
+if [ "$qa_profile" = native ]; then
+  download woocommerce 11.3.2 fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455
+  download advanced-custom-fields 6.8.13 81a98b039075068324a794350c4272334526e0c2972a6892e89941c13f24bdae
+else
+  # Exact matching public Playwright browser image/package, test-only.
+  browserimage='mcr.microsoft.com/playwright:v1.66.0-noble'
+  docker pull "$browserimage"
+  mkdir "$tmp/browser"
+  npm install --prefix "$tmp/browser" --ignore-scripts --no-audit --no-fund --save-exact playwright-core@1.66.0
+fi
 # Verify exact published provider files using the official SHA-256 inventory.
 download_published() {
   slug="$1"; version="$2"; archive="$tmp/$slug.zip"
@@ -121,10 +131,12 @@ with zipfile.ZipFile(archive) as z:
 print('PROVIDER_BYTES_PASS', slug, len(seen), hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest())
 PY
 }
-download_published contact-form-7 6.1.7
-download_published updraftplus 1.26.17
-download_published redirection 5.10.1
-download_published w3-total-cache 2.11.1
+if [ "$qa_profile" = native ]; then
+  download_published contact-form-7 6.1.7
+  download_published updraftplus 1.26.17
+  download_published redirection 5.10.1
+  download_published w3-total-cache 2.11.1
+fi
 git archive --output="$tmp/source.tar" "$sha"
 tar -xf "$tmp/source.tar" -C "$tmp/source"
 password="$(python3 -c 'import secrets;print(secrets.token_hex(24))')"
@@ -137,7 +149,7 @@ docker run -d --name "$db" --network "$net" --network-alias db \
   -e MARIADB_DATABASE=waqa -e MARIADB_USER=waqa \
   -e "MARIADB_PASSWORD=$password" -e "MARIADB_ROOT_PASSWORD=$root_password" \
   "$dbimage" >/dev/null
-docker run -d --name "$wp" --network "$net" \
+docker run -d --name "$wp" --network "$net" --network-alias qa.invalid \
   --mount "type=volume,source=$wpvol,target=/var/www/html" \
   -e WORDPRESS_DB_HOST=db:3306 -e WORDPRESS_DB_NAME=waqa -e WORDPRESS_DB_USER=waqa \
   -e "WORDPRESS_DB_PASSWORD=$password" "$wpimage" >/dev/null
@@ -246,6 +258,21 @@ echo 'ACTIVATION_PASS '.$plugin.PHP_EOL;
 PHP
 }
 activate webactueel-mcp/cowboy-mcp.php
+if [ "$qa_profile" = browser ]; then
+  docker cp "$tmp/providers/elementor" "$wp:/var/www/html/wp-content/plugins/"
+  docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/elementor
+  activate elementor/elementor.php
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -u www-data "$wp" php /tmp/wa-native-qa-tests/browser-fixture.php prepare
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -u www-data "$wp" php /tmp/wa-native-qa-tests/browser-fixture.php create >"$tmp/browser-fixture.json"
+  test -s "$tmp/browser-fixture.json"
+  docker run -d --name "$browser" --network "$net" --init --shm-size=512m --user pwuser --security-opt no-new-privileges --entrypoint sleep "$browserimage" 600 >/dev/null
+  docker cp "$tmp/browser" "$browser:/tmp/wa-browser"
+  docker cp "$tmp/source/tests/docker/browser-acceptance.cjs" "$browser:/tmp/wa-browser/browser-acceptance.cjs"
+  docker exec -u 0 "$browser" chown -R pwuser:pwuser /tmp/wa-browser
+  docker exec -i -u pwuser "$browser" node /tmp/wa-browser/browser-acceptance.cjs <"$tmp/browser-fixture.json"
+  echo BROWSER_QA_PASS
+  exit 0
+fi
 run_contract() {
   contract="$1"; shift
   docker exec -e WEBACTUEEL_DOCKER_QA=1 -u www-data "$wp" php \
