@@ -155,6 +155,66 @@ function cowboy_mcp_is_php_path( string $full ): bool {
 }
 
 /**
+ * Webactueel legacy Connector: verify current native bytes rather than
+ * trusting a successful API call. Bounded to the existing 10 MiB write limit.
+ */
+function cowboy_mcp_webactueel_current_file_hash( string $path ): string|WP_Error {
+    clearstatcache( true, $path );
+    $size = is_file( $path ) ? filesize( $path ) : false;
+    if ( $size === false || $size > 10 * 1024 * 1024 ) {
+        return new WP_Error( 'file_hash_unavailable', 'File missing, unreadable or over the guarded limit.' );
+    }
+    $hash = hash_file( 'sha256', $path );
+    return is_string( $hash ) ? $hash : new WP_Error( 'file_hash_unavailable', 'Cannot hash current file bytes.' );
+}
+
+/** No blind overwrite or native file-policy override, even in Power mode. */
+function cowboy_mcp_webactueel_check_file_write( string $path, array $a ): ?WP_Error {
+    if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ||
+         ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ||
+         ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) ||
+         ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'cowboy_mcp_file_edit' ) ) ) {
+        return new WP_Error( 'file_policy_denied', 'Native administrator or file modification policy denies the write.' );
+    }
+    $root = realpath( Cowboy_MCP_Compat::content_dir() );
+    $parent = realpath( dirname( $path ) );
+    if ( $root === false || $parent === false || ! str_starts_with( $parent . '/', $root . '/' ) ||
+         ( defined( 'COWBOY_MCP_PATH' ) && Cowboy_MCP_Security::path_within_folded( $path, realpath( COWBOY_MCP_PATH ) ?: COWBOY_MCP_PATH ) ) ) {
+        return new WP_Error( 'file_policy_denied', 'Guarded writes require an existing directory within wp-content, outside this Connector.' );
+    }
+    if ( cowboy_mcp_is_secret_file( $path ) ) {
+        return new WP_Error( 'secret_file', 'Credential, configuration and backup files cannot be overwritten by this tool.' );
+    }
+    $relative = substr( $path, strlen( $root ) + 1 );
+    if ( ( str_starts_with( $relative, 'themes/' ) && ! current_user_can( 'edit_themes' ) ) ||
+         ( str_starts_with( $relative, 'plugins/' ) && ! current_user_can( 'edit_plugins' ) ) ) {
+        return new WP_Error( 'file_policy_denied', 'Native theme or plugin edit capability is missing.' );
+    }
+    clearstatcache( true, $path );
+    $expected = $a['expected_sha256'] ?? null;
+    if ( ! file_exists( $path ) ) {
+        return ( $expected === null && ! is_link( $path ) ) ? null : new WP_Error( 'stale_file', 'Expected existing file is missing or the path is a link.' );
+    }
+    if ( ! is_string( $expected ) || ! preg_match( '/^[a-f0-9]{64}$/D', $expected ) ) {
+        return new WP_Error( 'file_checksum_required', 'Existing files require the exact expected_sha256 from an unredacted read.' );
+    }
+    $hash = cowboy_mcp_webactueel_current_file_hash( $path );
+    if ( is_wp_error( $hash ) ) return $hash;
+    return hash_equals( $hash, $expected ) ? null : new WP_Error( 'stale_file', 'File bytes changed; read again before planning a new write.' );
+}
+
+function cowboy_mcp_webactueel_write_args( array $a ): array|WP_Error {
+    if ( ! is_string( $a['path'] ?? null ) || ! is_string( $a['content'] ?? null ) ||
+         strlen( $a['content'] ) > 10 * 1024 * 1024 ) {
+        return new WP_Error( 'invalid_params', 'A path and at most 10 MiB of text are required.' );
+    }
+    $path = cowboy_mcp_resolve_wp_content_path( $a['path'] );
+    if ( is_wp_error( $path ) ) return $path;
+    $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
+    return is_wp_error( $guard ) ? $guard : $a;
+}
+
+/**
  * Dry-run plan for wp_write_file: runs the same path guards and PHP lint the
  * real write runs, so a preview of a write that would be refused says so
  * instead of "Would write file". Never touches the filesystem.
@@ -171,6 +231,12 @@ function cowboy_mcp_write_file_plan( array $a ): array {
         return $plan;
     }
     $plan['exists'] = is_file( $full );
+    $guard = cowboy_mcp_webactueel_check_file_write( $full, $a );
+    if ( is_wp_error( $guard ) ) {
+        $plan['would_fail'] = $guard->get_error_code();
+        $plan['reason'] = $guard->get_error_message();
+        return $plan;
+    }
     if ( cowboy_mcp_is_blocked_upload_write( $full ) ) {
         $plan['would_fail'] = 'blocked_extension';
         $plan['reason']     = 'Executable files cannot be written into the uploads directory.';
@@ -202,14 +268,17 @@ return [
                 'size'     => [ 'type' => 'integer', 'description' => 'File size in bytes' ],
                 'modified' => [ 'type' => 'string',  'description' => 'Last modified, UTC, Y-m-d H:i:s' ],
                 'content'  => [ 'type' => 'string',  'description' => 'File content (a placeholder message when the file is over 500 KB)' ],
+                'sha256'   => [ 'type' => [ 'string', 'null' ], 'description' => 'SHA-256 only if exact unredacted bytes were returned.' ],
+                'content_complete' => [ 'type' => 'boolean' ],
             ],
             'required'   => [ 'path', 'size', 'modified', 'content' ],
         ]),
 
-        Cowboy_MCP_Tools::tool( 'wp_write_file', '[Files] Write or overwrite a theme/plugin file. Creates parent directories if needed. PHP content is syntax-checked before it lands. Writes into mu-plugins/ are refused unless Power mode is on (must-use plugins load on every request, including this endpoint, and cannot be paused by WordPress recovery mode) - write a regular plugin under plugins/ and activate it with wp_activate_plugin instead.', [
+        Cowboy_MCP_Tools::tool( 'wp_write_file', '[Files] Write a file in an existing wp-content directory. Overwriting requires the current SHA-256 and a rollback capture; new directories are not created. PHP content is syntax-checked before it lands. Writes into mu-plugins/ are refused unless Power mode is on (must-use plugins load on every request, including this endpoint, and cannot be paused by WordPress recovery mode) - write a regular plugin under plugins/ and activate it with wp_activate_plugin instead.', [
             'path'    => [ 'type' => 'string', 'description' => 'Path relative to wp-content/', 'required' => true ],
             'content' => [ 'type' => 'string', 'description' => 'File content', 'required' => true ],
-        ], [ 'title' => 'Write File', 'readOnlyHint' => false, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ]),
+            'expected_sha256' => [ 'type' => 'string', 'description' => 'Required for overwrites: exact SHA-256 of the current unredacted file. Omit for new files.' ],
+        ], [ 'title' => 'Write File', 'readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => true, 'openWorldHint' => false ]),
 
         Cowboy_MCP_Tools::tool( 'wp_list_directory', '[Files] List files and subdirectories in a wp-content path.', [
             'path'      => [ 'type' => 'string',  'description' => 'Path relative to wp-content/', 'default' => '' ],
@@ -237,17 +306,27 @@ return [
             if ( $confined && cowboy_mcp_is_secret_file( $path ) ) {
                 return new WP_Error( 'secret_file', "{$a['path']} looks like a database dump, key or config file; this credential's scope cannot read it." );
             }
-            $size    = filesize( $path );
-            $content = ( $size > 512000 ) ? '(File too large to return — ' . size_format( $size ) . ')' : (string) file_get_contents( $path );
+            clearstatcache( true, $path );
+            $size = filesize( $path );
+            if ( $size === false ) return new WP_Error( 'read_failed', 'Cannot stat file.' );
+            $raw = $size > 512000 ? null : file_get_contents( $path, false, null, 0, 512001 );
+            if ( $raw === false ) return new WP_Error( 'read_failed', 'Cannot read file.' );
+            $complete = is_string( $raw ) && strlen( $raw ) === $size && strlen( $raw ) <= 512000;
+            $content = $complete ? $raw : '(File too large or changed during read.)';
+            $exact = $complete && ! $confined && ! cowboy_mcp_is_secret_file( $path );
             return [
                 'path'     => $a['path'],
                 'size'     => $size,
                 'modified' => gmdate( 'Y-m-d H:i:s', filemtime( $path ) ),
                 'content'  => $confined ? Cowboy_MCP_Security::scrub_cli_output( $content ) : $content,
+                'content_complete' => $exact,
+                'sha256' => $exact ? hash( 'sha256', $raw ) : null,
             ];
         },
 
         'wp_write_file' => function ( array $a ) {
+            $checked = cowboy_mcp_webactueel_write_args( $a );
+            if ( is_wp_error( $checked ) ) return $checked;
             $content_len = strlen( $a['content'] );
             if ( $content_len > 10 * 1024 * 1024 ) {
                 return new WP_Error( 'file_too_large', 'Content exceeds 10 MB write limit (' . size_format( $content_len ) . ').' );
@@ -270,11 +349,13 @@ return [
             }
 
             $dir = dirname( $path );
-            if ( ! is_dir( $dir ) ) {
-                wp_mkdir_p( $dir );
+            // Use a same-directory random temporary name, not an executable extension.
+            $tmp = tempnam( $dir, '.cowboy-' );
+            if ( $tmp === false ) return new WP_Error( 'write_failed', 'Cannot create temporary file.' );
+            if ( realpath( dirname( $tmp ) ) !== realpath( $dir ) ) {
+                wp_delete_file( $tmp );
+                return new WP_Error( 'write_failed', 'Temporary file is not on the target filesystem.' );
             }
-
-            $tmp = $path . '.mcp_tmp_' . uniqid( '', true );
             $bytes = file_put_contents( $tmp, $a['content'] );
             if ( $bytes === false ) {
                 wp_delete_file( $tmp );
@@ -285,14 +366,44 @@ return [
                 wp_delete_file( $tmp );
                 return new WP_Error( 'write_failed', "Short write for {$a['path']}: {$bytes} of {$content_len} bytes. Nothing was changed. Check free disk space or quota." );
             }
+            $tmp_hash = cowboy_mcp_webactueel_current_file_hash( $tmp );
+            if ( is_wp_error( $tmp_hash ) || ! hash_equals( hash( 'sha256', $a['content'] ), $tmp_hash ) ) {
+                wp_delete_file( $tmp );
+                return new WP_Error( 'write_failed', 'Temporary file checksum failed; original was not replaced.' );
+            }
+            $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
+            if ( is_wp_error( $guard ) ) {
+                wp_delete_file( $tmp );
+                return $guard;
+            }
+            if ( isset( $a['expected_sha256'] ) ) {
+                $mode = fileperms( $path );
+                if ( $mode === false || ! chmod( $tmp, $mode & 0777 ) ) {
+                    wp_delete_file( $tmp );
+                    return new WP_Error( 'write_failed', 'Cannot preserve the original file permissions.' );
+                }
+            }
             // Atomic replace via native rename. $tmp lives in the same directory as
             // $path, so this is atomic and needs no WP_Filesystem/admin include.
             // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
-            if ( ! @rename( $tmp, $path ) ) {
+            $existing = isset( $a['expected_sha256'] );
+            $placed = $existing ? @rename( $tmp, $path ) : @link( $tmp, $path );
+            if ( ! $placed ) {
                 wp_delete_file( $tmp );
-                return new WP_Error( 'write_failed', "Atomic rename failed for {$a['path']}." );
+                return new WP_Error( 'write_failed', 'Atomic placement failed; a new target must not already exist.' );
             }
-            return [ 'written' => true, 'path' => $a['path'], 'bytes' => $bytes ];
+            if ( ! $existing ) wp_delete_file( $tmp );
+            $actual_hash = cowboy_mcp_webactueel_current_file_hash( $path );
+            $verified = is_string( $actual_hash ) && hash_equals( hash( 'sha256', $a['content'] ), $actual_hash );
+            // Preserve rollback capture even if a possible write cannot be verified.
+            return [
+                'written' => $verified,
+                'status' => $verified ? 'verified' : 'unknown',
+                'path' => $a['path'],
+                'bytes' => $bytes,
+                'sha256' => is_string( $actual_hash ) ? $actual_hash : null,
+                'readback_verified' => $verified,
+            ];
         },
 
         'wp_list_directory' => function ( array $a ): array|WP_Error {

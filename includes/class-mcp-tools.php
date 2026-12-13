@@ -84,6 +84,7 @@ class Cowboy_MCP_Tools {
      * The handlers call the same functions again.
      */
     private const PRE_DISPATCH = [
+        'wp_write_file' => 'cowboy_mcp_webactueel_write_args',
         'wp_search_replace'   => 'cowboy_mcp_search_replace_normalize_args',
         'wp_upload_media'     => 'cowboy_mcp_media_check_args',
         'wp_acf_update_field' => 'cowboy_mcp_acf_check_args',
@@ -494,6 +495,22 @@ class Cowboy_MCP_Tools {
             ? Cowboy_MCP_Rollback::begin( $name, $args, self::$tool_map[ $name ]['annotations'] ?? [] )
             : null;
 
+        if ( $name === 'wp_write_file' ) {
+            // Compare the native rollback before-image with the caller's exact hash.
+            $expected = $args['expected_sha256'] ?? null;
+            $before = is_array( $capture ) ? ( $capture['before'] ?? null ) : null;
+            $captured_bytes = is_array( $before ) && is_string( $before['content_b64'] ?? null )
+                ? base64_decode( $before['content_b64'], true ) : false;
+            $ready = is_array( $capture ) && ( $capture['type'] ?? '' ) === 'file' &&
+                ( $capture['reason'] ?? null ) === null &&
+                ( $expected === null ? $before === null :
+                  ( is_string( $expected ) && is_string( $captured_bytes ) && hash_equals( hash( 'sha256', $captured_bytes ), $expected ) ) );
+            if ( ! $ready ) {
+                if ( $capture !== null ) Cowboy_MCP_Rollback::discard( $capture );
+                return self::tool_error_result( $name, new WP_Error( 'recovery_unavailable', 'File write requires a matching rollback capture and exact existing checksum.' ), $log_id );
+            }
+        }
+
         try {
             ++self::$handler_depth;
             try {
@@ -526,6 +543,15 @@ class Cowboy_MCP_Tools {
                 }
             }
 
+            $unverified_write = false;
+            if ( $name === 'wp_write_file' && is_array( $result ) ) {
+                $result['recovery_recorded'] = ! empty( $result['change_id'] );
+                $unverified_write = empty( $result['readback_verified'] ) || ! $result['recovery_recorded'];
+                if ( $unverified_write ) {
+                    $result['status'] = 'unknown';
+                    $result['message'] = 'Do not retry. Reconcile the actual file and recovery record first.';
+                }
+            }
             $text = is_string( $result ) ? $result : wp_json_encode( $result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
             if ( $text === false ) {
                 $text = '(Tool result could not be encoded as JSON.)';
@@ -547,7 +573,8 @@ class Cowboy_MCP_Tools {
                 }
             }
 
-            Cowboy_MCP_Audit_Log::set_result( $log_id, 'success' );
+            if ( $unverified_write ) $response['isError'] = true;
+            Cowboy_MCP_Audit_Log::set_result( $log_id, $unverified_write ? 'error' : 'success' );
             return $response;
         } catch ( \Throwable $e ) {
             if ( $capture !== null ) {
