@@ -31,7 +31,7 @@ final class OutboundManagementRead {
 	}
 
 	/**
-	 * Gather only explicitly approved and currently eligible inventory actions.
+	 * Gather only explicitly approved and currently eligible supported actions.
 	 *
 	 * @param Registry $registry Installed registry.
 	 * @return array

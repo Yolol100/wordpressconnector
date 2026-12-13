@@ -1,5 +1,6 @@
-// Opt-in inventory transport on the existing signed site binding, encryption
-// key, rate limiter and native cron. This profile has no mutation transport.
+// Shared opt-in management transport on the existing signed site binding,
+// encryption key, rate limiter and native cron. Inventory and bounded writes
+// retain separate permissions, feature flags and durable job contracts.
 import {STAGING} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';

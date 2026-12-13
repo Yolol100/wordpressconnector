@@ -42,11 +42,11 @@ projects the installed Registry, persists exact independently approved action
 descriptor fingerprints under a fresh owner grant epoch and checks current
 connection, site, plugin version, owner and policy on every authorization
 lookup. Sensitive and system-update descriptors are excluded from routine
-standing grants. The class is loaded by the candidate package but is not a
-public route, consent screen or remote execution bridge. Its approve/revoke
-entry points must only be called after native authenticated nonce-protected
-consent; the future native port must enforce the distinct central and target
-grants, adapter-specific checks and recovery. The existing identity-read and
+standing grants. The class is a local authorization component, not a public
+route or unrestricted remote execution bridge. The existing Connection screen
+calls approve/revoke only after native authenticated nonce-protected consent.
+The management port must also enforce the distinct central and target grants,
+adapter-specific checks and recovery. The existing identity-read and
 canary protocols do not consume these grants. No deployment is authorized.
 
 The next candidate adds one optional signed management inventory profile on
@@ -54,8 +54,9 @@ the existing site binding, app, keys, rate limiter, encrypted result key and
 15-minute native cron. It executes the existing connector.actions, plugin.list
 and theme.list through Runner under the approving WordPress identity. The
 catalog exposes registered metadata separately from transport support and
-current local approval. The existing Connection tab offers a separate form
-for just these three actions; it does not grant writes. Local approvals are
+current local approval. The existing Connection tab offers these three
+inventory actions and the independently selected bounded mutation below.
+Inventory grants never confer write permission. Local approvals are
 bound to the current read enrollment, exact descriptors, owner, expiry and
 epoch; signed poll synchronizes that grant, and central OAuth additionally
 requires sites:management-read. Central grant retirement discards pending
@@ -69,9 +70,9 @@ Workers require OUTBOUND_MANAGEMENT_READ_ENABLED=1; auth additionally
 requires the existing approved app client pin OUTBOUND_MANAGEMENT_READ_CLIENT_ID.
 No deployment configuration is enabled here. Verify real native execution,
 scope negotiation, signed cross-site isolation and revoke/expiry before
-advertising the tool as usable. All mutation, content and filesystem actions
-remain outside this profile; use the existing management broker recovery
-contracts when expanding execution. No production change is authorized.
+advertising the tool as usable. General content, filesystem and all other
+mutations remain outside this profile; the bounded identity mutation below
+uses the same signed transport. No production change is authorized.
 
 The existing signed management poll now also supports a bounded mutation
 profile, initially site.identity.update for blogname and blogdescription
