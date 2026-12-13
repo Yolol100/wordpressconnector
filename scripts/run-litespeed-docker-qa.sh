@@ -132,6 +132,12 @@ wp litespeed-option set cache 1
 wp litespeed-option set cache-priv 0
 wp litespeed-option set cache-rest 0
 wp litespeed-option set guest 0
+# Record native related-page purge policy, then disable only those additional
+# scopes in this disposable strict-scope fixture. A production policy is not changed.
+printf 'LITESPEED_DEFAULT_ALL_PAGES '; wp litespeed-option get purge-post_p
+printf 'LITESPEED_DEFAULT_RECENT_POST_PAGES '; wp litespeed-option get purge-post_pwrp
+wp litespeed-option set purge-post_p 0
+wp litespeed-option set purge-post_pwrp 0
 docker exec "$ols" chown -R 1000:1000 /var/www/vhosts/localhost
 docker exec "$ols" sh -c 'grep -q "module cache" /usr/local/lsws/conf/httpd_config.conf && grep -qi "CacheLookup" /var/www/vhosts/localhost/html/.htaccess'
 docker exec "$ols" /usr/local/lsws/bin/lswsctrl restart

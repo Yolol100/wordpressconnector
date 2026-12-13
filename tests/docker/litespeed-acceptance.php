@@ -46,7 +46,11 @@ function mutate(array $f):void{global $wpdb;qa($wpdb->update($wpdb->posts,['post
 try{
  $owner=key_for('Disposable LiteSpeed owner');$ro=key_for('Disposable LiteSpeed reader',['mode'=>'read_only']);
  $p=toolcall($ro,'wp_cache_get_provider');qa($p['ok']&&!$p['cached']&&($p['data']['provider']??'')==='litespeed'&&($p['data']['version']??'')==='7.9.5','native_provider_identity');
- $settings=toolcall($ro,'wp_cache_get_settings');qa($settings['ok']&&!$settings['cached']&&is_array($settings['data']['settings']??null)&&count(array_filter($settings['data']['settings'],'is_bool'))===count($settings['data']['settings']),'native_settings_safe_projection');
+ $settings=toolcall($ro,'wp_cache_get_settings');$flags=$settings['data']['settings']??[];qa($settings['ok']&&!$settings['cached']&&is_array($flags)&&count(array_filter($flags,'is_bool'))===count($flags),'native_settings_safe_projection');
+ qa(($flags['cache']??null)===true&&($flags['cache-priv']??null)===false,'native_settings_exact_cache_flags');
+ $policy=['all_pages'=>get_option('litespeed.conf.purge-post_p',null),'recent_post_pages'=>get_option('litespeed.conf.purge-post_pwrp',null)];
+ echo 'LITESPEED_STRICT_POLICY '.json_encode($policy,JSON_THROW_ON_ERROR).PHP_EOL;
+ qa(in_array($policy['all_pages'],[0,'0',false,''],true)&&in_array($policy['recent_post_pages'],[0,'0',false,''],true),'native_strict_scope_fixture_config');
  $a=fixture('target');$b=fixture('unrelated');$home=fixture('home');update_option('show_on_front','page');update_option('page_on_front',$home['id']);$home['path']='/';
  warm($a,'target');warm($b,'unrelated');warm($home,'home');
  foreach([$a,$b,$home] as $f)mutate($f);
@@ -56,7 +60,7 @@ try{
  $p=toolcall($owner,'wp_cache_flush',['scope'=>'post','post_id'=>$a['id'],'confirm'=>true,'dry_run'=>false]);
  qa($p['ok']&&!$p['cached']&&($p['data']['purge_dispatched']??false)===true,'target_mcp_purge_dispatch');
  $r=request($a['path']);qa(!hit($r)&&content_is($r,$a['new']),'target_purge_fresh_database_content');
- $r=request($b['path']);qa(hit($r)&&old_is($r,$b),'unrelated_cache_preserved');
+ $r=request($b['path']);echo 'LITESPEED_POST_SCOPE_DIAG '.json_encode(['http'=>$r['http'],'cache'=>$r['cache'],'old'=>old_is($r,$b),'new'=>content_is($r,$b['new'])],JSON_THROW_ON_ERROR).PHP_EOL;qa(hit($r)&&old_is($r,$b),'unrelated_cache_preserved');
  // A provider may legitimately invalidate related home pages on a post purge.
  // Rewarm the home with its current value, mutate only that row again, then test home scope.
  $r=request('/');$home['old']=str_contains($r['body'],$home['new'])?$home['new']:$home['old'];
