@@ -41,7 +41,8 @@ test('existing signed connection: separate inventory grant, native action select
  run("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active',CURRENT_TIMESTAMP)",subject,STAGING.tenant,subject);
  run("INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)",'f'.repeat(32),STAGING.tenant,origin,sitePublic);
  run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',binding,STAGING.tenant,siteId,subject,origin,sitePublic);
- let clock=stamp()-25,next=0;
+ let clock=stamp(),next=0;
+ t.mock.method(Date,'now',()=>clock*1000);
  const signed=async(kind,fields,override={})=>{
   const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:binding,nonce:(++next).toString(16).padStart(32,'0'),ts:++clock,...fields,...override});
   const sig=Buffer.from(await crypto.subtle.sign('Ed25519',siteKeys.privateKey,new TextEncoder().encode(domain+'\n'+kind+'\n'+body))).toString('base64url');
@@ -101,6 +102,34 @@ test('existing signed connection: separate inventory grant, native action select
  // Old identity read grant remains current.
  assert.equal(get('SELECT count(*) AS n FROM outbound_current_bindings WHERE id=?',binding).n,1);
  assert.equal((await send(await poll(epoch2))).status,204);
+ // Each extended read uses the same queue and separate exact local approval.
+ const extra=[
+  ['connector.discover',{items:['gutenberg','elementor','elementor_pro','acf','woocommerce'].map(name=>({name,available:true,version:null}))}],
+  ['filesystem.inspect',{items:[{write_gate:true,text_max_bytes:131072,edit_themes:false,edit_plugins:false,file_mod_allowed:false,disallow_file_edit:true}]}],
+  ['post.list',{items:[{id:11,type:'page',title:'Public page',slug:'public-page'}]}],
+  ['acf.field_groups',{items:[{key:'group_fixture',title:'Example fields',field_count:1}]}],
+  ['woocommerce.product.list',{items:[{id:13,type:'simple',title:'Public product',slug:'public-product'}]}]
+ ];
+ for(const [action] of extra)await assert.rejects(queue(action));
+ const extendedActions=['connector.actions','plugin.list','theme.list',...extra.map(([action])=>action)];
+ assert.equal((await send(await poll(epoch2,extendedActions))).status,204);
+ for(const [action,data] of extra){
+  const job=await queue(action);
+  const response=await send(await poll(epoch2,extendedActions));
+  assert.equal(response.status,200);
+  const j=await response.json();
+  assert.equal(j.job,job.job_id);
+  assert.equal(j.action,action);
+  assert.equal(Object.hasOwn(j,'payload'),false);
+  const receipt={epoch:epoch2,job:j.job,lease:j.lease,action,data};
+  assert.equal((await send(await signed('result',{...receipt,data:{items:[{...data.items[0],unexpected:'not approved'}]}}))).status,403);
+  assert.equal((await send(await signed('result',receipt))).status,204);
+  assert.deepEqual((await queue(action,j.job)).result,data);
+  assert.equal((await queue(action,j.job)).executed,false);
+ }
+ await assert.rejects(queue('acf.update'));
+ await assert.rejects(queue('elementor.patch_element'));
+ await assert.rejects(queue('woocommerce.product.update'));
  // Same signed connection, separate local action and central write consent.
  const writer={...baseActor,scopes:['sites:read',MANAGEMENT_WRITE_SCOPE]};
  const update={site_url:origin,request_id:'fixture-write-0001',fields:{blogname:'Fixture updated title',blogdescription:'Fixture tagline'},expected_fingerprint:'d'.repeat(64),confirm:true};

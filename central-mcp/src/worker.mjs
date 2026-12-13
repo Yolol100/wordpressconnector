@@ -109,7 +109,7 @@ function createServer() {
 
   if(managementReadReady(bindings)){
     server.registerTool('wordpress_management_read_queued',{
-      description:'Request or collect one explicitly owner-authorized native WordPress inventory action via the existing signed connection. Exact site URL, action and optional existing job ID. The catalog distinguishes registered from centrally supported and locally approved actions. Plugins/themes return bounded metadata only. No writes, files, content, credentials or arbitrary execution.',
+      description:'Request or collect one explicitly owner-authorized native WordPress inventory action via the existing signed connection. Exact site URL, action and optional existing job ID. The catalog distinguishes registered from centrally supported and locally approved actions. Returns bounded metadata only: plugins/themes, installed builder availability, filesystem prerequisites, first 50 published non-password-protected posts/pages or public catalogue products, and ACF field-group summaries. No writes, file bytes, raw content, field values, customer/order data, credentials or arbitrary execution.',
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
       _meta:scopedSchemes([MANAGEMENT_READ_SCOPE]),
       inputSchema:{site_url:z.string().max(253),action:z.enum(MANAGEMENT_READ_ACTIONS),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},

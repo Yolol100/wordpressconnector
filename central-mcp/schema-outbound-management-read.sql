@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS outbound_management_read_jobs (
  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=32),
  binding_id TEXT NOT NULL UNIQUE,
  epoch TEXT NOT NULL,
- action TEXT NOT NULL CHECK(action IN ('connector.actions','plugin.list','theme.list')),
+ action TEXT NOT NULL CHECK(action IN ('connector.actions','plugin.list','theme.list','connector.discover','filesystem.inspect','post.list','acf.field_groups','woocommerce.product.list')),
  expires_at INTEGER NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('queued','leased','ready')),
  lease TEXT,

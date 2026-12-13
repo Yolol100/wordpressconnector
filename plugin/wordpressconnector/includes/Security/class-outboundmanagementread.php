@@ -16,7 +16,7 @@ use Webactueel\WordPressConnector\Runtime\Runner;
 
 /** Bounded native inventory and explicitly supported management writes. */
 final class OutboundManagementRead {
-	public const ACTIONS = array( 'connector.actions', 'plugin.list', 'theme.list', OutboundManagementWrite::ACTION );
+	public const ACTIONS = array( 'connector.actions', 'plugin.list', 'theme.list', 'connector.discover', 'filesystem.inspect', 'post.list', 'acf.field_groups', 'woocommerce.product.list', OutboundManagementWrite::ACTION );
 	private const DOMAIN = 'webactueel/wordpress-outbound-management-read/v1';
 
 	/**
@@ -144,6 +144,153 @@ final class OutboundManagementRead {
 	}
 
 	/**
+	 * Fixed read-only queries. No remote-supplied native payload is accepted.
+	 *
+	 * @param string $action Registered inventory action.
+	 * @return array
+	 */
+	private static function inventory_payload( string $action ): array {
+		if ( 'post.list' === $action ) {
+			return array(
+				'post_type' => array( 'post', 'page' ),
+				'status'    => 'publish',
+				'per_page'  => 50,
+				'page'      => 1,
+			);
+		}
+		if ( 'woocommerce.product.list' === $action ) {
+			return array(
+				'status'   => 'publish',
+				'per_page' => 50,
+				'page'     => 1,
+			);
+		}
+		return array();
+	}
+
+	/**
+	 * Project only installed builder availability, not the complete discovery
+	 * result, which can contain unrelated registered objects and metadata.
+	 *
+	 * @param array $data Native discovery result.
+	 * @return array|null
+	 */
+	private static function builder_inventory( array $data ): ?array {
+		$items = array();
+		foreach ( array( 'gutenberg', 'elementor', 'elementor_pro', 'acf', 'woocommerce' ) as $name ) {
+			$available = $data['builders'][ $name ] ?? null;
+			$version   = $data['builders'][ $name . '_version' ] ?? null;
+			if ( ! is_bool( $available ) || ( null !== $version && ! self::text( $version, 100 ) ) ) {
+				return null;
+			}
+			$items[] = array(
+				'name'      => $name,
+				'available' => $available,
+				'version'   => $version,
+			);
+		}
+		return $items;
+	}
+
+	/**
+	 * Report actual native filesystem prerequisites separately, without any
+	 * absolute paths, file names, credentials, file content or write attempt.
+	 *
+	 * @param array $data Native filesystem inspection result.
+	 * @return array|null
+	 */
+	private static function filesystem_inventory( array $data ): ?array {
+		$limit = $data['read']['text_max_bytes'] ?? null;
+		if ( ! is_bool( $data['write_gate'] ?? null ) || ! is_int( $limit ) || $limit < 1 || $limit > 1048576 ) {
+			return null;
+		}
+		return array(
+			array(
+				'write_gate'         => $data['write_gate'],
+				'text_max_bytes'     => $limit,
+				'edit_themes'        => current_user_can( 'edit_themes' ),
+				'edit_plugins'       => current_user_can( 'edit_plugins' ),
+				'file_mod_allowed'   => function_exists( 'wp_is_file_mod_allowed' ) ? wp_is_file_mod_allowed( 'connector_filesystem' ) : null,
+				'disallow_file_edit' => defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT,
+			),
+		);
+	}
+
+	/**
+	 * Project published post/page and public catalogue-product identifiers.
+	 * Exclude password-protected or hidden objects and all raw content.
+	 *
+	 * @param string $action Inventory action.
+	 * @param array  $data Native read result.
+	 * @return array|null
+	 */
+	private static function object_inventory( string $action, array $data ): ?array {
+		$product = 'woocommerce.product.list' === $action;
+		$list    = $data[ $product ? 'products' : 'items' ] ?? null;
+		if ( ! is_array( $list ) || count( $list ) > 50 ) {
+			return null;
+		}
+		$items = array();
+		foreach ( $list as $item ) {
+			if ( ! is_array( $item ) || ! is_int( $item['id'] ?? null ) || $item['id'] <= 0 ||
+				'publish' !== ( $item['status'] ?? null ) || ! self::text( $item['slug'] ?? null, 240 ) ) {
+				return null;
+			}
+			$post  = get_post( $item['id'] );
+			$types = $product ? array( 'product' ) : array( 'post', 'page' );
+			if ( ! $post instanceof \WP_Post || ! in_array( $post->post_type, $types, true ) ||
+				'publish' !== $post->post_status || '' !== (string) $post->post_password ) {
+				continue;
+			}
+			if ( $product && ! in_array( $item['catalog_visibility'] ?? null, array( 'visible', 'catalog', 'search' ), true ) ) {
+				continue;
+			}
+			if ( ! $product && ( $item['type'] ?? null ) !== $post->post_type ) {
+				continue;
+			}
+			$title = $item[ $product ? 'name' : 'title' ] ?? null;
+			$type  = $item['type'] ?? null;
+			if ( ! self::text( $title, 512 ) || ! self::text( $type, 80 ) || 1 !== preg_match( '/^[a-z0-9_-]+$/D', $type ) ) {
+				return null;
+			}
+			$items[] = array(
+				'id'    => $item['id'],
+				'type'  => $type,
+				'title' => $title,
+				'slug'  => $item['slug'],
+			);
+		}
+		return $items;
+	}
+
+	/**
+	 * Project ACF group summaries without field values, names or settings.
+	 *
+	 * @param array $data Native schema discovery.
+	 * @return array|null
+	 */
+	private static function acf_inventory( array $data ): ?array {
+		$groups = $data['field_groups'] ?? null;
+		if ( ! is_array( $groups ) || count( $groups ) > 300 ) {
+			return null;
+		}
+		$items = array();
+		foreach ( $groups as $group ) {
+			if ( ! is_array( $group ) || ! self::text( $group['key'] ?? null, 100 ) ||
+				1 !== preg_match( '/^group_[A-Za-z0-9_-]+$/D', $group['key'] ) ||
+				! self::text( $group['title'] ?? null, 240 ) || ! is_array( $group['fields'] ?? null ) ) {
+				return null;
+			}
+			$items[] = array(
+				'key'         => $group['key'],
+				'title'       => $group['title'],
+				'field_count' => count( $group['fields'] ),
+			);
+		}
+		return $items;
+	}
+
+	/**
 	 * Project registered action metadata or native inventory results.
 	 * Never return arbitrary adapter data, provider URLs or private options.
 	 *
@@ -174,7 +321,15 @@ final class OutboundManagementRead {
 			if ( count( $items ) > 600 ) {
 				return null;
 			}
-		} else {
+		} elseif ( 'connector.discover' === $action ) {
+			$items = self::builder_inventory( $data );
+		} elseif ( 'filesystem.inspect' === $action ) {
+			$items = self::filesystem_inventory( $data );
+		} elseif ( in_array( $action, array( 'post.list', 'woocommerce.product.list' ), true ) ) {
+			$items = self::object_inventory( $action, $data );
+		} elseif ( 'acf.field_groups' === $action ) {
+			$items = self::acf_inventory( $data );
+		} elseif ( in_array( $action, array( 'plugin.list', 'theme.list' ), true ) ) {
 			$key = 'plugin.list' === $action ? 'plugins' : 'themes';
 			$id  = 'plugin.list' === $action ? 'file' : 'stylesheet';
 			if ( ! is_array( $data[ $key ] ?? null ) || count( $data[ $key ] ) > 300 ) {
@@ -198,6 +353,11 @@ final class OutboundManagementRead {
 					'available_version' => $item['available_version'],
 				);
 			}
+		} else {
+			return null;
+		}
+		if ( ! is_array( $items ) ) {
+			return null;
 		}
 		$out = array( 'items' => $items );
 		$raw = wp_json_encode( $out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
@@ -289,7 +449,7 @@ final class OutboundManagementRead {
 								'version'    => 1,
 								'request_id' => $id,
 								'action'     => $job['action'],
-								'payload'    => array(),
+								'payload'    => self::inventory_payload( $job['action'] ),
 								'dry_run'    => true,
 								'confirm'    => false,
 							)

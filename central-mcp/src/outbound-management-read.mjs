@@ -9,7 +9,7 @@ import {OUTBOUND_AUDIENCE} from './outbound-read-protocol.mjs';
 import {MANAGEMENT_WRITE_ACTION,dispatchManagementWrite,submitManagementWrite} from './outbound-management-write.mjs';
 
 export const MANAGEMENT_READ_SCOPE='sites:management-read';
-export const MANAGEMENT_READ_ACTIONS=Object.freeze(['connector.actions','plugin.list','theme.list']);
+export const MANAGEMENT_READ_ACTIONS=Object.freeze(['connector.actions','plugin.list','theme.list','connector.discover','filesystem.inspect','post.list','acf.field_groups','woocommerce.product.list']);
 const DOMAIN='webactueel/wordpress-outbound-management-read/v1';
 const prefix='/wordpress/outbound/management-read/';
 const routes=new Map(['poll','result','revoke'].map(k=>[prefix+k,k]));
@@ -58,6 +58,27 @@ export function validManagementReadResult(a,data){
    name(x.name)&&['mutation','privileged','sensitive','system_update','transport_supported','approved'].every(k=>bool(x[k]))&&
    (x.capability===null||name(x.capability))&&x.transport_supported===supported(x.name)&&
    (!x.approved||(x.transport_supported&&x.mutation===(x.name===MANAGEMENT_WRITE_ACTION)&&!x.sensitive&&!x.system_update)));
+ }
+ if(a==='connector.discover'){
+  const builders=['gutenberg','elementor','elementor_pro','acf','woocommerce'];
+  return list.length===builders.length&&new Set(list.map(x=>x?.name)).size===builders.length&&list.every(x=>
+   exact(x,['name','available','version'])&&builders.includes(x.name)&&bool(x.available)&&(x.version===null||text(x.version,100)));
+ }
+ if(a==='filesystem.inspect'){
+  const x=list[0];
+  return list.length===1&&exact(x,['write_gate','text_max_bytes','edit_themes','edit_plugins','file_mod_allowed','disallow_file_edit'])&&
+   ['write_gate','edit_themes','edit_plugins','disallow_file_edit'].every(k=>bool(x[k]))&&
+   (x.file_mod_allowed===null||bool(x.file_mod_allowed))&&Number.isSafeInteger(x.text_max_bytes)&&x.text_max_bytes>0&&x.text_max_bytes<=1048576;
+ }
+ if(a==='post.list'||a==='woocommerce.product.list'){
+  return list.length<=50&&new Set(list.map(x=>x?.id)).size===list.length&&list.every(x=>
+   exact(x,['id','type','title','slug'])&&Number.isSafeInteger(x.id)&&x.id>0&&
+   (a==='post.list'?['post','page'].includes(x.type):text(x.type,80)&&/^[a-z0-9_-]+$/.test(x.type))&&text(x.title,512)&&text(x.slug,240));
+ }
+ if(a==='acf.field_groups'){
+  return list.length<=300&&new Set(list.map(x=>x?.key)).size===list.length&&list.every(x=>
+   exact(x,['key','title','field_count'])&&text(x.key,100)&&/^group_[A-Za-z0-9_-]+$/.test(x.key)&&text(x.title,240)&&
+   Number.isSafeInteger(x.field_count)&&x.field_count>=0&&x.field_count<=10000);
  }
  return list.length<=300&&new Set(list.map(x=>x?.id)).size===list.length&&list.every(x=>
   exact(x,['id','name','version','active','update_available','available_version'])&&text(x.id,240)&&x.id.length>0&&

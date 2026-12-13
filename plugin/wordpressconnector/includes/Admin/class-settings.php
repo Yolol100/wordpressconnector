@@ -304,8 +304,17 @@ final class Settings {
 				echo '<p><code>' . esc_html( $action ) . '</code> — ' . esc_html( $approved ? __( 'Lokaal toegestaan', 'wordpressconnector' ) : __( 'Niet toegestaan', 'wordpressconnector' ) ) . '</p>';
 			} elseif ( $eligible ) {
 				echo '<p><label><input type="checkbox" name="wpconnector_management_actions[]" value="' . esc_attr( $action ) . '"> <code>' . esc_html( $action ) . '</code>';
+				$read_labels = array(
+					'connector.discover'       => __( 'Beschikbaarheid en versies van Gutenberg, Elementor, ACF en WooCommerce.', 'wordpressconnector' ),
+					'filesystem.inspect'       => __( 'Bestandsrechten en leeslimiet; geen bestandsinhoud.', 'wordpressconnector' ),
+					'post.list'                => __( 'Maximaal 50 gepubliceerde berichten en pagina’s, alleen identificatiegegevens.', 'wordpressconnector' ),
+					'acf.field_groups'         => __( 'Veldgroepen en aantallen velden; geen veldwaarden.', 'wordpressconnector' ),
+					'woocommerce.product.list' => __( 'Maximaal 50 gepubliceerde catalogusproducten, alleen identificatiegegevens.', 'wordpressconnector' ),
+				);
 				if ( OutboundManagementWrite::ACTION === $action ) {
 					echo ' — ' . esc_html__( 'Schrijven: uitsluitend sitetitel en slogan, inclusief noodzakelijke controle en herstelkopie.', 'wordpressconnector' );
+				} elseif ( isset( $read_labels[ $action ] ) ) {
+					echo ' — ' . esc_html( $read_labels[ $action ] );
 				}
 				echo '</label></p>';
 			}

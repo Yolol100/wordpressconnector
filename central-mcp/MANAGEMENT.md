@@ -53,6 +53,14 @@ The next candidate adds one optional signed management inventory profile on
 the existing site binding, app, keys, rate limiter, encrypted result key and
 15-minute native cron. It executes the existing connector.actions, plugin.list
 and theme.list through Runner under the approving WordPress identity. The
+same read-only queue also supports connector.discover (builder availability
+and versions), filesystem.inspect (native permissions and text-read limit),
+post.list (first 50 published post/page identifiers), acf.field_groups (group
+keys, titles and field counts), and woocommerce.product.list (first 50
+published catalogue product identifiers). Each action needs its own standing
+local approval. Queries are fixed; output is allowlisted. Password-protected,
+hidden or unpublished objects, raw content, file bytes, field values, orders,
+customers and secrets are not returned. The
 catalog exposes registered metadata separately from transport support and
 current local approval. The existing Connection tab offers these three
 inventory actions and the independently selected bounded mutation below.

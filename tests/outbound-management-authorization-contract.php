@@ -26,11 +26,11 @@ namespace Webactueel\WordPressConnector\Runtime {
 		private Registry $registry;
 		public function __construct( Registry $registry ) { $this->registry = $registry; }
 		public function run( Request $request ): array {
-			if ( 42 !== get_current_user_id() || ! $request->dryRun() || $request->confirm() || $request->payload() ) { throw new \RuntimeException( 'Unsafe Runner invocation' ); }
+			if ( 42 !== get_current_user_id() || ! $request->dryRun() || $request->confirm() || $request->payload() !== ( $GLOBALS['fixture_payloads'][ $request->action() ] ?? array() ) ) { throw new \RuntimeException( 'Unsafe Runner invocation' ); }
 			$GLOBALS['fixture_calls'][] = $request->action();
 			$descriptor = $this->registry->descriptor( $request->action() );
 			\Webactueel\WordPressConnector\Security\Policy::assertActionAllowed( $descriptor, true, false );
-			return array( 'ok' => true, 'request_id' => $request->id(), 'action' => $request->action(), 'dry_run' => true, 'data' => $this->registry->execute( $request->action(), array(), array( 'dry_run' => true ) ) );
+			return array( 'ok' => true, 'request_id' => $request->id(), 'action' => $request->action(), 'dry_run' => true, 'data' => $this->registry->execute( $request->action(), $request->payload(), array( 'dry_run' => true ) ) );
 		}
 	}
 }
@@ -219,4 +219,80 @@ namespace {
 	unset( $bad['payload'] );
 	check_grant( null === $verify( $bad, $allowed ), 'Signed write without payload rejected' );
 	echo "PASS: native signed management inventory, actual catalog, bounded projection, wrong lease and revoked grant denial; bounded signed write envelope\n";
+
+	// Independent inventory extension: signed reads only, fixed queries and
+	// minimal projection. Never execute a mutation or expose native content.
+	final class WP_Post {
+		public $post_type;
+		public $post_status = 'publish';
+		public $post_password = '';
+		public function __construct( string $type, string $password = '' ) {
+			$this->post_type = $type;
+			$this->post_password = $password;
+		}
+	}
+	function get_post( $id ) {
+		return $GLOBALS['fixture_posts'][ $id ] ?? null;
+	}
+	function wp_is_file_mod_allowed( $context ) { return false; }
+	$GLOBALS['fixture_posts'] = array(
+		11 => new WP_Post( 'page' ),
+		12 => new WP_Post( 'page', 'fixture-protected' ),
+		13 => new WP_Post( 'product' ),
+		14 => new WP_Post( 'product', 'fixture-protected' ),
+		15 => new WP_Post( 'product' ),
+	);
+	$GLOBALS['fixture_payloads'] = array(
+		'post.list' => array( 'post_type' => array( 'post', 'page' ), 'status' => 'publish', 'per_page' => 50, 'page' => 1 ),
+		'woocommerce.product.list' => array( 'status' => 'publish', 'per_page' => 50, 'page' => 1 ),
+	);
+	$extended = array(
+		'connector.discover' => array(
+			'builders' => array( 'gutenberg' => true, 'elementor' => true, 'elementor_version' => '4.3.5', 'elementor_pro' => false, 'acf' => true, 'woocommerce' => true ),
+			'unrelated' => 'never-export',
+		),
+		'filesystem.inspect' => array( 'write_gate' => true, 'read' => array( 'text_max_bytes' => 131072 ), 'private_path' => 'never-export' ),
+		'post.list' => array( 'items' => array(
+			array( 'id' => 11, 'type' => 'page', 'status' => 'publish', 'title' => 'Public page', 'slug' => 'public-page', 'content' => 'never-export', 'password_protected' => '[redacted]' ),
+			array( 'id' => 12, 'type' => 'page', 'status' => 'publish', 'title' => 'never-export', 'slug' => 'protected-page', 'content' => 'never-export' ),
+		) ),
+		'acf.field_groups' => array( 'field_groups' => array(
+			array( 'key' => 'group_fixture', 'title' => 'Example fields', 'fields' => array( array( 'name' => 'never-export', 'value' => 'never-export' ) ) ),
+		) ),
+		'woocommerce.product.list' => array( 'products' => array(
+			array( 'id' => 13, 'type' => 'simple', 'status' => 'publish', 'name' => 'Public product', 'slug' => 'public-product', 'catalog_visibility' => 'visible', 'purchase_note' => 'never-export' ),
+			array( 'id' => 14, 'type' => 'simple', 'status' => 'publish', 'name' => 'never-export', 'slug' => 'protected-product', 'catalog_visibility' => 'visible' ),
+			array( 'id' => 15, 'type' => 'simple', 'status' => 'publish', 'name' => 'never-export', 'slug' => 'hidden-product', 'catalog_visibility' => 'hidden' ),
+		) ),
+	);
+	$extended_registry = new Registry();
+	foreach ( $extended as $action => $result ) {
+		$extended_registry->register( $action, static function () use ( $result ) { return $result; } );
+	}
+	$extended_runner = new Runner( $extended_registry );
+	$GLOBALS['admin'] = true;
+	$GLOBALS['owner'] = 42;
+	$GLOBALS['caps'] = array( 'manage_options', 'edit_themes' );
+	$GLOBALS['fixture_mode'] = 'normal';
+	check_grant( Grant::approve( $extended_registry, array_keys( $extended ) ), 'Explicit extended inventory grant' );
+	$GLOBALS['admin'] = false;
+	$GLOBALS['owner'] = 0;
+	foreach ( array_keys( $extended ) as $action ) {
+		$GLOBALS['fixture_action'] = $action;
+		ManagementRead::tick( $extended_registry, $extended_runner );
+		$receipt = end( $GLOBALS['fixture_messages'] );
+		check_grant( 'result' === $receipt['kind'] && $action === $receipt['action'] && 0 === get_current_user_id(), 'Extended signed inventory reaches Runner: ' . $action );
+		check_grant( false === strpos( wp_json_encode( $receipt['data'] ), 'never-export' ), 'Private data is not projected: ' . $action );
+		$items = $receipt['data']['items'];
+		if ( 'connector.discover' === $action ) {
+			check_grant( 5 === count( $items ) && 'elementor' === $items[1]['name'] && '4.3.5' === $items[1]['version'], 'Builder metadata only' );
+		} elseif ( 'filesystem.inspect' === $action ) {
+			check_grant( 1 === count( $items ) && 131072 === $items[0]['text_max_bytes'] && true === $items[0]['edit_themes'] && false === $items[0]['edit_plugins'] && false === $items[0]['file_mod_allowed'], 'Actual permission prerequisites reported separately' );
+		} elseif ( 'acf.field_groups' === $action ) {
+			check_grant( 1 === count( $items ) && 1 === $items[0]['field_count'], 'No ACF field values exported' );
+		} else {
+			check_grant( 1 === count( $items ) && ( 'post.list' === $action ? 11 : 13 ) === $items[0]['id'], 'Password protected and hidden objects excluded' );
+		}
+	}
+	echo "PASS: extended signed read-only inventory for builders, filesystem, posts, ACF and WooCommerce; exact fixed queries, restricted output, protected objects excluded\n";
 }
