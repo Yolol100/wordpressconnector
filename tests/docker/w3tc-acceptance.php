@@ -115,7 +115,7 @@ try{
  $frontId=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'Disposable W3TC frontend cache','post_name'=>'wa-w3tc-frontend-'.bin2hex(random_bytes(4)),'post_content'=>$original],true);
  if(is_wp_error($frontId)||!$frontId)throw new RuntimeException('Frontend cache page fixture failed');
  $ids[]=(int)$frontId;
- \\W3TC\\Dispatcher::component('CacheFlush')->execute_delayed_operations();
+ \W3TC\Dispatcher::component('CacheFlush')->execute_delayed_operations();
  $frontUrl=get_permalink($frontId);
  require_qa(is_string($frontUrl)&&wp_parse_url($frontUrl,PHP_URL_HOST)==='qa.invalid','w3tc_frontend_cache_canonical_url');
  $frontKey=$grabber->_get_page_key($extension,$frontUrl);
