@@ -546,16 +546,124 @@ try {
     add_filter('wp_doing_cron', $cronContext);
     add_filter('pre_http_request', $blockRemote, 100, 0);
     $auto = new WP_Automatic_Updater();
-    $offer = (object) array('plugin' => $nativeFile, 'slug' => 'wordpressconnector',
-        'new_version' => $nextVersion, 'package' => $packageUrl, 'requires_php' => '7.4');
-    update_site_option('auto_update_plugins', array());
-    if ($auto->should_update('plugin', $offer, WP_PLUGIN_DIR)) {
-        throw new RuntimeException('Core ignored native opt-out.');
+    // Exercise the Connector's REAL Update URI / transient offer, then hand
+    // that exact WordPress object to Core's automatic updater. The release is
+    // synthetic and metadata-only: no package is downloaded or installed.
+    $updateAdapter = new \Webactueel\WordPressConnector\Adapters\ConnectorUpdateAdapter();
+    $autoReleaseVersion = $nextVersion;
+    $originalAutoUpdate = get_site_option('auto_update_plugins', $absent);
+    $originalUpdateTransient = get_site_transient('update_plugins');
+    $originalUpdateTransientSerialized = serialize($originalUpdateTransient);
+    $originalRefreshTransient = get_site_transient('wpconnector_github_update_notice_v1');
+    $originalRefreshTransientSerialized = serialize($originalRefreshTransient);
+    $originalReleaseRequests = 0;
+    $autoReleaseMock = static function ($preempt, $args, $url) use ($repoApi, &$autoReleaseVersion, &$originalReleaseRequests) {
+        if ($url !== $repoApi . '/releases/latest') {
+            return $preempt;
+        }
+        ++$originalReleaseRequests;
+        $root = 'https://github.com/Yolol100/wordpressconnector/releases/download/v' . $autoReleaseVersion . '/';
+        $checksum = str_repeat('a', 64) . "  wordpressconnector.zip\n";
+        $metadata = array(
+            'tag_name' => 'v' . $autoReleaseVersion,
+            'draft' => false,
+            'prerelease' => false,
+            'assets' => array(
+                array('name' => 'wordpressconnector.zip', 'browser_download_url' => $root . 'wordpressconnector.zip', 'digest' => 'sha256:' . str_repeat('a', 64)),
+                array('name' => 'wordpressconnector.zip.sha256', 'browser_download_url' => $root . 'wordpressconnector.zip.sha256', 'digest' => 'sha256:' . hash('sha256', $checksum)),
+                array('name' => 'wordpressconnector.spdx.json', 'browser_download_url' => $root . 'wordpressconnector.spdx.json'),
+            ),
+        );
+        return array('headers' => array(), 'body' => wp_json_encode($metadata),
+            'response' => array('code' => 200, 'message' => 'OK'), 'cookies' => array(), 'filename' => null);
+    };
+    remove_filter('pre_http_request', $blockRemote, 100);
+    add_filter('pre_http_request', $autoReleaseMock, 10, 3);
+    try {
+        $seed = (object) array(
+            'last_checked' => time(),
+            'response' => array('other/keep.php' => (object) array('id' => 'https://other.example')),
+            'no_update' => array('other/nochange.php' => (object) array('id' => 'https://other.example')),
+            'checked' => array($nativeFile => WPCONNECTOR_VERSION),
+        );
+        set_site_transient('update_plugins', $seed);
+        $filteredOffer = apply_filters('update_plugins_github.com', false,
+            array('UpdateURI' => 'https://github.com/Yolol100/wordpressconnector', 'Version' => WPCONNECTOR_VERSION),
+            $nativeFile, array('en_US'));
+        if (! is_array($filteredOffer) || $filteredOffer['version'] !== $nextVersion
+            || $filteredOffer['package'] !== $packageUrl || false !== $filteredOffer['autoupdate']) {
+            throw new RuntimeException('WordPress Update URI hook did not return the canonical Connector release.');
+        }
+        if (! $updateAdapter->refreshNativeUpdateNotice(true)) {
+            throw new RuntimeException('Connector native GitHub update check did not produce a result.');
+        }
+        $updates = get_site_transient('update_plugins');
+        $offer = is_object($updates) ? ($updates->response[$nativeFile] ?? null) : null;
+        if (! is_object($offer) || $offer->new_version !== $nextVersion || $offer->plugin !== $nativeFile
+            || $offer->id !== 'https://github.com/Yolol100/wordpressconnector'
+            || $offer->package !== $packageUrl || false !== $offer->autoupdate
+            || ! isset($updates->response['other/keep.php']) || ! isset($updates->no_update['other/nochange.php'])) {
+            throw new RuntimeException('WordPress Core did not receive the exact verified Connector update offer.');
+        }
+        update_site_option('auto_update_plugins', array());
+        if ($auto->should_update('plugin', $offer, WP_PLUGIN_DIR)) {
+            throw new RuntimeException('Core ignored native opt-out for the real Connector offer.');
+        }
+        update_site_option('auto_update_plugins', array($nativeFile));
+        if (! $auto->should_update('plugin', $offer, WP_PLUGIN_DIR)) {
+            throw new RuntimeException('Core did not honor the Connector per-plugin auto-update opt-in.');
+        }
+        if (get_site_option('auto_update_plugins', $absent) !== array($nativeFile) || false !== $offer->autoupdate) {
+            throw new RuntimeException('Connector forced automatic updates or changed the owner opt-in.');
+        }
+        // An equal-version no_update entry keeps the Core opt-in toggle visible,
+        // but never supplies an installable package or forces a background run.
+        $autoReleaseVersion = WPCONNECTOR_VERSION;
+        if (! $updateAdapter->refreshNativeUpdateNotice(true)) {
+            throw new RuntimeException('Equal-version native update refresh failed.');
+        }
+        $updates = get_site_transient('update_plugins');
+        $equal = is_object($updates) ? ($updates->no_update[$nativeFile] ?? null) : null;
+        if (! is_object($equal) || $equal->new_version !== WPCONNECTOR_VERSION || $equal->plugin !== $nativeFile
+            || '' !== $equal->package || false !== $equal->autoupdate
+            || isset($updates->response[$nativeFile])) {
+            throw new RuntimeException('Equal-version Core opt-in metadata was not safely preserved.');
+        }
+        $equalFilterOffer = apply_filters('update_plugins_github.com', false,
+            array('UpdateURI' => 'https://github.com/Yolol100/wordpressconnector', 'Version' => WPCONNECTOR_VERSION),
+            $nativeFile, array('en_US'));
+        if (! is_array($equalFilterOffer) || $equalFilterOffer['version'] !== WPCONNECTOR_VERSION
+            || '' !== $equalFilterOffer['package'] || false !== $equalFilterOffer['autoupdate']) {
+            throw new RuntimeException('Equal-version Update URI metadata hid or forced the per-plugin auto-update control.');
+        }
+        if ($originalReleaseRequests < 4) {
+            throw new RuntimeException('Connector update check did not query the canonical release for both states.');
+        }
+    } finally {
+        remove_filter('pre_http_request', $autoReleaseMock, 10);
+        add_filter('pre_http_request', $blockRemote, 100, 0);
+        if ($originalAutoUpdate === $absent) {
+            delete_site_option('auto_update_plugins');
+        } else {
+            update_site_option('auto_update_plugins', $originalAutoUpdate);
+        }
+        foreach (array(
+            'update_plugins' => $originalUpdateTransient,
+            'wpconnector_github_update_notice_v1' => $originalRefreshTransient,
+        ) as $transientName => $value) {
+            if (false === $value) {
+                delete_site_transient($transientName);
+            } else {
+                set_site_transient($transientName, $value);
+            }
+        }
+        if (get_site_option('auto_update_plugins', $absent) !== $originalAutoUpdate
+            || serialize(get_site_transient('update_plugins')) !== $originalUpdateTransientSerialized
+            || serialize(get_site_transient('wpconnector_github_update_notice_v1')) !== $originalRefreshTransientSerialized) {
+            throw new RuntimeException('Native updater integration test failed to restore its original options/transients.');
+        }
     }
-    update_site_option('auto_update_plugins', array($nativeFile));
-    if (! $auto->should_update('plugin', $offer, WP_PLUGIN_DIR)) {
-        throw new RuntimeException('Core did not honor native opt-in in the disposable runtime.');
-    }
+    echo "Native Connector update offer and WordPress Core per-plugin opt-in runtime OK.\n";
     // Both full ZIPs are explicitly synthetic future versions, never published releases.
     // The failed version throws only during Core's authenticated local scrape.
     foreach (array('fatal', 'healthy') as $scenario) {

@@ -23,10 +23,17 @@ For full historic release notes and security boundaries, see https://github.com/
 2. Activate as a WordPress administrator and approve the exact site for GitHub OIDC if using the GitHub workflow.
 3. Check the built-in connection diagnostics and verify HTTPS, capabilities and a tested external restore path before updates.
 
+== Updates ==
+
+WordPress Connector uses the native WordPress plugin updater. It checks the canonical stable GitHub Release for a newer version. On the Plugins screen, use **Check GitHub update now** for an immediate bounded check; WordPress then shows its normal **Update now** action when a newer verified release is available. WordPress Core installs the package through its own upgrader after the Connector verifies the canonical release, GitHub asset SHA-256 digests, the ZIP identity and every packaged file against the protected-main source commit. Drafts, prereleases, raw branch archives, unknown packages and downgrades are rejected.
+
+Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
+
 == Changelog ==
 
 = 1.20.32 =
 * Unpublished staging candidate: one strictly job-bound successor for an expired, never-dispatched temporary TXT test. Preserve the previous record and require fresh, separate owner consent. No general write grants or automatic retry of dispatched jobs.
+* Native self-update acceptance: exercise the real Connector GitHub update offer against WordPress Core's `WP_Automatic_Updater`; verify opt-out, per-plugin opt-in, equal-version update-toggle metadata and that the Connector never enables unattended updates itself. Document the existing verified GitHub-release update flow.
 
 = 1.20.31 =
 * Candidate only: signed native inventory of builders, filesystem prerequisites, published content, ACF group summaries, catalogue products, plugins and themes, plus bounded title/tagline writes. Separate explicit read/write grants; no live write enablement.
