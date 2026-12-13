@@ -1373,7 +1373,11 @@ class Cowboy_MCP_Tools {
             'woocommerce/customers.php'     => class_exists( 'WooCommerce' ) && class_exists( 'WC_Customer' ),
             'woocommerce/coupons.php'       => class_exists( 'WooCommerce' ) && class_exists( 'WC_Coupon' ),
             'seo/tools-seo.php'             => class_exists( 'WPSEO_Options' ) || defined( 'RANK_MATH_VERSION' ) || defined( 'AIOSEO_VERSION' ) || defined( 'SEOPRESS_VERSION' ),
-            'forms/tools-forms.php'         => function_exists( 'wpforms' ) || class_exists( 'GFAPI' ) || class_exists( 'WPCF7_ContactForm' ),
+            'forms/tools-forms.php'         => function_exists( 'wpforms' ) || class_exists( 'GFAPI' ) || class_exists( 'WPCF7_ContactForm' ) ||
+                ( defined( 'FLUENTFORM_VERSION' ) && defined( 'FLUENTFORM' ) ) ||
+                ( defined( 'FORMINATOR_VERSION' ) && class_exists( 'Forminator_API' ) ) ||
+                ( function_exists( 'Ninja_Forms' ) && class_exists( 'NF_Database_Models_Submission' ) ) ||
+                ( defined( 'SRFM_VER' ) && class_exists( '\SRFM\Inc\Database\Tables\Entries' ) ),
             'elementor/tools-elementor.php' => (bool) did_action( 'elementor/loaded' ) || class_exists( '\Elementor\Plugin' ),
             'beaver-builder/tools-beaver-builder.php' => class_exists( 'FLBuilderModel' ) && class_exists( 'FLBuilder' ),
             'siteorigin/tools-siteorigin.php' => class_exists( 'SiteOrigin_Panels' ),
