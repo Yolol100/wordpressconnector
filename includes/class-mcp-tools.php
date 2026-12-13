@@ -570,7 +570,11 @@ class Cowboy_MCP_Tools {
                     $settled = Cowboy_MCP_Rollback::settle_file( $file_reservation, $file_lock, is_array( $result ) && ! empty( $result['readback_verified'] ) );
                     $change_id = $settled === 'active' ? $file_reservation : null;
                     Cowboy_MCP_Rollback::discard( $capture );
-                    if ( $change_id === null && is_array( $result ) ) $result['pending_change_id'] = $file_reservation;
+                    if ( is_array( $result ) ) {
+                        $result['recovery_change_id'] = $file_reservation;
+                        $result['journal_status'] = $settled ?? 'pending_or_unknown';
+                        if ( $settled === null ) $result['pending_change_id'] = $file_reservation;
+                    }
                 } else {
                     $change_id = Cowboy_MCP_Rollback::commit( $capture, $result );
                 }

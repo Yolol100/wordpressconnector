@@ -431,6 +431,17 @@ class Cowboy_MCP_Rollback {
 		return [ 'content_b64' => base64_encode( $bytes ), 'size' => $size ];
 	}
 
+	/** Unresolved recovery blocks other Connector mutations of the same target. */
+	private static function pending_file_id( string $relative ): int|WP_Error|null {
+		global $wpdb;
+		$prior = $wpdb->get_var( $wpdb->prepare(
+			'SELECT id FROM %i WHERE object_type = %s AND object_id = %s AND status = %s ORDER BY id ASC LIMIT 1',
+			self::table(), 'file', $relative, self::STATUS_PENDING
+		) );
+		if ( ! empty( $wpdb->last_error ) ) return new WP_Error( 'recovery_unavailable', 'Pending recovery records could not be checked.' );
+		return $prior === null ? null : (int) $prior;
+	}
+
 	/** Persist and verify the before-image and intended after-state before placement. */
 	public static function reserve_file( array $capture, array $args, string $lock ): int|WP_Error {
 		global $wpdb;
@@ -452,11 +463,8 @@ class Cowboy_MCP_Rollback {
 			if ( is_wp_error( $live ) ) return $live;
 			$before = $capture['before'] ?? null;
 			if ( $live !== $before ) return new WP_Error( 'recovery_unavailable', 'The before-image no longer matches the exact file.' );
-			$prior = $wpdb->get_var( $wpdb->prepare(
-				'SELECT id FROM %i WHERE object_type = %s AND object_id = %s AND status = %s LIMIT 1',
-				self::table(), 'file', $relative, self::STATUS_PENDING
-			) );
-			if ( ! empty( $wpdb->last_error ) ) return new WP_Error( 'recovery_unavailable', 'Pending recovery records could not be checked.' );
+			$prior = self::pending_file_id( $relative );
+			if ( is_wp_error( $prior ) ) return $prior;
 			if ( $prior !== null ) return new WP_Error( 'recovery_pending', 'Resolve pending change #' . (int) $prior . ' with wp_undo_change before another file mutation.' );
 			if ( $tool === 'wp_write_file' && ! is_string( $args['content'] ?? null ) ) return new WP_Error( 'recovery_unavailable', 'No exact intended file content.' );
 			$after = $tool === 'wp_delete_file' ? null : [ 'content_b64' => base64_encode( $args['content'] ), 'size' => strlen( $args['content'] ) ];
@@ -1952,6 +1960,9 @@ class Cowboy_MCP_Rollback {
 			$target = cowboy_mcp_webactueel_resolve_file_target( $id );
 			if ( is_wp_error( $target ) ) return $target;
 			if ( ! cowboy_mcp_webactueel_check_owned_file_lock( $target, $file_lock ) ) return new WP_Error( 'file_lock_lost', 'File lock ownership was lost before undo.' );
+			$prior = self::pending_file_id( $id );
+			if ( is_wp_error( $prior ) ) return $prior;
+			if ( $prior !== null && $prior !== $change_id ) return new WP_Error( 'recovery_pending', 'Resolve pending change #' . $prior . ' before restoring an earlier file change.' );
 		}
 
 		// ── Conflict check: has the object changed since this edit? ──

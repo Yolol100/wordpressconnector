@@ -105,7 +105,10 @@ try {
   }else $fail[]='real_journal_undo_delete:dependency';
   // Reconcile interruptions before and after actual handler placement.
   foreach(['before','after','conflict'] as $mode){
-    file_put_contents($path,'/* interruption baseline */');clearstatcache(true,$path);
+    clearstatcache(true,$path);
+    $older=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* interruption baseline */','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true],$session);
+    $olderId=(int)($older['data']['change_id']??0);
+    if(!$older['ok']||$olderId<1){$fail[]='older_record_dependency_'.$mode;continue;}
     $proc=proc_open([PHP_BINARY,__FILE__,'--journal-interrupt',$mode],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
     if(!is_resource($proc)){$fail[]='journal_worker_start_'.$mode;continue;}
     fclose($pipes[0]);$out=stream_get_contents($pipes[1]);$stderr=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
@@ -118,6 +121,16 @@ try {
     expect(file_get_contents($path)===$expected,'interrupted_bytes_'.$mode);
     $blocked=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'must not land','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true],$session);
     expect(!$blocked['ok']&&file_get_contents($path)===$expected,'pending_blocks_new_write_'.$mode);
+    $u=calltool($key,'wp_undo_change',['change_id'=>$olderId,'force'=>true,'confirm'=>true],$session);
+    expect(!$u['ok']&&file_get_contents($path)===$expected,'pending_blocks_older_undo_'.$mode);
+    if($mode==='before'){
+      // A stale pending recovery must not be pruned automatically.
+      $table=$wpdb->prefix.'cowboy_mcp_undo_journal';
+      $wpdb->update($table,['timestamp'=>'2000-01-01 00:00:00'],['id'=>$pendingId]);
+      Cowboy_MCP_Rollback::prune(1);
+      expect(Cowboy_MCP_Rollback::get_row($pendingId)['status']==='pending','pending_survives_retention');
+      $wpdb->update($table,['timestamp'=>gmdate('Y-m-d H:i:s')],['id'=>$pendingId]);
+    }
     if($mode==='conflict'){
       file_put_contents($path,'/* independent later change */');clearstatcache(true,$path);
       $u=calltool($key,'wp_undo_change',['change_id'=>$pendingId,'force'=>true,'confirm'=>true],$session);
@@ -129,6 +142,16 @@ try {
     $status=Cowboy_MCP_Rollback::get_row($pendingId)['status']??null;
     expect($u['ok']&&file_get_contents($path)==='/* interruption baseline */'&&$status===($mode==='before'?'not_undoable':'undone'),'reconcile_interrupted_'.$mode);
   }
+  // A corrupt non-null journal blob must never be mistaken for a missing file.
+  clearstatcache(true,$path);
+  $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* corruption guard */','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true],$session);
+  $cid=(int)($c['data']['change_id']??0);
+  if($c['ok']&&$cid>0){
+    $table=$wpdb->prefix.'cowboy_mcp_undo_journal';
+    $wpdb->update($table,['before_state'=>'invalid synthetic compressed data'],['id'=>$cid]);
+    $u=calltool($key,'wp_undo_change',['change_id'=>$cid,'force'=>true,'confirm'=>true],$session);
+    expect(!$u['ok']&&file_get_contents($path)==='/* corruption guard */','corrupt_journal_cannot_delete_file');
+  }else $fail[]='corruption_guard_dependency';
   $c=calltool($key,'wp_create_post',['title'=>'QA synthetic page','content'=>'Initial fixture','status'=>'draft','post_type'=>'page'],$session);
   $post=(int)($c['data']['id']??$c['data']['ID']??0);
   if($post===0){$p=get_page_by_title('QA synthetic page',OBJECT,'page');$post=$p?(int)$p->ID:0;}
