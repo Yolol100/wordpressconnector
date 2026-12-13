@@ -186,3 +186,5 @@ De oude `connector.read_batch` (maximaal 25 niet-muterende, niet-gevoelige actie
 - Release packaging on a live staging site, release/rollback from a published version, and production acceptance.
 
 No production site, credentials, cache, or settings were changed. All disposable Docker resources were cleaned up in the passing native/comparison jobs.
+
+- Real LiteSpeed acceptance job added: official OpenLiteSpeed 1.9.5/lsphp85 image, exact WordPress 7.1.5 core from previous Docker digest, MariaDB 11.4.14 and LiteSpeed Cache 7.9.5 verified against WordPress.org published checksums. Internal network only, ephemeral data, genuine HTTP cache headers and content before/after scoped MCP purge, readonly denial and unrelated page preservation. No forced cache max-age, no synthetic provider hook, no customer site or release. Result pending CI. Sources: https://docs.litespeedtech.com/lscache/lscwp/installation/ and https://docs.litespeedtech.com/lscache/devguide/controls/.
