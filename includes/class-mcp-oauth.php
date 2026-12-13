@@ -10,6 +10,9 @@
 
 defined( 'ABSPATH' ) || exit;
 
+/** Internal, non-sensitive failure at the shared OAuth store boundary. */
+final class Cowboy_MCP_OAuth_Store_Error extends \RuntimeException {}
+
 class Cowboy_MCP_OAuth {
 
     const TOKENS_OPTION  = 'cowboy_mcp_oauth_tokens';
@@ -964,11 +967,19 @@ class Cowboy_MCP_OAuth {
         // re-created client always starts with no tokens: the only way to a token is
         // the consent screen, which sets the scope again. revoke_connection() finds no
         // row here and just clears the client's access + refresh tokens.
-        self::revoke_connection( $client_id );
-        $client['rehydrated'] = time();
-        self::add_client_row( $client_id, $client );
-        Cowboy_MCP_Auth::log( 'oauth_client_rehydrated', [ 'client_name' => $client['client_name'] ] );
-        return $client;
+        return self::with_store_lock( static function () use ( $client_id, $client ): array {
+            $clients = self::fresh_store( self::CLIENTS_OPTION );
+            if ( isset( $clients[ $client_id ] ) && is_array( $clients[ $client_id ] ) ) {
+                return $clients[ $client_id ];
+            }
+            self::revoke_connection( $client_id );
+            $client['rehydrated'] = time();
+            if ( ! self::add_client_row( $client_id, $client ) ) {
+                throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth client write failed.' );
+            }
+            Cowboy_MCP_Auth::log( 'oauth_client_rehydrated', [ 'client_name' => $client['client_name'] ] );
+            return $client;
+        } );
     }
 
     /**
@@ -1044,21 +1055,39 @@ class Cowboy_MCP_OAuth {
 
     /* ── Store lock ────────────────────────────────────────── */
 
-    /** Nesting depth of with_store_lock() in this request (the database lock is taken once). */
+    /** Nesting depth of the exclusive store operation in this request. */
     private static int $store_lock_depth = 0;
 
+    private static function store_lock_name(): string {
+        global $wpdb;
+        return '|' . $wpdb->options . '|cowboy_mcp_oauth';
+    }
+
+    private static function assert_store_lock(): void {
+        global $wpdb;
+        if ( self::$store_lock_depth < 1 ) {
+            throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth store lock required.' );
+        }
+        $prev = $wpdb->suppress_errors( true );
+        try {
+            $owns = $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK( SHA1( CONCAT( DATABASE(), %s ) ) ) = CONNECTION_ID()', self::store_lock_name() ) );
+        } finally {
+            $wpdb->suppress_errors( $prev );
+        }
+        if ( '1' !== (string) $owns ) {
+            throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth store lock unavailable.' );
+        }
+    }
+
     /**
-     * Run $fn holding the lock every write to the token, refresh-token and client stores takes.
-     * Each store is one option, so two requests that read, change and save it at the same
-     * moment would otherwise drop each other's rows (seen as connections that need a reconnect
-     * after simultaneous refreshes). MySQL/MariaDB GET_LOCK, named per database and options
-     * table; released on the way out, and by the server if the request dies. Where it is not
-     * available (an SQLite drop-in) or does not come within 5 s, $fn runs unlocked as before.
-     *
-     * @return mixed What $fn returns.
+     * Serialize every OAuth client/token store operation on the existing
+     * MySQL/MariaDB lock. Unsupported databases, contention and a lost connection
+     * fail closed; callbacks must never run unlocked. Keep the lock name
+     * compatible with the previous implementation during a version transition.
      */
     private static function with_store_lock( callable $fn ) {
         if ( self::$store_lock_depth > 0 ) {
+            self::assert_store_lock();
             ++self::$store_lock_depth;
             try {
                 return $fn();
@@ -1067,23 +1096,44 @@ class Cowboy_MCP_OAuth {
             }
         }
         global $wpdb;
-        $name = '|' . $wpdb->options . '|cowboy_mcp_oauth';
+        $name = self::store_lock_name();
         $prev = $wpdb->suppress_errors( true );
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- an advisory lock, not data
-        $got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( SHA1( CONCAT( DATABASE(), %s ) ), %d )', $name, 5 ) );
-        $wpdb->suppress_errors( $prev );
+        try {
+            $got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( SHA1( CONCAT( DATABASE(), %s ) ), %d )', $name, 5 ) );
+        } finally {
+            $wpdb->suppress_errors( $prev );
+        }
+        if ( '1' !== (string) $got ) {
+            throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth store lock unavailable.' );
+        }
         self::$store_lock_depth = 1;
         try {
-            return $fn();
+            self::assert_store_lock();
+            foreach ( [ self::CLIENTS_OPTION, self::TOKENS_OPTION, self::REFRESH_OPTION ] as $option ) {
+                self::fresh_store( $option );
+            }
+            $result = $fn();
+            self::assert_store_lock();
+            return $result;
         } finally {
             self::$store_lock_depth = 0;
-            if ( '1' === (string) $got ) {
-                $prev = $wpdb->suppress_errors( true );
-                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- an advisory lock, not data
+            $prev = $wpdb->suppress_errors( true );
+            try {
                 $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( SHA1( CONCAT( DATABASE(), %s ) ) )', $name ) );
+            } finally {
                 $wpdb->suppress_errors( $prev );
             }
         }
+    }
+
+    private static function store_busy_error(): WP_Error {
+        return new WP_Error( 'temporarily_unavailable', 'OAuth storage is temporarily unavailable. Try again.' );
+    }
+
+    private static function store_busy_response(): WP_REST_Response {
+        $response = self::rest_error( 'temporarily_unavailable', 'OAuth storage is temporarily unavailable. Try again.', 503 );
+        $response->header( 'Retry-After', '5' );
+        return $response;
     }
 
     /**
@@ -1094,7 +1144,14 @@ class Cowboy_MCP_OAuth {
     private static function fresh_store( string $option ): array {
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter -- must bypass the request's option cache
+        self::assert_store_lock();
         $raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $option ) );
+        if ( ! empty( $wpdb->last_error ) ) {
+            throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth store read failed.' );
+        }
+        self::assert_store_lock();
+        // A legacy autoloaded option can otherwise shadow this freshly read value.
+        wp_cache_delete( 'alloptions', 'options' );
         if ( null === $raw ) {
             wp_cache_delete( $option, 'options' );
             return [];
@@ -1106,7 +1163,10 @@ class Cowboy_MCP_OAuth {
             wp_cache_set( 'notoptions', $notoptions, 'options' );
         }
         $value = maybe_unserialize( $raw );
-        return is_array( $value ) ? $value : [];
+        if ( ! is_array( $value ) ) {
+            throw new Cowboy_MCP_OAuth_Store_Error( 'Invalid OAuth store state.' );
+        }
+        return $value;
     }
 
     /**
@@ -1122,7 +1182,11 @@ class Cowboy_MCP_OAuth {
             $before = $rows;
             $out    = $change( $rows );
             if ( $rows !== $before ) {
+                self::assert_store_lock();
                 update_option( $option, $rows, false );
+                if ( self::fresh_store( $option ) !== $rows ) {
+                    throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth store write was not verified.' );
+                }
             }
             return $out;
         } );
@@ -1137,6 +1201,15 @@ class Cowboy_MCP_OAuth {
     }
 
     public static function prune_expired(): void {
+        try {
+            self::prune_expired_locked();
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            // An opportunistic cleanup may be skipped, never run unlocked.
+            if ( self::$store_lock_depth > 0 ) throw $e;
+        }
+    }
+
+    private static function prune_expired_locked(): void {
         self::with_store_lock( static function () {
             $now = time();
 
@@ -1200,10 +1273,19 @@ class Cowboy_MCP_OAuth {
      * @return array{access_token:string,refresh_token:string,expires_in:int,scope:?string,cowboy_grant?:array}
      */
     public static function issue_tokens( int $user_id, string $client_id, string $aud, ?string $scope = 'mcp', bool $rotated = false ): array {
+        return self::with_store_lock( static function () use ( $user_id, $client_id, $aud, $scope, $rotated ): array {
+            return self::issue_tokens_locked( $user_id, $client_id, $aud, $scope, $rotated );
+        } );
+    }
+
+    private static function issue_tokens_locked( int $user_id, string $client_id, string $aud, ?string $scope, bool $rotated ): array {
         $now = time();
 
-        $row   = get_option( self::CLIENTS_OPTION, [] )[ $client_id ] ?? [];
-        $hub   = is_array( $row ) && Cowboy_MCP_Hub::is_hub_row( $row, $client_id );
+        $row = self::fresh_store( self::CLIENTS_OPTION )[ $client_id ] ?? null;
+        if ( ! is_array( $row ) || ! self::connection_gate_open( $client_id ) ) {
+            throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth client is not available for token issuance.' );
+        }
+        $hub   = Cowboy_MCP_Hub::is_hub_row( $row, $client_id );
         $scope = self::clamp_scope( $scope, $hub && ! empty( $row['manage_settings'] ) );
         if ( $hub ) {
             // A Hub connection's scope is its row's, whatever was asked for, and a clamp never adds a word.
@@ -1272,6 +1354,16 @@ class Cowboy_MCP_OAuth {
      * Populates self::$last_token_context for audit logging.
      */
     public static function validate_access_token( string $token ): int|WP_Error {
+        try {
+            return self::with_store_lock( static function () use ( $token ): int|WP_Error {
+                return self::validate_access_token_locked( $token );
+            } );
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            return self::store_busy_error();
+        }
+    }
+
+    private static function validate_access_token_locked( string $token ): int|WP_Error {
         if ( ! str_starts_with( $token, 'cmcp_at_' ) ) {
             return new WP_Error( 'invalid_token', 'Not an OAuth access token.' );
         }
@@ -1369,6 +1461,15 @@ class Cowboy_MCP_OAuth {
      * @return array{access_token:string,refresh_token:string,expires_in:int,scope:?string,cowboy_grant?:array}|WP_Error
      */
     public static function rotate_refresh_token( string $token, string $client_id ): array|WP_Error {
+        try {
+            return self::rotate_refresh_token_locked( $token, $client_id );
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            if ( self::$store_lock_depth > 0 ) throw $e;
+            return self::store_busy_error();
+        }
+    }
+
+    private static function rotate_refresh_token_locked( string $token, string $client_id ): array|WP_Error {
         // One refresh at a time per site, judged on the stored records as they are now: two
         // requests with the same token can no longer both pass the "used" check, and a
         // rotation can no longer drop the pair another connection was just issued.
@@ -1383,7 +1484,8 @@ class Cowboy_MCP_OAuth {
                 return new WP_Error( 'invalid_grant', 'Client mismatch.' );
             }
             // Before anything that burns or revokes: a closed gate leaves the token exactly as it was.
-            if ( ! self::connection_gate_open( (string) $rec['client_id'] ) ) {
+            $client_row = self::fresh_store( self::CLIENTS_OPTION )[ (string) $rec['client_id'] ] ?? null;
+            if ( ! is_array( $client_row ) || ! self::connection_gate_open( (string) $rec['client_id'] ) ) {
                 return new WP_Error( 'invalid_grant', 'This connection is not enabled.' );
             }
             if ( time() > (int) $rec['expires'] ) {
@@ -1610,6 +1712,15 @@ class Cowboy_MCP_OAuth {
     }
 
     public static function revoke_connection( string $client_id ): bool {
+        try {
+            return self::revoke_connection_locked( $client_id );
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            if ( self::$store_lock_depth > 0 ) throw $e;
+            return false;
+        }
+    }
+
+    private static function revoke_connection_locked( string $client_id ): bool {
         $found = self::with_store_lock( static function () use ( $client_id ) {
             $drop = static function ( array &$rows ) use ( $client_id ): bool {
                 $hit = false;
@@ -1641,6 +1752,15 @@ class Cowboy_MCP_OAuth {
      * $manage_settings changes the settings grant, and only on a Hub row.
      */
     public static function update_connection_scope( string $client_id, ?array $scope, ?bool $manage_settings = null ): bool {
+        try {
+            return self::update_connection_scope_locked( $client_id, $scope, $manage_settings );
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            if ( self::$store_lock_depth > 0 ) throw $e;
+            return false;
+        }
+    }
+
+    private static function update_connection_scope_locked( string $client_id, ?array $scope, ?bool $manage_settings ): bool {
         $sanitized = Cowboy_MCP_Auth::sanitize_scope( $scope );
         return self::with_store_lock( static function () use ( $client_id, $sanitized, $manage_settings ): bool {
             $want  = null;
@@ -1663,8 +1783,7 @@ class Cowboy_MCP_OAuth {
                 $want = $clients[ $client_id ];
                 return true;
             } );
-            // change_store() does not report update_option()'s answer: a write that did not
-            // land is no success (the settings tool reports it). Unchanged is no failure.
+            // Check the intended client row even when the scope was unchanged.
             return $found && ( self::fresh_store( self::CLIENTS_OPTION )[ $client_id ] ?? null ) === $want;
         } );
     }
@@ -2195,8 +2314,12 @@ class Cowboy_MCP_OAuth {
         // Bound DCR abuse: the oldest clients that hold no active tokens are dropped to make
         // room. Pruning spares rows from the last few minutes (an approval not yet exchanged),
         // so a flood inside that window must not grow the option.
-        if ( ! self::add_client_row( $client_id, $row, true ) ) {
-            return self::rest_error( 'temporarily_unavailable', 'Too many apps registered in the last few minutes. Try again shortly.', 429 );
+        try {
+            if ( ! self::add_client_row( $client_id, $row, true ) ) {
+                return self::rest_error( 'temporarily_unavailable', 'Too many apps registered in the last few minutes. Try again shortly.', 429 );
+            }
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            return self::store_busy_response();
         }
         self::clear_blocked_attempts();
 
@@ -2264,11 +2387,18 @@ class Cowboy_MCP_OAuth {
         }
         $grant = sanitize_text_field( (string) $request->get_param( 'grant_type' ) );
 
-        return match ( $grant ) {
-            'authorization_code' => self::token_authorization_code( $request ),
-            'refresh_token'      => self::token_refresh( $request ),
-            default              => self::rest_error( 'unsupported_grant_type', 'Unsupported grant_type.', 400 ),
-        };
+        if ( ! in_array( $grant, [ 'authorization_code', 'refresh_token' ], true ) ) {
+            return self::rest_error( 'unsupported_grant_type', 'Unsupported grant_type.', 400 );
+        }
+        // Acquire the shared lock before consuming a one-time code or refresh token.
+        // A busy store must not consume credentials or return an unpersisted pair.
+        try {
+            return self::with_store_lock( static function () use ( $grant, $request ) {
+                return 'authorization_code' === $grant ? self::token_authorization_code( $request ) : self::token_refresh( $request );
+            } );
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            return self::store_busy_response();
+        }
     }
 
     /** The Hub's per-IP budget, shared by the token and revoke routes. A 429 once it is spent. */
@@ -2381,7 +2511,7 @@ class Cowboy_MCP_OAuth {
 
         // A metadata-document client's tokens belong to the connection row its Approve wrote.
         $row_key = (string) ( $ctx['grant_id'] ?? $client_id );
-        if ( ! self::row_belongs_to( $row_key, $client_id ) ) {
+        if ( ! self::row_belongs_to( $row_key, $client_id ) || ! isset( self::fresh_store( self::CLIENTS_OPTION )[ $row_key ] ) ) {
             return self::rest_error( 'invalid_grant', 'This connection was revoked before the code was exchanged.', 400 );
         }
 
@@ -2403,7 +2533,7 @@ class Cowboy_MCP_OAuth {
 
         $t = self::rotate_refresh_token( $refresh, $client_id );
         if ( is_wp_error( $t ) ) {
-            return self::rest_error( 'invalid_grant', $t->get_error_message(), 400 );
+            return 'temporarily_unavailable' === $t->get_error_code() ? self::store_busy_response() : self::rest_error( 'invalid_grant', $t->get_error_message(), 400 );
         }
         return self::token_response( $t );
     }
@@ -2430,13 +2560,23 @@ class Cowboy_MCP_OAuth {
         if ( ! is_array( $row ) || Cowboy_MCP_Hub::row_url( $row, $row_key ) !== $client_id ) {
             return self::rest_error( 'invalid_request', 'Not a Cowboy Hub token.', 400 );
         }
-        self::revoke_connection( $row_key );
+        if ( ! self::revoke_connection( $row_key ) ) {
+            return self::store_busy_response();
+        }
         return self::rest_json( [ 'revoked' => true ] );
     }
 
     /* ── Authorize + consent ───────────────────────────────── */
 
     public static function handle_authorize(): void {
+        try {
+            self::handle_authorize_impl();
+        } catch ( Cowboy_MCP_OAuth_Store_Error $e ) {
+            wp_die( esc_html__( 'OAuth storage is temporarily unavailable. Try the connection again.', 'cowboy-mcp' ), '', [ 'response' => 503 ] );
+        }
+    }
+
+    private static function handle_authorize_impl(): void {
         // The consent screen hands out administrator access on one click: never frameable.
         header( 'X-Frame-Options: DENY' );
         header( "Content-Security-Policy: frame-ancestors 'none'" );
@@ -2602,8 +2742,12 @@ class Cowboy_MCP_OAuth {
                 // First and only write for an adopted id: clear any token that outlived its
                 // old row (it would come back unscoped), then record the client so the
                 // code exchange and later refreshes find it.
-                self::revoke_connection( $client_id );
-                self::add_client_row( $client_id, $client );
+                self::with_store_lock( static function () use ( $client_id, $client ) {
+                    self::revoke_connection( $client_id );
+                    if ( ! self::add_client_row( $client_id, $client ) ) {
+                        throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth client write failed.' );
+                    }
+                } );
                 self::clear_blocked_attempts(); // the "<App> tried to connect" notice is answered, same as after a registration
                 Cowboy_MCP_Auth::log( 'oauth_client_adopted', [ 'redirect_host' => (string) wp_parse_url( $redirect_uri, PHP_URL_HOST ) ] );
             }
@@ -2620,7 +2764,9 @@ class Cowboy_MCP_OAuth {
                 if ( $manage_settings ) {
                     $new_row['manage_settings'] = true;
                 }
-                self::add_client_row( $row_key, $new_row );
+                if ( ! self::add_client_row( $row_key, $new_row ) ) {
+                    throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth client write failed.' );
+                }
                 Cowboy_MCP_Auth::log( 'oauth_client_cimd', [ 'args' => [ 'client_name' => $client['client_name'], 'host' => (string) wp_parse_url( $client_id, PHP_URL_HOST ) ] ] );
             }
 
@@ -2669,7 +2815,10 @@ class Cowboy_MCP_OAuth {
                 return $clients[ $row_key ];
             } );
 
-            if ( $hub && is_array( $row ) ) {
+            if ( ! is_array( $row ) ) {
+                throw new Cowboy_MCP_OAuth_Store_Error( 'OAuth consent could not be persisted.' );
+            }
+            if ( $hub ) {
                 // This Approve's own tick, on this row alone: the next Approve starts without it.
                 if ( $power_mode && Cowboy_MCP_Hub::approve_power_mode( $row ) ) {
                     $row = self::change_store( self::CLIENTS_OPTION, static function ( array &$clients ) use ( $row_key, $row ): array {
