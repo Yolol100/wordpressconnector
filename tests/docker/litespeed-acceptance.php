@@ -60,8 +60,9 @@ try{
  // A provider may legitimately invalidate related home pages on a post purge.
  // Rewarm the home with its current value, mutate only that row again, then test home scope.
  $r=request('/');$home['old']=str_contains($r['body'],$home['new'])?$home['new']:$home['old'];
+ $home['new']='WAQA_LS_HOME2_'.bin2hex(random_bytes(6));
  $r=request('/');qa(hit($r)&&old_is($r,$home),'home_cached_before_home_scope');
- $home['new']='WAQA_LS_HOME2_'.bin2hex(random_bytes(6));mutate($home);
+ mutate($home);
  $p=toolcall($owner,'wp_cache_flush',['scope'=>'home','confirm'=>true,'dry_run'=>false]);
  qa($p['ok']&&($p['data']['purge_dispatched']??false)===true,'home_mcp_purge_dispatch');
  $r=request('/');qa(!hit($r)&&content_is($r,$home['new']),'home_purge_fresh_database_content');
