@@ -3,6 +3,15 @@ defined( 'ABSPATH' ) || exit;
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_custom_css_inspect', '[Themes] Read stored WordPress Additional CSS for one exact installed stylesheet using Core custom_css APIs. Requires site administrator and edit_css. Does not read or modify theme files. Known secret-shaped values are redacted; only exact complete output includes a SHA-256.', [
+            'stylesheet' => [ 'type' => 'string', 'description' => 'Exact installed stylesheet key; defaults to active theme when omitted' ],
+        ], [
+            'title'           => 'Inspect Additional CSS',
+            'readOnlyHint'    => true,
+            'destructiveHint' => false,
+            'idempotentHint'  => true,
+            'openWorldHint'   => false,
+        ] ),
         Cowboy_MCP_Tools::tool( 'wp_list_themes', '[Themes] List all installed themes with activation status, version, metadata, and available updates.', [], [
             'readOnlyHint'    => true,
             'destructiveHint' => false,
@@ -52,6 +61,41 @@ return [
     ],
 
     'handlers' => [
+
+        'wp_custom_css_inspect' => static function ( array $a ): array|WP_Error {
+            if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) || ! current_user_can( 'edit_css' ) ) {
+                return new WP_Error( 'insufficient_caps', 'Additional CSS inspection requires the site administrator and edit_css.' );
+            }
+            $stylesheet = array_key_exists( 'stylesheet', $a ) ? $a['stylesheet'] : get_stylesheet();
+            if ( ! is_string( $stylesheet ) || $stylesheet === '' || strlen( $stylesheet ) > 191 ||
+                 ! array_key_exists( $stylesheet, wp_get_themes() ) ) {
+                return new WP_Error( 'invalid_target', 'Specify an exact installed theme stylesheet.' );
+            }
+            $post = wp_get_custom_css_post( $stylesheet );
+            if ( $post !== null && ( ! $post instanceof WP_Post || $post->post_type !== 'custom_css' ) ) {
+                return new WP_Error( 'provider_response', 'Unexpected native Additional CSS post.' );
+            }
+            $css = $post instanceof WP_Post ? $post->post_content : '';
+            if ( ! is_string( $css ) || strlen( $css ) > 524288 || preg_match( '//u', $css ) !== 1 || str_contains( $css, "\0" ) ) {
+                return new WP_Error( 'content_limit', 'Stored Additional CSS is not complete bounded UTF-8 text.' );
+            }
+            // Match existing credential redaction policy; do not return a checksum
+            // claiming exact bytes when any known secret-shaped text was masked.
+            $safe = Cowboy_MCP_Security::redact_url_query( Cowboy_MCP_Security::scrub_cli_output( $css ) );
+            $complete = $safe === $css;
+            return [
+                'stylesheet'              => $stylesheet,
+                'active'                  => $stylesheet === get_stylesheet(),
+                'post_id'                 => $post instanceof WP_Post ? (int) $post->ID : null,
+                'css'                     => $safe,
+                'bytes'                   => strlen( $css ),
+                'sha256'                  => $complete ? hash( 'sha256', $css ) : null,
+                'content_complete'        => $complete,
+                'has_preprocessed_source' => $post instanceof WP_Post && $post->post_content_filtered !== '',
+                'verification'            => 'stored_native_post_only',
+                'note'                    => 'Stored CSS only; runtime CSS filters and actual browser output are not verified. No write or theme-file access.',
+            ];
+        },
 
         'wp_list_themes' => function ( array $a ): array {
             $all_themes        = wp_get_themes();

@@ -246,6 +246,29 @@ try {
     if($ok){$c=calltool($key,'wp_undo_change',['change_id'=>$postChange,'confirm'=>true],$session);clean_post_cache($post);expect($c['ok']&&get_post($post)->post_content==='Initial fixture','real_undo_page');}
     wp_delete_post($post,true);
   }
+  // Exact native Additional CSS inspection. Only this disposable site's CSS
+  // fixture is changed through the Core API; the new Connector tool is read-only.
+  $stylesheet=get_stylesheet();$originalCss=wp_get_custom_css_post($stylesheet);
+  $originalRaw=$originalCss instanceof WP_Post?(string)$originalCss->post_content:'';
+  $originalPre=$originalCss instanceof WP_Post?(string)$originalCss->post_content_filtered:'';
+  $cssFixture='/* WA native Additional CSS */ .wa-qa-native { color: #123456; }';
+  $cssPost=wp_update_custom_css_post($cssFixture,['stylesheet'=>$stylesheet]);
+  $cssId=$cssPost instanceof WP_Post?(int)$cssPost->ID:0;
+  try{
+    expect($cssId>0,'custom_css_native_fixture_saved');
+    $r=calltool($read,'wp_custom_css_inspect',['stylesheet'=>$stylesheet]);
+    expect($r['ok']&&($r['data']['stylesheet']??null)===$stylesheet&&($r['data']['post_id']??null)===$cssId&&($r['data']['css']??null)===$cssFixture&&($r['data']['sha256']??null)===hash('sha256',$cssFixture)&&($r['data']['content_complete']??null)===true,'custom_css_native_exact_read');
+    $r=calltool($read,'wp_custom_css_inspect',['stylesheet'=>'wa-nonexistent-theme']);
+    expect(!$r['ok'],'custom_css_invalid_theme_denied');
+    $secretCss='/* mcp_0123456789abcdef */ .wa-qa-native { color: #123456; }';
+    $result=wp_update_custom_css_post($secretCss,['stylesheet'=>$stylesheet]);clean_post_cache($cssId);
+    $r=calltool($read,'wp_custom_css_inspect',[]);
+    expect($result instanceof WP_Post&&$r['ok']&&($r['data']['content_complete']??null)===false&&array_key_exists('sha256',$r['data'])&&$r['data']['sha256']===null&&str_contains($r['data']['css']??'','[REDACTED]')&&!str_contains($r['data']['css']??'','mcp_0123456789abcdef'),'custom_css_known_secret_redacted');
+    clean_post_cache($cssId);expect(get_post($cssId)->post_content===$secretCss,'custom_css_read_does_not_change_bytes');
+  }finally{
+    if($originalCss instanceof WP_Post){wp_update_custom_css_post($originalRaw,['stylesheet'=>$stylesheet,'preprocessed'=>$originalPre]);}
+    elseif($cssId>0){wp_delete_post($cssId,true);remove_theme_mod('custom_css_post_id');}
+  }
   // Native recovery policy: a new write is blocked by current policy; undo must obey it too.
   if(!is_file($path))file_put_contents($path,'/* original */');
   $sha=hash_file('sha256',$path);
