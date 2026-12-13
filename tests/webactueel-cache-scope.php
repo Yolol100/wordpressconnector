@@ -31,12 +31,11 @@ function wp_cache_flush(){$GLOBALS['calls'][]=['core_all'];return true;}
 function delete_expired_transients($force){$GLOBALS['calls'][]=['delete_transients'];}
 function wp_using_ext_object_cache(){return $GLOBALS['external'];}
 function is_multisite(){return $GLOBALS['multi'];}
-function wp_suspend_cache_invalidation($suspend=null){return $GLOBALS['suspended'];}
 function has_action($hook){return in_array($hook,$GLOBALS['hooks'],true)?10:false;}
 function do_action($hook,...$args){$GLOBALS['calls'][]=array_merge([$hook],$args);}
 function get_option($key,$default=false){return $GLOBALS['options'][$key]??$default;}
 function is_wp_error($v){return $v instanceof WP_Error;}
-$GLOBALS['admin']=true;$GLOBALS['external']=false;$GLOBALS['multi']=false;$GLOBALS['suspended']=false;$GLOBALS['calls']=[];$GLOBALS['hooks']=[];$GLOBALS['options']=[];
+$GLOBALS['admin']=true;$GLOBALS['external']=false;$GLOBALS['multi']=false;$GLOBALS['_wp_suspend_cache_invalidation']=false;$GLOBALS['calls']=[];$GLOBALS['hooks']=[];$GLOBALS['options']=[];
 $profile=$argv[1];
 if(str_starts_with($profile,'rocket-')){
  define('WP_ROCKET_VERSION','fixture');
@@ -67,6 +66,9 @@ function refused($name,$args=[]){[$r,$c]=call($name,$args);return $r instanceof 
 function dispatched($args,$calls){[$r,$c]=call('wp_cache_flush',$args);return is_array($r)&&($r['purge_dispatched']??false)===true&&($r['verification']??null)==='not_verified'&&$c===$calls;}
 check(refused('wp_cache_flush',[]),'explicit_scope');
 check(refused('wp_cache_flush',['scope'=>'all']),'explicit_all_confirmation');
+check(refused('wp_cache_flush',['scope'=>'all','confirm'=>'true']),'strict_confirmation');
+check(refused('wp_cache_flush',['scope'=>'home','post_id'=>123]),'mismatched_target');
+
 check(refused('wp_cache_flush',['scope'=>'post','post_id'=>'123']),'strict_post_integer');
 check(refused('wp_cache_flush',['scope'=>'post','post_id'=>999]),'missing_post');
 check(refused('wp_cache_flush',['scope'=>'invalid']),'invalid_scope');
@@ -81,7 +83,7 @@ if($profile==='none'){
  check(dispatched(['scope'=>'all','confirm'=>true],[['core_all']]),'explicit_core_all_no_transient_delete');
  $GLOBALS['external']=true;check(refused('wp_cache_flush',['scope'=>'all','confirm'=>true]),'external_cache_not_global');$GLOBALS['external']=false;
  $GLOBALS['multi']=true;check(refused('wp_cache_flush',['scope'=>'all','confirm'=>true]),'multisite_core_not_global');$GLOBALS['multi']=false;
- $GLOBALS['suspended']=true;check(refused('wp_cache_flush',['scope'=>'post','post_id'=>123]),'core_suspended_no_success');
+ $GLOBALS['_wp_suspend_cache_invalidation']=true;check(refused('wp_cache_flush',['scope'=>'post','post_id'=>123]),'core_suspended_no_success');
 }
 if($profile==='rocket-missing'||$profile==='w3tc-missing'){
  check(refused('wp_cache_flush',['scope'=>'home']),'missing_home_not_global');
@@ -101,6 +103,8 @@ if($profile==='litespeed-missing'){
  check(refused('wp_cache_flush',['scope'=>'post','post_id'=>123]),'unregistered_post_hook');
  check(refused('wp_cache_flush',['scope'=>'home']),'unregistered_url_hook');
  check(refused('wp_cache_preload'),'unregistered_preload_hook');
+ $GLOBALS['options']['litespeed.conf.cache']='1';$GLOBALS['options']['litespeed.conf.optm-css_min']='PRIVATE_CREDENTIAL';$GLOBALS['options']['litespeed.conf.cdn-secret']='PRIVATE_KEY';
+ [$r,$c]=call('wp_cache_get_settings');check(($r['settings']??null)===['cache'=>true]&&!str_contains(json_encode($r),'PRIVATE_'),'litespeed_allowlisted_boolean_only');
 }
 if($profile==='litespeed-hooks'){
  check(dispatched(['scope'=>'home'],[['litespeed_purge_url','https://qa.invalid/']]),'litespeed_home_hook');
@@ -111,6 +115,8 @@ if($profile==='litespeed-hooks'){
 if($profile==='w3tc-full'){
  check(dispatched(['scope'=>'post','post_id'=>123],[['w3_post',123]]),'w3_post_exact');
  check(dispatched(['scope'=>'home'],[['w3_url','https://qa.invalid/']]),'w3_url_exact');
+ $GLOBALS['options']['w3tc_config']=['pgcache.enabled'=>true,'cdn.enabled'=>'0','cdn.key'=>'PRIVATE_KEY','objectcache.enabled'=>['PRIVATE_VALUE']];
+ [$r,$c]=call('wp_cache_get_settings');check(($r['settings']??null)===['pgcache.enabled'=>true,'cdn.enabled'=>false]&&!str_contains(json_encode($r),'PRIVATE_'),'w3tc_allowlisted_boolean_only');
  $GLOBALS['provider_result']=false;[$r,$c]=call('wp_cache_flush',['scope'=>'home']);check($r instanceof WP_Error&&$c===[['w3_url','https://qa.invalid/']],'provider_false_not_success');
 }
 echo json_encode(['passed'=>$pass,'failed'=>$fail],JSON_THROW_ON_ERROR).PHP_EOL;exit($fail?1:0);

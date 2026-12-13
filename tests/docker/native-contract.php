@@ -75,6 +75,36 @@ try {
   $c=calltool($key,'wp_cache_get_inventory',[],$session);
   expect($c['ok']&&count($c['data']['providers']??[])===9,'royal_cache_inventory_native');
   $c=calltool($read,'wp_cache_get_inventory');expect($c['ok'],'readonly_inventory');
+  expect(cowboy_mcp_cache_get_provider()===null,'cache_native_no_page_provider');
+  $c=calltool($key,'wp_cache_flush',['confirm'=>true,'dry_run'=>false],$session);
+  expect(!$c['ok'],'cache_native_explicit_scope');
+  $c=calltool($key,'wp_cache_flush',['scope'=>'home','confirm'=>true,'dry_run'=>false],$session);
+  expect(!$c['ok'],'cache_native_home_no_global_fallback');
+  $c=calltool($key,'wp_cache_flush',['scope'=>'all','confirm'=>'true','dry_run'=>false],$session);
+  expect(!$c['ok'],'cache_native_strict_all_confirmation');
+  $c=calltool($read,'wp_cache_flush',['scope'=>'all','confirm'=>true,'dry_run'=>false]);
+  expect(!$c['ok'],'cache_native_readonly_refused');
+  $cachePost=wp_insert_post(['post_type'=>'page','post_status'=>'draft','post_title'=>'Disposable cache scope QA'],true);
+  if(is_wp_error($cachePost)||!$cachePost)throw new RuntimeException('cache post fixture');
+  try{
+    $c=calltool($key,'wp_cache_flush',['scope'=>'post','post_id'=>$cachePost,'confirm'=>true,'dry_run'=>false],$session);
+    expect($c['ok']&&($c['data']['purge_dispatched']??false)===true&&($c['data']['cache_type']??'')==='wordpress_object_cache'&&($c['data']['verification']??'')==='not_verified','cache_native_post_http');
+    $registry=new ReflectionClass(Cowboy_MCP_Tools::class);
+    $handler=$registry->getProperty('handlers')->getValue()['wp_cache_flush'];
+    $sentinel='wa-cache-scope-'.wp_generate_uuid4();
+    wp_cache_set($sentinel,'untouched','wa-qa');
+    get_post($cachePost);
+    $r=$handler(['scope'=>'home','confirm'=>true]);
+    expect(is_wp_error($r)&&wp_cache_get($sentinel,'wa-qa')==='untouched','cache_native_home_preserves_unrelated_object');
+    $r=$handler(['scope'=>'post','post_id'=>$cachePost,'confirm'=>true]);
+    $found=null;wp_cache_get($cachePost,'posts',false,$found);
+    expect(is_array($r)&&!empty($r['purge_dispatched'])&&$found===false&&wp_cache_get($sentinel,'wa-qa')==='untouched','cache_native_post_exact_object_invalidation');
+    // Actual global invalidation is tested only inside this disposable process.
+    $r=$handler(['scope'=>'all','confirm'=>true]);
+    expect(is_array($r)&&!empty($r['purge_dispatched'])&&wp_cache_get($sentinel,'wa-qa')===false,'cache_native_explicit_nonpersistent_all');
+    wp_cache_delete($sentinel,'wa-qa');
+  }finally{wp_delete_post($cachePost,true);}
+  expect(get_post($cachePost)===null,'cache_native_fixture_cleanup');
   if(!is_dir($dir)&&!mkdir($dir,0755))throw new RuntimeException('fixture directory');
   file_put_contents($path,'/* original */');
   $sha=hash_file('sha256',$path);

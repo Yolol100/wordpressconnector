@@ -52,6 +52,55 @@ function cowboy_mcp_webactueel_cache_inventory(): array {
     return [ 'providers' => $providers, 'note' => 'API availability only; not proof that caching is enabled or that purge works.' ];
 }
 
+/** Dispatch only an existing, explicitly selected API. Never retry on failure. */
+function cowboy_mcp_cache_dispatch( $callback, array $args = [] ): array|WP_Error {
+    if ( ! is_callable( $callback ) ) {
+        return new WP_Error( 'unsupported', 'The exact requested cache API is unavailable. No wider operation was attempted.' );
+    }
+    try {
+        $result = call_user_func_array( $callback, $args );
+        if ( false === $result || is_wp_error( $result ) ) {
+            return new WP_Error( 'provider_response', 'The provider reported failure. Cache state is unverified; no fallback was attempted.' );
+        }
+    } catch ( \Throwable $e ) {
+        return new WP_Error( 'provider_response', 'The provider call failed. Cache state is unverified; no fallback was attempted.' );
+    }
+    return [ 'dispatched' => true ];
+}
+
+/** Only a hook that actually has a registered consumer may be dispatched. */
+function cowboy_mcp_cache_hook( string $hook, array $args = [] ): array|WP_Error {
+    if ( false === has_action( $hook ) ) {
+        return new WP_Error( 'unsupported', 'The exact requested provider hook is unavailable. No wider operation was attempted.' );
+    }
+    return cowboy_mcp_cache_dispatch( 'do_action', array_merge( [ $hook ], $args ) );
+}
+
+function cowboy_mcp_cache_safe_features( string $provider ): array {
+    // Explicit feature allowlist, strict boolean conversion. Never enumerate
+    // provider options, return arbitrary strings or deserialize raw SQL blobs.
+    $keys = match ( $provider ) {
+        'wp-rocket' => [ 'cache_mobile', 'cache_logged_user', 'cache_ssl', 'minify_css', 'minify_js', 'minify_concatenate_css', 'minify_concatenate_js', 'defer_all_js', 'delay_js', 'lazyload', 'lazyload_iframes', 'cdn' ],
+        'litespeed' => [ 'cache', 'cache-priv', 'cache-mobile', 'optm-css_min', 'optm-css_comb', 'optm-js_min', 'optm-js_comb', 'optm-html_min' ],
+        'w3tc' => [ 'pgcache.enabled', 'dbcache.enabled', 'objectcache.enabled', 'minify.enabled', 'browsercache.enabled', 'cdn.enabled' ],
+        default => [],
+    };
+    $raw = match ( $provider ) {
+        'wp-rocket' => get_option( 'wp_rocket_settings', [] ),
+        'w3tc' => get_option( 'w3tc_config', [] ),
+        default => [],
+    };
+    $settings = [];
+    foreach ( $keys as $key ) {
+        $value = 'litespeed' === $provider
+            ? get_option( 'litespeed.conf.' . $key, null )
+            : ( is_array( $raw ) ? ( $raw[$key] ?? null ) : null );
+        if ( in_array( $value, [ true, 1, '1' ], true ) ) $settings[$key] = true;
+        elseif ( in_array( $value, [ false, 0, '0' ], true ) ) $settings[$key] = false;
+    }
+    return $settings;
+}
+
 /* ================================================================
  *  Tool definitions & handlers
  * ================================================================ */
@@ -73,8 +122,8 @@ return [
             ],
         ] ),
 
-        Cowboy_MCP_Tools::tool( 'wp_cache_flush', '[Cache] Flush/purge the page cache (WP Rocket, LiteSpeed Cache, W3 Total Cache). Scope: all (entire site), post (single post by ID), or home (front page only). Without a page-cache plugin this flushes the WordPress object cache and expired transients (scope all/home) or the post\'s cached data (scope post) instead.', [
-            'scope'   => [ 'type' => 'string', 'description' => 'Cache scope to flush', 'enum' => [ 'all', 'post', 'home' ], 'default' => 'all' ],
+        Cowboy_MCP_Tools::tool( 'wp_cache_flush', '[Cache] Request the explicitly selected provider cache scope: all, post or home. Never falls back from a narrow request to an all-cache operation. All requires confirm: true. Without a supported provider only native post-object invalidation or explicitly confirmed nonpersistent single-site object cache flush is available. Dispatch is not proof of cache removal.', [
+            'scope'   => [ 'type' => 'string', 'description' => 'Explicit cache scope; all requires confirm: true', 'enum' => [ 'all', 'post', 'home' ], 'required' => true ],
             'post_id' => [ 'type' => 'integer', 'description' => 'Post ID — required when scope is "post"' ],
         ], [
             'title'           => 'Flush Cache',
@@ -92,7 +141,7 @@ return [
             'openWorldHint'   => false,
         ] ),
 
-        Cowboy_MCP_Tools::tool( 'wp_cache_get_settings', '[Cache] Read the active cache plugin\'s configuration settings.', [], [
+        Cowboy_MCP_Tools::tool( 'wp_cache_get_settings', '[Cache] Read only allowlisted boolean feature settings from the active cache plugin. Unknown/unset values, credentials, URLs, paths and arbitrary settings are omitted.', [], [
             'title'           => 'Get Cache Settings',
             'readOnlyHint'    => true,
             'destructiveHint' => false,
@@ -125,141 +174,135 @@ return [
         /* ---------- Flush ---------- */
 
         'wp_cache_flush' => function ( array $a ): array|WP_Error {
-            $provider = cowboy_mcp_cache_get_provider();
-            $scope    = $a['scope'] ?? 'all';
-            $post_id  = isset( $a['post_id'] ) ? (int) $a['post_id'] : 0;
-
+            if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ) {
+                return new WP_Error( 'insufficient_caps', 'Cache invalidation requires the site or network administrator.' );
+            }
+            $scope = $a['scope'] ?? null;
             if ( ! in_array( $scope, [ 'all', 'post', 'home' ], true ) ) {
-                return new WP_Error( 'invalid_params', 'scope must be "all", "post" or "home".' );
+                return new WP_Error( 'invalid_params', 'Specify scope explicitly as all, post or home.' );
             }
-
-            if ( $scope === 'post' && $post_id <= 0 ) {
-                return new WP_Error( 'invalid_params', 'post_id is required when scope is "post".' );
+            if ( array_key_exists( 'confirm', $a ) && ! is_bool( $a['confirm'] ) ) {
+                return new WP_Error( 'invalid_params', 'confirm must be a boolean.' );
             }
-
-            if ( $scope === 'post' && ! get_post( $post_id ) ) {
-                return new WP_Error( 'not_found', "Post #{$post_id} not found." );
+            if ( 'all' === $scope && true !== ( $a['confirm'] ?? false ) ) {
+                return new WP_Error( 'confirmation_required', 'An all-cache request requires explicit confirm: true.' );
             }
-
-            // No page-cache plugin: flush what WordPress itself caches so the call
-            // still does something useful instead of failing.
-            if ( ! $provider ) {
-                if ( $scope === 'post' ) {
-                    clean_post_cache( $post_id );
-                } else {
-                    wp_cache_flush();
-                    delete_expired_transients( true );
+            $post_id = $a['post_id'] ?? null;
+            if ( 'post' === $scope ) {
+                if ( ! is_int( $post_id ) || $post_id <= 0 ) {
+                    return new WP_Error( 'invalid_params', 'post_id must be a positive integer for post scope.' );
                 }
-                return [
-                    'flushed'      => true,
-                    'scope'        => $scope,
-                    'post_id'      => $scope === 'post' ? $post_id : null,
-                    'provider'     => 'none',
-                    'object_cache' => wp_using_ext_object_cache() ? 'persistent' : 'non-persistent',
-                    'note'         => 'No page-cache plugin detected; flushed the WordPress object cache' . ( $scope === 'post' ? ' for this post.' : ' and expired transients.' ),
-                ];
+                if ( ! get_post( $post_id ) ) {
+                    return new WP_Error( 'not_found', 'The selected post does not exist.' );
+                }
+            } elseif ( array_key_exists( 'post_id', $a ) ) {
+                return new WP_Error( 'invalid_params', 'post_id is only valid with post scope.' );
             }
 
-            match ( $provider['provider'] ) {
-                'wp-rocket' => match ( $scope ) {
-                    'all'  => rocket_clean_domain(),
-                    'post' => function_exists( 'rocket_clean_post' ) ? rocket_clean_post( $post_id ) : rocket_clean_domain(),
-                    'home' => function_exists( 'rocket_clean_home' ) ? rocket_clean_home() : rocket_clean_domain(),
-                },
-                'litespeed' => match ( $scope ) {
-                    'all'  => method_exists( 'LiteSpeed_Cache_API', 'purge_all' )
-                              ? LiteSpeed_Cache_API::purge_all()
-                              : do_action( 'litespeed_purge_all' ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-                    'post' => method_exists( 'LiteSpeed_Cache_API', 'purge_post' )
-                              ? LiteSpeed_Cache_API::purge_post( $post_id )
-                              : do_action( 'litespeed_purge_post', $post_id ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-                    'home' => do_action( 'litespeed_purge_url', home_url( '/' ) ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-                },
-                'w3tc' => match ( $scope ) {
-                    'all'  => function_exists( 'w3tc_flush_all' ) ? w3tc_flush_all() : null,
-                    'post' => function_exists( 'w3tc_flush_post' ) ? w3tc_flush_post( $post_id ) : null,
-                    'home' => function_exists( 'w3tc_flush_url' ) ? w3tc_flush_url( home_url( '/' ) ) : ( function_exists( 'w3tc_flush_all' ) ? w3tc_flush_all() : null ),
-                },
-                default => null,
-            };
+            $provider = cowboy_mcp_cache_get_provider();
+            $id = $provider['provider'] ?? 'none';
+            $type = 'page_cache';
+            if ( 'none' === $id ) {
+                $type = 'wordpress_object_cache';
+                if ( 'home' === $scope ) {
+                    return new WP_Error( 'unsupported', 'No supported front-page cache API. A global object-cache flush will not be substituted.' );
+                }
+                if ( 'post' === $scope ) {
+                    if ( ! empty( $GLOBALS['_wp_suspend_cache_invalidation'] ) ) {
+                        return new WP_Error( 'unsupported', 'WordPress cache invalidation is suspended.' );
+                    }
+                    $result = cowboy_mcp_cache_dispatch( 'clean_post_cache', [ $post_id ] );
+                } else {
+                    // Persistent object caches may be shared by sites or applications.
+                    if ( is_multisite() || wp_using_ext_object_cache() ) {
+                        return new WP_Error( 'unsupported', 'Global object-cache flush is refused for multisite or external object caches.' );
+                    }
+                    $result = cowboy_mcp_cache_dispatch( 'wp_cache_flush' );
+                }
+            } else {
+                $result = match ( $id ) {
+                    'wp-rocket' => match ( $scope ) {
+                        'all' => cowboy_mcp_cache_dispatch( 'rocket_clean_domain' ),
+                        'post' => cowboy_mcp_cache_dispatch( 'rocket_clean_post', [ $post_id ] ),
+                        'home' => cowboy_mcp_cache_dispatch( 'rocket_clean_home' ),
+                    },
+                    'litespeed' => match ( $scope ) {
+                        'all' => is_callable( [ 'LiteSpeed_Cache_API', 'purge_all' ] )
+                            ? cowboy_mcp_cache_dispatch( [ 'LiteSpeed_Cache_API', 'purge_all' ] )
+                            : cowboy_mcp_cache_hook( 'litespeed_purge_all' ),
+                        'post' => is_callable( [ 'LiteSpeed_Cache_API', 'purge_post' ] )
+                            ? cowboy_mcp_cache_dispatch( [ 'LiteSpeed_Cache_API', 'purge_post' ], [ $post_id ] )
+                            : cowboy_mcp_cache_hook( 'litespeed_purge_post', [ $post_id ] ),
+                        'home' => cowboy_mcp_cache_hook( 'litespeed_purge_url', [ home_url( '/' ) ] ),
+                    },
+                    'w3tc' => match ( $scope ) {
+                        'all' => cowboy_mcp_cache_dispatch( 'w3tc_flush_all' ),
+                        'post' => cowboy_mcp_cache_dispatch( 'w3tc_flush_post', [ $post_id ] ),
+                        'home' => cowboy_mcp_cache_dispatch( 'w3tc_flush_url', [ home_url( '/' ) ] ),
+                    },
+                    default => new WP_Error( 'unsupported', 'No supported exact cache API.' ),
+                };
+            }
+            if ( is_wp_error( $result ) ) return $result;
 
             return [
-                'flushed'  => true,
-                'scope'    => $scope,
-                'post_id'  => $scope === 'post' ? $post_id : null,
-                'provider' => $provider['provider'],
+                'flushed' => null,
+                'purge_dispatched' => true,
+                'verification' => 'not_verified',
+                'scope' => $scope,
+                'post_id' => 'post' === $scope ? $post_id : null,
+                'provider' => $id,
+                'cache_type' => $type,
+                'note' => 'Requested native API returned without reporting failure. Cache removal is not verified. Provider hooks may invalidate related entries; no broader fallback was invoked.',
             ];
         },
 
         /* ---------- Preload ---------- */
 
         'wp_cache_preload' => function ( array $a ): array|WP_Error {
+            if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ) {
+                return new WP_Error( 'insufficient_caps', 'Cache preload requires the site or network administrator.' );
+            }
             $provider = cowboy_mcp_cache_get_provider();
             if ( ! $provider ) {
                 return new WP_Error( 'no_provider', 'No supported cache plugin detected.' );
             }
-
-            return match ( $provider['provider'] ) {
-                'wp-rocket' => (function () {
-                    if ( function_exists( 'run_rocket_bot' ) ) {
-                        run_rocket_bot();
-                    } elseif ( function_exists( 'rocket_preload_cache' ) ) {
-                        rocket_preload_cache();
-                    } else {
-                        return new WP_Error( 'unsupported', 'WP Rocket preload function not available in this version.' );
-                    }
-                    return [
-                        'preload_triggered' => true,
-                        'provider'          => 'wp-rocket',
-                        'message'           => 'Cache preload triggered. This runs asynchronously.',
-                    ];
-                })(),
-                'litespeed' => (function () {
-                    do_action( 'litespeed_crawl_trigger' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-                    return [
-                        'preload_triggered' => true,
-                        'provider'          => 'litespeed',
-                        'message'           => 'LiteSpeed crawler trigger dispatched.',
-                    ];
-                })(),
-                'w3tc' => new WP_Error( 'unsupported', 'W3 Total Cache does not expose a preload API.' ),
-                default => new WP_Error( 'unsupported', "Preload not supported for provider: {$provider['provider']}" ),
+            $result = match ( $provider['provider'] ) {
+                'wp-rocket' => is_callable( 'run_rocket_bot' )
+                    ? cowboy_mcp_cache_dispatch( 'run_rocket_bot' )
+                    : cowboy_mcp_cache_dispatch( 'rocket_preload_cache' ),
+                'litespeed' => cowboy_mcp_cache_hook( 'litespeed_crawl_trigger' ),
+                default => new WP_Error( 'unsupported', 'No supported preload API.' ),
             };
+            if ( is_wp_error( $result ) ) return $result;
+            return [
+                'preload_triggered' => true,
+                'provider' => $provider['provider'],
+                'verification' => 'not_verified',
+                'message' => 'Preload request dispatched; completion is not verified.',
+            ];
         },
 
         /* ---------- Get Settings ---------- */
 
         'wp_cache_get_settings' => function ( array $a ): array|WP_Error {
+            if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ) {
+                return new WP_Error( 'insufficient_caps', 'Cache settings require the site or network administrator.' );
+            }
             $provider = cowboy_mcp_cache_get_provider();
             if ( ! $provider ) {
                 return new WP_Error( 'no_provider', 'No supported cache plugin detected.' );
             }
-
-            $settings = match ( $provider['provider'] ) {
-                'wp-rocket' => get_option( 'wp_rocket_settings', [] ),
-                'litespeed' => (function () {
-                    global $wpdb;
-                    $like = $wpdb->esc_like( 'litespeed.conf' ) . '%';
-                    $rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-                        $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s LIMIT %d", $like, 200 ),
-                        ARRAY_A
-                    );
-                    $settings = [];
-                    foreach ( $rows as $row ) {
-                        $key = str_replace( 'litespeed.conf.', '', $row['option_name'] );
-                        $settings[ $key ] = $row['option_value'];
-                    }
-                    return $settings;
-                })(),
-                'w3tc' => get_option( 'w3tc_config', [] ),
-                default => [],
-            };
-
+            try {
+                $settings = cowboy_mcp_cache_safe_features( $provider['provider'] );
+            } catch ( \Throwable $e ) {
+                return new WP_Error( 'provider_response', 'Cache feature settings could not be read.' );
+            }
             return [
                 'provider' => $provider['provider'],
-                'version'  => $provider['version'],
-                // Licence keys and CDN / Cloudflare credentials live in these blobs.
-                'settings' => Cowboy_MCP_Security::redact_option_value( $settings ),
+                'version' => $provider['version'],
+                'settings' => $settings,
+                'note' => 'Allowlisted boolean stored feature flags only; absent values are unknown, not disabled. Not a complete or live configuration audit.',
             ];
         },
     ],
