@@ -1361,42 +1361,54 @@ class Cowboy_MCP_Rollback {
 
 	/** Rewrite a file's captured bytes atomically, or delete it (null state). */
 	private static function restore_file( string $relpath, ?array $state ): bool|WP_Error {
-		if ( ! function_exists( 'cowboy_mcp_resolve_wp_content_path' ) ) {
-			return new WP_Error( 'undo_failed', 'File helpers unavailable.' );
+		if ( ! function_exists( 'cowboy_mcp_webactueel_resolve_file_target' ) || ! function_exists( 'cowboy_mcp_webactueel_check_file_policy' ) ) {
+			return new WP_Error( 'undo_failed', 'Guarded file helpers unavailable.' );
 		}
-		$full = cowboy_mcp_resolve_wp_content_path( $relpath );
-		if ( is_wp_error( $full ) ) {
-			return $full;
+		$full = cowboy_mcp_webactueel_resolve_file_target( $relpath );
+		if ( is_wp_error( $full ) ) return $full;
+		$policy = cowboy_mcp_webactueel_check_file_policy( $full );
+		if ( is_wp_error( $policy ) ) return $policy;
+		if ( cowboy_mcp_is_blocked_mu_plugin_write( $full ) || cowboy_mcp_is_blocked_upload_write( $full ) ) {
+			return new WP_Error( 'file_policy_denied', 'The current file policy denies this recovery.' );
 		}
+		clearstatcache( true, $full );
+		$exists = is_file( $full );
+		if ( file_exists( $full ) && ! $exists ) return new WP_Error( 'undo_failed', 'Recovery target is not a regular file.' );
 		if ( $state === null ) {
-			if ( file_exists( $full ) ) {
-				wp_delete_file( $full );
-			}
-			return true;
+			if ( $exists ) wp_delete_file( $full );
+			clearstatcache( true, $full );
+			return ! file_exists( $full ) && ! is_link( $full ) ? true : new WP_Error( 'undo_failed', 'Removal could not be verified.' );
 		}
-		if ( function_exists( 'cowboy_mcp_is_blocked_upload_write' ) && cowboy_mcp_is_blocked_upload_write( $full ) ) {
-			return new WP_Error( 'blocked_extension', 'Refusing to restore an executable file into the uploads directory.' );
-		}
-		$content = base64_decode( (string) ( $state['content_b64'] ?? '' ), true );
-		if ( $content === false ) {
-			return new WP_Error( 'undo_failed', 'Captured file content is corrupted.' );
+		$content = is_string( $state['content_b64'] ?? null ) ? base64_decode( $state['content_b64'], true ) : false;
+		if ( $content === false || strlen( $content ) > 10 * 1024 * 1024 ||
+		     ( isset( $state['size'] ) && ( ! is_int( $state['size'] ) || $state['size'] !== strlen( $content ) ) ) ) {
+			return new WP_Error( 'undo_failed', 'Captured file is corrupted or over the recovery limit.' );
 		}
 		$dir = dirname( $full );
-		if ( ! is_dir( $dir ) ) {
-			wp_mkdir_p( $dir );
+		$tmp = tempnam( $dir, '.cowboy-undo-' );
+		if ( $tmp === false ) return new WP_Error( 'undo_failed', 'Cannot create recovery temporary file.' );
+		try {
+			if ( realpath( dirname( $tmp ) ) !== realpath( $dir ) ||
+			     file_put_contents( $tmp, $content ) !== strlen( $content ) ||
+			     hash_file( 'sha256', $tmp ) !== hash( 'sha256', $content ) ) {
+				return new WP_Error( 'undo_failed', 'Recovery temporary bytes could not be verified.' );
+			}
+			if ( $exists ) {
+				$mode = fileperms( $full );
+				if ( $mode === false || ! chmod( $tmp, $mode & 0777 ) ) return new WP_Error( 'undo_failed', 'Cannot preserve file permissions.' );
+			}
+			$current = cowboy_mcp_webactueel_resolve_file_target( $relpath );
+			if ( is_wp_error( $current ) || $current !== $full ) return new WP_Error( 'undo_failed', 'Recovery target changed.' );
+			$policy = cowboy_mcp_webactueel_check_file_policy( $full );
+			if ( is_wp_error( $policy ) ) return $policy;
+			$placed = $exists ? @rename( $tmp, $full ) : @link( $tmp, $full );
+			if ( ! $placed ) return new WP_Error( 'undo_failed', 'Atomic recovery placement failed.' );
+			$actual = cowboy_mcp_webactueel_current_file_hash( $full );
+			return is_string( $actual ) && hash_equals( hash( 'sha256', $content ), $actual ) ? true :
+				new WP_Error( 'undo_failed', 'Recovery readback could not be verified; reconcile the actual file before retrying.' );
+		} finally {
+			if ( is_file( $tmp ) ) wp_delete_file( $tmp );
 		}
-		$tmp = $full . '.mcp_tmp_' . uniqid( '', true );
-		if ( file_put_contents( $tmp, $content ) === false ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
-			wp_delete_file( $tmp );
-			return new WP_Error( 'undo_failed', "Could not write {$relpath}." );
-		}
-		// Atomic same-directory rename; same justification as wp_write_file.
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
-		if ( ! @rename( $tmp, $full ) ) {
-			wp_delete_file( $tmp );
-			return new WP_Error( 'undo_failed', "Atomic rename failed for {$relpath}." );
-		}
-		return true;
 	}
 
 	/** Restore (or recreate with the original ID) a term + term_taxonomy row + meta + object relationships. */

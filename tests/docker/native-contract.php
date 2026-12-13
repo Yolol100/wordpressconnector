@@ -1,0 +1,117 @@
+<?php
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'||getenv('WEBACTUEEL_DOCKER_QA')!=='1')exit(1);
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
+require '/var/www/html/wp-load.php';
+require_once ABSPATH.'wp-admin/includes/plugin.php';
+$checks=[];$fail=[];
+function expect($condition,string $name): bool {global $checks,$fail;if($condition){$checks[]=$name;return true;}$fail[]=$name;return false;}
+function rpc(?string $key,string $method,array $params=[],?string $session=null,?string $origin=null): array {
+  $payload=['jsonrpc'=>'2.0','id'=>1,'method'=>$method,'params'=>(object)$params];
+  $h=['Host: qa.invalid','Content-Type: application/json','Accept: application/json, text/event-stream','MCP-Protocol-Version: 2025-11-25'];
+  if($key!==null)$h[]='Authorization: Bearer '.$key;
+  if($session!==null)$h[]='Mcp-Session-Id: '.$session;
+  if($origin!==null)$h[]='Origin: '.$origin;
+  $hdr=[];$ch=curl_init('http://127.0.0.1/?rest_route=/cowboy-mcp/v1/endpoint');
+  curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode($payload),CURLOPT_HTTPHEADER=>$h,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>15,CURLOPT_HEADERFUNCTION=>function($c,$l)use(&$hdr){if(str_contains($l,':')){[$k,$v]=explode(':',$l,2);$hdr[strtolower(trim($k))]=trim($v);}return strlen($l);}]);
+  $body=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$err=curl_error($ch);curl_close($ch);
+  if($body===false)throw new RuntimeException('HTTP transport failed: '.$err);
+  $json=json_decode($body,true);
+  if(!is_array($json)){foreach(explode("\n",$body)as $line){if(str_starts_with($line,'data: ')){$json=json_decode(substr($line,6),true);if(is_array($json)&&isset($json['id']))break;}}}
+  return ['http'=>$status,'json'=>$json,'session'=>$hdr['mcp-session-id']??null,'cache'=>$hdr['cache-control']??''];
+}
+function calltool(string $key,string $name,array $args=[],?string $session=null): array {
+ $r=rpc($key,'tools/call',['name'=>$name,'arguments'=>(object)$args],$session);
+ $result=$r['json']['result']??[];
+ $data=json_decode($result['content'][0]['text']??'',true);
+ return ['ok'=>$r['http']===200&&!isset($r['json']['error'])&&isset($r['json']['result'])&&empty($result['isError']),'data'=>is_array($data)?$data:[],'error'=>$r['json']['error']['message']??($result['isError']??false),'http'=>$r['http']];
+}
+if(getenv('WEBACTUEEL_DOCKER_QA')!=='1'||get_bloginfo('name')!=='Webactueel Docker QA'||wp_parse_url(home_url(),PHP_URL_HOST)!=='qa.invalid')exit(3);
+wp_set_current_user(1);
+expect(is_plugin_active('webactueel-mcp/cowboy-mcp.php')&&class_exists('Cowboy_MCP_Tools'),'plugin_loaded');
+global $wpdb;
+expect((int)$wpdb->get_var('SELECT 1')===1,'mariadb_connection');
+$opts=get_option('cowboy_mcp_settings');
+expect(!empty($opts['safe_mode'])&&!empty($opts['undo_enabled'])&&empty($opts['oauth_enabled'])&&empty($opts['hub_connections']),'secure_defaults');
+$full=Cowboy_MCP_Auth::generate_key('Docker QA owner');$ro=Cowboy_MCP_Auth::generate_key('Docker QA readonly',['mode'=>'read_only']);
+$key=$full['key'];$read=$ro['key'];
+$dir=WP_CONTENT_DIR.'/themes/wa-qa-fixture';$rel='themes/wa-qa-fixture/style.css';$path=WP_CONTENT_DIR.'/'.$rel;
+try {
+  $r=rpc(null,'tools/list');expect($r['http']===401,'anonymous_denied');
+  $r=rpc($key,'tools/list',[],null,'https://untrusted.invalid');expect($r['http']===403,'foreign_origin_denied');
+  $r=rpc('mcp_'.str_repeat('0',64),'tools/list');expect($r['http']===401,'invalid_key_denied');
+  $r=rpc($key,'initialize',['protocolVersion'=>'2025-11-25','capabilities'=>(object)[],'clientInfo'=>['name'=>'Webactueel Docker QA','version'=>'1']]);
+  $session=$r['session'];
+  expect($r['http']===200&&!empty($session)&&($r['json']['result']['protocolVersion']??'')==='2025-11-25','mcp_initialize_http');
+  $r=rpc($key,'tools/list',[],$session);
+  expect($r['http']===200&&is_array($r['json']['result']['tools']??null),'mcp_list_http');
+  expect(str_contains($r['cache'],'no-store'),'mcp_response_no_store');
+  $c=calltool($key,'wp_cache_get_inventory',[],$session);
+  expect($c['ok']&&count($c['data']['providers']??[])===9,'royal_cache_inventory_native');
+  $c=calltool($read,'wp_cache_get_inventory');expect($c['ok'],'readonly_inventory');
+  if(!is_dir($dir)&&!mkdir($dir,0755))throw new RuntimeException('fixture directory');
+  file_put_contents($path,'/* original */');
+  $sha=hash_file('sha256',$path);
+  $c=calltool($key,'wp_read_file',['path'=>$rel],$session);
+  expect($c['ok']&&($c['data']['sha256']??'')===$sha&&($c['data']['content_complete']??false),'file_read_exact');
+  $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* new */','confirm'=>true],$session);
+  expect(!$c['ok']&&hash_file('sha256',$path)===$sha,'blind_write_rejected');
+  $c=calltool($read,'wp_write_file',['path'=>$rel,'content'=>'/* new */','expected_sha256'=>$sha,'confirm'=>true]);
+  expect(!$c['ok']&&hash_file('sha256',$path)===$sha,'readonly_write_rejected');
+  $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* new */','expected_sha256'=>$sha],$session);
+  expect(!$c['ok']&&hash_file('sha256',$path)===$sha,'confirmation_required');
+  $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* new */','expected_sha256'=>$sha,'dry_run'=>true],$session);
+  expect($c['ok']&&!empty($c['data']['dry_run'])&&hash_file('sha256',$path)===$sha,'dry_run_no_mutation');
+  $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* new */','expected_sha256'=>$sha,'confirm'=>true],$session);
+  $changed=hash('sha256','/* new */');
+  $writeId=(int)($c['data']['change_id']??0);
+  $written=expect($c['ok']&&!empty($c['data']['readback_verified'])&&$writeId>0&&hash_file('sha256',$path)===$changed,'real_file_write_and_journal');
+  if($written){
+    $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'stale','expected_sha256'=>$sha,'confirm'=>true],$session);
+    expect(!$c['ok']&&hash_file('sha256',$path)===$changed,'stale_write_rejected');
+    $c=calltool($key,'wp_undo_change',['change_id'=>$writeId,'confirm'=>true],$session);
+    expect($c['ok']&&hash_file('sha256',$path)===$sha,'real_journal_undo_write');
+  }else $fail[]='real_journal_undo_write:dependency';
+  $sha=hash_file('sha256',$path);
+  $c=calltool($key,'wp_delete_file',['path'=>$rel,'expected_sha256'=>$sha,'confirm'=>true],$session);
+  $deleteId=(int)($c['data']['change_id']??0);
+  $deleted=expect($c['ok']&&!empty($c['data']['readback_verified'])&&$deleteId>0&&!file_exists($path),'real_file_delete_and_journal');
+  if($deleted){
+    $c=calltool($key,'wp_undo_change',['change_id'=>$deleteId,'confirm'=>true],$session);
+    expect($c['ok']&&is_file($path)&&hash_file('sha256',$path)===$sha,'real_journal_undo_delete');
+  }else $fail[]='real_journal_undo_delete:dependency';
+  $c=calltool($key,'wp_create_post',['title'=>'QA synthetic page','content'=>'Initial fixture','status'=>'draft','post_type'=>'page'],$session);
+  $post=(int)($c['data']['id']??$c['data']['ID']??0);
+  if($post===0){$p=get_page_by_title('QA synthetic page',OBJECT,'page');$post=$p?(int)$p->ID:0;}
+  $postCreated=expect($c['ok']&&$post>0&&get_post_status($post)==='draft','real_create_draft_page');
+  if($postCreated){
+    $c=calltool($key,'wp_update_post',['post_id'=>$post,'content'=>'Updated fixture'],$session);
+    clean_post_cache($post);
+    $postChange=(int)($c['data']['change_id']??0);
+    $ok=expect($c['ok']&&$postChange>0&&get_post($post)->post_content==='Updated fixture','real_update_page_journal');
+    if($ok){$c=calltool($key,'wp_undo_change',['change_id'=>$postChange,'confirm'=>true],$session);clean_post_cache($post);expect($c['ok']&&get_post($post)->post_content==='Initial fixture','real_undo_page');}
+    wp_delete_post($post,true);
+  }
+  // Native recovery policy: a new write is blocked by current policy; undo must obey it too.
+  if(!is_file($path))file_put_contents($path,'/* original */');
+  $sha=hash_file('sha256',$path);
+  $c=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'/* recovery test */','expected_sha256'=>$sha,'confirm'=>true],$session);
+  $rid=(int)($c['data']['change_id']??0);
+  if($c['ok']&&$rid>0){
+    Cowboy_MCP_Tools::boot_domains();wp_set_current_user(1);
+    add_filter('file_mod_allowed','__return_false');
+    $before=hash_file('sha256',$path);
+    $undo=Cowboy_MCP_Rollback::undo($rid,false,'mcp');
+    clearstatcache(true,$path);
+    expect(is_wp_error($undo)&&hash_file('sha256',$path)===$before,'undo_obeys_native_file_policy');
+    remove_filter('file_mod_allowed','__return_false');
+  }else $fail[]='undo_obeys_native_file_policy:dependency';
+  $rev=Cowboy_MCP_Auth::revoke_key($ro['id']);$r=rpc($read,'tools/list');
+  expect($rev&&$r['http']===401,'revoked_key_denied');
+} catch(Throwable $e){$fail[]='exception:'.get_class($e).':'.$e->getMessage();}
+finally{
+  Cowboy_MCP_Auth::revoke_key($full['id']);Cowboy_MCP_Auth::revoke_key($ro['id']);
+  if(is_file($path))unlink($path);if(is_dir($dir))rmdir($dir);
+}
+echo json_encode(['wordpress'=>get_bloginfo('version'),'php'=>PHP_VERSION,'database'=>$wpdb->db_version(),'checks_passed'=>count($checks),'passed'=>$checks,'failed'=>$fail],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
+exit($fail?1:0);
