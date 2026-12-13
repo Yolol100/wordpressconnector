@@ -492,27 +492,45 @@ class Cowboy_MCP_Tools {
 
         $log_id = self::mcp_log( 'tool_call', [ 'tool' => $name, 'args' => $args, 'power_mode' => Cowboy_MCP_Security::power_mode_enabled() ] );
 
-        $capture = class_exists( 'Cowboy_MCP_Rollback' )
-            ? Cowboy_MCP_Rollback::begin( $name, $args, self::$tool_map[ $name ]['annotations'] ?? [] )
-            : null;
-
-        if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) ) {
-            // Compare the native rollback before-image with the caller's exact hash.
-            $expected = $args['expected_sha256'] ?? null;
-            $before = is_array( $capture ) ? ( $capture['before'] ?? null ) : null;
-            $captured_bytes = is_array( $before ) && is_string( $before['content_b64'] ?? null )
-                ? base64_decode( $before['content_b64'], true ) : false;
-            $ready = is_array( $capture ) && ( $capture['type'] ?? '' ) === 'file' &&
-                ( $capture['reason'] ?? null ) === null &&
-                ( $expected === null ? $before === null :
-                  ( is_string( $expected ) && is_string( $captured_bytes ) && hash_equals( hash( 'sha256', $captured_bytes ), $expected ) ) );
-            if ( ! $ready ) {
-                if ( $capture !== null ) Cowboy_MCP_Rollback::discard( $capture );
-                return self::tool_error_result( $name, new WP_Error( 'recovery_unavailable', 'File mutation requires a matching rollback capture and exact existing checksum.' ), $log_id );
-            }
-        }
-
+        $capture = null;
+        $file_lock = null;
         try {
+            if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) ) {
+                // Hold through before-image capture, placement, readback and journal.
+                $lock = cowboy_mcp_webactueel_acquire_file_lock( $args['path'] );
+                if ( is_wp_error( $lock ) ) return self::tool_error_result( $name, $lock, $log_id );
+                $file_lock = $lock;
+                $checked = $name === 'wp_write_file'
+                    ? cowboy_mcp_webactueel_write_args( $args )
+                    : cowboy_mcp_webactueel_delete_args( $args );
+                if ( is_wp_error( $checked ) ) return self::tool_error_result( $name, $checked, $log_id );
+                $args = $checked;
+                $args['_wa_file_lock'] = $file_lock; // always replace caller-supplied data
+            }
+            $capture = class_exists( 'Cowboy_MCP_Rollback' )
+                ? Cowboy_MCP_Rollback::begin( $name, $args, self::$tool_map[ $name ]['annotations'] ?? [] )
+                : null;
+
+            if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) ) {
+                // Compare the native rollback before-image with the caller's exact hash.
+                $expected = $args['expected_sha256'] ?? null;
+                $before = is_array( $capture ) ? ( $capture['before'] ?? null ) : null;
+                $captured_bytes = is_array( $before ) && is_string( $before['content_b64'] ?? null )
+                    ? base64_decode( $before['content_b64'], true ) : false;
+                $ready = is_array( $capture ) && ( $capture['type'] ?? '' ) === 'file' &&
+                    ( $capture['reason'] ?? null ) === null &&
+                    ( $expected === null ? $before === null :
+                      ( is_string( $expected ) && is_string( $captured_bytes ) && hash_equals( hash( 'sha256', $captured_bytes ), $expected ) ) );
+                if ( ! $ready ) {
+                    if ( $capture !== null ) Cowboy_MCP_Rollback::discard( $capture );
+                    return self::tool_error_result( $name, new WP_Error( 'recovery_unavailable', 'File mutation requires a matching rollback capture and exact existing checksum.' ), $log_id );
+                }
+            }
+
+            if ( $file_lock !== null && ! cowboy_mcp_webactueel_file_lock_owned( $file_lock ) ) {
+                if ( $capture !== null ) Cowboy_MCP_Rollback::discard( $capture );
+                return self::tool_error_result( $name, new WP_Error( 'file_lock_lost', 'File lock was lost before execution.' ), $log_id );
+            }
             ++self::$handler_depth;
             try {
                 $result = call_user_func( $handler, $args );
@@ -547,7 +565,8 @@ class Cowboy_MCP_Tools {
             $unverified_write = false;
             if ( in_array( $name, [ 'wp_write_file', 'wp_delete_file' ], true ) && is_array( $result ) ) {
                 $result['recovery_recorded'] = ! empty( $result['change_id'] );
-                $unverified_write = empty( $result['readback_verified'] ) || ! $result['recovery_recorded'];
+                $result['lock_verified'] = $file_lock !== null && cowboy_mcp_webactueel_file_lock_owned( $file_lock );
+                $unverified_write = empty( $result['readback_verified'] ) || ! $result['recovery_recorded'] || ! $result['lock_verified'];
                 if ( $unverified_write ) {
                     $result['status'] = 'unknown';
                     $result['message'] = 'Do not retry. Reconcile the actual file and recovery record first.';
@@ -593,6 +612,8 @@ class Cowboy_MCP_Tools {
                 ],
                 'isError' => true,
             ];
+        } finally {
+            if ( $file_lock !== null ) cowboy_mcp_webactueel_release_file_lock( $file_lock );
         }
     }
 

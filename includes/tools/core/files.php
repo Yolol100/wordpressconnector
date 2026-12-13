@@ -192,6 +192,49 @@ function cowboy_mcp_webactueel_resolve_file_target( string $relative ): string|W
     return cowboy_mcp_resolve_wp_content_path( $relative );
 }
 
+/** Cross-request exact-target lock on the native MySQL/MariaDB connection.
+ * Bind to the canonical physical path (also shared multisite paths).
+ * Unsupported database locks fail closed, never silently allow a write.
+ */
+function cowboy_mcp_webactueel_file_lock_name( string $full ): string {
+    return hash( 'sha256', 'cowboy-mcp-file:' . strtolower( str_replace( '\\', '/', $full ) ) );
+}
+
+function cowboy_mcp_webactueel_file_lock_query( string $sql, string $name, ...$args ) {
+    global $wpdb;
+    if ( ! is_object( $wpdb ) ) return null;
+    $previous = $wpdb->suppress_errors( true );
+    try {
+        return $wpdb->get_var( $wpdb->prepare( $sql, $name, ...$args ) );
+    } catch ( \Throwable $e ) {
+        return null;
+    } finally {
+        $wpdb->suppress_errors( $previous );
+    }
+}
+
+function cowboy_mcp_webactueel_acquire_file_lock( string $relative ): string|WP_Error {
+    $full = cowboy_mcp_webactueel_resolve_file_target( $relative );
+    if ( is_wp_error( $full ) ) return $full;
+    $name = cowboy_mcp_webactueel_file_lock_name( $full );
+    $got = cowboy_mcp_webactueel_file_lock_query( 'SELECT GET_LOCK(%s, %d)', $name, 5 );
+    return '1' === (string) $got ? $name :
+        new WP_Error( 'file_lock_unavailable', 'File lock unavailable or busy. Re-read the exact target before planning another change.' );
+}
+
+function cowboy_mcp_webactueel_file_lock_owned( string $name ): bool {
+    return '1' === (string) cowboy_mcp_webactueel_file_lock_query( 'SELECT IS_USED_LOCK(%s) = CONNECTION_ID()', $name );
+}
+
+function cowboy_mcp_webactueel_release_file_lock( string $name ): void {
+    cowboy_mcp_webactueel_file_lock_query( 'SELECT RELEASE_LOCK(%s)', $name );
+}
+
+function cowboy_mcp_webactueel_check_owned_file_lock( string $full, string $name ): bool {
+    return hash_equals( cowboy_mcp_webactueel_file_lock_name( $full ), $name ) &&
+        cowboy_mcp_webactueel_file_lock_owned( $name );
+}
+
 /** Native file policy shared by guarded writes, deletes and recovery. */
 function cowboy_mcp_webactueel_check_file_policy( string $path ): ?WP_Error {
     if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ||
@@ -443,6 +486,10 @@ return [
             // $path, so this is atomic and needs no WP_Filesystem/admin include.
             // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
             $existing = isset( $a['expected_sha256'] );
+            if ( isset( $a['_wa_file_lock'] ) && ! cowboy_mcp_webactueel_check_owned_file_lock( $path, $a['_wa_file_lock'] ) ) {
+                wp_delete_file( $tmp );
+                return new WP_Error( 'file_lock_lost', 'File lock ownership was lost before placement.' );
+            }
             $placed = $existing ? @rename( $tmp, $path ) : @link( $tmp, $path );
             if ( ! $placed ) {
                 wp_delete_file( $tmp );
@@ -508,6 +555,9 @@ return [
             if ( is_wp_error( $path ) ) return $path;
             $guard = cowboy_mcp_webactueel_check_file_write( $path, $a );
             if ( is_wp_error( $guard ) ) return $guard;
+            if ( isset( $a['_wa_file_lock'] ) && ! cowboy_mcp_webactueel_check_owned_file_lock( $path, $a['_wa_file_lock'] ) ) {
+                return new WP_Error( 'file_lock_lost', 'File lock ownership was lost before deletion.' );
+            }
             wp_delete_file( $path );
             clearstatcache( true, $path );
             $verified = ! file_exists( $path ) && ! is_link( $path );

@@ -64,6 +64,10 @@ try {
    $ok=expect($r['ok']&&$cid>0&&json_decode(get_post_meta($id,'_elementor_data',true),true)===$new,'elementor_write_and_journal');
    if($ok){$r=calltool($key,'wp_undo_change',['change_id'=>$cid,'confirm'=>true],$session);clean_post_cache($id);expect($r['ok']&&json_decode(get_post_meta($id,'_elementor_data',true),true)===$old,'elementor_undo_native');}
    $r=calltool($key,'wp_elementor_list_widgets',[],$session);expect($r['ok'],'elementor_real_widget_list');
+   $r=calltool($key,'wp_elementor_get_widget_schema',['widget_type'=>'heading'],$session);
+   expect($r['ok']&&!empty($r['data']['controls']),'elementor_native_widget_schema');
+   $r=calltool($key,'wp_elementor_get_atomic_style_schema',[],$session);
+   expect($r['ok']&&!empty($r['data']['schema']),'elementor_native_atomic_style_schema');
    $r=calltool($key,'wp_elementor_get_global_styles',[],$session);expect($r['ok'],'elementor_kit_read');
  });
  section('gutenberg',function()use($key,$session){

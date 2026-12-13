@@ -54,19 +54,40 @@ function parallel_file_writes(string $key,string $rel,string $sha,string $a,stri
 $times=[];$cases=[];
 try{
  if(!mkdir($dir,0755))throw new RuntimeException('fixture directory failed');
- for($i=0;$i<12;$i++){
+ for($i=0;$i<24;$i++){
   $orig='/* original '.$i.' */';file_put_contents($path,$orig);clearstatcache(true,$path);$sha=hash_file('sha256',$path);
   $a='/* A '.$i.' */'.str_repeat(' ',200000);$b='/* B '.$i.' */'.str_repeat(' ',200000);
   $t=hrtime(true);$r=parallel_file_writes($key,$rel,$sha,$a,$b);$times[]=(hrtime(true)-$t)/1e6;
-  $wins=count(array_filter($r,fn($v)=>$v['ok']&&$v['verified']&&$v['change_id']>0));
+  $winners=array_keys(array_filter($r,fn($v)=>$v['ok']&&$v['verified']&&$v['change_id']>0));
+  $wins=count($winners);
   clearstatcache(true,$path);$actual=hash_file('sha256',$path);
-  $ok=$wins===1&&in_array($actual,[hash('sha256',$a),hash('sha256',$b)],true);
+  $ok=$wins===1&&$actual===hash('sha256',[$a,$b][$winners[0]])&&
+      !$r[1-$winners[0]]['ok']&&$r[1-$winners[0]]['change_id']===0;
   expect($ok,'parallel_write_'.$i);$cases[]=['round'=>$i,'wins'=>$wins,'ok'=>$ok,'responses'=>$r];
+ }
+ // Deterministic contention: CLI holds the exact DB lock while an independent HTTP worker writes.
+ Cowboy_MCP_Tools::boot_domains();
+ file_put_contents($path,'locked fixture');clearstatcache(true,$path);
+ $lock=cowboy_mcp_webactueel_acquire_file_lock($rel);
+ if(is_wp_error($lock))$fail[]='controller_lock_unavailable';
+ else {
+  try {
+   $r=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'must not write','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true]);
+   expect(!$r['ok']&&file_get_contents($path)==='locked fixture','foreign_db_lock_blocks_write');
+  } finally {cowboy_mcp_webactueel_release_file_lock($lock);}
  }
  // A third-party write must cause a journal conflict, not overwrite the newer file.
  file_put_contents($path,'original');clearstatcache(true,$path);
  $r=calltool($key,'wp_write_file',['path'=>$rel,'content'=>'first change','expected_sha256'=>hash_file('sha256',$path),'confirm'=>true]);
  if($r['ok']&&($r['data']['change_id']??0)>0){
+  $lock=cowboy_mcp_webactueel_acquire_file_lock($rel);
+  if(is_wp_error($lock))$fail[]='controller_undo_lock_unavailable';
+  else {
+   try {
+    $u=calltool($key,'wp_undo_change',['change_id'=>(int)$r['data']['change_id'],'confirm'=>true]);
+    expect(!$u['ok']&&file_get_contents($path)==='first change','foreign_db_lock_blocks_undo');
+   } finally {cowboy_mcp_webactueel_release_file_lock($lock);}
+  }
   file_put_contents($path,'external later change');clearstatcache(true,$path);
   $u=calltool($key,'wp_undo_change',['change_id'=>(int)$r['data']['change_id'],'confirm'=>true]);
   expect(!$u['ok']&&file_get_contents($path)==='external later change','undo_conflict_preserves_later_edit');

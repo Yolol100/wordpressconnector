@@ -20,15 +20,32 @@ function get_option($name,$default=false){return $name==='cowboy_mcp_settings'?[
 function wp_json_encode($data,$flags=0){return json_encode($data,$flags);}
 class Cowboy_MCP_Auth {public static array $current_key_context=[];public static function log(...$a){return 1;}}
 class Cowboy_MCP_Audit_Log {public static function set_result(...$a){}public static function add_detail(...$a){}}
+class FixtureWpdb {
+    public ?string $held=null;
+    public bool $busy=false;
+    public bool $suppressed=false;
+    public function suppress_errors($value){$old=$this->suppressed;$this->suppressed=$value;return $old;}
+    public function prepare($sql,...$args){return [$sql,$args];}
+    public function get_var($q){
+        [$sql,$args]=$q;
+        if(str_contains($sql,'GET_LOCK')){if($this->busy)return '0';$this->held=$args[0];return '1';}
+        if(str_contains($sql,'IS_USED_LOCK'))return $this->held===$args[0]?'1':'0';
+        if(str_contains($sql,'RELEASE_LOCK')){if($this->held===$args[0])$this->held=null;return '1';}
+        throw new RuntimeException('Unexpected DB operation');
+    }
+}
+$GLOBALS['wpdb']=new FixtureWpdb();
 class Cowboy_MCP_Rollback {
     public static $batch_id=null;
     public static $mode='normal';
     public static function begin($name,$args,$annotations){
+        if($GLOBALS['wpdb']->held===null)throw new RuntimeException('Capture without lock');
         if(self::$mode==='missing')return null;
+        if(self::$mode==='lock_lost')$GLOBALS['wpdb']->held=null;
         $p=$GLOBALS['tmp'].'/'.$args['path'];
         return ['type'=>'file','before'=>is_file($p)?['content_b64'=>base64_encode(self::$mode==='mismatch'?'wrong':file_get_contents($p))]:null,'reason'=>null];
     }
-    public static function commit($capture,$result){return self::$mode==='commit_fail'?null:123;}
+    public static function commit($capture,$result){if($GLOBALS['wpdb']->held===null)throw new RuntimeException('Commit without lock');return self::$mode==='commit_fail'?null:123;}
     public static function discard($capture){}
 }
 class Cowboy_MCP_Security {
@@ -71,6 +88,14 @@ try {
     Cowboy_MCP_Rollback::$mode='mismatch';
     $res=$call($params);
     check(!empty($res['isError'])&&file_get_contents($path)==='original','mismatched capture refused');
+    check($GLOBALS['wpdb']->held===null,'lock released after refused capture');
+    $GLOBALS['wpdb']->busy=true;
+    $res=$call($params);
+    check(!empty($res['isError'])&&file_get_contents($path)==='original','lock contention refuses mutation');
+    $GLOBALS['wpdb']->busy=false;
+    Cowboy_MCP_Rollback::$mode='lock_lost';
+    $res=$call($params);
+    check(!empty($res['isError'])&&file_get_contents($path)==='original','lock loss refuses mutation');
     Cowboy_MCP_Rollback::$mode='normal';
     $res=$call($params);
     $body=json_decode($res['content'][0]['text'],true);
@@ -83,7 +108,8 @@ try {
     $res=$call($params);
     $body=json_decode($res['content'][0]['text'],true);
     check(!empty($res['isError'])&&$body['status']==='unknown'&&!$body['recovery_recorded']&&file_get_contents($path)==='original','journal failure never reported as verified success');
-    echo 'DISPATCH_CONTRACT_PASS '.$GLOBALS['checks']."/7\n";
+    check($GLOBALS['wpdb']->held===null&&!$GLOBALS['wpdb']->suppressed,'lock and database error mode restored');
+    echo 'DISPATCH_CONTRACT_PASS '.$GLOBALS['checks']."/11\n";
 } finally {
     foreach ([$path,$root.'/themes/fixture/new.css'] as $p) if (is_file($p)) unlink($p);
     rmdir($root.'/themes/fixture');rmdir($root.'/themes');rmdir($root);

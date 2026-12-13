@@ -1375,6 +1375,7 @@ class Cowboy_MCP_Rollback {
 		$exists = is_file( $full );
 		if ( file_exists( $full ) && ! $exists ) return new WP_Error( 'undo_failed', 'Recovery target is not a regular file.' );
 		if ( $state === null ) {
+			if ( ! cowboy_mcp_webactueel_file_lock_owned( cowboy_mcp_webactueel_file_lock_name( $full ) ) ) return new WP_Error( 'file_lock_lost', 'File recovery requires the exact target lock.' );
 			if ( $exists ) wp_delete_file( $full );
 			clearstatcache( true, $full );
 			return ! file_exists( $full ) && ! is_link( $full ) ? true : new WP_Error( 'undo_failed', 'Removal could not be verified.' );
@@ -1401,6 +1402,7 @@ class Cowboy_MCP_Rollback {
 			if ( is_wp_error( $current ) || $current !== $full ) return new WP_Error( 'undo_failed', 'Recovery target changed.' );
 			$policy = cowboy_mcp_webactueel_check_file_policy( $full );
 			if ( is_wp_error( $policy ) ) return $policy;
+			if ( ! cowboy_mcp_webactueel_file_lock_owned( cowboy_mcp_webactueel_file_lock_name( $full ) ) ) return new WP_Error( 'file_lock_lost', 'File recovery requires the exact target lock.' );
 			$placed = $exists ? @rename( $tmp, $full ) : @link( $tmp, $full );
 			if ( ! $placed ) return new WP_Error( 'undo_failed', 'Atomic recovery placement failed.' );
 			$actual = cowboy_mcp_webactueel_current_file_hash( $full );
@@ -1807,6 +1809,27 @@ class Cowboy_MCP_Rollback {
 	/* ── Undo engine ───────────────────────────────────────── */
 
 	public static function undo( int $change_id, bool $force = false, string $actor = 'mcp' ): array|WP_Error {
+		$row = self::get_row( $change_id );
+		if ( $row === null || $row['object_type'] !== 'file' || $row['status'] !== self::STATUS_ACTIVE ) {
+			return self::undo_locked( $change_id, $force, $actor );
+		}
+		if ( 'admin' !== $actor ) {
+			$denied = self::undo_policy( $row, $force );
+			if ( null !== $denied ) return $denied;
+		}
+		if ( class_exists( 'Cowboy_MCP_Tools' ) ) Cowboy_MCP_Tools::boot_domains();
+		if ( ! function_exists( 'cowboy_mcp_webactueel_acquire_file_lock' ) ) return new WP_Error( 'file_lock_unavailable', 'Guarded file locking is unavailable.' );
+		$lock = cowboy_mcp_webactueel_acquire_file_lock( (string) $row['object_id'] );
+		if ( is_wp_error( $lock ) ) return $lock;
+		try {
+			// Re-read status and current state after obtaining the lock.
+			return self::undo_locked( $change_id, $force, $actor, $lock );
+		} finally {
+			cowboy_mcp_webactueel_release_file_lock( $lock );
+		}
+	}
+
+	private static function undo_locked( int $change_id, bool $force, string $actor, ?string $file_lock = null ): array|WP_Error {
 		global $wpdb;
 		$row = self::get_row( $change_id );
 		if ( $row === null ) {
@@ -1827,6 +1850,12 @@ class Cowboy_MCP_Rollback {
 
 		$type = $row['object_type'];
 		$id   = $row['object_id'];
+		if ( 'file' === $type ) {
+			if ( $file_lock === null || ! function_exists( 'cowboy_mcp_webactueel_resolve_file_target' ) ) return new WP_Error( 'file_lock_unavailable', 'File undo requires its exact target lock.' );
+			$target = cowboy_mcp_webactueel_resolve_file_target( $id );
+			if ( is_wp_error( $target ) ) return $target;
+			if ( ! cowboy_mcp_webactueel_check_owned_file_lock( $target, $file_lock ) ) return new WP_Error( 'file_lock_lost', 'File lock ownership was lost before undo.' );
+		}
 
 		// ── Conflict check: has the object changed since this edit? ──
 		if ( $type === 'db_rows' ) {
@@ -1859,6 +1888,9 @@ class Cowboy_MCP_Rollback {
 		$restored = self::restore( $type, $id, $row['before_state'] );
 		if ( is_wp_error( $restored ) ) {
 			return $restored;
+		}
+		if ( $file_lock !== null && ! cowboy_mcp_webactueel_file_lock_owned( $file_lock ) ) {
+			return new WP_Error( 'file_lock_lost', 'Undo placement may have occurred but lock ownership was lost. Reconcile the file and journal before retrying.' );
 		}
 
 		// ── Journal the undo itself (redo capability) ──
