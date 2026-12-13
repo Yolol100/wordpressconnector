@@ -77,11 +77,25 @@ function cowboy_mcp_elementor_settings_risk( array $settings ): int {
     return $n;
 }
 
-/** element id => settings risk, over a stored Elementor tree. */
+/** Fingerprints of risky leaves, bound to their exact setting paths and values. */
+function cowboy_mcp_elementor_risky_values( array $settings, array $path = [] ): array {
+    $out = [];
+    foreach ( $settings as $key => $value ) {
+        $at = array_merge( $path, [ $key ] );
+        if ( is_array( $value ) ) {
+            $out = array_merge( $out, cowboy_mcp_elementor_risky_values( $value, $at ) );
+        } elseif ( is_string( $value ) && Cowboy_MCP_Security::value_risk( $value, (string) $key ) > 0 ) {
+            $out[] = hash( 'sha256', serialize( [ $at, $value ] ) );
+        }
+    }
+    return $out;
+}
+
+/** element id => exact risky settings fingerprints, over a stored Elementor tree. */
 function cowboy_mcp_elementor_risk_map( array $elements, array $map = [] ): array {
     foreach ( $elements as $el ) {
         if ( is_array( $el ) && isset( $el['id'] ) ) {
-            $map[ (string) $el['id'] ] = cowboy_mcp_elementor_settings_risk( is_array( $el['settings'] ?? null ) ? $el['settings'] : [] );
+            $map[ (string) $el['id'] ] = cowboy_mcp_elementor_risky_values( is_array( $el['settings'] ?? null ) ? $el['settings'] : [] );
         }
         if ( ! empty( $el['elements'] ) && is_array( $el['elements'] ) ) {
             $map = cowboy_mcp_elementor_risk_map( $el['elements'], $map );
@@ -92,7 +106,7 @@ function cowboy_mcp_elementor_risk_map( array $elements, array $map = [] ): arra
 
 /**
  * $stored_risk (cowboy_mcp_elementor_risk_map() of the saved tree) lets an element the
- * agent sends back unchanged keep content a human put there; only an increase counts.
+ * agent sends back unchanged keep content a human put there; new or modified risky values are refused.
  */
 function cowboy_mcp_elementor_validate_elements( array $elements, bool $allow_unfiltered = false, string $path = '', array $stored_risk = [] ): ?WP_Error {
     foreach ( $elements as $i => $el ) {
@@ -113,8 +127,8 @@ function cowboy_mcp_elementor_validate_elements( array $elements, bool $allow_un
             }
             // Every other setting, nested repeater items included: Elementor prints
             // many of them (text-editor `editor`, headings, link URLs) without kses.
-            $before = $stored_risk[ (string) ( $el['id'] ?? '' ) ] ?? 0;
-            if ( cowboy_mcp_elementor_settings_risk( $el['settings'] ) > $before ) {
+            $before = $stored_risk[ (string) ( $el['id'] ?? '' ) ] ?? [];
+            if ( array_diff( cowboy_mcp_elementor_risky_values( $el['settings'] ), $before ) ) {
                 return new WP_Error(
                     'unfiltered_html_blocked',
                     "Element at {$current_path} adds script-capable content to its settings. Pass allow_unfiltered_html: true to permit it (this writes markup that runs on the front end)."
@@ -364,12 +378,14 @@ return [
         /* ---------- Get Template ---------- */
 
         'wp_elementor_get_template' => function ( array $a ): array|WP_Error {
-            $template_id = (int) ( $a['template_id'] ?? 0 );
+            $template_id = $a['template_id'] ?? null;
+            if ( ! is_int( $template_id ) || $template_id <= 0 ) return new WP_Error( 'invalid_target', 'An exact positive template ID is required.' );
             $post        = get_post( $template_id );
             if ( ! $post || $post->post_type !== 'elementor_library' ) {
                 return new WP_Error( 'not_found', "Elementor template #{$template_id} not found." );
             }
 
+            if ( ! current_user_can( 'read_post', $template_id ) ) return new WP_Error( 'insufficient_caps', 'This Elementor template is not readable by the current user.' );
             $data = cowboy_mcp_elementor_get_content( $template_id );
             if ( is_wp_error( $data ) ) return $data;
 
@@ -387,7 +403,8 @@ return [
         /* ---------- Update Template ---------- */
 
         'wp_elementor_update_template' => function ( array $a ): array|WP_Error {
-            $template_id = (int) ( $a['template_id'] ?? 0 );
+            $template_id = $a['template_id'] ?? null;
+            if ( ! is_int( $template_id ) || $template_id <= 0 ) return new WP_Error( 'invalid_target', 'An exact positive template ID is required.' );
             $post        = get_post( $template_id );
             if ( ! $post || $post->post_type !== 'elementor_library' ) {
                 return new WP_Error( 'not_found', "Elementor template #{$template_id} not found." );
@@ -409,7 +426,13 @@ return [
 
             // Validate that all elements (including nested) have elType, and block raw
             // HTML/custom-code settings unless the caller explicitly opts in.
-            $allow_unfiltered = ! empty( $a['allow_unfiltered_html'] );
+            if ( array_key_exists( 'allow_unfiltered_html', $a ) && ! is_bool( $a['allow_unfiltered_html'] ) ) {
+                return new WP_Error( 'invalid_params', 'allow_unfiltered_html must be a boolean.' );
+            }
+            $allow_unfiltered = true === ( $a['allow_unfiltered_html'] ?? false );
+            if ( $allow_unfiltered && ! current_user_can( 'unfiltered_html' ) ) {
+                return new WP_Error( 'insufficient_caps', 'The current user cannot write unfiltered HTML.' );
+            }
             $stored           = cowboy_mcp_elementor_get_content( $template_id );
             $validation_error = cowboy_mcp_elementor_validate_elements( $elements, $allow_unfiltered, '', is_array( $stored ) ? cowboy_mcp_elementor_risk_map( $stored ) : [] );
             if ( $validation_error ) {
@@ -429,12 +452,14 @@ return [
         /* ---------- Get Page Content ---------- */
 
         'wp_elementor_get_page_content' => function ( array $a ): array|WP_Error {
-            $post_id = (int) ( $a['post_id'] ?? 0 );
+            $post_id = $a['post_id'] ?? null;
+            if ( ! is_int( $post_id ) || $post_id <= 0 ) return new WP_Error( 'invalid_target', 'An exact positive post ID is required.' );
             $post    = get_post( $post_id );
             if ( ! $post ) {
                 return new WP_Error( 'not_found', "Post #{$post_id} not found." );
             }
 
+            if ( ! current_user_can( 'read_post', $post_id ) ) return new WP_Error( 'insufficient_caps', 'This Elementor document is not readable by the current user.' );
             $edit_mode = get_post_meta( $post_id, '_elementor_edit_mode', true );
             if ( $edit_mode !== 'builder' ) {
                 return new WP_Error( 'not_elementor', "Post #{$post_id} is not using the Elementor builder." );
@@ -465,6 +490,7 @@ return [
                 return new WP_Error( 'elementor_error', 'No active Elementor kit found.' );
             }
 
+            if ( ! current_user_can( 'read_post', (int) $kit_id ) ) return new WP_Error( 'insufficient_caps', 'This Elementor kit is not readable by the current user.' );
             $settings = get_post_meta( $kit_id, '_elementor_page_settings', true );
             if ( ! is_array( $settings ) ) {
                 $settings = [];
