@@ -297,7 +297,7 @@ final class Settings {
 		wp_nonce_field( 'wpconnector_management_read' );
 		echo '<input type="hidden" name="action" value="wpconnector_management_read">';
 		foreach ( OutboundManagementRead::ACTIONS as $action ) {
-			$eligible = ! empty( $catalog[ $action ]['eligible'] ) && ( $catalog[ $action ]['mutation'] === ( OutboundManagementWrite::ACTION === $action ) ) &&
+			$eligible = ! empty( $catalog[ $action ]['eligible'] ) && ( ( OutboundManagementWrite::ACTION === $action ) === $catalog[ $action ]['mutation'] ) &&
 				empty( $catalog[ $action ]['sensitive'] ) && empty( $catalog[ $action ]['system_update'] );
 			if ( $stored ) {
 				$approved = null !== OutboundManagementAuthorization::authorization( $this->registry, $action );

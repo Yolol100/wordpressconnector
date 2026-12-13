@@ -41,7 +41,7 @@ final class OutboundManagementRead {
 		$catalog = $registry->catalog();
 		foreach ( self::ACTIONS as $action ) {
 			$descriptor = $catalog[ $action ] ?? null;
-			if ( ! is_array( $descriptor ) || $descriptor['mutation'] !== ( OutboundManagementWrite::ACTION === $action ) || $descriptor['sensitive'] || $descriptor['system_update'] ) {
+			if ( ! is_array( $descriptor ) || ( OutboundManagementWrite::ACTION === $action ) !== $descriptor['mutation'] || $descriptor['sensitive'] || $descriptor['system_update'] ) {
 				continue;
 			}
 			$grant = OutboundManagementAuthorization::authorization( $registry, $action );
@@ -109,7 +109,7 @@ final class OutboundManagementRead {
 				! sodium_crypto_sign_verify_detached( $signature, self::DOMAIN . "\njob\n" . $body, $server_key ) ) {
 				return null;
 			}
-			$job = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
+			$job  = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
 			$keys = array( 'aud', 'site', 'grant', 'nonce', 'epoch', 'job', 'lease', 'exp', 'action' );
 			if ( is_array( $job ) && OutboundManagementWrite::ACTION === ( $job['action'] ?? null ) ) {
 				$keys[] = 'payload';

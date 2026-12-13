@@ -147,7 +147,7 @@ final class OutboundManagementWrite {
 			$expect  = $job['payload']['expected_fingerprint'];
 			if ( ! self::snapshot_valid( $before ) || ! self::snapshot_valid( $after ) ||
 				! hash_equals( $expect, Fingerprint::make( $before ) ) ||
-				$after !== array_replace( $before, $payload['fields'] ) ) {
+				array_replace( $before, $payload['fields'] ) !== $after ) {
 				return array( 'status' => 'denied' );
 			}
 			$after_hash = Fingerprint::make( $after );
