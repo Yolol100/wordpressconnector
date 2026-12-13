@@ -81,8 +81,12 @@ try{
  $r=rpc($at,'initialize',['protocolVersion'=>'2025-11-25','capabilities'=>(object)[],'clientInfo'=>['name'=>'OAuth QA','version'=>'1']]);
  check($r['http']===200&&isset($r['data']['result']),'oauth_mcp_initialize');
  $r=rpc($at,'tools/list');
- $names=array_column($r['data']['result']['tools']??[],'name');
- check(in_array('wp_read_file',$names,true)&&!in_array('wp_write_file',$names,true),'oauth_readonly_registry');
+ $gateway=array_column($r['data']['result']['tools']??[],'name');
+ check(in_array('cowboy_discover',$gateway,true)&&in_array('cowboy_run',$gateway,true),'oauth_gateway_registry');
+ $r=rpc($at,'tools/call',['name'=>'cowboy_discover','arguments'=>['category'=>'files']]);
+ $catalog=json_decode($r['data']['result']['content'][0]['text']??'',true);
+ $names=array_column($catalog['tools']??[],'name');
+ check(in_array('wp_read_file',$names,true)&&!in_array('wp_write_file',$names,true)&&!in_array('wp_delete_file',$names,true),'oauth_readonly_registry');
  $r=rpc($at,'tools/call',['name'=>'wp_write_file','arguments'=>['path'=>'themes/qa.css','content'=>'synthetic','confirm'=>true]]);
  check($r['http']!==200||isset($r['data']['error'])||!empty($r['data']['result']['isError']),'oauth_write_denied');
  // Verify the resource binding directly on a deliberately wrong-audience fixture.
