@@ -145,6 +145,29 @@ test('OAuth reauthorization is limited to the already authorized pinned origin a
   assert.equal(db.prepare('SELECT write_granted FROM central_site_grants').get().write_granted,0);
 });
 
+test('expired undispatched canary remains inert and cannot be requeued',async t=>{
+  const {env,db,sitePublic,message,send,now}=await fixture(t);
+  const q=await fileCanaryTool(env,actor,origin);
+  const t0=now();
+  db.prepare('UPDATE outbound_file_canary_jobs SET created_at=?,expires_at=? WHERE id=?').run(t0-1801,t0-1,q.job_id);
+  const expired=await fileCanaryTool(env,actor,origin,q.job_id);
+  assert.equal(expired.status,'expired_not_dispatched');
+  assert.equal(expired.executed,false);
+  const before=db.prepare('SELECT * FROM outbound_file_canary_jobs WHERE id=?').get(q.job_id);
+  assert.equal((await send('poll',await message('poll'))).status,204);
+  assert.equal((await send('result',await message('result',{job:q.job_id,result:proof}))).status,403);
+  await assert.rejects(fileCanaryTool(env,actor,origin));
+  assert.deepEqual(db.prepare('SELECT * FROM outbound_file_canary_jobs WHERE id=?').get(q.job_id),before);
+  assert.equal(before.state,'queued');
+  for(const field of ['consent_id','path','dispatched_at','deadline','result'])assert.equal(before[field],null);
+  db.prepare('UPDATE outbound_read_bindings SET active=0 WHERE id=?').run(binding);
+  await assert.rejects(fileCanaryTool(env,actor,origin,q.job_id));
+  db.prepare('INSERT INTO outbound_read_bindings VALUES (?,?,?,?,?,?,1)').run('d'.repeat(32),tenant,site,subject,origin,sitePublic);
+  await assert.rejects(fileCanaryTool(env,actor,origin));
+  assert.equal(db.prepare('SELECT count(*) n FROM outbound_file_canary_jobs').get().n,1);
+  assert.equal(db.prepare('SELECT write_granted FROM central_site_grants').get().write_granted,0);
+});
+
 test('expired dispatch is unknown, never renewed; revoked binding cannot disclose or re-enqueue',async t=>{
   const {env,db,sitePublic,message,send,now}=await fixture(t);
   const q=await fileCanaryTool(env,actor,origin);
