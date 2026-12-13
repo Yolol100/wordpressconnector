@@ -15,6 +15,7 @@ if ( ! Cowboy_MCP_Tools::domain_available( __FILE__ ) ) {
 
 require_once COWBOY_MCP_PATH . 'includes/webactueel/elementor-atomic.php';
 require_once COWBOY_MCP_PATH . 'includes/webactueel/design-contrast.php';
+require_once COWBOY_MCP_PATH . 'includes/webactueel/elementor-schema.php';
 
 /**
  * Decode Elementor content from post meta.
@@ -193,6 +194,12 @@ function cowboy_mcp_elementor_summarize( array $elements, int $depth = 0 ): arra
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_elementor_get_widget_schema', '[Elementor] Read exact registered widget control types and bounded static option keys. Does not expose defaults or saved values.', [
+            'widget_type' => [ 'type' => 'string', 'required' => true ],
+        ], [ 'title' => 'Get Native Widget Schema', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+        Cowboy_MCP_Tools::tool( 'wp_elementor_get_atomic_style_schema', '[Elementor] Read actual native V4 atomic style prop types; omit properties for overview or request up to 30 details.', [
+            'properties' => [ 'type' => 'array', 'items' => [ 'type' => 'string' ] ],
+        ], [ 'title' => 'Get Native Atomic Style Schema', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
         Cowboy_MCP_Tools::tool( 'wp_elementor_audit_atomic_readiness', '[Elementor] Read-only V3/V4 element inventory, duplicate IDs and structural mapping coverage; no conversion or style-parity claim.', [
             'post_id' => [ 'type' => 'integer', 'required' => true ],
         ], [ 'title' => 'Audit Elementor Atomic Readiness', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
@@ -303,6 +310,8 @@ return [
     ],
 
     'handlers' => [
+        'wp_elementor_get_widget_schema' => '\Webactueel\Cowboy\Elementor\Schema\widget',
+        'wp_elementor_get_atomic_style_schema' => '\Webactueel\Cowboy\Elementor\Schema\atomic_styles',
         'wp_elementor_audit_atomic_readiness' => function ( array $a ): array|WP_Error {
             $id = $a['post_id'] ?? null;
             if ( ! is_int( $id ) || $id <= 0 || ! get_post( $id ) || ! current_user_can( 'read_post', $id ) ) {
