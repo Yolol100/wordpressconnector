@@ -116,18 +116,51 @@ async function main() {
     check('browser_readonly_write_refused',r.status!==200||!!r.data?.error||r.data?.result?.isError===true);
   });
   await section('wordpress_admin',async()=>{
-    stage='settings';
-    await page.goto(base+'/wp-admin/options-general.php?page=cowboy-mcp&tab=settings',{waitUntil:'domcontentloaded'});
-    if(await page.locator('#user_login').count()){
+    // Visit the normal activation landing first; its one-time redirect must not
+    // silently replace the requested Settings tab. Never disable that behavior.
+    const landing=base+'/wp-admin/options-general.php?page=cowboy-mcp';
+    const settings=landing+'&tab=settings';
+    const adminDiagnostic=async(label,response)=>{
+      const u=new URL(page.url());
+      const info=await page.evaluate(()=>({
+        login:!!document.querySelector('#user_login'),
+        wpAdmin:!!document.querySelector('#wpadminbar'),
+        console:!!document.querySelector('.wrap.cmcp'),
+        tabCount:document.querySelectorAll('.cmcp-tab').length,
+        selected:[...document.querySelectorAll('.cmcp-tab[aria-current=page]')].map(x=>x.textContent.trim()),
+        critical:/critical error/i.test(document.body?.innerText||''),
+        denied:/not allowed to access this page/i.test(document.body?.innerText||''),
+        ready:document.readyState
+      }));
+      console.log('BROWSER_ADMIN_DIAGNOSTIC '+JSON.stringify({label,status:response?.status()??null,local:u.origin===base,path:u.origin===base?u.pathname:'nonlocal',tab:u.searchParams.get('tab')==='settings'?'settings':'other',...info}));
+      return info;
+    };
+    stage='admin_landing_navigation';
+    let response=await page.goto(landing,{waitUntil:'domcontentloaded'});
+    let info=await adminDiagnostic('landing',response);
+    if(info.login){
+      stage='admin_login';
       await page.locator('#user_login').fill(fixture.login);
       await page.locator('#user_pass').fill(fixture.password);
-      await page.locator('#wp-submit').click();
+      await Promise.all([page.waitForURL(u=>u.origin===base&&u.pathname.startsWith('/wp-admin/')),page.locator('#wp-submit').click()]);
+      response=await page.goto(landing,{waitUntil:'domcontentloaded'});
+      info=await adminDiagnostic('landing_after_login',response);
     }
-    await page.locator('.cmcp .cmcp-tab[aria-current=page]').waitFor({state:'visible'});
-    check('native_admin_settings_visible',(await page.locator('.cmcp .cmcp-tab[aria-current=page]').innerText()).trim()==='Settings');
+    check('native_admin_landing_http',response?.ok()&&info.wpAdmin&&!info.critical&&!info.denied);
+    stage='admin_landing_console';
+    await page.locator('.wrap.cmcp .cmcp-tabs').waitFor({state:'visible'});
+    check('native_admin_connections_visible',await page.locator('.cmcp-tab[aria-current=page]').innerText()==='Connections');
+    stage='settings_navigation';
+    await Promise.all([page.waitForURL(u=>u.origin===base&&u.searchParams.get('tab')==='settings'),page.locator('.cmcp .cmcp-tab').filter({hasText:'Settings'}).click()]);
+    info=await adminDiagnostic('settings_after_click',null);
+    stage='settings_render';
+    await page.locator('.cmcp-settings-form').waitFor({state:'visible'});
+    check('native_admin_settings_visible',(await page.locator('.cmcp-tab[aria-current=page]').innerText()).trim()==='Settings');
+    check('native_admin_safe_defaults',await page.locator('#cmcp-safe-mode').isChecked()&&!(await page.locator('#cmcp-power-mode').isChecked())&&await page.locator('#cmcp-rate-limit').inputValue()==='120');
+    stage='connections_navigation';
     await page.locator('.cmcp .cmcp-tab').filter({hasText:'Connections'}).click();
-    await page.locator('.cmcp .cmcp-tab[aria-current=page]').waitFor({state:'visible'});
-    check('native_admin_connections_tab',(await page.locator('.cmcp .cmcp-tab[aria-current=page]').innerText()).trim()==='Connections');
+    await page.locator('.cmcp-tab[aria-current=page]').filter({hasText:'Connections'}).waitFor({state:'visible'});
+    check('native_admin_connections_tab',(await page.locator('.cmcp-tab[aria-current=page]').innerText()).trim()==='Connections');
   });
   await section('elementor_frontend_browser',async()=>{
     stage='frontend';

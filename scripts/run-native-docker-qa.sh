@@ -269,7 +269,17 @@ if [ "$qa_profile" = browser ]; then
   docker cp "$tmp/browser" "$browser:/tmp/wa-browser"
   docker cp "$tmp/source/tests/docker/browser-acceptance.cjs" "$browser:/tmp/wa-browser/browser-acceptance.cjs"
   docker exec -u 0 "$browser" chown -R pwuser:pwuser /tmp/wa-browser
-  docker exec -i -u pwuser "$browser" node /tmp/wa-browser/browser-acceptance.cjs <"$tmp/browser-fixture.json"
+  if ! docker exec -i -u pwuser "$browser" node /tmp/wa-browser/browser-acceptance.cjs <"$tmp/browser-fixture.json"; then
+    # Only fatal classifications and plugin/core filename:line; never log
+    # request URLs, authorization values, full PHP stack or fixture secrets.
+    docker logs "$wp" 2>&1 | python3 -c 'import re,sys
+for line in sys.stdin:
+    if "PHP Fatal error" in line or "PHP Parse error" in line:
+        kind=re.search(r"Uncaught (?:[A-Za-z_\\\\]+)",line)
+        loc=re.search(r"(/var/www/html/(?:wp-content/plugins/[a-zA-Z0-9_./-]+|wp-includes/[a-zA-Z0-9_./-]+|wp-admin/[a-zA-Z0-9_./-]+))(?::| on line )(\d+)",line)
+        print("BROWSER_PHP_FATAL",kind.group(0) if kind else "PHP error",loc.group(1)+":"+loc.group(2) if loc else "location unavailable")'
+    exit 1
+  fi
   echo BROWSER_QA_PASS
   exit 0
 fi
