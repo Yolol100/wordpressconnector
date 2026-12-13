@@ -82,11 +82,6 @@ try {
 add_action('muplugins_loaded',static function(){
  if(get_option('blogname')!=='Webactueel Docker QA'||wp_parse_url(home_url(),PHP_URL_HOST)!=='qa.invalid')return;
  add_filter('pre_wp_mail','__return_true',PHP_INT_MAX);
- add_shortcode('wa_qa_atomic_render',static function($atts){
-  $id=absint($atts['id']??0);
-  if(get_post_type($id)!=='elementor_library'||get_post_meta($id,'_wa_qa_render_fixture',true)!=='1')return '';
-  return \Elementor\Plugin::$instance->frontend->get_builder_content_for_display($id,true);
- });
 });
 PHP;
  if(file_exists($mu)||file_put_contents($mu,$fixture,LOCK_EX)!==strlen($fixture))throw new RuntimeException('QA fixture setup failed');
@@ -112,21 +107,33 @@ PHP;
   update_post_meta($id,'_elementor_template_type','container');
   update_post_meta($id,'_elementor_version',ELEMENTOR_VERSION);
   update_post_meta($id,'_wa_qa_render_fixture','1');
-  // The template is the Connector mutation target. Render the same V4 document
-  // through a native wp-page document: Elementor's frontend document resolver
-  // treats library "container" templates differently from ordinary page docs.
-  // Keep those two acceptance targets separate instead of relying on a custom
-  // shortcode to impersonate Elementor's own page rendering.
+  // The library document is the Connector mutation target. Frontend rendering
+  // uses a separate real wp-page document with the same native V4 element tree.
+  // This avoids asking Elementor's frontend resolver to render a library
+  // "container" template as though it were a published page.
   Cowboy_MCP_Tools::boot_domains();
+  update_option('permalink_structure','/%postname%/');
+  global $wp_rewrite;
+  $wp_rewrite->init();flush_rewrite_rules(true);
   $page=qa_post('page','Disposable V4 Rendering');
   update_post_meta($page,'_elementor_edit_mode','builder');
   update_post_meta($page,'_elementor_template_type','wp-page');
   update_post_meta($page,'_elementor_version',ELEMENTOR_VERSION);
-  $pageDocument=$provider->documents->get($page);
-  expect($pageDocument->save(['elements'=>$old])===true&&cowboy_mcp_elementor_get_content($page)===$old,'atomic_native_page_fixture_saved');
-  $render=static function()use($page){clean_post_cache($page);return local_http('/?page_id='.$page);};
+  $setPageElements=static function(array $elements)use($page):bool{
+   $json=wp_json_encode($elements,JSON_UNESCAPED_SLASHES);
+   if(!is_string($json))return false;
+   update_post_meta($page,'_elementor_data',wp_slash($json));
+   clean_post_cache($page);
+   return cowboy_mcp_elementor_get_content($page)===$elements;
+  };
+  expect($setPageElements($old),'atomic_native_page_fixture_saved');
+  $permalink=wp_parse_url(get_permalink($page));
+  $renderPath=(string)($permalink['path']??'/');
+  if(isset($permalink['query']))$renderPath.='?'.$permalink['query'];
+  $render=static fn()=>local_http($renderPath);
   $before=$render();
-  echo 'ATOMIC_FRONTEND_BASELINE '.json_encode(['http'=>$before['http'],'bytes'=>strlen($before['body']),'old_heading'=>str_contains($before['body'],'WAAtomicAlphaOld'),'removed_heading'=>str_contains($before['body'],'WAAtomicRemoveMe')],JSON_THROW_ON_ERROR).PHP_EOL;
+  $locationPath=wp_parse_url($before['headers']['location']??'',PHP_URL_PATH);
+  echo 'ATOMIC_FRONTEND_BASELINE '.json_encode(['http'=>$before['http'],'bytes'=>strlen($before['body']),'location_path'=>is_string($locationPath)?$locationPath:null,'old_heading'=>str_contains($before['body'],'WAAtomicAlphaOld'),'removed_heading'=>str_contains($before['body'],'WAAtomicRemoveMe')],JSON_THROW_ON_ERROR).PHP_EOL;
   if(!expect($before['http']===200&&str_contains($before['body'],'WAAtomicAlphaOld')&&str_contains($before['body'],'WAAtomicRemoveMe'),'atomic_baseline_frontend_http'))throw new RuntimeException('Native Elementor V4 page baseline did not render');
   $r=calltool($ro,'wp_elementor_get_template',['template_id'=>$id]);
   expect($r['ok']&&($r['data']['elements']??null)===$old,'atomic_read_exact');
@@ -142,7 +149,7 @@ PHP;
   $row=Cowboy_MCP_Rollback::get_row($cid);
   $docBefore=Cowboy_MCP_Rollback::snapshot('elementor_template',(string)$id);
   expect(($row['object_type']??'')==='elementor_template'&&($row['after_hash']??'')===Cowboy_MCP_Rollback::state_hash($docBefore),'atomic_scoped_journal');
-  expect($pageDocument->save(['elements'=>$new])===true&&cowboy_mcp_elementor_get_content($page)===$new,'atomic_native_page_updated');
+  expect($setPageElements($new),'atomic_native_page_updated');
   $after=$render();$html=$after['body'];
   clean_post_cache($id);
   $wholeAfter=Cowboy_MCP_Rollback::snapshot('post',(string)$id);
@@ -178,12 +185,12 @@ PHP;
   clean_post_cache($id);
   expect($r['ok']&&($r['data']['verified']??false)===true&&$read['ok']&&($read['data']['elements']??null)===$old&&get_post_meta($id,'_elementor_data',true)===wp_json_encode($old),'atomic_undo_exact');
   expect(get_post_meta($id,'_wa_qa_independent_meta',true)==='keep-later-change','atomic_unrelated_metadata_preserved');
-  expect($pageDocument->save(['elements'=>$old])===true&&cowboy_mcp_elementor_get_content($page)===$old,'atomic_native_page_restored');
+  expect($setPageElements($old),'atomic_native_page_restored');
   $restored=$render();expect($restored['http']===200&&str_contains($restored['body'],'WAAtomicAlphaOld')&&str_contains($restored['body'],'WAAtomicRemoveMe')&&!str_contains($restored['body'],'WAAtomicAdded')&&!str_contains($restored['body'],'WAAtomicAlphaMoved'),'atomic_restored_frontend');
   if($redo>0){
    $r=calltool($key,'wp_undo_change',['change_id'=>$redo,'confirm'=>true,'dry_run'=>false]);
    $read=calltool($key,'wp_elementor_get_template',['template_id'=>$id]);
-   expect($pageDocument->save(['elements'=>$new])===true&&cowboy_mcp_elementor_get_content($page)===$new,'atomic_native_page_redone');
+   expect($setPageElements($new),'atomic_native_page_redone');
    $rendered=$render();
    expect($r['ok']&&($r['data']['verified']??false)===true&&$read['ok']&&($read['data']['elements']??null)===$new&&str_contains($rendered['body'],'WAAtomicAlphaMoved')&&!str_contains($rendered['body'],'WAAtomicRemoveMe'),'atomic_redo_rendered');
    clean_post_cache($id);expect(get_post_meta($id,'_wa_qa_independent_meta',true)==='keep-later-change','atomic_redo_preserves_unrelated_metadata');
