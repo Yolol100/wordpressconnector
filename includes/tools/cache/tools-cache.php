@@ -93,10 +93,17 @@ function cowboy_mcp_cache_safe_features( string $provider ): array {
     // W3TC 2.11.x persists configuration in its native config store, not
     // necessarily in a WordPress option. Only request our fixed feature keys.
     $native = 'w3tc' === $provider && function_exists( 'w3tc_config' ) ? w3tc_config() : null;
+    // LiteSpeed's native Conf reader resolves typed configured values/defaults;
+    // raw wp_options can be absent or encode a disabled boolean as an empty string.
+    // Ask only our fixed keys, using the provider's original/configured value.
+    $ls_native = 'litespeed' === $provider && is_callable( [ '\LiteSpeed\Conf', 'get_instance' ] )
+        ? \LiteSpeed\Conf::get_instance() : null;
     $settings = [];
     foreach ( $keys as $key ) {
         $value = 'litespeed' === $provider
-            ? get_option( 'litespeed.conf.' . $key, null )
+            ? ( is_object( $ls_native ) && is_callable( [ $ls_native, 'conf' ] )
+                ? $ls_native->conf( $key, true )
+                : get_option( 'litespeed.conf.' . $key, null ) )
             : ( is_object( $native ) && is_callable( [ $native, 'get' ] )
                 ? $native->get( $key )
                 : ( is_array( $raw ) ? ( $raw[$key] ?? null ) : null ) );
@@ -307,7 +314,7 @@ return [
                 'provider' => $provider['provider'],
                 'version' => $provider['version'],
                 'settings' => $settings,
-                'note' => 'Allowlisted boolean stored feature flags only; absent values are unknown, not disabled. Not a complete or live configuration audit.',
+                'note' => 'Allowlisted boolean configured feature flags only (native provider defaults may be included); absent values are unknown, not disabled. Not a complete or live configuration audit.',
             ];
         },
     ],

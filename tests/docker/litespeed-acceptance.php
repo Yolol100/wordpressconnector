@@ -47,8 +47,10 @@ try{
  $owner=key_for('Disposable LiteSpeed owner');$ro=key_for('Disposable LiteSpeed reader',['mode'=>'read_only']);
  $p=toolcall($ro,'wp_cache_get_provider');qa($p['ok']&&!$p['cached']&&($p['data']['provider']??'')==='litespeed'&&($p['data']['version']??'')==='7.9.5','native_provider_identity');
  $settings=toolcall($ro,'wp_cache_get_settings');$flags=$settings['data']['settings']??[];qa($settings['ok']&&!$settings['cached']&&is_array($flags)&&count(array_filter($flags,'is_bool'))===count($flags),'native_settings_safe_projection');
+ echo 'LITESPEED_SETTINGS_FLAGS '.json_encode($flags,JSON_THROW_ON_ERROR).PHP_EOL;
  qa(($flags['cache']??null)===true&&($flags['cache-priv']??null)===false,'native_settings_exact_cache_flags');
- $policy=['all_pages'=>get_option('litespeed.conf.purge-post_p',null),'recent_post_pages'=>get_option('litespeed.conf.purge-post_pwrp',null)];
+ $conf=\LiteSpeed\Conf::get_instance();
+ $policy=['all_pages'=>$conf->conf('purge-post_p',true),'recent_post_pages'=>$conf->conf('purge-post_pwrp',true)];
  echo 'LITESPEED_STRICT_POLICY '.json_encode($policy,JSON_THROW_ON_ERROR).PHP_EOL;
  qa(in_array($policy['all_pages'],[0,'0',false,''],true)&&in_array($policy['recent_post_pages'],[0,'0',false,''],true),'native_strict_scope_fixture_config');
  $a=fixture('target');$b=fixture('unrelated');$home=fixture('home');update_option('show_on_front','page');update_option('page_on_front',$home['id']);$home['path']='/';

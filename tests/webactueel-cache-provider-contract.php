@@ -55,8 +55,23 @@ $settings=$d['handlers']['wp_cache_get_settings']([]);
 qa_check(($settings['provider']??'')===$mode&&isset($settings['settings']),$mode.'_allowlisted_settings');
 qa_check(!array_key_exists('secret',$settings['settings']??[]),$mode.'_secret_omitted');
 if($mode==='litespeed'){
+ // Keep the legacy stored-option fallback test above, then expose the actual
+ // provider-shaped configuration reader with contrary stored values.
+ class FixtureNativeLiteSpeedConf {
+  public static function get_instance(): self {return new self();}
+  public function conf(string $key,bool $original=false) {
+   if(!$original)throw new RuntimeException('Expected native configured value');
+   return ['cache'=>true,'cache-priv'=>false,'cache-mobile'=>true][$key]??null;
+  }
+ }
+ class_alias(FixtureNativeLiteSpeedConf::class,'LiteSpeed\Conf');
+ $GLOBALS['qa_options']['litespeed.conf.cache']='0';
+ $GLOBALS['qa_options']['litespeed.conf.cache-priv']='';
+ $settings=$d['handlers']['wp_cache_get_settings']([]);
+ qa_check(($settings['settings']['cache']??null)===true&&($settings['settings']['cache-priv']??null)===false&&($settings['settings']['cache-mobile']??null)===true,'litespeed_native_typed_configuration');
+ qa_check(count($settings['settings'])===3&&!array_key_exists('secret',$settings['settings']),'litespeed_native_fixed_allowlist');
  $GLOBALS['qa_hooks']['litespeed_purge_url']=false;
  $unsupported=$d['handlers']['wp_cache_flush'](['scope'=>'home']);
  qa_check(is_wp_error($unsupported)&&$unsupported->code==='unsupported','litespeed_missing_hook_refused');
 }
-echo strtoupper(str_replace('-','_',$mode)).'_CACHE_PROVIDER_CONTRACT_PASS '.$GLOBALS['qa_passed'].'/'.($mode==='litespeed'?10:9).PHP_EOL;
+echo strtoupper(str_replace('-','_',$mode)).'_CACHE_PROVIDER_CONTRACT_PASS '.$GLOBALS['qa_passed'].'/'.($mode==='litespeed'?12:9).PHP_EOL;
