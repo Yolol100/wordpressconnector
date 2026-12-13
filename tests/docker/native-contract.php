@@ -75,6 +75,54 @@ try {
   $c=calltool($key,'wp_cache_get_inventory',[],$session);
   expect($c['ok']&&count($c['data']['providers']??[])===9,'royal_cache_inventory_native');
   $c=calltool($read,'wp_cache_get_inventory');expect($c['ok'],'readonly_inventory');
+  // A true read-only batch preserves the old connector's useful narrow workflow,
+  // without giving a read-only credential access to the mutating general batch.
+  $readPosts=[];$batchScope=null;
+  try{
+    foreach([['publish',''],['publish','fixture-password'],['draft','']] as $i=>$state){
+      $id=wp_insert_post(['post_type'=>'page','post_status'=>$state[0],'post_password'=>$state[1],
+        'post_title'=>'WABatchFixture '.$i,'post_content'=>'WABatchContent '.$i],true);
+      if(is_wp_error($id)||!is_int($id)||$id<1)throw new RuntimeException('Read batch fixture failed');
+      $readPosts[]=$id;
+    }
+    update_post_meta($readPosts[0],'wa_batch_private_fixture','must not be returned');
+    $get=['name'=>'wp_get_post','arguments'=>['post_id'=>$readPosts[0]]];
+    $list=['name'=>'wp_list_posts','arguments'=>['post_type'=>'page','status'=>'publish','search'=>'WABatchFixture','orderby'=>'ID','order'=>'ASC','per_page'=>10]];
+    $b=calltool($read,'wp_read_batch',['calls'=>[$get,$list]]);
+    $items=$b['data']['results']??[];
+    expect($b['ok']&&($b['data']['all_succeeded']??false)&&count($items)===2&&($items[0]['index']??null)===0&&($items[1]['index']??null)===1&&
+      ($items[0]['data']['ID']??null)===$readPosts[0]&&($items[0]['data']['content']??null)==='WABatchContent 0'&&
+      !isset($items[0]['data']['meta'],$items[0]['data']['author'])&&array_column($items[1]['data']['posts']??[],'ID')===[$readPosts[0]]&&
+      ($items[1]['data']['filtered']??null)===1,'read_batch_native_readonly_exact_order_and_projection');
+    $cases=[
+      'mutation'=>['name'=>'wp_update_post','arguments'=>['post_id'=>$readPosts[0],'title'=>'not allowed']],
+      'nested'=>['name'=>'cowboy_run','arguments'=>['tool'=>'wp_get_post','arguments'=>['post_id'=>$readPosts[0]]]],
+      'wrong_id'=>['name'=>'wp_get_post','arguments'=>['post_id'=>(string)$readPosts[0]]],
+      'password'=>['name'=>'wp_get_post','arguments'=>['post_id'=>$readPosts[1]]],
+      'draft'=>['name'=>'wp_get_post','arguments'=>['post_id'=>$readPosts[2]]],
+      'bad_list'=>['name'=>'wp_list_posts','arguments'=>['status'=>'draft']],
+      'limit'=>['name'=>'wp_list_posts','arguments'=>['per_page'=>51]],
+    ];
+    foreach($cases as $label=>$bad){
+      $b=calltool($read,'wp_read_batch',['calls'=>[$get,$bad]]);
+      expect(!$b['ok'],'read_batch_refuses_'.$label);
+    }
+    $b=calltool($read,'wp_read_batch',['calls'=>array_fill(0,26,$get)]);expect(!$b['ok'],'read_batch_count_bound');
+    $batchScope=Cowboy_MCP_Auth::generate_key('Disposable batch-only scope',['mode'=>'custom','allowed_tools'=>['wp_read_batch']]);
+    $b=calltool($batchScope['key'],'wp_read_batch',['calls'=>[$get]]);
+    expect(!$b['ok'],'read_batch_cannot_widen_custom_scope');
+    Cowboy_MCP_Tools::boot_domains();
+    $seen=0;$hook=static function($allowed,$name)use(&$seen){if($name==='wp_get_post')$seen++;return $allowed;};
+    add_filter('cowboy_mcp_tool_allowed',$hook,10,2);
+    try{
+      $r=Cowboy_MCP_Tools::call_tool(['name'=>'wp_read_batch','arguments'=>['calls'=>[$get,$cases['mutation']]]]);
+      expect($seen===0&&(is_wp_error($r)||!empty($r['isError'])),'read_batch_all_leaves_preflight_before_dispatch');
+    }finally{remove_filter('cowboy_mcp_tool_allowed',$hook,10);}
+    expect(get_post($readPosts[0])->post_title==='WABatchFixture 0'&&get_post_meta($readPosts[0],'wa_batch_private_fixture',true)==='must not be returned','read_batch_fixtures_unchanged');
+  }finally{
+    if(is_array($batchScope))Cowboy_MCP_Auth::revoke_key($batchScope['id']);
+    foreach($readPosts as $id)wp_delete_post($id,true);
+  }
   Cowboy_MCP_Tools::boot_domains();
   expect(cowboy_mcp_cache_get_provider()===null,'cache_native_no_page_provider');
   $c=calltool($key,'wp_cache_flush',['confirm'=>true,'dry_run'=>false],$session);
