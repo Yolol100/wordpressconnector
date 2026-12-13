@@ -125,7 +125,22 @@ PHP;
   if(!expect($r['ok']&&$cid>0,'atomic_add_edit_move_remove_journal'))throw new RuntimeException('Atomic connector mutation rejected');
   $r=calltool($key,'wp_elementor_get_template',['template_id'=>$id]);
   expect($r['ok']&&($r['data']['elements']??null)===$new,'atomic_document_roundtrip');
+  clean_post_cache($id);
+  $wholeBefore=Cowboy_MCP_Rollback::snapshot('post',(string)$id);
+  $row=Cowboy_MCP_Rollback::get_row($cid);
+  $docBefore=Cowboy_MCP_Rollback::snapshot('elementor_template',(string)$id);
+  expect(($row['object_type']??'')==='elementor_template'&&($row['after_hash']??'')===Cowboy_MCP_Rollback::state_hash($docBefore),'atomic_scoped_journal');
   $after=$render();$html=$after['body'];
+  clean_post_cache($id);
+  $wholeAfter=Cowboy_MCP_Rollback::snapshot('post',(string)$id);
+  $docAfter=Cowboy_MCP_Rollback::snapshot('elementor_template',(string)$id);
+  $changedMeta=[];
+  foreach(array_unique(array_merge(array_keys($wholeBefore['meta']??[]),array_keys($wholeAfter['meta']??[])))as $k){
+   if(($wholeBefore['meta'][$k]??null)!==($wholeAfter['meta'][$k]??null))$changedMeta[]=$k;
+  }
+  sort($changedMeta);
+  echo 'ATOMIC_RENDER_DIAGNOSTIC '.json_encode(['changed_meta_keys'=>$changedMeta,'whole_post_hash_changed'=>Cowboy_MCP_Rollback::state_hash($wholeBefore)!==Cowboy_MCP_Rollback::state_hash($wholeAfter),'document_hash_unchanged'=>Cowboy_MCP_Rollback::state_hash($docBefore)===Cowboy_MCP_Rollback::state_hash($docAfter)],JSON_THROW_ON_ERROR).PHP_EOL;
+  expect(Cowboy_MCP_Rollback::state_hash($docBefore)===Cowboy_MCP_Rollback::state_hash($docAfter),'atomic_render_not_document_conflict');
   $dom=new DOMDocument();$errors=libxml_use_internal_errors(true);
   try{$loaded=$dom->loadHTML($html,LIBXML_NONET);$xp=new DOMXPath($dom);
    $h2=$xp->query('//h2[contains(normalize-space(.),"WAAtomicAdded")]');
@@ -133,10 +148,32 @@ PHP;
    expect($after['http']===200&&$loaded&&$h2->length===1&&$h3->length===1&&!str_contains($html,'WAAtomicRemoveMe')&&!str_contains($html,'WAAtomicAlphaOld'),'atomic_native_html_added_changed_removed');
    expect(strpos($html,'WAAtomicAdded')!==false&&strpos($html,'WAAtomicAlphaMoved')!==false&&strpos($html,'WAAtomicAdded')<strpos($html,'WAAtomicAlphaMoved'),'atomic_native_render_order');
   }finally{libxml_clear_errors();libxml_use_internal_errors($errors);}
+  // A later real document edit must remain protected; unrelated metadata must not be
+  // overwritten. Restore only our synthetic competing edit before the valid undo.
+  $afterRaw=get_post_meta($id,'_elementor_data',true);
+  $foreign=$new;$foreign[1]['elements'][0]['settings']['title']=\Elementor\Modules\AtomicWidgets\PropTypes\Escaped_Html_Prop_Type::generate('WAAtomicIndependentEdit');
+  $foreignRaw=wp_json_encode($foreign);
+  update_post_meta($id,'_elementor_data',wp_slash($foreignRaw));
+  update_post_meta($id,'_wa_qa_independent_meta','keep-later-change');
+  $conflict=calltool($key,'wp_undo_change',['change_id'=>$cid,'confirm'=>true,'dry_run'=>false]);
+  clean_post_cache($id);
+  expect(!$conflict['ok']&&get_post_meta($id,'_elementor_data',true)===$foreignRaw,'atomic_real_edit_conflict_preserved');
+  update_post_meta($id,'_elementor_data',wp_slash($afterRaw));
   $r=calltool($key,'wp_undo_change',['change_id'=>$cid,'confirm'=>true,'dry_run'=>false]);
+  $redo=(int)($r['data']['redo_change_id']??0);
   $read=calltool($key,'wp_elementor_get_template',['template_id'=>$id]);
-  expect($r['ok']&&$read['ok']&&($read['data']['elements']??null)===$old,'atomic_undo_exact');
+  clean_post_cache($id);
+  expect($r['ok']&&($r['data']['verified']??false)===true&&$read['ok']&&($read['data']['elements']??null)===$old&&get_post_meta($id,'_elementor_data',true)===wp_json_encode($old),'atomic_undo_exact');
+  expect(get_post_meta($id,'_wa_qa_independent_meta',true)==='keep-later-change','atomic_unrelated_metadata_preserved');
   $restored=$render();expect($restored['http']===200&&str_contains($restored['body'],'WAAtomicAlphaOld')&&str_contains($restored['body'],'WAAtomicRemoveMe')&&!str_contains($restored['body'],'WAAtomicAdded')&&!str_contains($restored['body'],'WAAtomicAlphaMoved'),'atomic_restored_frontend');
+  if($redo>0){
+   $r=calltool($key,'wp_undo_change',['change_id'=>$redo,'confirm'=>true,'dry_run'=>false]);
+   $read=calltool($key,'wp_elementor_get_template',['template_id'=>$id]);
+   $rendered=$render();
+   expect($r['ok']&&($r['data']['verified']??false)===true&&$read['ok']&&($read['data']['elements']??null)===$new&&str_contains($rendered['body'],'WAAtomicAlphaMoved')&&!str_contains($rendered['body'],'WAAtomicRemoveMe'),'atomic_redo_rendered');
+   clean_post_cache($id);expect(get_post_meta($id,'_wa_qa_independent_meta',true)==='keep-later-change','atomic_redo_preserves_unrelated_metadata');
+  }else{expect(false,'atomic_redo_rendered');expect(false,'atomic_redo_preserves_unrelated_metadata');}
+
  });
  section('checkout-hpos',function()use($key,$ro){
   global $products,$orders;

@@ -94,7 +94,7 @@ class Cowboy_MCP_Rollback {
 		'wp_update_post'        => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
 		'wp_delete_post'        => [ 'type' => 'post', 'action' => 'delete', 'id_arg' => 'post_id' ],
 		'wp_restore_revision'   => [ 'type' => 'post', 'action' => 'update', 'parent_of_arg' => 'revision_id' ],
-		'wp_elementor_update_template'      => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'template_id' ],
+		'wp_elementor_update_template'      => [ 'type' => 'elementor_template', 'action' => 'update', 'id_arg' => 'template_id' ],
 		'wp_elementor_update_global_styles' => [ 'type' => 'post', 'action' => 'update' ], // kit id resolved below
 		'wp_beaver_update_layout'           => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
 		'wp_beaver_update_settings'         => [ 'type' => 'option', 'action' => 'update', 'static_id' => '_fl_builder_settings' ],
@@ -672,6 +672,7 @@ class Cowboy_MCP_Rollback {
 			'option'    => $id,
 			'seo_row' => ( $id !== null ? ( get_the_title( (int) $id ) ?: "post #{$id}" ) : 'post' ) . ' (AIOSEO)',
 			'post', 'media' => $state['post']['post_title'] ?? ( $id !== null ? "post #{$id}" : null ),
+			'elementor_template' => $id !== null ? "Elementor template #{$id}" : null,
 			'acf_value' => 'ACF ' . str_replace( '@', ' on ', (string) $id ),
 			'term'    => $state['term']['name'] ?? $id,
 			'comment' => $id !== null ? "comment #{$id}" : null,
@@ -723,6 +724,20 @@ class Cowboy_MCP_Rollback {
 				ksort( $meta );
 				return [ 'row' => is_array( $row ) ? $row : null, 'meta' => $meta ];
 			}
+
+			case 'elementor_template':
+				// Only journal the exact meta the template tool changes. A frontend
+				// render can regenerate CSS, page assets and element-cache metadata.
+				// Unrelated metadata is never part of this restore or its conflict hash.
+				$target = (int) $id > 0 ? get_post( (int) $id ) : null;
+				if ( ! $target || $target->post_type !== 'elementor_library' ) {
+					return null;
+				}
+				return [
+					'post_id' => (int) $target->ID,
+					'post_type' => $target->post_type,
+					'data_values' => get_post_meta( (int) $id, '_elementor_data', false ),
+				];
 
 			case 'post':
 			case 'media':
@@ -969,6 +984,9 @@ class Cowboy_MCP_Rollback {
 
 			case 'seo_row':
 				return self::restore_seo_row( (int) $id, $state );
+
+			case 'elementor_template':
+				return self::restore_elementor_template( (int) $id, $state );
 
 			case 'post':
 				$r = self::restore_post( (int) $id, $state );
@@ -1232,6 +1250,71 @@ class Cowboy_MCP_Rollback {
 			wp_cache_delete( 'active_widgets', 'siteorigin_widgets' );
 			delete_transient( 'siteorigin_panels_widgets' );
 		}
+	}
+
+	/**
+	 * Inverse of wp_elementor_update_template only. Do not update the post row,
+	 * delete/recreate its unrelated metadata, or restore stale generated assets.
+	 * Legacy whole-post journal entries keep their original semantics.
+	 */
+	private static function restore_elementor_template( int $id, ?array $state ): bool|WP_Error {
+		$target = $id > 0 ? get_post( $id ) : null;
+		if ( ! $target || $target->post_type !== 'elementor_library' ||
+			$state === null || ( $state['post_id'] ?? null ) !== $id ||
+			( $state['post_type'] ?? null ) !== 'elementor_library' ) {
+			return new WP_Error( 'invalid_target', 'The original Elementor template target is missing or invalid.' );
+		}
+		if ( ! current_user_can( 'edit_post', $id ) ) {
+			return new WP_Error( 'insufficient_caps', 'The current user cannot edit this Elementor template.' );
+		}
+		if ( ! class_exists( '\Elementor\Plugin' ) ||
+			! is_callable( [ \Elementor\Plugin::$instance->files_manager ?? null, 'clear_cache' ] ) ||
+			! function_exists( 'cowboy_mcp_elementor_validate_elements' ) ) {
+			return new WP_Error( 'undo_unsupported', 'The native Elementor restore and cache APIs are unavailable.' );
+		}
+		$values = $state['data_values'] ?? null;
+		$current = get_post_meta( $id, '_elementor_data', false );
+		if ( ! is_array( $values ) || count( $values ) > 1 ||
+			! is_array( $current ) || count( $current ) > 1 ||
+			( $values !== [] && ! array_key_exists( 0, $values ) ) ) {
+			return new WP_Error( 'recovery_corrupt', 'Ambiguous or invalid Elementor document state; nothing restored.' );
+		}
+		if ( $values !== [] ) {
+			$raw = $values[0];
+			$tree = is_string( $raw ) ? json_decode( $raw, true ) : $raw;
+			if ( ! is_array( $tree ) ) {
+				return new WP_Error( 'recovery_corrupt', 'Captured Elementor document is not valid JSON data.' );
+			}
+			$audit = \Webactueel\Cowboy\Elementor\audit_tree( $tree );
+			if ( is_wp_error( $audit ) || ! empty( $audit['duplicate_ids'] ) ) {
+				return new WP_Error( 'recovery_corrupt', 'Captured Elementor element structure is invalid.' );
+			}
+			$live = cowboy_mcp_elementor_get_content( $id );
+			$validation = cowboy_mcp_elementor_validate_elements(
+				$tree,
+				current_user_can( 'unfiltered_html' ),
+				'',
+				is_array( $live ) ? cowboy_mcp_elementor_risk_map( $live ) : []
+			);
+			if ( is_wp_error( $validation ) ) return $validation;
+			update_post_meta( $id, '_elementor_data', wp_slash( $raw ) );
+		} elseif ( $current !== [] ) {
+			delete_post_meta( $id, '_elementor_data' );
+		}
+		if ( get_post_meta( $id, '_elementor_data', false ) !== $values ) {
+			return new WP_Error( 'elementor_restore_unverified', 'Elementor document readback differs from the captured state. Reconcile before retrying.' );
+		}
+		// Same native generated-asset invalidation as the existing template write.
+		// Do not invoke a page-cache, CDN or database purge.
+		try {
+			\Elementor\Plugin::$instance->files_manager->clear_cache();
+		} catch ( \Throwable $e ) {
+			return new WP_Error( 'elementor_restore_unverified', 'Document restored but generated asset invalidation failed. Reconcile before retrying.' );
+		}
+		if ( get_post_meta( $id, '_elementor_data', false ) !== $values ) {
+			return new WP_Error( 'elementor_restore_unverified', 'Elementor document changed during cache invalidation. Reconcile before retrying.' );
+		}
+		return true;
 	}
 
 	private static function restore_post( int $post_id, ?array $state ): bool|WP_Error {
