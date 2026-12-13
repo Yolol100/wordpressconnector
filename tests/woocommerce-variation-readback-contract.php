@@ -262,7 +262,24 @@ foreach (array('create', 'update') as $action) {
     if ($beforeCalls !== $GLOBALS['product_save_calls'] || isset($preview['_rollback'])) {
         throw new RuntimeException('Product preview caused a write.');
     }
-    $result = $adapter->$method($payload, array('dry_run' => false));
+    $context = array('dry_run' => false);
+    if ('update' === $action) {
+        $concurrent = new WC_Product_Simple(101);
+        $concurrent->set_name('Concurrent product name');
+        $GLOBALS['product_saved'] = $concurrent;
+        try {
+            $adapter->$method($payload, $context + array('expected_prewrite_fingerprint' => $preview['_current_fingerprint']));
+            throw new LogicException('WooCommerce accepted a stale guarded product request.');
+        } catch (RuntimeException $error) {
+            if ('Native target changed after the confirmed state check.' !== $error->getMessage()) { throw $error; }
+        }
+        if ($beforeCalls !== $GLOBALS['product_save_calls'] || 'Concurrent product name' !== $GLOBALS['product_saved']->get_name()) {
+            throw new RuntimeException('A stale WooCommerce request reached save or overwrote concurrent product data.');
+        }
+        $GLOBALS['product_saved'] = null;
+        $context['expected_prewrite_fingerprint'] = $preview['_current_fingerprint'];
+    }
+    $result = $adapter->$method($payload, $context);
     $after = 'create' === $action ? $result['product'] : $result['after'];
     if (101 !== $after['id'] || 'simple' !== $after['type'] || 'New product' !== $after['name']
         || !isset($result['_rollback']['action']) || $beforeCalls + 1 !== $GLOBALS['product_save_calls']) {

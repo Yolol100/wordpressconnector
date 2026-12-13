@@ -33,6 +33,25 @@ final class Fingerprint {
 	}
 
 	/**
+	 * Verify an independently observed adapter snapshot against the state
+	 * already confirmed by Runner. Legacy calls without a state guard keep
+	 * their existing behavior. An invalid or changed supplied guard fails closed.
+	 *
+	 * @param array $state Native before-image.
+	 * @param array $context Trusted execution context.
+	 * @throws \RuntimeException If the supplied guard no longer matches.
+	 */
+	public static function assert_prewrite_state( array $state, array $context ): void {
+		if ( ! array_key_exists( 'expected_prewrite_fingerprint', $context ) ) {
+			return;
+		}
+		$expected = $context['expected_prewrite_fingerprint'];
+		if ( ! is_string( $expected ) || ! hash_equals( self::make( $state ), $expected ) ) {
+			throw new \RuntimeException( 'Native target changed after the confirmed state check.' );
+		}
+	}
+
+	/**
 	 * Normalize associative arrays for deterministic fingerprinting.
 	 *
 	 * @param mixed $value Data to normalize recursively.

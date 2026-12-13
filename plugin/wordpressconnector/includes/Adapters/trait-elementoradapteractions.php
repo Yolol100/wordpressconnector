@@ -196,6 +196,8 @@ trait ElementorAdapterActions {
 			return $result;
 		}
 
+		Fingerprint::assert_prewrite_state( $before, $context );
+
 		$readback         = $this->apply_existing_document_mutation(
 			(int) $post->ID,
 			array(),

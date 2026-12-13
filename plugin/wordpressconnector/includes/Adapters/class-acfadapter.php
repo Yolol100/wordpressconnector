@@ -205,6 +205,8 @@ final class AcfAdapter {
 			return $result;
 		}
 
+		Fingerprint::assert_prewrite_state( $before, $context );
+
 		foreach ( $fields as $field => $value ) {
 			if ( false === update_field( (string) $field, $value, $target ) ) {
 				$current = get_field( (string) $field, $target, false );

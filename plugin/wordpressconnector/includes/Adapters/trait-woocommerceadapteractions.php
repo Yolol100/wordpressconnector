@@ -272,6 +272,8 @@ trait WooCommerceAdapterActions {
 			return $result;
 		}
 
+		Fingerprint::assert_prewrite_state( $before, $context );
+
 		$this->apply_product( $product, $payload );
 		$saved_id = $product->save();
 		if ( $id !== $saved_id || $id !== $product->get_id() ) {

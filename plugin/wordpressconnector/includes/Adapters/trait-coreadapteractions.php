@@ -159,6 +159,8 @@ trait CoreAdapterActions {
 			return $result;
 		}
 
+		Fingerprint::assert_prewrite_state( $before, $context );
+
 		$updated = wp_update_post( wp_slash( $fields ), true );
 		if ( is_wp_error( $updated ) || $fields['ID'] !== $updated ) {
 			throw new RuntimeException( 'WordPress post update failed.' );

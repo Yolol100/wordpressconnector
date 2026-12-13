@@ -41,4 +41,15 @@ $assertSame(
     'Invalid fingerprint must be canonicalized before HMAC.'
 );
 
-echo "fingerprint canonicalization and site-token contract OK\n";
+// The adapter guard uses exactly the fingerprint already checked by Runner.
+Fingerprint::assert_prewrite_state($ordered, array());
+Fingerprint::assert_prewrite_state($reordered, array('expected_prewrite_fingerprint' => $expected));
+foreach (array(null, false, 123, array(), '', str_repeat('0', 64), strtoupper($expected)) as $invalidGuard) {
+    try {
+        Fingerprint::assert_prewrite_state($ordered, array('expected_prewrite_fingerprint' => $invalidGuard));
+        throw new LogicException('Malformed or stale adapter guard was accepted.');
+    } catch (RuntimeException $error) {
+        $assertSame('Native target changed after the confirmed state check.', $error->getMessage(), 'Adapter guard diagnostic changed.');
+    }
+}
+echo "fingerprint canonicalization, site-token and native prewrite guard contract OK\n";

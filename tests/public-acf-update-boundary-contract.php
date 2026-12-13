@@ -57,10 +57,18 @@ function acf_get_field($key)
 }
 function get_field($key, $postId, $format = false)
 {
-    return 'old-value';
+    return $GLOBALS['native_acf_guard_values'][(string) $key] ?? 'old-value';
+}
+function get_fields($postId = false, $format = true): array
+{
+    return $GLOBALS['native_acf_guard_values'] ?? array();
 }
 function update_field($key, $value, $postId): bool
 {
+    if (isset($GLOBALS['native_acf_guard_values'])) {
+        ++$GLOBALS['native_acf_guard_writes'];
+        $GLOBALS['native_acf_guard_values'][(string) $key] = $value;
+    }
     return true;
 }
 function update_option($key, $value, $autoload = null): bool { return true; }
@@ -193,4 +201,31 @@ foreach (array('source_action', 'public_repository_mode', 'getRecord') as $needl
     }
 }
 
-echo "Public ACF update boundary contract OK.\n";
+// Also exercise the actual native ACF adapter, independent of the public
+// transport double above. All mutations here are isolated fixture values.
+Policy::setPublicRepositoryContext(false);
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/Input.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/class-acfadapter.php';
+$nativeAcf = new \Webactueel\WordPressConnector\Adapters\AcfAdapter();
+$key = 'field_portfolio_stat_1_value';
+$GLOBALS['native_acf_guard_values'] = array($key => 'Original');
+$GLOBALS['native_acf_guard_writes'] = 0;
+$nativePayload = array('post_id' => 4470, 'fields' => array($key => 'Proposed'));
+$nativePreview = $nativeAcf->update($nativePayload, array('dry_run' => true));
+$GLOBALS['native_acf_guard_values'][$key] = 'Concurrent';
+try {
+    $nativeAcf->update($nativePayload, array('dry_run' => false, 'expected_prewrite_fingerprint' => $nativePreview['_current_fingerprint']));
+    throw new LogicException('Native ACF accepted a stale guarded request.');
+} catch (RuntimeException $error) {
+    if ('Native target changed after the confirmed state check.' !== $error->getMessage()) { throw $error; }
+}
+if (0 !== $GLOBALS['native_acf_guard_writes'] || 'Concurrent' !== $GLOBALS['native_acf_guard_values'][$key]) {
+    throw new RuntimeException('A stale ACF request reached update_field().');
+}
+$nativePreview = $nativeAcf->update($nativePayload, array('dry_run' => true));
+$nativeResult = $nativeAcf->update($nativePayload, array('dry_run' => false, 'expected_prewrite_fingerprint' => $nativePreview['_current_fingerprint']));
+if (1 !== $GLOBALS['native_acf_guard_writes'] || 'Proposed' !== $nativeResult['after'][$key] ||
+    'Concurrent' !== $nativeResult['_rollback']['payload']['fields'][$key]) {
+    throw new RuntimeException('Native ACF guarded write, readback or rollback changed.');
+}
+echo "Public ACF update boundary and native prewrite guard contract OK.\n";

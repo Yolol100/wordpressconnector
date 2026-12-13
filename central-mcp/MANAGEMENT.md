@@ -62,7 +62,7 @@ local approval. Queries are fixed; output is allowlisted. Password-protected,
 hidden or unpublished objects, raw content, file bytes, field values, orders,
 customers and secrets are not returned. The
 catalog exposes registered metadata separately from transport support and
-current local approval. The existing Connection tab offers these three
+current local approval. The existing Connection tab offers these eight
 inventory actions and the independently selected bounded mutation below.
 Inventory grants never confer write permission. Local approvals are
 bound to the current read enrollment, exact descriptors, owner, expiry and
@@ -103,7 +103,15 @@ the auth Worker additionally requires the same approved app client pin in
 OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. Neither flag is enabled by this change.
 A read-only enrollment, a file canary consent or the native action catalog
 never authorizes a write. Other registered mutations are not exposed by this
-profile.
+profile. Native post.update, elementor.patch_element, acf.update and
+woocommerce.product.update now independently compare their observed before
+image with Runner's confirmed prewrite fingerprint before provider mutation.
+This hardening closes a stale-state check gap in the existing native actions;
+it does not authorize or expose them through the central app. Filesystem
+replacement retains its existing mandatory byte-checksum and readback guard.
+The general result redaction, grant model, and deployed transport remain
+unchanged. The remaining native management integration and recovery proofs
+are still required.
 
 The currently deployed central app has only the limited identity-read and
 single approved staging-file-test surfaces; the native management port and

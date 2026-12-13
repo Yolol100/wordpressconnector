@@ -195,4 +195,25 @@ try {
     }
 }
 
-echo "public Elementor target boundary contract OK\n";
+// Exercise a real adapter snapshot and the rejection before any Elementor
+// provider mutation. The fixture intentionally has no Elementor save API.
+require_once $root . '/plugin/wordpressconnector/includes/Support/Json.php';
+require_once $root . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
+$GLOBALS['elementor_guard_tree'] = array(array('id' => 'abc123', 'elType' => 'widget', 'widgetType' => 'heading', 'settings' => array('title' => 'Original'), 'elements' => array()));
+function get_post_meta($id, $key, $single = false) {
+    return '_elementor_data' === $key ? json_encode($GLOBALS['elementor_guard_tree']) : '';
+}
+function get_post_type($id) { return get_post($id)->post_type; }
+$guardPayload = array('id' => 202, 'element_id' => 'abc123', 'settings' => array('title' => 'Proposed'));
+$guardPreview = $elementorAdapter->patchElement($guardPayload, array('dry_run' => true));
+$GLOBALS['elementor_guard_tree'][0]['settings']['title'] = 'Concurrent';
+try {
+    $elementorAdapter->patchElement($guardPayload, array('dry_run' => false, 'expected_prewrite_fingerprint' => $guardPreview['_current_fingerprint']));
+    throw new LogicException('Native Elementor accepted a stale guarded request.');
+} catch (RuntimeException $error) {
+    if ('Native target changed after the confirmed state check.' !== $error->getMessage()) { throw $error; }
+}
+if ('Concurrent' !== $GLOBALS['elementor_guard_tree'][0]['settings']['title']) {
+    throw new RuntimeException('Concurrent Elementor state was not preserved.');
+}
+echo "public Elementor target boundary and native prewrite guard contract OK\n";
