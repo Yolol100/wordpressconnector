@@ -27,12 +27,38 @@ function cowboy_mcp_cache_get_provider(): ?array {
     return null;
 }
 
+/**
+ * Availability predicates adapted from Royal MCP's GPL-2.0-or-later free
+ * integrations (WPFastestCache, SiteGroundOptimizer, Breeze, Autoptimize,
+ * RedisCache, WPOptimize), revision 938cc157a18792063359c27c646e2691443d6b44.
+ * No provider settings, secrets or cache mutations are accessed.
+ */
+function cowboy_mcp_webactueel_cache_inventory(): array {
+    $checks = [
+        'wp-rocket' => function_exists( 'rocket_clean_domain' ),
+        'litespeed' => class_exists( 'LiteSpeed_Cache_API' ) || defined( 'LSCWP_V' ),
+        'w3tc' => defined( 'W3TC_VERSION' ),
+        'wp-fastest-cache' => class_exists( 'WpFastestCache', false ) && function_exists( 'wpfc_clear_all_cache' ),
+        'siteground-optimizer' => function_exists( 'sg_cachepress_purge_everything' ) && function_exists( 'sg_cachepress_purge_cache' ) && class_exists( '\SiteGround_Optimizer\Options\Options' ),
+        'breeze' => defined( 'BREEZE_VERSION' ) && class_exists( 'Breeze_Admin', false ),
+        'autoptimize' => defined( 'AUTOPTIMIZE_PLUGIN_VERSION' ) && class_exists( 'autoptimizeCache' ) && method_exists( 'autoptimizeCache', 'clearall' ),
+        'redis-object-cache' => defined( 'WP_REDIS_VERSION' ) && function_exists( 'redis_object_cache' ),
+        'wp-optimize' => defined( 'WPO_VERSION' ) && function_exists( 'WP_Optimize' ) && class_exists( 'WP_Optimize' ) && class_exists( 'WPO_Page_Cache' ),
+    ];
+    $providers = [];
+    foreach ( $checks as $id => $available ) {
+        $providers[] = [ 'provider' => $id, 'api_available' => $available ];
+    }
+    return [ 'providers' => $providers, 'note' => 'API availability only; not proof that caching is enabled or that purge works.' ];
+}
+
 /* ================================================================
  *  Tool definitions & handlers
  * ================================================================ */
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_cache_get_inventory', '[Cache] Detect nine cache provider APIs, including WP Fastest Cache, SiteGround, Breeze, Autoptimize, Redis and WP-Optimize. No purge or credential access.', [], [ 'title' => 'Get Cache Inventory', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
         Cowboy_MCP_Tools::tool( 'wp_cache_get_provider', '[Cache] Detect which page-cache plugin is active (WP Rocket, LiteSpeed Cache, or W3 Total Cache) and its version. Returns provider "none" when no supported plugin is active.', [], [
             'title'           => 'Get Cache Provider',
             'readOnlyHint'    => true,
@@ -83,6 +109,12 @@ return [
     ],
 
     'handlers' => [
+        'wp_cache_get_inventory' => function ( array $a ): array|WP_Error {
+            if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ) {
+                return new WP_Error( 'insufficient_caps', 'Cache inventory requires the site or network administrator.' );
+            }
+            return cowboy_mcp_webactueel_cache_inventory();
+        },
         /* ---------- Get Provider ---------- */
 
         'wp_cache_get_provider' => function ( array $a ): array {
