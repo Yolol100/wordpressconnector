@@ -13,17 +13,26 @@ $plugin=$old?'wordpressconnector/wordpressconnector.php':'webactueel-mcp/cowboy-
 $info=get_plugin_data(WP_PLUGIN_DIR.'/'.$plugin,false,false);
 if(!is_plugin_active($plugin)||($info['Version']??null)!==$expected||count(get_option('active_plugins'))!==1)exit(5);
 wp_set_current_user(1);
-$ids=[];$keyId=null;$appId=null;$header=null;$rpcId=0;$session=null;
+$ids=[];$keyId=null;$appId=null;$header=null;$rpcId=0;$session=null;$lastRequestStart=null;
+const COMPARISON_MIN_REQUEST_GAP_NS=600000000;
 $targetRoute=$old?'/webactueel-wordpress-connector/v1/mcp':'/cowboy-mcp/v1/endpoint';
 function need($v,string $name):void{if(!$v)throw new RuntimeException($name);}
 function rpc(string $method,array $params=[],bool $auth=true):array{
- global $header,$rpcId,$session,$targetRoute;
+ global $header,$rpcId,$session,$targetRoute,$lastRequestStart;
  $id=++$rpcId;$message=['jsonrpc'=>'2.0','id'=>$id,'method'=>$method,'params'=>(object)$params];
  $h=['Content-Type: application/json','Accept: application/json, text/event-stream','MCP-Protocol-Version: 2025-11-25'];
  if($auth)$h[]=$header;
  if($auth&&$session!==null&&$method!=='initialize')$h[]='Mcp-Session-Id: '.$session;
  $rh=[];$ch=curl_init('https://qa.invalid/?rest_route='.rawurlencode($targetRoute));
  curl_setopt_array($ch,[CURLOPT_RESOLVE=>['qa.invalid:443:127.0.0.1'],CURLOPT_CAINFO=>'/etc/ssl/certs/wa-qa.crt',CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_PROXY=>'',CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode($message,JSON_THROW_ON_ERROR),CURLOPT_HTTPHEADER=>$h,CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_TIMEOUT=>15,CURLOPT_HEADERFUNCTION=>static function($c,$s)use(&$rh){if(str_contains($s,':')){[$k,$v]=explode(':',$s,2);$rh[strtolower(trim($k))]=trim($v);}return strlen($s);}]);
+ // Pace both variants identically below the normal 120 requests/minute
+ // limit (maximum about 100/minute). Do not include pacing in curl timing.
+ if($lastRequestStart!==null){
+  while(($remaining=COMPARISON_MIN_REQUEST_GAP_NS-(hrtime(true)-$lastRequestStart))>0){
+   usleep((int)ceil($remaining/1000));
+  }
+ }
+ $lastRequestStart=hrtime(true);
  $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$time=curl_getinfo($ch,CURLINFO_TOTAL_TIME);$verify=curl_getinfo($ch,CURLINFO_SSL_VERIFYRESULT);curl_close($ch);
  need(is_string($raw)&&$verify===0,'TLS/HTTP request failed');
  $j=json_decode($raw,true);
@@ -133,7 +142,7 @@ try{
  global $wpdb;
  $unchanged=fixture_fingerprint($ids)===$hash;
  need($unchanged,'Read benchmark modified fixture');
- echo 'COMPARISON_RESULT '.json_encode(['variant'=>$variant,'plugin_version'=>$expected,'runtime'=>[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()],'fixture_sha256'=>$hash,'sample_count'=>30,'anonymous_denied'=>true,'fixture_unchanged'=>$unchanged,'catalog_count'=>$count,'id_sort'=>$idSort,'metrics'=>$metrics],JSON_THROW_ON_ERROR).PHP_EOL;
+ echo 'COMPARISON_RESULT '.json_encode(['variant'=>$variant,'plugin_version'=>$expected,'runtime'=>[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()],'fixture_sha256'=>$hash,'sample_count'=>30,'min_request_gap_ms'=>600,'anonymous_denied'=>true,'fixture_unchanged'=>$unchanged,'catalog_count'=>$count,'id_sort'=>$idSort,'metrics'=>$metrics],JSON_THROW_ON_ERROR).PHP_EOL;
 }catch(Throwable $e){fwrite(STDERR,'COMPARISON_FAILURE '.$variant.' '.$e->getMessage().PHP_EOL);exit(1);}
 finally{
  if($appId!==null)WP_Application_Passwords::delete_application_password(1,$appId);
