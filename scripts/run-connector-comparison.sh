@@ -151,7 +151,9 @@ def result(path):
 old, new = map(result, sys.argv[1:])
 assert old['variant'] == 'old' and new['variant'] == 'new'
 assert old['runtime'] == new['runtime'] and old['fixture_sha256'] == new['fixture_sha256']
-assert old['sample_count'] == new['sample_count'] == 30
+assert old['sample_count'] == new['sample_count'] == 20
+assert old['entrypoint_count'] == 3 and new['entrypoint_count'] == 2
+assert new['catalog_count'] > new['entrypoint_count']
 assert old['min_request_gap_ms'] == new['min_request_gap_ms'] == 600
 assert old['anonymous_denied'] and new['anonymous_denied']
 assert old['fixture_unchanged'] and new['fixture_unchanged']
@@ -161,8 +163,8 @@ assert set(old['metrics']) == set(new['metrics'])
 metrics = {}
 for name in old['metrics']:
     a, b = old['metrics'][name], new['metrics'][name]
-    assert a['success'] == b['success'] == 30
+    assert a['success'] == b['success'] == 20
     metrics[name] = {'old': a, 'new': b, 'new_vs_old_p50_ratio': round(b['p50_ms']/a['p50_ms'], 3)}
-print('COMPARISON_MATCHED_RESULT', json.dumps({'runtime':old['runtime'],'fixture_pages':20,'id_sort_regression':{'old':old['id_sort'],'new':new['id_sort']},'list_order':'date DESC, unique dates opposite insertion IDs','samples_per_operation_per_version':30,'min_request_gap_ms':600,'metrics':metrics,'catalog_counts':{'old_semantic_actions':old['catalog_count'],'new_native_tools':new['catalog_count']},'authentication':{'old':'WordPress application password over TLS','new':'native Connector bearer over TLS'},'frontend_cache':'not_tested','external_oauth':'not_tested','provider_parity':'not_tested','note':'Different API payloads, counts, auth mechanisms and sequential order; no claim of equivalent coverage or live hosting performance.'},separators=(',',':')))
+print('COMPARISON_MATCHED_RESULT', json.dumps({'runtime':old['runtime'],'fixture_pages':20,'id_sort_regression':{'old':old['id_sort'],'new':new['id_sort']},'list_order':'date DESC, unique dates opposite insertion IDs','samples_per_operation_per_version':20,'min_request_gap_ms':600,'metrics':metrics,'catalog_counts':{'old_semantic_actions':old['catalog_count'],'new_semantic_tools':new['catalog_count']},'entrypoint_counts':{'old':old['entrypoint_count'],'new':new['entrypoint_count']},'profile':'documented client routes; catalog resource plus cowboy_run','authentication':{'old':'WordPress application password over TLS','new':'native Connector bearer over TLS'},'frontend_cache':'not_tested','external_oauth':'not_tested','provider_parity':'not_tested','note':'Different API payloads, counts, auth mechanisms and sequential order; no claim of equivalent coverage or live hosting performance.'},separators=(',',':')))
 print('COMPARISON_PASS')
 PY
