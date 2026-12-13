@@ -239,7 +239,8 @@ return [
                 'post_status'    => sanitize_key( $a['status'] ?? 'any' ),
                 'posts_per_page' => $per_page,
                 'paged'          => $page,
-                'orderby'        => sanitize_key( $a['orderby'] ?? 'date' ),
+                // WP_Query requires the case-sensitive ID orderby token.
+                'orderby'        => 'id' === sanitize_key( $a['orderby'] ?? 'date' ) ? 'ID' : sanitize_key( $a['orderby'] ?? 'date' ),
                 'order'          => strtoupper( $a['order'] ?? 'DESC' ) === 'ASC' ? 'ASC' : 'DESC',
             ];
 

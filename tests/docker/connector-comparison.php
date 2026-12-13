@@ -44,7 +44,7 @@ function call_tool(string $name,array $args=[]):array{
 }
 function fixture_fingerprint(array $ids):string{
  $records=[];
- foreach($ids as $id){clean_post_cache($id);$p=get_post($id);need($p instanceof WP_Post,'Missing fixture');$records[]=[$p->post_title,$p->post_content,$p->post_status,$p->post_type];}
+ foreach($ids as $id){clean_post_cache($id);$p=get_post($id);need($p instanceof WP_Post,'Missing fixture');$records[]=[$p->post_title,$p->post_content,$p->post_status,$p->post_type,$p->post_date,$p->post_date_gmt];}
  return hash('sha256',wp_json_encode($records));
 }
 function operation(string $name):array{
@@ -62,7 +62,7 @@ function operation(string $name):array{
   return [$r,count($items)];
  }
  $target=$ids[19];
- $filter=['post_type'=>'page','status'=>'publish','search'=>'WAQACOMPARISON','per_page'=>10,'page'=>1,'orderby'=>'ID','order'=>'DESC'];
+ $filter=['post_type'=>'page','status'=>'publish','search'=>'WAQACOMPARISON','per_page'=>10,'page'=>1,'orderby'=>'date','order'=>'DESC'];
  if($name==='get_page'){
   if($old){[$r,$d]=call_tool('wordpress_connector_execute',['action'=>'post.get','payload'=>['id'=>$target],'dry_run'=>true,'confirm'=>false]);need(($d['ok']??false)===true,'Legacy read failed');$p=$d['data']['post']??[];}
   else{[$r,$p]=call_tool('wp_get_post',['post_id'=>$target]);}
@@ -72,7 +72,7 @@ function operation(string $name):array{
  if($name==='list_pages'){
   if($old){[$r,$d]=call_tool('wordpress_connector_execute',['action'=>'post.list','payload'=>$filter,'dry_run'=>true,'confirm'=>false]);need(($d['ok']??false)===true,'Legacy list failed');$d=$d['data']??[];$items=$d['items']??[];}
   else{[$r,$d]=call_tool('wp_list_posts',$filter);$items=$d['posts']??[];}
-  need(($d['total']??null)===20&&array_column($items,$old?'id':'ID')===array_slice(array_reverse($ids),0,10),'Wrong page list');
+  need(($d['total']??null)===20&&array_column($items,$old?'id':'ID')===array_slice($ids,0,10),'Wrong date-ordered page list');
   return [$r,0];
  }
  throw new RuntimeException('Unknown benchmark operation');
@@ -81,7 +81,7 @@ function pct(array $v,float $p):float{sort($v,SORT_NUMERIC);return round($v[max(
 try{
  add_filter('pre_wp_mail','__return_true');
  for($i=1;$i<=20;$i++){
-  $id=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'WAQACOMPARISON '.$i,'post_name'=>'waqa-comparison-'.$i,'post_content'=>'<p>'.str_repeat('Fixture content '.$i.'. ',64).'</p>','post_date'=>'2025-01-01 12:00:00','post_date_gmt'=>'2025-01-01 12:00:00'],true);
+  $id=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'WAQACOMPARISON '.$i,'post_name'=>'waqa-comparison-'.$i,'post_content'=>'<p>'.str_repeat('Fixture content '.$i.'. ',64).'</p>','post_date'=>sprintf('2025-01-%02d 12:00:00',21-$i),'post_date_gmt'=>sprintf('2025-01-%02d 12:00:00',21-$i)],true);
   need(is_int($id)&&$id>0,'Fixture creation failed');$ids[]=$id;
  }
  $hash=fixture_fingerprint($ids);
@@ -99,6 +99,20 @@ try{
  need(in_array($negative['http'],[401,403],true),'Anonymous request was not refused');
  $cases=['initialize','catalog','get_page','list_pages'];
  operation('initialize');
+ // Independent ID ordering regression: deliberately reverse the relationship
+ // between insertion IDs and unique dates, so date fallback cannot pass.
+ // The exact archived baseline is diagnostic only; candidate must pass.
+ $idSort=[];
+ foreach(['ASC','DESC'] as $direction){
+  $idFilter=['post_type'=>'page','status'=>'publish','search'=>'WAQACOMPARISON','per_page'=>10,'page'=>1,'orderby'=>'ID','order'=>$direction];
+  if($old){[$r,$d]=call_tool('wordpress_connector_execute',['action'=>'post.list','payload'=>$idFilter,'dry_run'=>true,'confirm'=>false]);need(($d['ok']??false)===true,'Legacy ID list failed');$d=$d['data']??[];$items=$d['items']??[];}
+  else{[$r,$d]=call_tool('wp_list_posts',$idFilter);$items=$d['posts']??[];}
+  need(($d['total']??null)===20&&count($items)===10,'ID regression fixture mismatch');
+  $expectedIds=array_slice($direction==='ASC'?$ids:array_reverse($ids),0,10);
+  $idSort[$direction]=array_column($items,$old?'id':'ID')===$expectedIds;
+  if(!$old)need($idSort[$direction],'Candidate ID sort failed '.$direction);
+ }
+ echo 'COMPARISON_ID_SORT '.json_encode(['variant'=>$variant,'directions'=>$idSort],JSON_THROW_ON_ERROR).PHP_EOL;
  // Five warm-ups per operation, excluded. Thirty interleaved sequential samples
  // per operation, fresh curl handle and trusted local TLS on each request.
  for($i=0;$i<5;$i++)foreach($cases as $case)operation($case);
@@ -119,7 +133,7 @@ try{
  global $wpdb;
  $unchanged=fixture_fingerprint($ids)===$hash;
  need($unchanged,'Read benchmark modified fixture');
- echo 'COMPARISON_RESULT '.json_encode(['variant'=>$variant,'plugin_version'=>$expected,'runtime'=>[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()],'fixture_sha256'=>$hash,'sample_count'=>30,'anonymous_denied'=>true,'fixture_unchanged'=>$unchanged,'catalog_count'=>$count,'metrics'=>$metrics],JSON_THROW_ON_ERROR).PHP_EOL;
+ echo 'COMPARISON_RESULT '.json_encode(['variant'=>$variant,'plugin_version'=>$expected,'runtime'=>[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()],'fixture_sha256'=>$hash,'sample_count'=>30,'anonymous_denied'=>true,'fixture_unchanged'=>$unchanged,'catalog_count'=>$count,'id_sort'=>$idSort,'metrics'=>$metrics],JSON_THROW_ON_ERROR).PHP_EOL;
 }catch(Throwable $e){fwrite(STDERR,'COMPARISON_FAILURE '.$variant.' '.$e->getMessage().PHP_EOL);exit(1);}
 finally{
  if($appId!==null)WP_Application_Passwords::delete_application_password(1,$appId);

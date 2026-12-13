@@ -154,12 +154,14 @@ assert old['runtime'] == new['runtime'] and old['fixture_sha256'] == new['fixtur
 assert old['sample_count'] == new['sample_count'] == 30
 assert old['anonymous_denied'] and new['anonymous_denied']
 assert old['fixture_unchanged'] and new['fixture_unchanged']
+assert new['id_sort'] == {'ASC':True,'DESC':True}
+assert set(old['id_sort']) == {'ASC','DESC'}
 assert set(old['metrics']) == set(new['metrics'])
 metrics = {}
 for name in old['metrics']:
     a, b = old['metrics'][name], new['metrics'][name]
     assert a['success'] == b['success'] == 30
     metrics[name] = {'old': a, 'new': b, 'new_vs_old_p50_ratio': round(b['p50_ms']/a['p50_ms'], 3)}
-print('COMPARISON_MATCHED_RESULT', json.dumps({'runtime':old['runtime'],'fixture_pages':20,'samples_per_operation_per_version':30,'metrics':metrics,'catalog_counts':{'old_semantic_actions':old['catalog_count'],'new_native_tools':new['catalog_count']},'authentication':{'old':'WordPress application password over TLS','new':'native Connector bearer over TLS'},'frontend_cache':'not_tested','external_oauth':'not_tested','provider_parity':'not_tested','note':'Different API payloads, counts, auth mechanisms and sequential order; no claim of equivalent coverage or live hosting performance.'},separators=(',',':')))
+print('COMPARISON_MATCHED_RESULT', json.dumps({'runtime':old['runtime'],'fixture_pages':20,'id_sort_regression':{'old':old['id_sort'],'new':new['id_sort']},'list_order':'date DESC, unique dates opposite insertion IDs','samples_per_operation_per_version':30,'metrics':metrics,'catalog_counts':{'old_semantic_actions':old['catalog_count'],'new_native_tools':new['catalog_count']},'authentication':{'old':'WordPress application password over TLS','new':'native Connector bearer over TLS'},'frontend_cache':'not_tested','external_oauth':'not_tested','provider_parity':'not_tested','note':'Different API payloads, counts, auth mechanisms and sequential order; no claim of equivalent coverage or live hosting performance.'},separators=(',',':')))
 print('COMPARISON_PASS')
 PY
