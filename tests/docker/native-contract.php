@@ -75,6 +75,7 @@ try {
   $c=calltool($key,'wp_cache_get_inventory',[],$session);
   expect($c['ok']&&count($c['data']['providers']??[])===9,'royal_cache_inventory_native');
   $c=calltool($read,'wp_cache_get_inventory');expect($c['ok'],'readonly_inventory');
+  Cowboy_MCP_Tools::boot_domains();
   expect(cowboy_mcp_cache_get_provider()===null,'cache_native_no_page_provider');
   $c=calltool($key,'wp_cache_flush',['confirm'=>true,'dry_run'=>false],$session);
   expect(!$c['ok'],'cache_native_explicit_scope');
