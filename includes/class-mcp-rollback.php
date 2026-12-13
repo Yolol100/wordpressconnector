@@ -1,0 +1,2544 @@
+<?php
+/**
+ * Cowboy MCP – Rollback / Undo journal
+ *
+ * Captures full before-state snapshots of every introspectable mutation at the
+ * dispatch chokepoint, and restores them wholesale on undo. Snapshots, not diffs:
+ * restore correctness is independent of current state; after_hash is the advisory
+ * conflict rail. See docs spec 2026-07-07-rollback-undo-design.md.
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+class Cowboy_MCP_Rollback {
+
+	const STATUS_ACTIVE       = 'active';
+	const STATUS_UNDONE       = 'undone';
+	const STATUS_NOT_UNDOABLE = 'not_undoable';
+
+	/** Sentinel after_hash meaning "object absent after the change" (deletes). */
+	const ABSENT_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
+
+	/** Max gz-compressed before-state blob size (16 MB). Larger → not_undoable row. */
+	const MAX_BLOB = 16777216;
+
+	/** @var string|null Batch UUID set by wp_batch_execute around its loop. */
+	public static ?string $batch_id = null;
+
+	/** @var int|null Checkpoint id set by Cowboy_MCP_Checkpoint::maybe_auto_checkpoint. */
+	public static ?int $last_checkpoint_id = null;
+
+	/** TEC custom tables captured with an event: table => column holding the event post id. */
+	public const TEC_TABLES = [ 'tec_events' => 'post_id', 'tec_occurrences' => 'post_id', 'tec_series_relationships' => 'event_post_id' ];
+
+	/**
+	 * Columns TEC rewrites on every re-sync. Probed on TEC 6.17.5.1 / Pro 7.8.3:
+	 * a no-op Updates\Events::update() re-stamps tec_occurrences.updated_at
+	 * (tec_events.updated_at is ON UPDATE CURRENT_TIMESTAMP too) and, for a
+	 * recurring event, bumps tec_occurrences.sequence on every row (2 → 3).
+	 * They are captured under the snapshot's hash-ignored `_volatile` key and
+	 * written back verbatim, never compared.
+	 */
+	private const TEC_VOLATILE = [ 'updated_at', 'sequence' ];
+
+	/**
+	 * Event post meta TEC/Pro rewrite on their own after a save (probed on TEC
+	 * 6.17.5.1 / Pro 7.8.3): Pro's shutdown re-sync stores the "N occurrences
+	 * created/updated" admin-notice payload in _EventOccurrencesCount, and TEC's
+	 * modified-fields tracker stamps _tribe_modified_fields on every meta write.
+	 * Neither is event data: both are captured under the snapshot's `_volatile`
+	 * key, which state_hash() ignores (no false undo_conflict), and are put back
+	 * verbatim on restore.
+	 */
+	private const TEC_VOLATILE_META = [ '_tribe_modified_fields', '_EventOccurrencesCount' ];
+
+	/**
+	 * Core's ping queue: every save of a published post re-adds these
+	 * (_publish_post_hook) and the do_pings cron deletes them on a later request.
+	 * Not post data, so snapshots leave them out (a cron run is never a conflict)
+	 * and restore_post() leaves the live rows alone.
+	 */
+	private const PING_META = [ '_encloseme', '_pingme' ];
+
+	/**
+	 * The draft-copy links a drafts-only connection writes onto a live ORIGINAL when it
+	 * makes a copy: Cowboy MCP's own, and Yoast Duplicate Post's "has a copy" marker.
+	 * Not the original's data: snapshots leave them out (a new copy is never a conflict
+	 * for an earlier edit's undo) and restore_post() leaves the live rows alone (an undo
+	 * never unlinks or orphans a copy). The keys on a copy itself are its own state.
+	 */
+	private const LINK_META = [ '_cowboy_mcp_draft_copy', '_dp_has_rewrite_republish_copy' ];
+
+	/** Real columns of {$wpdb->comments}; get_comment( …, ARRAY_A ) adds children, populated_children, post_fields. */
+	private const COMMENT_COLUMNS = [
+		'comment_ID', 'comment_post_ID', 'comment_author', 'comment_author_email', 'comment_author_url',
+		'comment_author_IP', 'comment_date', 'comment_date_gmt', 'comment_content', 'comment_karma',
+		'comment_approved', 'comment_agent', 'comment_type', 'comment_parent', 'user_id',
+	];
+
+	/** @var array|null Current capture handle (between begin() and commit()/discard()). */
+	private static ?array $pending = null;
+
+	/**
+	 * Capture registry: tool name → strategy config.
+	 * type: snapshot/restore family. action: create|update|delete|toggle.
+	 * id_arg: argument holding the object id. result_id: result key holding a
+	 * created object's id (create actions). Extended by Tasks 4-9.
+	 */
+	private const STRATEGIES = [
+		'wp_update_option'      => [ 'type' => 'option', 'action' => 'update', 'id_arg' => 'option_name' ],
+		'wp_woo_update_setting' => [ 'type' => 'option', 'action' => 'update', 'id_arg' => 'key' ],
+
+		'wp_create_post'        => [ 'type' => 'post', 'action' => 'create', 'result_id' => 'ID' ],
+		'wp_update_post'        => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
+		'wp_delete_post'        => [ 'type' => 'post', 'action' => 'delete', 'id_arg' => 'post_id' ],
+		'wp_restore_revision'   => [ 'type' => 'post', 'action' => 'update', 'parent_of_arg' => 'revision_id' ],
+		'wp_elementor_update_template'      => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'template_id' ],
+		'wp_elementor_update_global_styles' => [ 'type' => 'post', 'action' => 'update' ], // kit id resolved below
+		'wp_beaver_update_layout'           => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
+		'wp_beaver_update_settings'         => [ 'type' => 'option', 'action' => 'update', 'static_id' => '_fl_builder_settings' ],
+		'wp_siteorigin_update_layout'          => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
+		'wp_siteorigin_edit_layout'            => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
+		'wp_siteorigin_apply_prebuilt_layout'  => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id' ],
+		'wp_siteorigin_update_settings'        => [ 'type' => 'option', 'action' => 'update', 'static_id' => 'siteorigin_panels_settings' ],
+		'wp_siteorigin_set_widgets_active'     => [ 'type' => 'option', 'action' => 'update', 'static_id' => 'siteorigin_widgets_active' ],
+		'wp_seo_update_meta'                => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'post_id', 'seo_dynamic' => true ],
+		'wp_events_create_venue'     => [ 'type' => 'post', 'action' => 'create', 'result_id' => 'id' ],
+		'wp_events_update_venue'     => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'venue_id' ],
+		'wp_events_create_organizer' => [ 'type' => 'post', 'action' => 'create', 'result_id' => 'id' ],
+		'wp_events_update_organizer' => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'organizer_id' ],
+		'wp_events_create'           => [ 'type' => 'tec_event', 'action' => 'create', 'result_id' => 'id' ],
+		'wp_events_update'           => [ 'type' => 'tec_event', 'action' => 'update', 'id_arg' => 'event_id' ],
+		'wp_events_delete'           => [ 'type' => 'tec_event', 'action' => 'delete', 'id_arg' => 'event_id' ],
+		'wp_events_exclude_date'     => [ 'type' => 'tec_event', 'action' => 'update', 'id_arg' => 'event_id' ],
+		'wp_edit_blocks'          => [ 'type' => 'post', 'action' => 'update', 'dynamic' => true ],
+		'wp_save_template'        => [ 'type' => 'post', 'action' => 'update', 'dynamic' => true ],
+		'wp_reset_template'       => [ 'type' => 'post', 'action' => 'delete', 'dynamic' => true ],
+		'wp_update_global_styles' => [ 'type' => 'post', 'action' => 'update', 'dynamic' => true ],
+		'wp_create_pattern'     => [ 'type' => 'post', 'action' => 'create', 'result_id' => 'id' ],
+		'wp_update_pattern'     => [ 'type' => 'post', 'action' => 'update', 'id_arg' => 'id' ],
+		'wp_delete_pattern'     => [ 'type' => 'post', 'action' => 'delete', 'id_arg' => 'id' ],
+		'wp_acf_update_field'   => [ 'type' => 'acf_value', 'action' => 'update' ],
+		'wp_acf_delete_field'   => [ 'type' => 'acf_value', 'action' => 'delete' ],
+		'wp_acf_add_row'        => [ 'type' => 'acf_value', 'action' => 'update' ],
+		'wp_acf_update_row'     => [ 'type' => 'acf_value', 'action' => 'update' ],
+		'wp_acf_delete_row'     => [ 'type' => 'acf_value', 'action' => 'update' ],
+
+		'wp_write_file'  => [ 'type' => 'file', 'action' => 'update', 'id_arg' => 'path' ],
+		'wp_delete_file' => [ 'type' => 'file', 'action' => 'delete', 'id_arg' => 'path' ],
+
+		'wp_create_term'      => [ 'type' => 'term', 'action' => 'create', 'result_id' => 'term_id' ],
+		'wp_update_term'      => [ 'type' => 'term', 'action' => 'update' ],
+		'wp_delete_term'      => [ 'type' => 'term', 'action' => 'delete' ],
+		'wp_create_comment'   => [ 'type' => 'comment', 'action' => 'create', 'result_id' => 'comment_id' ],
+		'wp_update_comment'   => [ 'type' => 'comment', 'action' => 'update', 'id_arg' => 'comment_id' ],
+		'wp_delete_comment'   => [ 'type' => 'comment', 'action' => 'delete', 'id_arg' => 'comment_id' ],
+		'wp_woo_add_order_note' => [ 'type' => 'comment', 'action' => 'create', 'result_id' => 'note_id' ],
+
+		'wp_create_menu'      => [ 'type' => 'menu', 'action' => 'create', 'result_id' => 'menu_id' ],
+		'wp_update_menu'      => [ 'type' => 'menu', 'action' => 'update', 'id_arg' => 'menu_id' ],
+		'wp_delete_menu'      => [ 'type' => 'menu', 'action' => 'delete', 'id_arg' => 'menu_id' ],
+		'wp_set_menu_items'   => [ 'type' => 'menu', 'action' => 'update', 'id_arg' => 'menu_id' ],
+
+		'wp_activate_plugin'   => [ 'type' => 'plugin', 'action' => 'toggle', 'id_arg' => 'plugin_file' ],
+		'wp_deactivate_plugin' => [ 'type' => 'plugin', 'action' => 'toggle', 'id_arg' => 'plugin_file' ],
+		'wp_switch_theme'      => [ 'type' => 'theme', 'action' => 'toggle', 'static_id' => 'active' ],
+		'wp_upload_media'      => [ 'type' => 'media', 'action' => 'create', 'result_id' => 'attachment_id' ],
+		'wp_update_media'      => [ 'type' => 'media', 'action' => 'update', 'id_arg' => 'attachment_id' ],
+		'wp_create_user'       => [ 'type' => 'user', 'action' => 'create', 'result_id' => 'user_id' ],
+		'wp_update_user'       => [ 'type' => 'user', 'action' => 'update', 'id_arg' => 'user_id' ],
+		'wp_delete_user'       => [ 'type' => 'user', 'action' => 'delete', 'id_arg' => 'user_id' ],
+
+		'wp_woo_create_product'   => [ 'type' => 'wc_object', 'action' => 'create', 'kind' => 'product', 'result_id' => 'product_id' ],
+		'wp_woo_update_product'   => [ 'type' => 'wc_object', 'action' => 'update', 'kind' => 'product', 'id_arg' => 'product_id' ],
+		'wp_woo_delete_product'   => [ 'type' => 'wc_object', 'action' => 'delete', 'kind' => 'product', 'id_arg' => 'product_id' ],
+		'wp_woo_create_variation' => [ 'type' => 'wc_object', 'action' => 'create', 'kind' => 'product', 'result_id' => 'variation_id' ],
+		'wp_woo_update_variation' => [ 'type' => 'wc_object', 'action' => 'update', 'kind' => 'product', 'id_arg' => 'variation_id' ],
+		'wp_woo_delete_variation' => [ 'type' => 'wc_object', 'action' => 'delete', 'kind' => 'product', 'id_arg' => 'variation_id' ],
+		'wp_woo_create_order'     => [ 'type' => 'wc_object', 'action' => 'create', 'kind' => 'order', 'result_id' => 'order_id' ],
+		'wp_woo_update_order'     => [ 'type' => 'wc_object', 'action' => 'update', 'kind' => 'order', 'id_arg' => 'order_id' ],
+		'wp_woo_delete_order'     => [ 'type' => 'wc_object', 'action' => 'delete', 'kind' => 'order', 'id_arg' => 'order_id' ],
+		'wp_woo_create_refund'    => [ 'type' => 'wc_object', 'action' => 'create', 'kind' => 'order', 'result_id' => 'refund_id' ],
+		'wp_woo_create_customer'  => [ 'type' => 'wc_object', 'action' => 'create', 'kind' => 'customer', 'result_id' => 'customer_id' ],
+		'wp_woo_update_customer'  => [ 'type' => 'wc_object', 'action' => 'update', 'kind' => 'customer', 'id_arg' => 'customer_id' ],
+		'wp_woo_create_coupon'    => [ 'type' => 'wc_object', 'action' => 'create', 'kind' => 'coupon', 'result_id' => 'coupon_id' ],
+		'wp_woo_update_coupon'    => [ 'type' => 'wc_object', 'action' => 'update', 'kind' => 'coupon', 'id_arg' => 'coupon_id' ],
+		'wp_woo_delete_coupon'    => [ 'type' => 'wc_object', 'action' => 'delete', 'kind' => 'coupon', 'id_arg' => 'coupon_id' ],
+		// wp_woo_manage_stock is NOT registered here: its args are `{ updates: [{product_id,...}] }`
+		// with no top-level product_id, so it cannot be captured as a single wc_object (see NOT_UNDOABLE).
+		// wp_wordfence_block_ip/block_country/block_pattern are NOT registered here: verified none of
+		// their handlers return a created block id (see NOT_UNDOABLE).
+		'wp_wordfence_update_settings'   => [ 'type' => 'wf_config', 'action' => 'update' ],
+		'wp_wordfence_set_firewall_mode' => [ 'type' => 'wf_config', 'action' => 'update' ],
+
+		'wp_search_replace' => [ 'type' => 'db_rows', 'action' => 'update', 'static_id' => 'posts:post_content' ],
+	];
+
+	/**
+	 * Mutating tools with no strategy — journaled as not_undoable so the ledger
+	 * stays complete. Extended by Task 13 (wp_cli reason references checkpoints).
+	 */
+	private const NOT_UNDOABLE = [
+		'wp_cli'                   => 'Arbitrary WP-CLI commands cannot be inverted. Covered by DB checkpoints (see checkpoint_id in the tool response when auto-checkpointing is on).',
+		'wp_batch_execute'         => 'Batch wrapper — the individual calls are journaled with a shared batch_id.',
+		'wp_cache_flush'           => 'Cache contents are transient; nothing to restore.',
+		'wp_cache_preload'         => 'Cache warming has no persistent before-state.',
+		'wp_send_test_email'       => 'A sent email cannot be recalled.',
+		'wp_test_email'            => 'A sent email cannot be recalled.',
+		'wp_regenerate_thumbnails' => 'Thumbnail files are derived data; regenerate again to change them.',
+		'wp_db_repair_table'       => 'REPAIR TABLE is a storage-level operation with no logical inverse.',
+		'wp_get_transients'        => 'Transient deletion/cleanup removes ephemeral cache data only.',
+		'wp_flush_rewrite_rules'   => 'Rewrite rules are derived data; flushing regenerates them.',
+		'wp_wordfence_start_scan'  => 'A started scan cannot be un-started.',
+		'wp_woo_create_tax_rate'   => 'Tax-rate rows are not journaled in v1.',
+		'wp_woo_manage_stock'      => 'Bulk stock updates touch multiple products via a single updates[] array with no per-call product_id; not journaled as a single object in v1.',
+		'wp_wordfence_block_ip'           => 'Wordfence does not return the created block id; remove blocks via wp_wordfence_unblock_ip.',
+		'wp_wordfence_block_country'      => 'Wordfence does not return the created block id; remove blocks via wp_wordfence_unblock_ip.',
+		'wp_wordfence_block_pattern'      => 'Wordfence does not return the created block id; remove blocks via wp_wordfence_unblock_ip.',
+		'wp_wordfence_unblock_ip'         => 'Re-creating a removed block is not journaled in v1; re-block explicitly if needed.',
+		'wp_wordfence_resolve_scan_issue' => 'Scan issue state is managed by Wordfence and not journaled.',
+		'wp_wordfence_delete_scan_issues' => 'Scan issue state is managed by Wordfence and not journaled.',
+		'wp_http_request'                 => 'An outbound request to another server cannot be recalled.',
+		'wp_update_mcp_settings'          => 'A settings change is recorded in the audit log; an undo could raise a limit.',
+	];
+
+	/**
+	 * Whether a wp_http_request call only fetches a page (GET, the default, or
+	 * HEAD). Mirrors the handler's strtoupper( $a['method'] ?? 'GET' ); a
+	 * non-string method counts as a change.
+	 */
+	private static function is_page_fetch( array $args ): bool {
+		$method = $args['method'] ?? 'GET';
+		return is_string( $method ) && in_array( strtoupper( $method ), [ 'GET', 'HEAD' ], true );
+	}
+
+	/**
+	 * Whether wp_undo_change can revert what a tool does. Strategy-backed tools,
+	 * the installer tools and wp_delete_media (both journal from inside their
+	 * handlers) are undoable; NOT_UNDOABLE and read-only/unknown tools are not.
+	 * The Abilities bridge advertises this per ability.
+	 */
+	public static function is_undoable_tool( string $tool ): bool {
+		if ( isset( self::NOT_UNDOABLE[ $tool ] ) ) {
+			return false;
+		}
+		if ( isset( self::STRATEGIES[ $tool ] ) || 'wp_delete_media' === $tool ) {
+			return true;
+		}
+		return class_exists( 'Cowboy_MCP_Installer' ) && in_array( $tool, Cowboy_MCP_Installer::TOOLS, true );
+	}
+
+	/* ── Capture plumbing (called from Cowboy_MCP_Tools::call_tool) ── */
+
+	public static function begin( string $tool, array $args, array $annotations ): ?array {
+		try {
+			if ( ! empty( $annotations['readOnlyHint'] ) ) {
+				return null;
+			}
+			// A page fetch changes nothing on this site: no journal row, no change_id.
+			if ( 'wp_http_request' === $tool && self::is_page_fetch( $args ) ) {
+				return null;
+			}
+			if ( empty( Cowboy_MCP_Tools::get_settings()['undo_enabled'] ?? true ) ) {
+				return null;
+			}
+			// Undo/checkpoint tools manage their own journaling (Task 3 / Task 14).
+			if ( in_array( $tool, [ 'wp_undo_change', 'wp_create_checkpoint', 'wp_list_checkpoints', 'wp_restore_checkpoint', 'wp_delete_checkpoint', 'wp_list_changes', 'cowboy_mcp_get_audit_log' ], true ) ) {
+				return null;
+			}
+			// Installer tools journal per-item from inside the handler (all: true
+			// updates produce several rows per call — the one-row dispatch capture
+			// cannot represent that). See Cowboy_MCP_Installer.
+			if ( class_exists( 'Cowboy_MCP_Installer' ) && in_array( $tool, Cowboy_MCP_Installer::TOOLS, true ) ) {
+				return null;
+			}
+			// wp_delete_media journals from inside the handler too: the before-state
+			// records the trash directory the handler creates, which does not exist
+			// at dispatch time.
+			if ( $tool === 'wp_delete_media' ) {
+				return null;
+			}
+
+			if ( isset( self::NOT_UNDOABLE[ $tool ] ) ) {
+				$handle = [
+					'tool'   => $tool,
+					'type'   => 'none',
+					'action' => 'update',
+					'object_id' => '',
+					'object_label' => null,
+					'before' => null,
+					'rows'   => [],
+					'reason' => self::NOT_UNDOABLE[ $tool ],
+				];
+				self::$pending = $handle;
+				return $handle;
+			}
+
+			$strategy = self::STRATEGIES[ $tool ] ?? null;
+			if ( $strategy === null ) {
+				// Unknown mutating tool (filter-added / future) or an inbound ability
+				// wrapper: visible gap, not silent.
+				$reason = 'No capture strategy registered for this tool.';
+				if ( class_exists( 'Cowboy_MCP_Tools' ) && Cowboy_MCP_Tools::tool_category( $tool ) === 'abilities' ) {
+					$reason = 'Ability provided by another plugin (' . explode( '/', $tool, 2 )[0] . '); Cowboy has no before-state capture for it.';
+				}
+				$handle = [
+					'tool' => $tool, 'type' => 'none', 'action' => 'update',
+					'object_id' => '', 'object_label' => null, 'before' => null, 'rows' => [],
+					'reason' => $reason,
+				];
+				self::$pending = $handle;
+				return $handle;
+			}
+
+			// Permanent event delete: TEC/Pro cascade through custom tables and
+			// series posts; the auto-checkpoint taken by the handler is the undo.
+			// Trash disabled (EMPTY_TRASH_DAYS = 0): the handler refuses the non-force
+			// path, so journal it the same way (the refused call is discarded anyway).
+			if ( $tool === 'wp_events_delete' && ( ! empty( $args['force'] ) || ( defined( 'EMPTY_TRASH_DAYS' ) && ! EMPTY_TRASH_DAYS ) ) ) {
+				$handle = [
+					'tool' => $tool, 'type' => 'none', 'action' => 'delete',
+					'object_id' => (string) ( $args['event_id'] ?? '' ), 'object_label' => null, 'before' => null, 'rows' => [],
+					'reason' => 'Permanent event deletes are not journaled row-for-row.',
+				];
+				self::$pending = $handle;
+				return $handle;
+			}
+
+			// AIOSEO keeps per-post SEO in its own table, not postmeta: switch to
+			// a row snapshot when it is the provider wp_seo_update_meta will write.
+			if ( ! empty( $strategy['seo_dynamic'] ) ) {
+				if ( class_exists( 'Cowboy_MCP_Tools' ) ) {
+					Cowboy_MCP_Tools::boot_domains();
+				}
+				if ( function_exists( 'cowboy_mcp_seo_get_provider' ) && ( cowboy_mcp_seo_get_provider()['provider'] ?? '' ) === 'aioseo' ) {
+					$strategy['type'] = 'seo_row';
+				}
+			}
+
+			// Gutenberg targets may not exist yet (template override /
+			// global-styles materialization): resolve the backing post now;
+			// absent → journal as CREATE so undo deletes the materialized
+			// post, which reverts a theme-file template to the theme file.
+			if ( ! empty( $strategy['dynamic'] ) ) {
+				if ( class_exists( 'Cowboy_MCP_Tools' ) ) {
+					Cowboy_MCP_Tools::boot_domains();
+				}
+				$resolved = function_exists( 'cowboy_mcp_gutenberg_rollback_target' )
+					? cowboy_mcp_gutenberg_rollback_target( $tool, $args )
+					: null;
+				if ( $resolved !== null ) {
+					$strategy['static_id'] = (string) $resolved;
+				} elseif ( $strategy['action'] !== 'delete' ) {
+					$strategy = [ 'type' => 'post', 'action' => 'create', 'result_id' => 'post_id' ];
+				}
+				// delete with no resolvable target: fall through — extract_id
+				// returns null and begin() records "Could not identify the
+				// target"; the handler errors out and the capture is discarded.
+			}
+
+			if ( $strategy['type'] === 'db_rows' ) {
+				$handle = [
+					'tool'         => $tool,
+					'type'         => 'db_rows',
+					'action'       => 'update',
+					'object_id'    => $strategy['static_id'] ?? '',
+					'object_label' => sprintf( 'Replace "%s" → "%s"', (string) ( $args['search'] ?? '' ), (string) ( $args['replace'] ?? '' ) ),
+					'before'       => null,
+					'rows'         => [],
+					'reason'       => null,
+					'ctx'          => [],
+				];
+				self::$pending = $handle;
+				return $handle;
+			}
+
+			$object_id = self::extract_id( $tool, $strategy, $args );
+			$before    = null;
+			if ( $strategy['action'] !== 'create' ) {
+				if ( $object_id === null ) {
+					$handle = [
+						'tool' => $tool, 'type' => $strategy['type'], 'action' => $strategy['action'],
+						'object_id' => '', 'object_label' => null, 'before' => null, 'rows' => [],
+						'reason' => 'Could not identify the target object from the arguments.',
+					];
+					self::$pending = $handle;
+					return $handle;
+				}
+				$before = self::snapshot( $strategy['type'], $object_id );
+				if ( $strategy['type'] === 'user' && $before !== null && ! empty( $args['reassign_to'] ) ) {
+					$before['reassigned_to'] = (int) $args['reassign_to'];
+				}
+			}
+
+			$handle = [
+				'tool'         => $tool,
+				'type'         => $strategy['type'],
+				'action'       => $strategy['action'],
+				'object_id'    => $object_id ?? '',
+				'object_label' => self::object_label( $strategy['type'], $object_id, $before, $args ),
+				'before'       => $before,
+				'rows'         => [],
+				'reason'       => null,
+				'result_id'    => $strategy['result_id'] ?? null,
+				'ctx'          => [
+					'taxonomy' => (string) ( $args['taxonomy'] ?? '' ),
+					'kind'     => (string) ( $strategy['kind'] ?? '' ),
+				],
+			];
+			self::$pending = $handle;
+			return $handle;
+		} catch ( \Throwable $e ) {
+			$handle = [
+				'tool' => $tool, 'type' => 'none', 'action' => 'update',
+				'object_id' => '', 'object_label' => null, 'before' => null, 'rows' => [],
+				'reason' => 'Capture failed: ' . substr( $e->getMessage(), 0, 150 ),
+			];
+			self::$pending = $handle;
+			return $handle;
+		}
+	}
+
+	/** Handler-assisted capture (wp_search_replace): push row-level old/new values. */
+	public static function add_rows( array $rows ): void {
+		if ( self::$pending !== null ) {
+			self::$pending['rows'] = array_merge( self::$pending['rows'], $rows );
+		}
+	}
+
+	public static function discard( ?array $capture ): void {
+		self::$pending = null;
+		// A checkpoint id set by a handler that then failed must not be attributed
+		// to a later not-undoable row (e.g. a wp_cli call in the same batch).
+		self::$last_checkpoint_id = null;
+	}
+
+	public static function commit( ?array $capture, mixed $result ): ?int {
+		if ( $capture === null ) {
+			return null;
+		}
+		// add_rows() mutates the stored copy; prefer it over the caller's stale handle.
+		$capture       = self::$pending ?? $capture;
+		self::$pending = null;
+		try {
+			if ( $capture['reason'] !== null || $capture['type'] === 'none' ) {
+				$reason = $capture['reason'] ?? 'No capture strategy.';
+				// Consumes the id set by wp_cli's auto-checkpoint earlier in THIS call;
+				// relies on the system.php invariant that commit() always runs for wp_cli.
+				// wp_events_delete (force) sets it right before deleting, same invariant.
+				if ( in_array( $capture['tool'], [ 'wp_cli', 'wp_events_delete' ], true ) && self::$last_checkpoint_id !== null ) {
+					$reason .= $capture['tool'] === 'wp_events_delete'
+						? ' Safety checkpoint #' . self::$last_checkpoint_id . ' was taken before the delete, but wp_restore_checkpoint restores the ENTIRE database to that moment (every later change on the site, e.g. new orders, is lost), and only the ' . max( 1, (int) ( Cowboy_MCP_Tools::get_settings()['checkpoint_max'] ?? 5 ) ) . ' most recent checkpoints are kept.'
+						: ' Checkpoint #' . self::$last_checkpoint_id . ' was taken before this command.';
+					self::$last_checkpoint_id = null;
+				}
+				return self::insert_row( [
+					'tool'                => $capture['tool'],
+					'action'              => $capture['action'],
+					'object_type'         => $capture['type'],
+					'object_id'           => $capture['object_id'],
+					'object_label'        => $capture['object_label'],
+					'before_state'        => null,
+					'after_hash'          => null,
+					'status'              => self::STATUS_NOT_UNDOABLE,
+					'not_undoable_reason' => $reason,
+				] );
+			}
+
+			// db_rows: rows pushed by the handler ARE the state (Task 9).
+			if ( $capture['type'] === 'db_rows' ) {
+				if ( empty( $capture['rows'] ) ) {
+					return null; // nothing changed → nothing to journal
+				}
+				$news = array_column( $capture['rows'], 'new' );
+				return self::insert_row( [
+					'tool'         => $capture['tool'],
+					'action'       => 'update',
+					'object_type'  => 'db_rows',
+					'object_id'    => $capture['object_id'],
+					'object_label' => $capture['object_label'],
+					'before_state' => [ 'rows' => $capture['rows'] ],
+					'after_hash'   => self::state_hash( [ 'values' => $news ] ),
+				] );
+			}
+
+			// Resolve created object's id from the result.
+			if ( $capture['action'] === 'create' ) {
+				$rid = null;
+				if ( is_array( $result ) && ! empty( $capture['result_id'] ) ) {
+					$rid = $result[ $capture['result_id'] ] ?? null;
+				}
+				if ( $rid === null ) {
+					return self::insert_row( [
+						'tool' => $capture['tool'], 'action' => 'create',
+						'object_type' => $capture['type'], 'object_id' => '',
+						'object_label' => $capture['object_label'],
+						'status' => self::STATUS_NOT_UNDOABLE,
+						'not_undoable_reason' => 'Could not identify the created object from the tool result.',
+					] );
+				}
+				$capture['object_id'] = match ( $capture['type'] ) {
+					'term'      => ( $capture['ctx']['taxonomy'] ?? '' ) . ':' . $rid,
+					'wc_object' => ( $capture['ctx']['kind'] ?? 'product' ) . ':' . $rid,
+					default     => (string) $rid,
+				};
+			}
+
+			$after = self::snapshot( $capture['type'], $capture['object_id'] );
+			if ( $capture['object_label'] === null ) {
+				$capture['object_label'] = self::object_label( $capture['type'], $capture['object_id'], $after, [] );
+			}
+			return self::insert_row( [
+				'tool'         => $capture['tool'],
+				'action'       => $capture['action'],
+				'object_type'  => $capture['type'],
+				'object_id'    => $capture['object_id'],
+				'object_label' => $capture['object_label'],
+				'before_state' => $capture['before'],
+				'after_hash'   => self::state_hash( $after ),
+			] );
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+	}
+
+	/* ── Object id/label extraction ────────────────────────── */
+
+	private static function extract_id( string $tool, array $strategy, array $args ): ?string {
+		// wp_woo_update_setting normalizes its key (prepends woocommerce_ when
+		// missing) before writing; capture must target the same option.
+		if ( $tool === 'wp_woo_update_setting' ) {
+			$key = (string) ( $args['key'] ?? '' );
+			if ( $key === '' ) {
+				return null;
+			}
+			return strpos( $key, 'woocommerce_' ) === 0 ? $key : 'woocommerce_' . $key;
+		}
+
+		// Tools whose target is not in the args.
+		if ( $tool === 'wp_elementor_update_global_styles' ) {
+			if ( class_exists( '\Elementor\Plugin' ) && isset( \Elementor\Plugin::$instance->kits_manager ) ) {
+				$kit = \Elementor\Plugin::$instance->kits_manager->get_active_id();
+				return $kit ? (string) $kit : null;
+			}
+			return null;
+		}
+		if ( $strategy['type'] === 'acf_value' ) {
+			$f = $args['field_name'] ?? '';
+			$o = $args['object_id'] ?? '';
+			return ( $f !== '' && $o !== '' ) ? "{$f}@{$o}" : null;
+		}
+		if ( isset( $strategy['static_id'] ) ) {
+			return $strategy['static_id'];
+		}
+		if ( $strategy['type'] === 'term' && isset( $args['taxonomy'], $args['term_id'] ) ) {
+			return $args['taxonomy'] . ':' . $args['term_id'];
+		}
+		if ( $strategy['type'] === 'wc_object' ) {
+			$arg = $strategy['id_arg'] ?? null;
+			$oid = $arg !== null ? ( $args[ $arg ] ?? null ) : null;
+			return $oid !== null ? $strategy['kind'] . ':' . $oid : null;
+		}
+		if ( $strategy['type'] === 'wf_config' ) {
+			$keys = array_keys( (array) ( $args['settings'] ?? [] ) );
+			if ( $keys === [] && isset( $args['mode'] ) ) {
+				// set_firewall_mode writes wafStatus always, firewallEnabled for enabled/disabled.
+				$keys = [ 'wafStatus' ];
+				if ( in_array( $args['mode'], [ 'enabled', 'disabled' ], true ) ) {
+					$keys[] = 'firewallEnabled';
+				}
+			}
+			sort( $keys );
+			return 'wfconfig:' . implode( ',', $keys );
+		}
+		// Target is the parent of the post named by an argument (revisions).
+		if ( isset( $strategy['parent_of_arg'] ) ) {
+			$parent = wp_get_post_parent_id( (int) ( $args[ $strategy['parent_of_arg'] ] ?? 0 ) );
+			return $parent ? (string) $parent : null;
+		}
+		$arg = $strategy['id_arg'] ?? null;
+		if ( $arg !== null && isset( $args[ $arg ] ) && $args[ $arg ] !== '' ) {
+			return (string) $args[ $arg ];
+		}
+		return null;
+	}
+
+	/** Short human label for the Activity list. Extended per-type in later tasks. */
+	private static function object_label( string $type, ?string $id, ?array $state, array $args ): ?string {
+		return match ( $type ) {
+			'option'    => $id,
+			'seo_row' => ( $id !== null ? ( get_the_title( (int) $id ) ?: "post #{$id}" ) : 'post' ) . ' (AIOSEO)',
+			'post', 'media' => $state['post']['post_title'] ?? ( $id !== null ? "post #{$id}" : null ),
+			'acf_value' => 'ACF ' . str_replace( '@', ' on ', (string) $id ),
+			'term'    => $state['term']['name'] ?? $id,
+			'comment' => $id !== null ? "comment #{$id}" : null,
+			'plugin' => $id,
+			'theme'  => 'active theme',
+			'user'   => $state['user']['user_login'] ?? ( $id !== null ? "user #{$id}" : null ),
+			'menu'    => $state['menu']['name'] ?? ( $id !== null ? "menu #{$id}" : null ),
+			'media_file' => $state['post']['post_title'] ?? ( $id !== null ? "attachment #{$id}" : null ),
+			'wc_object' => ucfirst( str_replace( ':', ' #', (string) $id ) ),
+			'wf_config' => 'Wordfence settings (' . substr( (string) $id, strlen( 'wfconfig:' ) ) . ')',
+			'wf_block'  => $id !== null ? "Wordfence block #{$id}" : null,
+			'tec_event' => $state['post']['post']['post_title'] ?? ( $id !== null ? "event #{$id}" : 'event' ),
+			default     => $id,
+		};
+	}
+
+	/* ── Snapshots (extended per-type in Tasks 4-9) ────────── */
+
+	/** Sentinel distinguishing "option absent" from a stored false. */
+	private const OPTION_MISSING = '__cowboy_mcp_option_missing__';
+
+	/**
+	 * Current full state of an object, or null when it does not exist.
+	 * Public: the undo engine (Task 3) and conflict checks reuse it.
+	 */
+	public static function snapshot( string $type, string $id ): ?array {
+		switch ( $type ) {
+			case 'option':
+				$v = get_option( $id, self::OPTION_MISSING );
+				if ( self::OPTION_MISSING === $v ) {
+					return null;
+				}
+				return [ 'value' => $v ];
+
+			case 'seo_row': {
+				if ( (int) $id < 1 || ! get_post( (int) $id ) ) { // get_post( 0 ) is the global post
+					return null;
+				}
+				global $wpdb;
+				$table = $wpdb->prefix . 'aioseo_posts';
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$row  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE post_id = %d", (int) $id ), ARRAY_A );
+				$meta = [];
+				foreach ( get_post_meta( (int) $id ) as $k => $v ) {
+					if ( str_starts_with( (string) $k, '_aioseo_' ) ) {
+						$meta[ $k ] = $v;
+					}
+				}
+				ksort( $meta );
+				return [ 'row' => is_array( $row ) ? $row : null, 'meta' => $meta ];
+			}
+
+			case 'post':
+			case 'media':
+				$post = (int) $id > 0 ? get_post( (int) $id, ARRAY_A ) : null; // get_post( 0 ) is the global post
+				if ( ! $post ) {
+					return null;
+				}
+				$meta = get_post_meta( (int) $id );
+				unset( $meta['_edit_lock'], $meta['_edit_last'] ); // volatile; false conflicts
+				$meta = array_diff_key( $meta, array_flip( self::PING_META ), array_flip( self::LINK_META ) );
+				$terms = [];
+				foreach ( get_object_taxonomies( $post['post_type'] ) as $tax ) {
+					$t = wp_get_object_terms( (int) $id, $tax, [ 'fields' => 'ids' ] );
+					if ( ! is_wp_error( $t ) && $t ) {
+						sort( $t );
+						$terms[ $tax ] = array_map( 'intval', $t );
+					}
+				}
+				return [ 'post' => $post, 'meta' => $meta, 'terms' => $terms ];
+
+			case 'tec_event': {
+				$post = self::snapshot( 'post', $id );
+				if ( $post === null ) {
+					return null;
+				}
+				$volatile     = array_intersect_key( $post['meta'], array_flip( self::TEC_VOLATILE_META ) );
+				$post['meta'] = array_diff_key( $post['meta'], $volatile );
+				$tables       = [];
+				$vol_tables   = [];
+				if ( class_exists( 'Cowboy_MCP_Tools' ) && Cowboy_MCP_Tools::events_ct1_ready() ) {
+					$tables = self::tec_rows( (int) $id, $vol_tables );
+				}
+				$series = array_values( array_unique( array_map( 'intval', array_column( $tables['tec_series_relationships'] ?? [], 'series_post_id' ) ) ) );
+				sort( $series );
+				return [ 'post' => $post, 'tables' => $tables, 'series' => $series, '_volatile' => [ 'meta' => $volatile, 'tables' => $vol_tables ] ];
+			}
+
+			case 'acf_value':
+				if ( ! function_exists( 'get_field' ) ) {
+					return null;
+				}
+				[ $field, $object ] = array_pad( explode( '@', $id, 2 ), 2, '' );
+				$object = is_numeric( $object ) ? (int) $object : $object;
+				$value  = get_field( $field, $object, false ); // raw/unformatted round-trips with update_field
+				return [ 'exists' => $value !== null && $value !== false, 'value' => $value ];
+
+			case 'file':
+				if ( class_exists( 'Cowboy_MCP_Tools' ) ) {
+					Cowboy_MCP_Tools::boot_domains();
+				}
+				if ( ! function_exists( 'cowboy_mcp_resolve_wp_content_path' ) ) {
+					return null;
+				}
+				$full = cowboy_mcp_resolve_wp_content_path( $id );
+				if ( is_wp_error( $full ) || ! is_file( $full ) ) {
+					return null;
+				}
+				$content = file_get_contents( $full ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+				if ( $content === false ) {
+					return null;
+				}
+				return [ 'content_b64' => base64_encode( $content ), 'size' => strlen( $content ) ];
+
+			case 'term': {
+				global $wpdb;
+				[ $tax, $tid ] = array_pad( explode( ':', $id, 2 ), 2, '' );
+				$tid = (int) $tid;
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+				$term = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE term_id = %d', $wpdb->terms, $tid ), ARRAY_A );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+				$tt = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE term_id = %d AND taxonomy = %s', $wpdb->term_taxonomy, $tid, $tax ), ARRAY_A );
+				if ( ! $term || ! $tt ) {
+					return null;
+				}
+				$objects = get_objects_in_term( $tid, $tax );
+				$objects = is_wp_error( $objects ) ? [] : array_map( 'intval', $objects );
+				sort( $objects );
+				return [ 'term' => $term, 'tt' => $tt, 'meta' => get_term_meta( $tid ), 'objects' => $objects ];
+			}
+
+			case 'comment': {
+				$c = get_comment( (int) $id, ARRAY_A );
+				if ( ! $c ) {
+					return null;
+				}
+				return [ 'comment' => $c, 'meta' => get_comment_meta( (int) $id ) ];
+			}
+
+			case 'menu': {
+				$menu = wp_get_nav_menu_object( (int) $id );
+				if ( ! $menu ) {
+					return null;
+				}
+				$items = [];
+				foreach ( wp_get_nav_menu_items( $menu->term_id ) ?: [] as $item ) {
+					$items[] = [
+						'db_id'       => (int) $item->db_id,
+						'parent'      => (int) $item->menu_item_parent,
+						'order'       => (int) $item->menu_order,
+						'title'       => $item->title,
+						'url'         => $item->url,
+						'type'        => $item->type,
+						'object'      => $item->object,
+						'object_id'   => (int) $item->object_id,
+						'target'      => $item->target,
+						'classes'     => array_values( array_filter( (array) $item->classes ) ),
+						'description' => $item->description,
+						'attr_title'  => $item->attr_title,
+						'xfn'         => $item->xfn,
+					];
+				}
+				$locations = [];
+				foreach ( get_nav_menu_locations() as $location => $held_by ) {
+					if ( (int) $held_by === (int) $menu->term_id ) {
+						$locations[] = $location;
+					}
+				}
+				sort( $locations );
+				return [
+					'menu'      => [ 'name' => $menu->name, 'slug' => $menu->slug, 'description' => $menu->description ],
+					'locations' => $locations,
+					'items'     => $items,
+				];
+			}
+
+			case 'media_file':
+				// Journaled by the handler, which owns the trash directory; there is
+				// no meaningful live snapshot of an already-deleted attachment.
+				return null;
+
+			case 'plugin':
+				return [ 'active' => Cowboy_MCP_Compat::is_plugin_active( $id ) ];
+
+			case 'theme':
+				return [ 'stylesheet' => get_stylesheet() ];
+
+			case 'user': {
+				global $wpdb;
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+				$user = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE ID = %d', $wpdb->users, (int) $id ), ARRAY_A );
+				if ( ! $user ) {
+					return null;
+				}
+				$meta = get_user_meta( (int) $id );
+				unset( $meta['session_tokens'] ); // stale sessions must not be resurrected
+				return [ 'user' => $user, 'meta' => $meta, 'reassigned_to' => null ];
+			}
+
+			case 'wc_object': {
+				if ( ! class_exists( 'WooCommerce' ) ) {
+					return null;
+				}
+				[ $kind, $oid ] = array_pad( explode( ':', $id, 2 ), 2, '' );
+				$obj = self::wc_get_object( $kind, (int) $oid );
+				if ( ! $obj || ! $obj->get_id() ) {
+					return null;
+				}
+				return [ 'class' => get_class( $obj ), 'data' => self::wc_clean_data( $obj->get_data() ) ];
+			}
+
+			case 'wf_config': {
+				if ( ! class_exists( 'wfConfig' ) ) {
+					return null;
+				}
+				$keys = explode( ',', substr( $id, strlen( 'wfconfig:' ) ) );
+				$vals = [];
+				foreach ( array_filter( $keys ) as $k ) {
+					$vals[ $k ] = wfConfig::get( $k );
+				}
+				return [ 'keys' => $vals ];
+			}
+
+			// Currently unreachable: no strategy maps to wf_block (handlers return no block id); kept as forward-compat scaffolding.
+			case 'wf_block':
+				return null; // creates only; nothing to snapshot before
+
+			case 'plugin_files': {
+				$file = Cowboy_MCP_Installer::find_plugin_file( $id );
+				if ( $file === null ) {
+					return null;
+				}
+				$v = Cowboy_MCP_Compat::get_plugins()[ $file ]['Version'] ?? '';
+				return [ 'version' => (string) $v ];
+			}
+
+			case 'theme_files': {
+				$theme = wp_get_theme( $id );
+				return $theme->exists() ? [ 'version' => (string) $theme->get( 'Version' ) ] : null;
+			}
+		}
+		return null;
+	}
+
+	private static function wc_get_object( string $kind, int $id ): ?object {
+		try {
+			return match ( $kind ) {
+				'product'  => wc_get_product( $id ) ?: null,
+				'order'    => wc_get_order( $id ) ?: null,
+				'customer' => new WC_Customer( $id ),
+				'coupon'   => new WC_Coupon( $id ),
+				default    => null,
+			};
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+	}
+
+	/** Recursively convert WC_DateTime/DateTime values to ISO strings for JSON round-trips. */
+	private static function wc_clean_data( mixed $data ): mixed {
+		if ( $data instanceof \DateTimeInterface ) {
+			return $data->format( DATE_ATOM );
+		}
+		if ( is_object( $data ) && method_exists( $data, 'get_data' ) ) {
+			return self::wc_clean_data( $data->get_data() ); // WC_Meta_Data and friends
+		}
+		if ( is_array( $data ) ) {
+			return array_map( [ __CLASS__, 'wc_clean_data' ], $data );
+		}
+		return $data;
+	}
+
+	/* ── Restore (inverse application; per-type cases extended in Tasks 4-9) ── */
+
+	/**
+	 * Write a captured state back wholesale. $state null = delete the object.
+	 */
+	public static function restore( string $type, string $id, ?array $state ): bool|WP_Error {
+		if ( class_exists( 'Cowboy_MCP_Tools' ) ) {
+			Cowboy_MCP_Tools::boot_domains(); // domain helper functions (file paths etc.)
+		}
+		switch ( $type ) {
+			case 'option':
+				if ( $state === null ) {
+					delete_option( $id );
+				} else {
+					update_option( $id, $state['value'] ); // false = value unchanged; still success
+				}
+				self::refresh_builder_cache( 'option', $id );
+				self::refresh_siteorigin_cache( $id );
+				return true;
+
+			case 'db_rows':
+				return self::restore_db_rows( $state );
+
+			case 'seo_row':
+				return self::restore_seo_row( (int) $id, $state );
+
+			case 'post':
+				$r = self::restore_post( (int) $id, $state );
+				self::refresh_builder_cache( 'post', $id );
+				return $r;
+
+			case 'tec_event':
+				return self::restore_tec_event( (int) $id, $state );
+
+			case 'acf_value':
+				if ( ! function_exists( 'update_field' ) ) {
+					return new WP_Error( 'undo_unsupported', 'ACF is not active; cannot restore field value.' );
+				}
+				[ $field, $object ] = array_pad( explode( '@', $id, 2 ), 2, '' );
+				$object = is_numeric( $object ) ? (int) $object : $object;
+				if ( $state === null || empty( $state['exists'] ) ) {
+					delete_field( $field, $object );
+				} else {
+					update_field( $field, $state['value'], $object );
+				}
+				return true;
+
+			case 'file':
+				return self::restore_file( $id, $state );
+
+			case 'term':
+				return self::restore_term( $id, $state );
+
+			case 'comment':
+				return self::restore_comment( (int) $id, $state );
+
+			case 'menu':
+				return self::restore_menu( (int) $id, $state );
+
+			case 'plugin':
+				if ( $state === null ) {
+					return new WP_Error( 'undo_unsupported', 'No captured plugin state.' );
+				}
+				if ( empty( $state['active'] ) && Cowboy_MCP_Security::is_own_plugin( plugin_basename( trim( $id ) ) ) ) {
+					return new WP_Error( 'self_target', 'Refusing to deactivate Cowboy MCP itself: this connection would drop and only wp-admin could bring it back.' );
+				}
+				if ( ! empty( $state['active'] ) ) {
+					$r = Cowboy_MCP_Compat::activate_plugin( $id );
+					return is_wp_error( $r ) ? $r : true;
+				}
+				Cowboy_MCP_Compat::deactivate_plugin( $id );
+				return true;
+
+			case 'theme':
+				if ( $state === null || empty( $state['stylesheet'] ) ) {
+					return new WP_Error( 'undo_unsupported', 'No captured theme state.' );
+				}
+				switch_theme( $state['stylesheet'] );
+				return true;
+
+			case 'media':
+				// Null state = undo of an upload → remove the attachment. Non-null =
+				// undo of a metadata edit; the attachment post row and meta (including
+				// _wp_attachment_image_alt) round-trip through restore_post().
+				if ( $state === null ) {
+					return wp_delete_attachment( (int) $id, true )
+						? true
+						: new WP_Error( 'undo_failed', "Could not delete attachment #{$id}." );
+				}
+				return self::restore_post( (int) $id, $state );
+
+			case 'media_file':
+				return self::restore_media_file( (int) $id, $state );
+
+			case 'user':
+				return self::restore_user( (int) $id, $state );
+
+			case 'wc_object':
+				return self::restore_wc_object( $id, $state );
+
+			case 'wf_config':
+				if ( ! class_exists( 'wfConfig' ) ) {
+					return new WP_Error( 'undo_unsupported', 'Wordfence is not active.' );
+				}
+				foreach ( (array) ( $state['keys'] ?? [] ) as $k => $v ) {
+					wfConfig::set( $k, $v );
+				}
+				return true;
+
+			// Currently unreachable: no strategy maps to wf_block (handlers return no block id); kept as forward-compat scaffolding.
+			case 'wf_block':
+				if ( $state === null ) {
+					if ( class_exists( 'wfBlock' ) && method_exists( 'wfBlock', 'removeBlockIDs' ) ) {
+						wfBlock::removeBlockIDs( [ (int) $id ] );
+						return true;
+					}
+					return new WP_Error( 'undo_unsupported', 'Wordfence block removal API unavailable.' );
+				}
+				return new WP_Error( 'undo_unsupported', 'Re-creating a removed Wordfence block is not supported.' );
+
+			case 'plugin_files':
+			case 'theme_files': {
+				$root    = $type === 'plugin_files' ? Cowboy_MCP_Compat::plugins_dir() : get_theme_root();
+				$current = $root . '/' . $id;
+				$flush   = static function () use ( $type ) {
+					if ( $type === 'plugin_files' ) {
+						Cowboy_MCP_Compat::flush_plugins_cache();
+					} else {
+						wp_clean_themes_cache();
+					}
+				};
+				if ( $state === null ) { // undo-install / redo-delete → remove the package
+					// Never remove an ACTIVE package: undoing an install that was later
+					// activated must not break the live site (mirrors the delete tools'
+					// active_delete guard). Also covers redo-of-delete.
+					if ( $type === 'plugin_files' ) {
+						$pf = Cowboy_MCP_Installer::find_plugin_file( $id );
+						if ( $pf !== null && ( Cowboy_MCP_Compat::is_plugin_active( $pf ) || Cowboy_MCP_Compat::is_plugin_active_for_network( $pf ) ) ) {
+							return new WP_Error( 'active_undo_target', "Plugin '{$pf}' is active. Deactivate it first with wp_deactivate_plugin, then retry the undo." );
+						}
+					} elseif ( $id === get_stylesheet() || $id === get_template() ) {
+						return new WP_Error( 'active_undo_target', "Theme '{$id}' is the active theme (or its parent). Switch themes first with wp_switch_theme, then retry the undo." );
+					}
+					if ( is_dir( $current ) ) {
+						Cowboy_MCP_Installer::delete_dir( $current );
+					} elseif ( is_file( $current ) ) {
+						wp_delete_file( $current );
+					}
+					$flush();
+					return true;
+				}
+				if ( empty( $state['backup_zip'] ) ) {
+					return new WP_Error( 'undo_unsupported', 'No file backup in this journal entry; re-run the install/update tool to re-apply it.' );
+				}
+				$backups = Cowboy_MCP_Installer::backups_dir();
+				$breal   = is_string( $backups ) ? realpath( $backups ) : false;
+				$zreal   = realpath( (string) $state['backup_zip'] );
+				if ( is_wp_error( $backups ) || $breal === false || $zreal === false || ! str_starts_with( $zreal, $breal . '/' ) ) {
+					return new WP_Error( 'backup_missing', 'The backup archive for this change no longer exists (pruned or removed).' );
+				}
+
+				// Stage-then-swap: extract the backup into a temp dir first and verify
+				// it, so a mid-extraction failure never leaves the live folder half-restored.
+				$staging = $backups . '/tmp-restore-' . wp_generate_password( 8, false );
+				wp_mkdir_p( $staging );
+				$ex = Cowboy_MCP_Installer::extract_backup( $zreal, $staging );
+				if ( is_wp_error( $ex ) ) {
+					Cowboy_MCP_Installer::delete_dir( $staging );
+					return $ex;
+				}
+				$staged = $staging . '/' . $id;
+				if ( ! file_exists( $staged ) ) {
+					Cowboy_MCP_Installer::delete_dir( $staging );
+					return new WP_Error( 'backup_missing', 'The backup archive does not contain the expected package.' );
+				}
+				// Aside-rename swap (same shape as Cowboy_MCP_Installer::update_single()):
+				// the live package is only ever discarded AFTER the verified staged
+				// copy is confirmed in place, so a failed swap always leaves a working
+				// package behind — never a half-deleted live folder.
+				$aside       = $root . '/' . $id . '-cowboy-aside-' . time();
+				$had_current = is_dir( $current ) || is_file( $current );
+				if ( $had_current && ! @rename( $current, $aside ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- atomic swap; WP_Filesystem requires wp-admin includes (hard invariant)
+					Cowboy_MCP_Installer::delete_dir( $staging );
+					return new WP_Error( 'fs_not_writable', 'Could not move the current package aside for restore.' );
+				}
+				if ( ! @rename( $staged, $current ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- atomic swap; WP_Filesystem requires wp-admin includes (hard invariant)
+					if ( $had_current ) {
+						@rename( $aside, $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- rollback of failed swap
+					}
+					Cowboy_MCP_Installer::delete_dir( $staging );
+					$flush();
+					return new WP_Error( 'fs_not_writable', 'Could not move the restored package into place; the previous state was preserved.' );
+				}
+				if ( $had_current ) {
+					if ( is_dir( $aside ) ) {
+						Cowboy_MCP_Installer::delete_dir( $aside );
+					} elseif ( is_file( $aside ) ) {
+						wp_delete_file( $aside );
+					}
+				}
+				Cowboy_MCP_Installer::delete_dir( $staging );
+				$flush();
+				return true;
+			}
+		}
+		return new WP_Error( 'undo_unsupported', "No restore handler for object type '{$type}'." );
+	}
+
+	/** Put the AIOSEO row (or its absence) and the _aioseo_* postmeta mirror back exactly. */
+	private static function restore_seo_row( int $post_id, ?array $state ): bool|WP_Error {
+		global $wpdb;
+		$table = $wpdb->prefix . 'aioseo_posts';
+		// Delete + insert as one unit: a failed insert must not leave the post with no row.
+		$wpdb->query( 'START TRANSACTION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		if ( false === $wpdb->delete( $table, [ 'post_id' => $post_id ], [ '%d' ] ) ) {
+			$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			return new WP_Error( 'undo_failed', "Could not clear the AIOSEO row for post #{$post_id}; nothing was changed: {$wpdb->last_error}" );
+		}
+		if ( ! empty( $state['row'] ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			if ( false === $wpdb->insert( $table, $state['row'] ) ) {
+				$error = $wpdb->last_error;
+				$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				return new WP_Error( 'undo_failed', "Could not restore the AIOSEO row for post #{$post_id}; the current row was kept and nothing was changed: {$error}" );
+			}
+		}
+		$wpdb->query( 'COMMIT' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		foreach ( array_keys( get_post_meta( $post_id ) ) as $k ) {
+			if ( str_starts_with( (string) $k, '_aioseo_' ) ) {
+				delete_post_meta( $post_id, $k );
+			}
+		}
+		foreach ( (array) ( $state['meta'] ?? [] ) as $k => $values ) {
+			foreach ( (array) $values as $v ) {
+				add_post_meta( $post_id, $k, wp_slash( maybe_unserialize( $v ) ) );
+			}
+		}
+		return true;
+	}
+
+	/** Restore (or recreate with original ID) a post + meta + terms. Null state = delete. */
+	/**
+	 * wp_slash() that also reaches object properties. add_post_meta() unslashes
+	 * through objects (map_deep), but wp_slash() leaves objects untouched, so
+	 * stdClass meta (e.g. Beaver Builder layouts) would lose every backslash.
+	 */
+	public static function slash_deep( $value ) {
+		if ( is_object( $value ) ) {
+			$value = clone $value;
+			foreach ( get_object_vars( $value ) as $k => $v ) {
+				$value->$k = self::slash_deep( $v );
+			}
+			return $value;
+		}
+		if ( is_array( $value ) ) {
+			return array_map( [ __CLASS__, 'slash_deep' ], $value );
+		}
+		return is_string( $value ) ? addslashes( $value ) : $value;
+	}
+
+	/**
+	 * Beaver Builder serves cached per-post CSS/JS; after restoring its layout
+	 * meta or global settings the cache must go or the old styles keep showing.
+	 * delete_all_asset_cache() on a non-BB post only globs and unlinks nothing.
+	 */
+	private static function refresh_builder_cache( string $type, string $id ): void {
+		if ( ! class_exists( 'FLBuilderModel' ) ) {
+			return;
+		}
+		if ( $type === 'option' && $id === '_fl_builder_settings' && method_exists( 'FLBuilderModel', 'delete_asset_cache_for_all_posts' ) ) {
+			FLBuilderModel::delete_asset_cache_for_all_posts();
+		} elseif ( $type === 'post' && method_exists( 'FLBuilderModel', 'delete_all_asset_cache' ) ) {
+			FLBuilderModel::delete_all_asset_cache( (int) $id );
+		}
+	}
+
+	/** SiteOrigin caches its settings and active-widget list per request/object cache; drop them after an option restore. */
+	private static function refresh_siteorigin_cache( string $id ): void {
+		if ( $id === 'siteorigin_panels_settings' && class_exists( 'SiteOrigin_Panels_Settings' ) ) {
+			SiteOrigin_Panels_Settings::single()->clear_cache();
+		} elseif ( $id === 'siteorigin_widgets_active' ) {
+			wp_cache_delete( 'active_widgets', 'siteorigin_widgets' );
+			delete_transient( 'siteorigin_panels_widgets' );
+		}
+	}
+
+	private static function restore_post( int $post_id, ?array $state ): bool|WP_Error {
+		if ( $state === null ) {
+			$deleted = wp_delete_post( $post_id, true );
+			return $deleted ? true : new WP_Error( 'undo_failed', "Could not delete post #{$post_id}." );
+		}
+		$postarr = $state['post'];
+		if ( get_post( $post_id ) ) {
+			$postarr['ID'] = $post_id;
+			$result = wp_update_post( wp_slash( $postarr ), true );
+		} else {
+			unset( $postarr['ID'] );
+			$postarr['import_id'] = $post_id; // preserve the original ID on reinsert
+			$result = wp_insert_post( wp_slash( $postarr ), true );
+		}
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		$live_id = (int) $result;
+
+		// Meta: clear current, re-add captured (values are stored serialized-raw arrays).
+		// The ping queue stays as core left it (journal rows from before 1.7.5 still carry
+		// it), and so do the draft-copy links (LINK_META).
+		$meta = array_diff_key( (array) $state['meta'], array_flip( self::PING_META ), array_flip( self::LINK_META ) );
+		foreach ( array_keys( get_post_meta( $live_id ) ) as $k ) {
+			if ( ! in_array( $k, self::PING_META, true ) && ! in_array( $k, self::LINK_META, true ) ) {
+				delete_post_meta( $live_id, $k );
+			}
+		}
+		foreach ( $meta as $k => $values ) {
+			foreach ( (array) $values as $v ) {
+				add_post_meta( $live_id, $k, self::slash_deep( maybe_unserialize( $v ) ) );
+			}
+		}
+
+		// Terms: restore per-taxonomy assignments exactly.
+		foreach ( get_object_taxonomies( $postarr['post_type'] ?? 'post' ) as $tax ) {
+			wp_set_object_terms( $live_id, $state['terms'][ $tax ] ?? [], $tax );
+		}
+		clean_post_cache( $live_id );
+		return true;
+	}
+
+	/**
+	 * Current TEC custom-table rows for an event, volatile columns removed; the
+	 * removed values land in $volatile[ table ][ row index ].
+	 */
+	private static function tec_rows( int $post_id, ?array &$volatile = null ): array {
+		$volatile = [];
+		global $wpdb;
+		$out = [];
+		foreach ( self::TEC_TABLES as $short => $col ) {
+			$table = $wpdb->prefix . $short;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) !== $table ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$table}` WHERE `{$col}` = %d ORDER BY 1", $post_id ), ARRAY_A );
+			$volatile[ $short ] = [];
+			foreach ( $rows as $i => &$row ) {
+				$volatile[ $short ][ $i ] = array_intersect_key( $row, array_flip( self::TEC_VOLATILE ) );
+				$row                      = array_diff_key( $row, $volatile[ $short ][ $i ] );
+			}
+			unset( $row );
+			$out[ $short ] = $rows;
+		}
+		return $out;
+	}
+
+	/** Replace an event's TEC rows with $tables (+ their captured volatile columns) verbatim (keeps occurrence ids). */
+	private static function tec_write_rows( int $post_id, array $tables, array $volatile = [] ): ?WP_Error {
+		global $wpdb;
+		$wpdb->query( 'START TRANSACTION' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		foreach ( self::TEC_TABLES as $short => $col ) {
+			if ( ! array_key_exists( $short, $tables ) ) {
+				continue;
+			}
+			$table = $wpdb->prefix . $short;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			if ( false === $wpdb->delete( $table, [ $col => $post_id ], [ '%d' ] ) ) {
+				$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				return new WP_Error( 'undo_failed', "Could not clear {$short} rows for event #{$post_id}: {$wpdb->last_error}" );
+			}
+			foreach ( $tables[ $short ] as $i => $row ) {
+				$row += (array) ( $volatile[ $short ][ $i ] ?? [] );
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,PluginCheck.Security.DirectDB.UnescapedDBParameter
+				if ( false === $wpdb->insert( $table, $row ) ) {
+					$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+					return new WP_Error( 'undo_failed', "Could not restore {$short} rows for event #{$post_id}: {$wpdb->last_error}" );
+				}
+			}
+		}
+		$wpdb->query( 'COMMIT' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		return null;
+	}
+
+	/**
+	 * Undo for The Events Calendar events: post + meta + terms, then the event's
+	 * custom-table rows verbatim, then a TEC re-sync (captured rows win if the
+	 * re-sync re-keys them), then drop series created since that are now empty.
+	 */
+	private static function restore_tec_event( int $post_id, ?array $state ): bool|WP_Error {
+		// TEC's modified-fields tracker rewrites _tribe_modified_fields on every meta
+		// add/delete: left on, restoring meta stamps fresh timestamps over the captured
+		// value (and adds a second row next to it). The captured value is the truth.
+		add_filter( 'tribe_tracker_enabled', '__return_false', PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- TEC's hook.
+		add_filter( 'tribe_tracker_enabled_for_terms', '__return_false', PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- TEC's hook.
+		try {
+			return self::restore_tec_event_inner( $post_id, $state );
+		} finally {
+			remove_filter( 'tribe_tracker_enabled', '__return_false', PHP_INT_MAX );
+			remove_filter( 'tribe_tracker_enabled_for_terms', '__return_false', PHP_INT_MAX );
+		}
+	}
+
+	private static function restore_tec_event_inner( int $post_id, ?array $state ): bool|WP_Error {
+		if ( $state === null ) {
+			if ( get_post( $post_id ) && ! wp_delete_post( $post_id, true ) ) { // TEC/Pro cascade: rows + sole-member auto series
+				return new WP_Error( 'undo_failed', "Could not delete event #{$post_id}." );
+			}
+			return true;
+		}
+		$ct1     = class_exists( 'Cowboy_MCP_Tools' ) && Cowboy_MCP_Tools::events_ct1_ready();
+		$current = $ct1 ? array_map( 'intval', array_column( self::tec_rows( $post_id )['tec_series_relationships'] ?? [], 'series_post_id' ) ) : [];
+
+		// Trash transitions go through core's trash API so its cascades run too:
+		// wp_untrash_post() fires untrashed_post (Pro untrashes the auto series it
+		// trashed with the event) and restores the post's comments; wp_trash_post()
+		// is the mirror for a redo of a trash-undo. restore_post() then writes the
+		// captured status/fields/meta over whatever those set.
+		$live          = get_post( $post_id );
+		$target_status = (string) ( $state['post']['post']['post_status'] ?? '' );
+		if ( $live instanceof WP_Post && $live->post_status === 'trash' && $target_status !== 'trash' ) {
+			// Core untrashes to "draft" by default (WP 5.6+) — for the event AND for
+			// the series Pro untrashes from its untrashed_post hook. Use the status
+			// each post had before it was trashed, as wp-admin's Undo link does.
+			// Own callback, not core's wp_untrash_post_set_previous_status: Pro's
+			// legacy Children_Events adds AND removes that exact callback inside
+			// untrashed_post, which would strip it before the series is untrashed.
+			$previous = static fn( $new_status, $id, $previous_status ) => $previous_status ?: $new_status;
+			add_filter( 'wp_untrash_post_status', $previous, 10, 3 );
+			try {
+				$untrashed = wp_untrash_post( $post_id );
+			} finally {
+				remove_filter( 'wp_untrash_post_status', $previous, 10 );
+			}
+			if ( ! $untrashed ) {
+				return new WP_Error( 'undo_failed', "Could not restore event #{$post_id} from the trash." );
+			}
+		} elseif ( $live instanceof WP_Post && $live->post_status !== 'trash' && $target_status === 'trash' && ( ! defined( 'EMPTY_TRASH_DAYS' ) || EMPTY_TRASH_DAYS ) ) {
+			if ( ! wp_trash_post( $post_id ) ) {
+				return new WP_Error( 'undo_failed', "Could not move event #{$post_id} to the trash." );
+			}
+		}
+
+		$restored = self::restore_post( $post_id, $state['post'] ); // clears every meta key, volatile ones included
+		if ( ! is_wp_error( $restored ) ) {
+			foreach ( (array) ( $state['_volatile']['meta'] ?? [] ) as $k => $values ) {
+				foreach ( (array) $values as $v ) {
+					add_post_meta( $post_id, $k, wp_slash( maybe_unserialize( $v ) ) );
+				}
+			}
+		}
+		if ( is_wp_error( $restored ) || ! $ct1 || empty( $state['tables'] ) ) {
+			return $restored;
+		}
+		$partial = static fn( WP_Error $e, string $what ): WP_Error => new WP_Error(
+			'undo_failed',
+			"Partial undo of event #{$post_id}: the post, its meta and terms were restored, but {$what} " . $e->get_error_message()
+		);
+		$err = self::tec_write_rows( $post_id, $state['tables'], (array) ( $state['_volatile']['tables'] ?? [] ) );
+		if ( $err ) {
+			return $partial( $err, 'its The Events Calendar table rows were NOT (rolled back):' );
+		}
+		if ( function_exists( 'cowboy_mcp_events_resync' ) ) {
+			$sync = cowboy_mcp_events_resync( $post_id );
+			if ( is_wp_error( $sync ) ) {
+				return $partial( $sync, 'after the captured The Events Calendar rows were written the re-sync failed:' );
+			}
+		}
+		// Both sides come from the same SELECT * … ORDER BY 1 (ARRAY_A, volatile columns
+		// stripped the same way), so key order and string types match exactly.
+		if ( self::tec_rows( $post_id ) !== $state['tables'] ) {
+			$err = self::tec_write_rows( $post_id, $state['tables'], (array) ( $state['_volatile']['tables'] ?? [] ) );
+			if ( $err ) {
+				return $partial( $err, 're-applying the captured The Events Calendar rows after the re-sync failed (rolled back to the re-synced rows):' );
+			}
+		}
+		global $wpdb;
+		$rel = $wpdb->prefix . 'tec_series_relationships';
+		foreach ( array_diff( $current, (array) ( $state['series'] ?? [] ) ) as $sid ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$members = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$rel}` WHERE series_post_id = %d", $sid ) );
+			if ( $members === 0 && get_post_type( $sid ) === 'tribe_event_series' ) {
+				wp_delete_post( $sid, true );
+			}
+		}
+		return true;
+	}
+
+	/** Re-apply captured old values row by row (wp_search_replace inverse). */
+	private static function restore_db_rows( ?array $state ): bool|WP_Error {
+		global $wpdb;
+		$rows = $state['rows'] ?? [];
+		if ( empty( $rows ) ) {
+			return new WP_Error( 'undo_failed', 'No captured rows to restore.' );
+		}
+		$flush = false;
+		foreach ( $rows as $r ) {
+			// Table/column names come from our own capture code (trusted), values are data.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+			$updated = $wpdb->update( $r['table'], [ $r['col'] => $r['old'] ], [ $r['pk_col'] => $r['pk_val'] ] );
+			if ( $r['table'] !== $wpdb->posts ) {
+				$flush = true; // options/meta rows: direct writes bypass the object cache
+			}
+			if ( $updated === false ) {
+				if ( $flush ) {
+					wp_cache_flush();
+				}
+				return new WP_Error( 'undo_failed', "Row restore failed for {$r['table']} {$r['pk_col']}={$r['pk_val']}: " . $wpdb->last_error );
+			}
+			if ( $r['table'] === $wpdb->posts ) {
+				clean_post_cache( (int) $r['pk_val'] );
+			}
+		}
+		if ( $flush ) {
+			wp_cache_flush();
+		}
+		return true;
+	}
+
+	/** Rewrite a file's captured bytes atomically, or delete it (null state). */
+	private static function restore_file( string $relpath, ?array $state ): bool|WP_Error {
+		if ( ! function_exists( 'cowboy_mcp_resolve_wp_content_path' ) ) {
+			return new WP_Error( 'undo_failed', 'File helpers unavailable.' );
+		}
+		$full = cowboy_mcp_resolve_wp_content_path( $relpath );
+		if ( is_wp_error( $full ) ) {
+			return $full;
+		}
+		if ( $state === null ) {
+			if ( file_exists( $full ) ) {
+				wp_delete_file( $full );
+			}
+			return true;
+		}
+		if ( function_exists( 'cowboy_mcp_is_blocked_upload_write' ) && cowboy_mcp_is_blocked_upload_write( $full ) ) {
+			return new WP_Error( 'blocked_extension', 'Refusing to restore an executable file into the uploads directory.' );
+		}
+		$content = base64_decode( (string) ( $state['content_b64'] ?? '' ), true );
+		if ( $content === false ) {
+			return new WP_Error( 'undo_failed', 'Captured file content is corrupted.' );
+		}
+		$dir = dirname( $full );
+		if ( ! is_dir( $dir ) ) {
+			wp_mkdir_p( $dir );
+		}
+		$tmp = $full . '.mcp_tmp_' . uniqid( '', true );
+		if ( file_put_contents( $tmp, $content ) === false ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			wp_delete_file( $tmp );
+			return new WP_Error( 'undo_failed', "Could not write {$relpath}." );
+		}
+		// Atomic same-directory rename; same justification as wp_write_file.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
+		if ( ! @rename( $tmp, $full ) ) {
+			wp_delete_file( $tmp );
+			return new WP_Error( 'undo_failed', "Atomic rename failed for {$relpath}." );
+		}
+		return true;
+	}
+
+	/** Restore (or recreate with the original ID) a term + term_taxonomy row + meta + object relationships. */
+	private static function restore_term( string $composite, ?array $state ): bool|WP_Error {
+		global $wpdb;
+		[ $tax, $tid ] = array_pad( explode( ':', $composite, 2 ), 2, '' );
+		$tid = (int) $tid;
+		if ( $state === null ) {
+			$r = wp_delete_term( $tid, $tax );
+			return is_wp_error( $r ) ? $r : true;
+		}
+		$exists = term_exists( $tid, $tax );
+		if ( ! $exists ) {
+			// Recreate rows with the original IDs (wp_insert_term cannot force an id).
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			$wpdb->insert( $wpdb->terms, $state['term'] );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			$wpdb->insert( $wpdb->term_taxonomy, $state['tt'] );
+		} else {
+			$r = wp_update_term( $tid, $tax, wp_slash( [
+				'name'        => $state['term']['name'],
+				'slug'        => $state['term']['slug'],
+				'description' => $state['tt']['description'],
+				'parent'      => (int) $state['tt']['parent'],
+			] ) );
+			if ( is_wp_error( $r ) ) {
+				return $r;
+			}
+		}
+		foreach ( array_keys( get_term_meta( $tid ) ) as $k ) {
+			delete_term_meta( $tid, $k );
+		}
+		foreach ( $state['meta'] as $k => $values ) {
+			foreach ( (array) $values as $v ) {
+				add_term_meta( $tid, $k, wp_slash( maybe_unserialize( $v ) ) );
+			}
+		}
+		foreach ( $state['objects'] as $object_id ) {
+			wp_set_object_terms( (int) $object_id, [ $tid ], $tax, true );
+		}
+		clean_term_cache( $tid, $tax );
+		return true;
+	}
+
+	/** Restore (or recreate with the original ID) a comment row + meta. Null state = delete. */
+	private static function restore_comment( int $cid, ?array $state ): bool|WP_Error {
+		global $wpdb;
+		if ( $state === null ) {
+			return wp_delete_comment( $cid, true ) ? true : new WP_Error( 'undo_failed', "Could not delete comment #{$cid}." );
+		}
+		if ( get_comment( $cid ) ) {
+			$row = $state['comment'];
+			$row['comment_ID'] = $cid;
+			wp_update_comment( wp_slash( $row ) );
+		} else {
+			$row = array_intersect_key( (array) $state['comment'], array_flip( self::COMMENT_COLUMNS ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			if ( ! $wpdb->insert( $wpdb->comments, $row ) ) {
+				return new WP_Error( 'undo_failed', "Could not reinsert comment #{$cid}." );
+			}
+			wp_update_comment_count( (int) $row['comment_post_ID'] );
+		}
+		foreach ( array_keys( get_comment_meta( $cid ) ) as $k ) {
+			delete_comment_meta( $cid, $k );
+		}
+		foreach ( $state['meta'] as $k => $values ) {
+			foreach ( (array) $values as $v ) {
+				add_comment_meta( $cid, $k, wp_slash( maybe_unserialize( $v ) ) );
+			}
+		}
+		clean_comment_cache( $cid );
+		return true;
+	}
+
+	/** Recreate a deleted user with the original ID + all usermeta. */
+	/**
+	 * Real columns of {$wpdb->posts}. get_post( …, ARRAY_A ) also returns derived
+	 * fields (filter, ancestors, page_template, post_category, tags_input) that are
+	 * NOT columns, so a raw $wpdb->insert() of that array fails with
+	 * "Unknown column 'filter'". Capture and restore both filter through this.
+	 */
+	public const POST_COLUMNS = [
+		'ID', 'post_author', 'post_date', 'post_date_gmt', 'post_content', 'post_title',
+		'post_excerpt', 'post_status', 'comment_status', 'ping_status', 'post_password',
+		'post_name', 'to_ping', 'pinged', 'post_modified', 'post_modified_gmt',
+		'post_content_filtered', 'post_parent', 'guid', 'menu_order', 'post_type',
+		'post_mime_type', 'comment_count',
+	];
+
+	/** Reduce a get_post( ARRAY_A ) array to insertable wp_posts columns. */
+	public static function post_columns_only( array $post ): array {
+		return array_intersect_key( $post, array_flip( self::POST_COLUMNS ) );
+	}
+
+	/** Move a deleted attachment's files back and reinsert its post row. */
+	private static function restore_media_file( int $attachment_id, ?array $state ): bool|WP_Error {
+		global $wpdb;
+		if ( $state === null ) {
+			return new WP_Error( 'undo_unsupported', 'No captured attachment state.' );
+		}
+		if ( get_post( $attachment_id ) ) {
+			return new WP_Error( 'undo_conflict', "Post #{$attachment_id} already exists; cannot restore the attachment over it." );
+		}
+
+		$base  = wp_upload_dir()['basedir'] ?? '';
+		$trash = (string) ( $state['trash_dir'] ?? '' );
+		$treal = $trash !== '' ? realpath( $trash ) : false;
+		if ( $base === '' || $treal === false ) {
+			return new WP_Error( 'undo_failed', 'The trashed files for this attachment are no longer on disk (pruned or removed).' );
+		}
+		// Contain the journaled paths: the trash dir must be ours, and every file a plain
+		// relative path, so a damaged journal row can never move files elsewhere.
+		$trash_root = self::trash_dir();
+		$troot      = is_wp_error( $trash_root ) ? false : realpath( $trash_root );
+		if ( false === $troot || ! str_starts_with( $treal . '/', $troot . '/' ) ) {
+			return new WP_Error( 'undo_failed', 'The journaled trash location is outside the media trash.' );
+		}
+		foreach ( (array) ( $state['files'] ?? [] ) as $rel ) {
+			if ( ! is_string( $rel ) || '' === $rel || str_contains( $rel, '..' ) || str_contains( $rel, "\0" ) || str_starts_with( $rel, '/' ) || str_contains( $rel, '\\' ) ) {
+				return new WP_Error( 'undo_failed', 'The journaled file list is not a list of uploads paths.' );
+			}
+		}
+
+		$moved = [];
+		foreach ( (array) ( $state['files'] ?? [] ) as $rel ) {
+			$from = $treal . '/' . $rel;
+			$to   = $base . '/' . $rel;
+			if ( ! is_file( $from ) ) {
+				continue;
+			}
+			if ( file_exists( $to ) ) {
+				// Roll back the moves already done so undo is all-or-nothing.
+				foreach ( $moved as list( $undo_from, $undo_to ) ) {
+					@rename( $undo_to, $undo_from ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- rollback of a partial restore; WP_Filesystem requires wp-admin includes (hard invariant)
+				}
+				return new WP_Error( 'undo_conflict', "A file already exists at {$rel}; refusing to overwrite it." );
+			}
+			wp_mkdir_p( dirname( $to ) );
+			if ( ! @rename( $from, $to ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- atomic move out of the trash dir; WP_Filesystem requires wp-admin includes (hard invariant)
+				foreach ( $moved as list( $undo_from, $undo_to ) ) {
+					@rename( $undo_to, $undo_from ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- rollback of a partial restore
+				}
+				return new WP_Error( 'undo_failed', "Could not move {$rel} back into the uploads directory." );
+			}
+			$moved[] = [ $from, $to ];
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		if ( ! $wpdb->insert( $wpdb->posts, self::post_columns_only( (array) $state['post'] ) ) ) {
+			// Put the files back in the trash so the undo is all-or-nothing rather
+			// than leaving orphaned files in uploads with no attachment row.
+			foreach ( array_reverse( $moved ) as list( $trash_path, $live_path ) ) {
+				@rename( $live_path, $trash_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.rename_rename -- re-trash after a failed row insert so undo is all-or-nothing
+			}
+			return new WP_Error( 'undo_failed', "Could not reinsert attachment #{$attachment_id}." );
+		}
+		foreach ( (array) ( $state['meta'] ?? [] ) as $key => $values ) {
+			foreach ( (array) $values as $value ) {
+				add_post_meta( $attachment_id, $key, wp_slash( maybe_unserialize( $value ) ) );
+			}
+		}
+
+		// Re-link the references wp_delete_attachment() tore down. Without this the
+		// image comes back but every post that used it as a featured image stays
+		// blank, which reads as a successful undo while the site is still wrong.
+		$refs = (array) ( $state['references'] ?? [] );
+		foreach ( (array) ( $refs['thumbnail_post_ids'] ?? [] ) as $post_id ) {
+			if ( get_post( (int) $post_id ) ) {
+				update_post_meta( (int) $post_id, '_thumbnail_id', $attachment_id );
+			}
+		}
+		// WordPress 7.2+ crop lineage: point the edited copies back at their original.
+		foreach ( (array) ( $refs['edited_copy_ids'] ?? [] ) as $copy_id ) {
+			if ( get_post_type( (int) $copy_id ) === 'attachment' ) {
+				update_post_meta( (int) $copy_id, '_wp_attachment_edit_root_id', $attachment_id );
+			}
+		}
+		if ( ! empty( $refs['site_icon'] ) ) {
+			update_option( 'site_icon', $attachment_id );
+		}
+		if ( ! empty( $refs['custom_logo'] ) ) {
+			set_theme_mod( 'custom_logo', $attachment_id );
+		}
+
+		clean_post_cache( $attachment_id );
+		return true;
+	}
+
+	/**
+	 * Restore a classic nav menu. Null state deletes it (undo of a create).
+	 * A missing menu is re-created, which yields a NEW term_id — the same
+	 * constraint restore_wc_object() carries, surfaced in undo()'s note.
+	 */
+	private static function restore_menu( int $menu_id, ?array $state ): bool|WP_Error {
+		if ( $state === null ) {
+			if ( ! wp_get_nav_menu_object( $menu_id ) ) {
+				return true; // already gone; undo is idempotent
+			}
+			$deleted = wp_delete_nav_menu( $menu_id );
+			if ( is_wp_error( $deleted ) ) {
+				return $deleted;
+			}
+			return $deleted !== false ? true : new WP_Error( 'undo_failed', "Could not delete menu #{$menu_id}." );
+		}
+
+		if ( ! function_exists( 'cowboy_mcp_menu_item_args' ) ) {
+			return new WP_Error( 'undo_unsupported', 'Menu tools are unavailable; cannot restore menu items.' );
+		}
+
+		$target_id = $menu_id;
+		if ( ! wp_get_nav_menu_object( $menu_id ) ) {
+			$created = wp_create_nav_menu( $state['menu']['name'] );
+			if ( is_wp_error( $created ) ) {
+				return $created;
+			}
+			$target_id = (int) $created;
+		} else {
+			$updated = wp_update_nav_menu_object( $menu_id, [ 'menu-name' => $state['menu']['name'] ] );
+			if ( is_wp_error( $updated ) ) {
+				return $updated;
+			}
+		}
+
+		foreach ( wp_get_nav_menu_items( $target_id ) ?: [] as $existing ) {
+			wp_delete_post( (int) $existing->db_id, true );
+		}
+
+		// Parents must exist before their children, and menu_order does not
+		// guarantee that ordering. Create what we can each pass until no further
+		// progress is possible; anything left over was orphaned.
+		$pending = $state['items'];
+		usort( $pending, static fn( $x, $y ) => $x['order'] <=> $y['order'] );
+		$id_map   = [];
+		$position = 0;
+		$guard    = 0;
+		while ( $pending && $guard++ < 50 ) {
+			$deferred = [];
+			foreach ( $pending as $row ) {
+				$old_parent = (int) $row['parent'];
+				if ( $old_parent !== 0 && ! isset( $id_map[ $old_parent ] ) ) {
+					$deferred[] = $row;
+					continue;
+				}
+				$new_id = wp_update_nav_menu_item(
+					$target_id,
+					0,
+					cowboy_mcp_menu_item_args( $row, $old_parent === 0 ? 0 : (int) $id_map[ $old_parent ], ++$position )
+				);
+				if ( ! is_wp_error( $new_id ) ) {
+					$id_map[ (int) $row['db_id'] ] = (int) $new_id;
+				}
+			}
+			if ( count( $deferred ) === count( $pending ) ) {
+				break; // orphaned items reference a parent that never existed
+			}
+			$pending = $deferred;
+		}
+
+		$locations = get_nav_menu_locations();
+		foreach ( $locations as $location => $held_by ) {
+			if ( (int) $held_by === $target_id ) {
+				$locations[ $location ] = 0;
+			}
+		}
+		foreach ( (array) $state['locations'] as $location ) {
+			$locations[ $location ] = $target_id;
+		}
+		set_theme_mod( 'nav_menu_locations', $locations );
+
+		return true;
+	}
+
+	private static function restore_user( int $uid, ?array $state ): bool|WP_Error {
+		global $wpdb;
+
+		// ── Undo of a creation → remove the user again. ──
+		if ( $state === null ) {
+			if ( ! get_user_by( 'id', $uid ) ) {
+				return true; // already gone; undo is idempotent
+			}
+			if ( $uid === get_current_user_id() ) {
+				return new WP_Error( 'undo_conflict', "User #{$uid} is the currently authenticated user and cannot be removed." );
+			}
+			$user = get_userdata( $uid );
+			if ( $user && in_array( 'administrator', (array) $user->roles, true ) ) {
+				$admins = get_users( [ 'role' => 'administrator', 'fields' => 'ID', 'number' => 2 ] );
+				if ( count( $admins ) <= 1 ) {
+					return new WP_Error( 'undo_conflict', 'Undoing this creation would delete the last administrator.' );
+				}
+			}
+			// Multisite: the creation made a network account, so its undo deletes the account —
+			// but only while nothing outside this site depends on it.
+			if ( is_multisite() ) {
+				$elsewhere = array_diff( array_keys( get_blogs_of_user( $uid, true ) ), [ get_current_blog_id() ] );
+				if ( $elsewhere || is_super_admin( $uid ) ) {
+					return new WP_Error( 'undo_conflict', "User #{$uid} has since been added to another site in the network or made a super admin; undoing the creation would delete the account everywhere. Remove them from this site with wp_delete_user instead." );
+				}
+			}
+			return Cowboy_MCP_Compat::delete_user( $uid, null, true )
+				? true
+				: new WP_Error( 'undo_failed', "Could not remove user #{$uid}." );
+		}
+
+		// ── Undo of a deletion → reinsert the row verbatim. ──
+		if ( ! get_user_by( 'id', $uid ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			if ( ! $wpdb->insert( $wpdb->users, $state['user'] ) ) {
+				return new WP_Error( 'undo_failed', "Could not reinsert user #{$uid}." );
+			}
+			foreach ( $state['meta'] as $k => $values ) {
+				foreach ( (array) $values as $v ) {
+					add_user_meta( $uid, $k, wp_slash( maybe_unserialize( $v ) ) );
+				}
+			}
+			clean_user_cache( $uid );
+			return true;
+		}
+
+		// ── Undo of an update → restore columns, then reconcile captured meta. ──
+		$columns = $state['user'];
+		unset( $columns['ID'] );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+		$wpdb->update( $wpdb->users, $columns, [ 'ID' => $uid ] );
+
+		// session_tokens is deliberately excluded from snapshot(): restoring stale
+		// sessions is wrong, and DELETING the live blob would log every user on the
+		// site out the moment someone undoes a profile edit. Everything else is
+		// reconciled — captured keys are rewritten, and keys that appeared after the
+		// capture are removed so the undo is a true inverse.
+		$skip     = [ 'session_tokens' ];
+		$captured = array_keys( (array) $state['meta'] );
+		$current  = array_keys( (array) get_user_meta( $uid ) );
+		foreach ( array_diff( $current, $captured, $skip ) as $stale_key ) {
+			delete_user_meta( $uid, $stale_key );
+		}
+		foreach ( $state['meta'] as $k => $values ) {
+			if ( in_array( $k, $skip, true ) ) {
+				continue;
+			}
+			delete_user_meta( $uid, $k );
+			foreach ( (array) $values as $v ) {
+				add_user_meta( $uid, $k, wp_slash( maybe_unserialize( $v ) ) );
+			}
+		}
+		clean_user_cache( $uid );
+		return true;
+	}
+
+	/** Restore (or recreate with a NEW id) a WooCommerce object. Null state = delete. */
+	private static function restore_wc_object( string $composite, ?array $state ): bool|WP_Error {
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			return new WP_Error( 'undo_unsupported', 'WooCommerce is not active.' );
+		}
+		[ $kind, $oid ] = array_pad( explode( ':', $composite, 2 ), 2, '' );
+		$oid = (int) $oid;
+		if ( $state === null ) {
+			$obj = self::wc_get_object( $kind, $oid );
+			if ( $obj && $obj->get_id() ) {
+				$obj->delete( true );
+			}
+			return true;
+		}
+		$obj = self::wc_get_object( $kind, $oid );
+		if ( ! $obj || ! $obj->get_id() ) {
+			// Recreate: WC data stores cannot force an id → NEW id, flagged in undo() note.
+			$class = $state['class'];
+			if ( ! class_exists( $class ) ) {
+				return new WP_Error( 'undo_failed', "Class {$class} unavailable." );
+			}
+			$obj = new $class();
+		}
+		$data = $state['data'];
+		$meta = $data['meta_data'] ?? [];
+		unset( $data['id'], $data['meta_data'] );
+		$obj->set_props( $data );
+		foreach ( $meta as $m ) {
+			if ( isset( $m['key'] ) ) {
+				$obj->update_meta_data( $m['key'], $m['value'] ?? '' );
+			}
+		}
+		$obj->save();
+		return true;
+	}
+
+	/** Current values of captured db_rows, for conflict hashing. */
+	private static function db_rows_current_values( array $rows ): array {
+		global $wpdb;
+		$values = [];
+		foreach ( $rows as $r ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			$values[] = $wpdb->get_var( $wpdb->prepare( "SELECT {$r['col']} FROM %i WHERE {$r['pk_col']} = %s", $r['table'], $r['pk_val'] ) );
+		}
+		return $values;
+	}
+
+	/* ── Undo engine ───────────────────────────────────────── */
+
+	public static function undo( int $change_id, bool $force = false, string $actor = 'mcp' ): array|WP_Error {
+		global $wpdb;
+		$row = self::get_row( $change_id );
+		if ( $row === null ) {
+			return new WP_Error( 'not_found', "Change #{$change_id} not found in the undo journal." );
+		}
+		if ( $row['status'] === self::STATUS_UNDONE ) {
+			return new WP_Error( 'already_undone', "Change #{$change_id} was already undone (by {$row['undone_by']} at {$row['undone_at']})." );
+		}
+		if ( $row['status'] === self::STATUS_NOT_UNDOABLE ) {
+			return new WP_Error( 'not_undoable', "Change #{$change_id} is not undoable: {$row['not_undoable_reason']}" );
+		}
+		if ( 'admin' !== $actor ) {
+			$denied = self::undo_policy( $row, $force );
+			if ( null !== $denied ) {
+				return $denied;
+			}
+		}
+
+		$type = $row['object_type'];
+		$id   = $row['object_id'];
+
+		// ── Conflict check: has the object changed since this edit? ──
+		if ( $type === 'db_rows' ) {
+			$current      = [ 'values' => self::db_rows_current_values( $row['before_state']['rows'] ?? [] ) ];
+			$current_hash = self::state_hash( $current );
+			$pre_undo     = null; // redo state built by swapping old/new below
+		} else {
+			$pre_undo     = self::snapshot( $type, $id );
+			$current_hash = self::state_hash( $pre_undo );
+		}
+		// The creation of a drafts-only connection's draft copy is hashed without
+		// post_modified*: undoing the edit made with it re-stamps them (draft_copy_hash()).
+		$copy_of = ( 'post' === $type && 'create' === $row['action'] && 'wp_create_post' === $row['tool'] && class_exists( 'Cowboy_MCP_Drafts' ) )
+			? Cowboy_MCP_Drafts::original_of( (int) $id )
+			: 0;
+		if ( ! $force && $row['after_hash'] !== null && $row['after_hash'] !== '' && $current_hash !== $row['after_hash']
+			&& ! self::legacy_ping_hash_matches( $type, $pre_undo, (string) $row['after_hash'] )
+			&& ! ( $copy_of > 0 && hash_equals( (string) $row['after_hash'], self::draft_copy_hash( $pre_undo ) ) ) ) {
+			return new WP_Error(
+				'undo_conflict',
+				"Conflict: '{$row['object_label']}' ({$type} {$id}) has been modified since change #{$change_id} was made. "
+					. 'Undoing now would clobber the later change.',
+				[ 'suggestion' => ( class_exists( 'Cowboy_MCP_Drafts' ) && Cowboy_MCP_Drafts::active() )
+					? 'Undo the later change first, or pass both change ids in change_ids. A drafts-only connection cannot force an undo.'
+					: 'Inspect the object, then resend with force: true to undo anyway.' ]
+			);
+		}
+
+		// ── Apply the inverse ──
+		$restored = self::restore( $type, $id, $row['before_state'] );
+		if ( is_wp_error( $restored ) ) {
+			return $restored;
+		}
+
+		// ── Journal the undo itself (redo capability) ──
+		$redo_action = match ( $row['action'] ) {
+			'create' => 'delete',
+			'delete' => 'create',
+			default  => $row['action'],
+		};
+		if ( $type === 'db_rows' ) {
+			$swapped = array_map(
+				fn( $r ) => array_merge( $r, [ 'old' => $r['new'], 'new' => $r['old'] ] ),
+				$row['before_state']['rows'] ?? []
+			);
+			$pre_undo = [ 'rows' => $swapped ];
+		}
+		if ( $copy_of > 0 && is_array( $pre_undo ) ) {
+			// The original's link to the copy is not post state (LINK_META), so a redo would
+			// re-create the copy with nothing pointing at it; mark it for undo_policy(). `_volatile` is never hashed or compared.
+			$pre_undo['_volatile'] = [ 'draft_copy_of' => $copy_of ];
+		}
+		$after_undo      = $type === 'db_rows'
+			? [ 'values' => self::db_rows_current_values( $row['before_state']['rows'] ?? [] ) ]
+			: self::snapshot( $type, $id );
+		$verification    = self::verify_restore( $type, $row['before_state'], $after_undo, (string) $row['action'] );
+		$redo_supported = ! ( $type === 'media' && $redo_action === 'delete' );
+		$redo_reason    = 'Re-creating a deleted attachment is not supported.';
+		if ( $type === 'media_file' ) {
+			// Redo would have to re-trash every file; call wp_delete_media again instead.
+			$redo_supported = false;
+			$redo_reason    = 'Re-deleting a restored attachment is not journaled; call wp_delete_media again.';
+		}
+		if ( in_array( $type, [ 'plugin_files', 'theme_files' ], true ) && $pre_undo !== null ) {
+			// Redo would need the removed version's bytes, which are not re-zipped
+			// on undo; only "remove the package again" redos are journaled.
+			$redo_supported = false;
+			$redo_reason    = 'Package redo is not journaled; re-run the install/update tool to re-apply it.';
+		}
+		$redo_change_id  = self::insert_row( [
+			'tool'                => 'wp_undo_change',
+			'action'              => $redo_action,
+			'object_type'         => $type,
+			'object_id'           => $id,
+			'object_label'        => $row['object_label'],
+			'before_state'        => $pre_undo,
+			'after_hash'          => self::state_hash( $after_undo ),
+			'undo_of'             => $change_id,
+			'key_id'              => $actor,
+			'status'              => $redo_supported ? self::STATUS_ACTIVE : self::STATUS_NOT_UNDOABLE,
+			'not_undoable_reason' => $redo_supported ? null : $redo_reason,
+		] );
+
+		// ── Mark the original row undone ──
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$marked = $wpdb->update( self::table(), [
+			'status'    => self::STATUS_UNDONE,
+			'undone_at' => gmdate( 'Y-m-d H:i:s' ),
+			'undone_by' => substr( $actor, 0, 64 ),
+		], [ 'id' => $change_id, 'status' => self::STATUS_ACTIVE ] );
+
+		$note = null;
+		if ( $type === 'user' && $row['action'] === 'delete' && ! empty( $row['before_state']['reassigned_to'] ) ) {
+			$note = 'User restored. Content reassigned to user #' . $row['before_state']['reassigned_to']
+				. ' during deletion was NOT re-reassigned; move it back explicitly if needed.';
+		}
+		if ( $type === 'wc_object' && $row['action'] === 'delete' ) {
+			$note = 'WooCommerce object recreated with a NEW id (original id could not be preserved). Check references.';
+		}
+		if ( $type === 'menu' && $row['action'] === 'delete' ) {
+			$note = 'Menu re-created with a NEW id (the original term_id could not be preserved). Items and theme location assignments were restored; check any hard-coded menu ids.';
+		}
+		if ( in_array( $type, [ 'plugin_files', 'theme_files' ], true ) && $row['action'] === 'update' ) {
+			$note = 'Files restored to the previous version. Database changes made by the update (migrations) are NOT reverted — restore the pre-update checkpoint if the update ran migrations.';
+		}
+
+		if ( $verification['verified'] === false ) {
+			$note = trim( ( $note ? $note . ' ' : '' ) . 'Verification: the live state still differs from the captured before-state in '
+				. implode( ', ', $verification['differences'] ) . '. Inspect the object before relying on this undo.' );
+		}
+		$response = [ 'undone' => true, 'change_id' => $change_id, 'redo_change_id' => $redo_change_id, 'note' => $note ];
+		if ( $verification['verified'] !== null ) {
+			$response['verified'] = $verification['verified'];
+			if ( $verification['verified'] === false ) {
+				$response['differences'] = $verification['differences'];
+			}
+		}
+		if ( $marked === false || $marked === 0 ) {
+			$response['warning'] = 'Object restored, but the journal row could not be marked undone (possible concurrent undo).';
+		}
+		return $response;
+	}
+
+	/**
+	 * What an agent's undo may not do (wp-admin's Activity tab is not limited).
+	 * An undo is a write of the journaled object, so it must stay within what the
+	 * credential could write directly: the tool that made the change must be in its
+	 * scope, and the gates that tool applies at write time are applied again when
+	 * the restore could carry state the caller did not just write — a redo (it
+	 * re-applies an earlier agent write, perhaps made in Power mode) or a forced
+	 * undo (it overrides later changes).
+	 */
+	private static function undo_policy( array $row, bool $force ): ?WP_Error {
+		// Scope: judged against the tool that made the original change.
+		if ( null !== Cowboy_MCP_Security::current_scope() && class_exists( 'Cowboy_MCP_Tools' ) ) {
+			$origin = $row;
+			for ( $hops = 0; 'wp_undo_change' === ( $origin['tool'] ?? '' ) && ! empty( $origin['undo_of'] ) && $hops < 50; $hops++ ) {
+				$parent = self::get_row( (int) $origin['undo_of'] );
+				if ( null === $parent ) {
+					break;
+				}
+				$origin = $parent;
+			}
+			$tool = (string) ( $origin['tool'] ?? '' );
+			if ( 'wp_undo_change' === $tool || ! Cowboy_MCP_Tools::tool_permitted( $tool ) ) {
+				return new WP_Error( 'tool_scope_denied', "This credential's scope does not include {$tool}, which made change #{$row['id']}; it cannot undo that change." );
+			}
+		}
+		if ( class_exists( 'Cowboy_MCP_Drafts' ) && Cowboy_MCP_Drafts::active() ) {
+			$b = Cowboy_MCP_Drafts::undo_block( $row, $force );
+			if ( $b ) {
+				return $b;
+			}
+		}
+
+		$type  = (string) $row['object_type'];
+		$id    = (string) $row['object_id'];
+		$redo  = 'wp_undo_change' === ( $row['tool'] ?? '' );
+		$power = Cowboy_MCP_Security::power_mode_enabled();
+
+		if ( 'user' === $type ) {
+			return self::user_restore_block( (int) $id, $row['before_state'], $redo || $force, $power );
+		}
+		if ( 'option' === $type && null !== $row['before_state'] ) {
+			$block = Cowboy_MCP_Security::option_write_block( $id );
+			if ( 'hard' === $block || 'invalid' === $block || ( $redo && 'soft' === $block && ! $power ) ) {
+				return new WP_Error( 'protected_option', "Restoring option '{$id}' needs Power mode (or is never allowed through MCP)." );
+			}
+		}
+		if ( 'file' === $type && $redo && null !== $row['before_state'] && function_exists( 'cowboy_mcp_resolve_wp_content_path' ) ) {
+			$full = cowboy_mcp_resolve_wp_content_path( $id );
+			if ( ! is_wp_error( $full ) && function_exists( 'cowboy_mcp_is_blocked_mu_plugin_write' ) && cowboy_mcp_is_blocked_mu_plugin_write( $full ) ) {
+				return new WP_Error( 'mu_plugins_blocked', 'Re-applying a write into mu-plugins needs Power mode.' );
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The users-tool write gates, for restoring a captured user row: never the
+	 * caller's own password, email or role; without Power mode no password
+	 * change, no email change on a privileged account and no privileged role
+	 * grant. $strict = a redo or a forced undo; an ordinary undo restores a state
+	 * nothing has changed since the agent's own write, so only the self rule applies.
+	 */
+	private static function user_restore_block( int $uid, ?array $state, bool $strict, bool $power ): ?WP_Error {
+		global $wpdb;
+		if ( null === $state || empty( $state['user'] ) ) {
+			return null; // undo of a creation: restore_user() keeps its own self / last-admin rules
+		}
+		$live = get_userdata( $uid );
+		if ( ! $live ) {
+			return null; // re-inserting a deleted account restores exactly what was there
+		}
+		$caps_key   = $wpdb->get_blog_prefix() . 'capabilities';
+		$state_caps = maybe_unserialize( ( (array) ( $state['meta'][ $caps_key ] ?? [] ) )[0] ?? '' );
+		$state_caps = is_array( $state_caps ) ? $state_caps : [];
+		$pass_diff  = (string) ( $state['user']['user_pass'] ?? $live->user_pass ) !== (string) $live->user_pass;
+		$mail_diff  = strtolower( (string) ( $state['user']['user_email'] ?? $live->user_email ) ) !== strtolower( (string) $live->user_email );
+		$caps_diff  = array_key_exists( $caps_key, (array) $state['meta'] ) && $state_caps != (array) $live->caps; // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- order-insensitive array compare
+
+		if ( $uid === get_current_user_id() && ( $pass_diff || $mail_diff || $caps_diff ) ) {
+			return new WP_Error( 'self_modify', 'This undo would change your own password, email or role, which cannot be done through the MCP endpoint. Power mode does not lift this; undo it from Settings > Cowboy MCP > Activity.' );
+		}
+		if ( ! $strict || $power ) {
+			return null;
+		}
+		$grants_privileged = false;
+		foreach ( $state_caps as $role => $on ) {
+			if ( $on && ! in_array( $role, (array) $live->roles, true ) && Cowboy_MCP_Security::role_is_privileged( (string) $role ) ) {
+				$grants_privileged = true;
+			}
+		}
+		if ( $pass_diff || $grants_privileged || ( $mail_diff && Cowboy_MCP_Security::user_is_privileged( $live ) ) ) {
+			return new WP_Error( 'power_mode_required', 'This redo or forced undo would set a password, a privileged role or a privileged user\'s email, which requires Power mode (or undo it from Settings > Cowboy MCP > Activity).' );
+		}
+		return null;
+	}
+
+	/** Undo several entries newest-first; stop at the first failure/conflict. */
+	public static function undo_many( array $ids, bool $force = false, string $actor = 'mcp' ): array {
+		$ids = array_unique( array_map( 'intval', $ids ) );
+		rsort( $ids );
+		$results = [];
+		$stopped = false;
+		foreach ( $ids as $id ) {
+			$r = self::undo( $id, $force, $actor );
+			if ( is_wp_error( $r ) ) {
+				$results[] = [ 'change_id' => $id, 'undone' => false, 'error' => $r->get_error_code(), 'message' => $r->get_error_message() ];
+				$stopped   = true;
+				break;
+			}
+			$results[] = $r;
+		}
+		return [
+			'results'       => $results,
+			'undone_count'  => count( array_filter( $results, fn( $r ) => ! empty( $r['undone'] ) ) ),
+			'stopped_early' => $stopped,
+		];
+	}
+
+	public static function undo_batch( string $batch_id, bool $force = false, string $actor = 'mcp' ): array|WP_Error {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$ids = $wpdb->get_col( $wpdb->prepare(
+			'SELECT id FROM %i WHERE batch_id = %s AND status = %s ORDER BY id DESC',
+			self::table(), $batch_id, self::STATUS_ACTIVE
+		) );
+		if ( empty( $ids ) ) {
+			return new WP_Error( 'not_found', "No active journal entries for batch '{$batch_id}'." );
+		}
+		return self::undo_many( array_map( 'intval', $ids ), $force, $actor );
+	}
+
+	/**
+	 * Guarded media-trash dir (mirrors Cowboy_MCP_Installer::backups_dir()).
+	 * Deleted attachments' files are moved here so wp_delete_media stays undoable
+	 * without base64-ing megabytes of image data into the journal blob.
+	 */
+	public static function trash_dir(): string|WP_Error {
+		$base = wp_upload_dir()['basedir'] ?? '';
+		if ( $base === '' ) {
+			return new WP_Error( 'fs_not_writable', 'Uploads directory unavailable.' );
+		}
+		$dir = $base . '/cowboy-mcp/trash';
+		if ( ! is_dir( $dir ) && ! wp_mkdir_p( $dir ) ) {
+			return new WP_Error( 'fs_not_writable', 'Could not create the media trash directory.' );
+		}
+		if ( ! file_exists( $dir . '/.htaccess' ) ) {
+			file_put_contents( $dir . '/.htaccess', "Require all denied\nDeny from all\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+		if ( ! file_exists( $dir . '/index.php' ) ) {
+			file_put_contents( $dir . '/index.php', "<?php // Silence is golden.\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+		return $dir;
+	}
+
+	/**
+	 * Recursively delete $dir, but ONLY if it resolves inside $must_be_inside.
+	 * The containment check mirrors prune()'s backup-zip guard: realpath first, so
+	 * a symlinked or crafted stored path can never escape our own directory.
+	 */
+	public static function delete_tree( string $dir, string $must_be_inside ): void {
+		$real   = realpath( $dir );
+		$parent = realpath( $must_be_inside );
+		if ( $real === false || $parent === false || ! str_starts_with( $real, $parent . '/' ) ) {
+			return;
+		}
+		foreach ( glob( $real . '/*' ) ?: [] as $item ) {
+			if ( is_dir( $item ) ) {
+				self::delete_tree( $item, $parent );
+			} elseif ( is_file( $item ) ) {
+				wp_delete_file( $item );
+			}
+		}
+		@rmdir( $real ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+	}
+
+	private static function table(): string {
+		global $wpdb;
+		return $wpdb->prefix . 'cowboy_mcp_undo_journal';
+	}
+
+	/** Register the prune callback on the existing daily cron. */
+	public static function init(): void {
+		add_action( Cowboy_MCP_Audit_Log::CRON_HOOK, [ __CLASS__, 'cron_prune' ] );
+	}
+
+	public static function cron_prune(): void {
+		$days = (int) ( Cowboy_MCP_Tools::get_settings()['undo_retention_days'] ?? 7 );
+		self::prune( max( 1, $days ) );
+	}
+
+	public static function create_table(): void {
+		global $wpdb;
+		$table   = self::table();
+		$charset = $wpdb->get_charset_collate();
+		$sql = "CREATE TABLE IF NOT EXISTS {$table} (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			key_id VARCHAR(64) DEFAULT NULL,
+			key_label VARCHAR(255) DEFAULT NULL,
+			session_id VARCHAR(64) DEFAULT NULL,
+			batch_id VARCHAR(36) DEFAULT NULL,
+			tool VARCHAR(100) NOT NULL,
+			action VARCHAR(20) NOT NULL,
+			object_type VARCHAR(32) NOT NULL,
+			object_id VARCHAR(191) NOT NULL DEFAULT '',
+			object_label VARCHAR(255) DEFAULT NULL,
+			before_state LONGBLOB DEFAULT NULL,
+			after_hash CHAR(64) DEFAULT NULL,
+			status VARCHAR(12) NOT NULL DEFAULT 'active',
+			not_undoable_reason VARCHAR(255) DEFAULT NULL,
+			undo_of BIGINT UNSIGNED DEFAULT NULL,
+			undone_at DATETIME DEFAULT NULL,
+			undone_by VARCHAR(64) DEFAULT NULL,
+			PRIMARY KEY  (id),
+			KEY idx_timestamp (timestamp),
+			KEY idx_object (object_type, object_id(64)),
+			KEY idx_batch (batch_id),
+			KEY idx_status (status),
+			KEY idx_session (session_id)
+		) {$charset};";
+		// Direct idempotent DDL, trusted identifiers — same pattern as the audit log table.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$wpdb->query( $sql );
+	}
+
+	/* ── State hashing ─────────────────────────────────────── */
+
+	/** Recursively key-sort so hashes are order-independent. */
+	private static function canonical( mixed $state ): mixed {
+		if ( is_array( $state ) ) {
+			ksort( $state );
+			foreach ( $state as &$v ) {
+				$v = self::canonical( $v );
+			}
+			unset( $v );
+		}
+		return $state;
+	}
+
+	/**
+	 * Journal rows written before 1.7.5 hashed post snapshots WITH core's ping queue
+	 * (PING_META). Core always stores both keys as a single '1', so the four
+	 * combinations cover every after_hash such a row can hold: no false conflict
+	 * after the upgrade, while a real edit still changes all four hashes.
+	 */
+	private static function legacy_ping_hash_matches( string $type, ?array $live, string $after_hash ): bool {
+		if ( $live === null || ( $type !== 'post' && $type !== 'tec_event' ) ) {
+			return false;
+		}
+		foreach ( [ [ '_encloseme' ], [ '_pingme' ], self::PING_META ] as $keys ) {
+			$state = $live;
+			foreach ( $keys as $k ) {
+				if ( $type === 'tec_event' ) {
+					$state['post']['meta'][ $k ] = [ '1' ];
+				} else {
+					$state['meta'][ $k ] = [ '1' ];
+				}
+			}
+			if ( hash_equals( $after_hash, self::state_hash( $state ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** sha256 of canonical JSON; null (absent object) → ABSENT_HASH sentinel. */
+	public static function state_hash( ?array $state ): string {
+		if ( $state === null ) {
+			return self::ABSENT_HASH;
+		}
+		// `_volatile`: captured and restored, but rewritten by third-party code on
+		// its own (e.g. TEC's shutdown re-sync) — never evidence of a later edit.
+		unset( $state['_volatile'] );
+		return hash( 'sha256', (string) wp_json_encode( self::canonical( $state ) ) );
+	}
+
+	/**
+	 * The after_hash of a drafts-only draft copy's CREATE row: the copy as made,
+	 * post_modified* left out. Undoing the edit that made the copy restores that
+	 * state but re-stamps the modified time, which must not block undoing the creation.
+	 */
+	public static function draft_copy_hash( ?array $state ): string {
+		if ( is_array( $state ) && isset( $state['post'] ) && is_array( $state['post'] ) ) {
+			unset( $state['post']['post_modified'], $state['post']['post_modified_gmt'] );
+		}
+		return self::state_hash( $state );
+	}
+
+	/**
+	 * After an undo, compare the live state with the before-state it restored.
+	 * Returns [ 'verified' => bool|null, 'differences' => string[] ]; null means the
+	 * type has no comparable snapshot (raw db rows). Fields WordPress rewrites on
+	 * every save (post_modified*) and `_volatile` blobs are ignored. Advisory only:
+	 * a false never fails the undo, it is surfaced in the tool result.
+	 */
+	public static function verify_restore( string $type, ?array $expected, ?array $actual, string $action = '' ): array {
+		// db_rows has no comparable snapshot; media_file's before-state is the handler's
+		// trash bookkeeping and snapshot() returns null for it even after a good restore.
+		// A deleted menu or WooCommerce object comes back under a NEW id, so a snapshot
+		// of the old id is always empty.
+		if ( $type === 'db_rows' || $type === 'media_file'
+			|| ( $action === 'delete' && ( $type === 'menu' || $type === 'wc_object' ) ) ) {
+			return [ 'verified' => null, 'differences' => [] ];
+		}
+		// Installer rows also journal backup_zip/folder; only the version is live state.
+		if ( ( $type === 'plugin_files' || $type === 'theme_files' ) && $expected !== null ) {
+			$expected = array_intersect_key( $expected, [ 'version' => true ] );
+		}
+		if ( $expected === null || $actual === null ) {
+			$ok = ( $expected === null ) === ( $actual === null );
+			return [ 'verified' => $ok, 'differences' => $ok ? [] : [ $expected === null ? 'object still exists' : 'object missing' ] ];
+		}
+		$exp = self::canonical( self::verifiable( $expected ) );
+		$act = self::canonical( self::verifiable( $actual ) );
+		if ( wp_json_encode( $exp ) === wp_json_encode( $act ) ) {
+			return [ 'verified' => true, 'differences' => [] ];
+		}
+		$diff = [];
+		foreach ( array_unique( array_merge( array_keys( $exp ), array_keys( $act ) ) ) as $k ) {
+			$e = $exp[ $k ] ?? null;
+			$a = $act[ $k ] ?? null;
+			if ( wp_json_encode( $e ) === wp_json_encode( $a ) ) {
+				continue;
+			}
+			if ( is_array( $e ) && is_array( $a ) ) {
+				foreach ( array_unique( array_merge( array_keys( $e ), array_keys( $a ) ) ) as $sk ) {
+					if ( wp_json_encode( $e[ $sk ] ?? null ) !== wp_json_encode( $a[ $sk ] ?? null ) ) {
+						$diff[] = "{$k}.{$sk}";
+					}
+				}
+			} else {
+				$diff[] = (string) $k;
+			}
+		}
+		$diff = array_slice( $diff, 0, 20 );
+		return [ 'verified' => $diff === [], 'differences' => $diff ];
+	}
+
+	/** Strip the fields a restore cannot reproduce byte-for-byte. */
+	private static function verifiable( array $state ): array {
+		// reassigned_to records what a user delete did; a live user snapshot always has null.
+		unset( $state['_volatile'], $state['reassigned_to'] );
+		// WooCommerce stamps date_modified on every save, the undo's own included.
+		if ( isset( $state['class'], $state['data'] ) && is_array( $state['data'] ) ) {
+			unset( $state['data']['date_modified'] );
+		}
+		if ( isset( $state['post'] ) && is_array( $state['post'] ) ) {
+			unset( $state['post']['post_modified'], $state['post']['post_modified_gmt'] );
+			// Before-states journaled by 1.7.4 and earlier still include the ping queue.
+			if ( isset( $state['meta'] ) && is_array( $state['meta'] ) ) {
+				$state['meta'] = array_diff_key( $state['meta'], array_flip( self::PING_META ), array_flip( self::LINK_META ) );
+			}
+			// A draft with no fixed date (zero post_date_gmt) gets post_date = now on every save.
+			if ( ( $state['post']['post_date_gmt'] ?? '' ) === '0000-00-00 00:00:00' ) {
+				unset( $state['post']['post_date'] );
+			}
+		}
+		return $state;
+	}
+
+	/* ── Row IO ────────────────────────────────────────────── */
+
+	/**
+	 * Insert a journal row. $data keys: tool, action, object_type, object_id,
+	 * object_label, before_state (?array — encoded+gzipped here), after_hash,
+	 * status, not_undoable_reason, undo_of. Auth/session/batch context added here.
+	 * Fail-open: returns null on any failure.
+	 */
+	public static function insert_row( array $data ): ?int {
+		global $wpdb;
+		try {
+			$blob = null;
+			if ( isset( $data['before_state'] ) && $data['before_state'] !== null ) {
+				$json = wp_json_encode( $data['before_state'] );
+				$blob = false === $json ? null : gzcompress( $json, 6 );
+				if ( $blob === false ) {
+					return null;
+				}
+				if ( null === $blob ) {
+					// Unencodable state (e.g. invalid UTF-8 a wp_json_encode() sanity pass
+					// could not repair): an empty blob would read as "did not exist", and
+					// undoing an update would then DELETE the object.
+					$data['status']              = self::STATUS_NOT_UNDOABLE;
+					$data['not_undoable_reason'] = 'The before-state could not be encoded.';
+				} elseif ( strlen( $blob ) > self::MAX_BLOB ) {
+					$data['status']              = self::STATUS_NOT_UNDOABLE;
+					$data['not_undoable_reason'] = 'Before-state exceeded the 16 MB compressed cap.';
+					$blob                        = null;
+				}
+			}
+			$ctx = class_exists( 'Cowboy_MCP_Auth' ) ? Cowboy_MCP_Auth::$current_key_context : [];
+			$row = [
+				'key_id'              => substr( (string) ( $data['key_id'] ?? $ctx['key_id'] ?? '' ), 0, 64 ) ?: null,
+				'key_label'           => substr( (string) ( $ctx['key_label'] ?? '' ), 0, 255 ) ?: null,
+				'session_id'          => substr( sanitize_text_field( wp_unslash( $_SERVER['HTTP_MCP_SESSION_ID'] ?? '' ) ), 0, 64 ) ?: null,
+				'batch_id'            => self::$batch_id !== null ? substr( self::$batch_id, 0, 36 ) : null,
+				'tool'                => substr( (string) ( $data['tool'] ?? '' ), 0, 100 ),
+				'action'              => substr( (string) ( $data['action'] ?? '' ), 0, 20 ),
+				'object_type'         => substr( (string) ( $data['object_type'] ?? '' ), 0, 32 ),
+				'object_id'           => substr( (string) ( $data['object_id'] ?? '' ), 0, 191 ),
+				'object_label'        => isset( $data['object_label'] ) ? substr( (string) $data['object_label'], 0, 255 ) : null,
+				'before_state'        => $blob,
+				'after_hash'          => $data['after_hash'] ?? null,
+				'status'              => $data['status'] ?? self::STATUS_ACTIVE,
+				'not_undoable_reason' => isset( $data['not_undoable_reason'] ) ? substr( (string) $data['not_undoable_reason'], 0, 255 ) : null,
+				'undo_of'             => $data['undo_of'] ?? null,
+			];
+			$formats = [ '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d' ];
+			// Explicit formats: wpdb's global field_types maps the column NAME object_id
+			// to %d (core tables use it for ints); ours is a string — without this, option
+			// names and file paths get silently zeroed. Live-verified failure mode.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
+			$ok = $wpdb->insert( self::table(), $row, $formats );
+			return $ok ? (int) $wpdb->insert_id : null;
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+	}
+
+	/** Fetch one raw row (before_state decoded to array) or null. */
+	public static function get_row( int $id ): ?array {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d', self::table(), $id ), ARRAY_A );
+		if ( ! $row ) {
+			return null;
+		}
+		$row['before_state'] = self::decode_blob( $row['before_state'] );
+		return $row;
+	}
+
+	private static function decode_blob( ?string $blob ): ?array {
+		if ( $blob === null || $blob === '' ) {
+			return null;
+		}
+		$json = @gzuncompress( $blob );
+		if ( $json === false ) {
+			return null;
+		}
+		$state = json_decode( $json, true );
+		return is_array( $state ) ? $state : null;
+	}
+
+	/* ── Query (scrubbed listing) ──────────────────────────── */
+
+	/**
+	 * Filters: object_type, object_id, tool, batch_id, session_id, status,
+	 * date_from, date_to (YYYY-MM-DD), per_page (<=200), page.
+	 * before_state values are REDACTED and truncated — raw blobs never leave the server.
+	 */
+	public static function query( array $filters = [] ): array {
+		global $wpdb;
+		$conditions = [];
+		$per_page   = max( 1, min( 200, (int) ( $filters['per_page'] ?? 50 ) ) );
+		$page       = max( 1, (int) ( $filters['page'] ?? 1 ) );
+		foreach ( [ 'object_type', 'object_id', 'tool', 'batch_id', 'session_id', 'status', 'key_id' ] as $col ) {
+			if ( ! empty( $filters[ $col ] ) ) {
+				$conditions[] = $wpdb->prepare( "{$col} = %s", $filters[ $col ] ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			}
+		}
+		if ( ! empty( $filters['date_from'] ) ) {
+			$conditions[] = $wpdb->prepare( 'timestamp >= %s', $filters['date_from'] . ' 00:00:00' );
+		}
+		if ( ! empty( $filters['date_to'] ) ) {
+			$conditions[] = $wpdb->prepare( 'timestamp <= %s', $filters['date_to'] . ' 23:59:59' );
+		}
+		$key_ids = array_values( array_filter( array_map( 'strval', (array) ( $filters['key_ids'] ?? [] ) ) ) );
+		if ( $key_ids ) {
+			$in = implode( ',', array_fill( 0, count( $key_ids ), '%s' ) );
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- $in is a run of %s placeholders, one per id.
+			$conditions[] = $wpdb->prepare( "key_id IN ({$in})", ...$key_ids );
+		}
+		$search = trim( (string) ( $filters['search'] ?? '' ) );
+		if ( '' !== $search ) {
+			$like         = '%' . $wpdb->esc_like( $search ) . '%';
+			$conditions[] = $wpdb->prepare( '(tool LIKE %s OR object_label LIKE %s OR object_id LIKE %s)', $like, $like, $like );
+		}
+		if ( ! empty( $filters['hide_batch_wrappers'] ) ) {
+			// The Activity tab lists a batch through its own calls (batch tag + Undo batch).
+			$conditions[] = $wpdb->prepare( 'NOT (tool = %s AND status = %s)', 'wp_batch_execute', self::STATUS_NOT_UNDOABLE );
+		}
+		$where = $conditions ? 'WHERE ' . implode( ' AND ', $conditions ) : '';
+
+		$count_sql = $wpdb->prepare( 'SELECT COUNT(*) FROM %i', self::table() ) . " {$where}";
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$total = (int) $wpdb->get_var( $count_sql );
+
+		$select_sql = $wpdb->prepare( 'SELECT * FROM %i', self::table() ) . " {$where} "
+			. $wpdb->prepare( 'ORDER BY id DESC LIMIT %d OFFSET %d', $per_page, ( $page - 1 ) * $per_page );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$rows = $wpdb->get_results( $select_sql, ARRAY_A ) ?: [];
+
+		foreach ( $rows as &$row ) {
+			$state = self::decode_blob( $row['before_state'] );
+			$row['before_state'] = $state === null ? null : self::preview_state( $state, $row['object_type'], $row['object_id'] );
+			unset( $row['after_hash'] ); // internal detail, not useful to callers
+		}
+		unset( $row );
+
+		return [ 'entries' => $rows, 'total' => $total, 'page' => $page, 'per_page' => $per_page ];
+	}
+
+	/**
+	 * Map change ids to the newest wp_undo_change entry that reverted each one
+	 * (the undo row's `undo_of`). Ids with no undo are omitted.
+	 *
+	 * @param int[] $ids
+	 * @return array<int,int>
+	 */
+	public static function undone_by_map( array $ids ): array {
+		global $wpdb;
+		$ids = array_values( array_filter( array_map( 'absint', $ids ) ) );
+		if ( ! $ids ) {
+			return [];
+		}
+		$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT undo_of, MAX(id) AS id FROM %i WHERE undo_of IN ({$in}) GROUP BY undo_of", self::table(), ...$ids ), ARRAY_A ) ?: [];
+		$map  = [];
+		foreach ( $rows as $r ) {
+			$map[ (int) $r['undo_of'] ] = (int) $r['id'];
+		}
+		return $map;
+	}
+
+	/**
+	 * Credentials that appear in the journal, most recently active first. Not capped
+	 * at a handful: OAuth rows carry one key per hourly access token, so the admin
+	 * groups these before deciding what to show.
+	 *
+	 * @return array<string,array{label:string,last:int}> key_id => newest label + newest row id
+	 */
+	public static function journal_keys(): array {
+		global $wpdb;
+		// Label from each key's newest row, so a renamed key shows its current name.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,PluginCheck.Security.DirectDB.UnescapedDBParameter
+		$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT j.id, j.key_id, j.key_label FROM %i j JOIN ( SELECT MAX(id) AS mid FROM %i WHERE key_id IS NOT NULL AND key_id <> %s GROUP BY key_id ORDER BY mid DESC LIMIT 2000 ) m ON j.id = m.mid ORDER BY j.id DESC', self::table(), self::table(), '' ), ARRAY_A ) ?: [];
+		$out  = [];
+		foreach ( $rows as $r ) {
+			$out[ (string) $r['key_id'] ] = [ 'label' => (string) ( $r['key_label'] ?: $r['key_id'] ), 'last' => (int) $r['id'] ];
+		}
+		return $out;
+	}
+
+	/** Redact secrets and truncate long values for listing display. */
+	private static function preview_state( array $state, string $object_type, string $object_id ): array {
+		if ( $object_type === 'option' && class_exists( 'Cowboy_MCP_Security' ) && array_key_exists( 'value', $state ) ) {
+			// Same redaction as every other option read path (resources, settings tools).
+			$state['value'] = Cowboy_MCP_Security::is_sensitive_option( $object_id )
+				? '[REDACTED]'
+				: Cowboy_MCP_Security::redact_option_value( $state['value'] );
+		}
+		$state = Cowboy_MCP_Audit_Log::redact_sensitive( $state );
+		array_walk_recursive( $state, function ( &$v, $k ) {
+			if ( $k === 'content_b64' ) {
+				$v = '(file contents, ' . size_format( (int) ( strlen( (string) $v ) * 0.75 ) ) . ')';
+			} elseif ( is_string( $v ) && strlen( $v ) > 500 ) {
+				$v = substr( $v, 0, 500 ) . '… (truncated)';
+			}
+		} );
+		return $state;
+	}
+
+	/* ── Pruning ───────────────────────────────────────────── */
+
+	public static function prune( int $days ): int {
+		global $wpdb;
+		// Package rows own a backup zip on disk; delete it with the row.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$blobs = $wpdb->get_col( $wpdb->prepare( "SELECT before_state FROM %i WHERE timestamp < DATE_SUB(NOW(), INTERVAL %d DAY) AND object_type IN ('plugin_files','theme_files') AND before_state IS NOT NULL", self::table(), $days ) );
+		$backups = class_exists( 'Cowboy_MCP_Installer' ) ? Cowboy_MCP_Installer::backups_dir() : null;
+		$breal   = is_string( $backups ) ? realpath( $backups ) : false;
+		foreach ( $blobs as $blob ) {
+			$state = json_decode( (string) @gzuncompress( (string) $blob ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$zip   = is_array( $state ) ? (string) ( $state['backup_zip'] ?? '' ) : '';
+			// Containment check: only ever delete inside our own backups dir.
+			$zreal = $zip !== '' ? realpath( $zip ) : false;
+			if ( $zreal !== false && $breal !== false && str_starts_with( $zreal, $breal . '/' ) && is_file( $zreal ) ) {
+				wp_delete_file( $zreal );
+			}
+		}
+		// media_file rows own a trash directory on disk; delete it with the row.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$media_blobs = $wpdb->get_col( $wpdb->prepare( "SELECT before_state FROM %i WHERE timestamp < DATE_SUB(NOW(), INTERVAL %d DAY) AND object_type = 'media_file' AND before_state IS NOT NULL", self::table(), $days ) );
+		$trash_root  = self::trash_dir();
+		if ( ! is_wp_error( $trash_root ) ) {
+			foreach ( $media_blobs as $blob ) {
+				$state = json_decode( (string) @gzuncompress( (string) $blob ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				$dir   = is_array( $state ) ? (string) ( $state['trash_dir'] ?? '' ) : '';
+				if ( $dir !== '' ) {
+					self::delete_tree( $dir, $trash_root );
+				}
+			}
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query( $wpdb->prepare(
+			'DELETE FROM %i WHERE timestamp < DATE_SUB(NOW(), INTERVAL %d DAY)',
+			self::table(),
+			$days
+		) );
+		return (int) $wpdb->rows_affected;
+	}
+}

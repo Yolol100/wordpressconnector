@@ -1,124 +1,224 @@
-# WordPress Connector
+# Cowboy MCP 🤠 — Free WordPress MCP Server with Undo
 
-> **Portfoliostatus:** actief ondersteunend · gecontroleerde WordPress automation bridge · geen clientcase
+Cowboy MCP is a free, open-source WordPress plugin that turns any WordPress site into a [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server over Streamable HTTP, so **Claude, ChatGPT, Gemini, Grok, Perplexity, Muse, Cursor, VS Code, Claude Code, Codex, n8n, OpenClaw, Hermes Agent, Kimi Code, MiniMax Code, DeepSeek Harness** and any other MCP client can manage the site in plain English through **206 tools** — with per-change undo, database checkpoints and an audit log, so it can be trusted on a live site.
 
-WordPress Connector is the canonical Webactueel bridge for controlled WordPress automation from approved HTTPS clients, native MCP clients and the guarded GitHub runtime.
+![Version](https://img.shields.io/badge/version-1.7.10-34ff7a) ![WordPress](https://img.shields.io/badge/WordPress-6.2%2B-21759b) ![PHP](https://img.shields.io/badge/PHP-8.0%2B-777bb4) ![Tested](https://img.shields.io/badge/tested_up_to-7.2-21759b) ![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue) [![Glama score](https://glama.ai/mcp/servers/februality/cowboy-mcp/badges/score.svg)](https://glama.ai/mcp/servers/februality/cowboy-mcp)
 
-**Historical 1.20.3–1.20.7 improvements:** The earlier candidate notes are now historical, not an unpublished release plan. They cover Elementor/media safeguards, guarded version-pinned updates, durable mutation reservations and replay protection, safe mutation-lock recovery, and private mutation-status diagnostics. The complete history and limitations remain in [the release notes](docs/connector-release-history.md).
+**Install:** [WordPress.org plugin directory](https://wordpress.org/plugins/cowboy-mcp/)\
+**Website & guides:** [cowboymcp.com](https://cowboymcp.com)
 
-**Source and release status:** Use [GitHub Releases](https://github.com/Yolol100/wordpressconnector/releases) for the current installable version. This README does not imply that the latest source on `main` has been packaged or installed on any WordPress site. A newer release requires its own version, verified package, approval, and site-specific rollout/rollback evidence.
+▶ **[Watch the 90-second demo](https://www.youtube.com/watch?v=poFkhBgzq-s)**
 
-**Scope:** One connector for independently authorized WordPress installations, regardless of customer domain. Central service identity is defined by the single [public package profile](plugin/wordpressconnector/central-service.json), not by a managed website.
+<a href="https://ps.w.org/cowboy-mcp/assets/screenshot-1.png"><img src="https://ps.w.org/cowboy-mcp/assets/screenshot-1.png" width="480" alt="The Connections tab: pick your AI app, add the site with one click or a pasted link, and sign in through your browser"></a>
 
-**1.19.8 audit hardening:** WordPress plugin activation follows native activation hooks; WordPress.org plugin and theme installs reject noncanonical download URLs, including filtered API substitutions. Browser-active HTML/JavaScript/CSS file creation and deletion require explicit risk acknowledgement and independent readback. A disposable Docker WordPress test exercises real package installation and lifecycle; production hosts still require staging acceptance. Private site enumeration and unrestricted public_html access are not available through this public GitHub transport.
+---
 
-## What it demonstrates
+## Why Cowboy MCP?
 
-| Area | Implementation |
-| --- | --- |
-| WordPress automation | Capability-gated REST actions across content, media, WooCommerce, ACF and site administration |
-| Authentication | Short-lived GitHub Actions OIDC plus standard authenticated WordPress REST/MCP clients |
-| AI transport | Native bounded MCP endpoint over the existing semantic action registry; no second business-logic layer |
-| Safety | Dry-run defaults, explicit confirmation, stale-state guards and bounded filesystem access |
-| Reliability | Idempotency, readback, rollback and exact target validation |
-| Security | HTTPS-only transport, strict JWT binding and sanitized public receipts |
-| Architecture | Direct connector transport kept separate from generic multi-repository orchestration |
+- **Every tool is free.** Up to **206 built-in tools** plus every ability your plugins register through the WordPress Abilities API — content, Gutenberg/Site Editor, WooCommerce, users, media, menus, plugins, themes, files, database, WP-CLI, diagnostics, revisions, SEO (Yoast, Rank Math, AIOSEO, SEOPress), The Events Calendar, ACF, Elementor, Beaver Builder, SiteOrigin, Wordfence, caching, forms — GPL-licensed, no credits, no usage meter.
+- **Every change is undoable.** A per-change undo journal (before-state snapshots, conflict detection, batch undo) plus one-click database checkpoints, with an always-on audit log. Plugin and theme updates take a file backup and a checkpoint first and auto-restore if the post-update health check fails.
+- **Nothing in the middle.** The MCP endpoint runs inside your WordPress install. No hosted relay, no account, no telemetry — your AI client connects straight to your site.
+- **Safe by default.** Safe mode (confirmation for destructive tools), dry run on every write tool, per-credential read-only, drafts-only or custom scoping, hashed keys shown once, per-key rate limits, denylists for sensitive options / dangerous SQL / WP-CLI commands, SSRF protection, path confinement to `wp-content`, and a Power mode only a human can enable in wp-admin.
+- **One-click sign-in for every app.** Every app sends you to a sign-in page on your own site: Claude, ChatGPT, Gemini, Grok, Perplexity, Cursor and VS Code with one button or a pasted link, Claude Code, Codex, Gemini CLI, Opencode and Muse Code with a terminal command, Muse, OpenClaw, Hermes Agent and MiniMax Code from one pasted message, Kimi Code through a small plugin made for your site, n8n through OAuth2. The consent screen names the app and lets you grant full access, read-only or drafts only (a custom list of tools is set afterwards with **Edit access**); nothing is granted until you click **Approve**. Sign-in also works on subfolder installs, multisite subsites and hosts or Cloudflare rules that block `/.well-known/` (all apps except Grok, which signs in only at the domain root). API keys remain for scripts, CI and editors without browser sign-in (Windsurf, Cline, Zed); on hosts that strip the Authorization header, send the key in an `X-Cowboy-MCP-Key` header.
+- **Works locally too.** Local, Studio, MAMP, DevKinsta, wp-env: terminal and IDE tools connect with no public URL; apps that can't sign in over local http get a one-click API key, and Claude Desktop connects through an `mcp-remote` bridge the Connections tab generates for you.
+- **Context-efficient.** `tools/list` returns two gateway tools (`cowboy_discover`, `cowboy_run`); the agent discovers and runs the other tools on demand instead of loading 206 schemas into its context. On WordPress 6.9+ every tool is also a `cowboy-mcp/*` ability for WP-CLI, REST and the official MCP Adapter — with undo.
+- **Zero dependencies.** Native WordPress APIs only — no Composer, no npm, no build step, no `wp-admin/includes` at request time. Works on hosts without WP-CLI or `shell_exec()`.
 
-## Trusted private control plane
+> "More access than any other MCP offers, easy to use, LOVE the change journal and the checkpoints — safe if you break something." — WordPress.org review
 
-The canonical `Yolol100/wordpressconnector` GitHub OIDC executor is bound to its exact repository ID, owner ID, trusted workflow on `main`, site-specific audience and short-lived, non-replayed GitHub token. It can operate in either GitHub visibility mode: signed `repository_visibility=private` activates the existing guarded private policy; signed `repository_visibility=public` keeps the restrictive public action allowlist and sanitized-receipt behavior. This is not a request-selectable mode and does **not** weaken confirmation, capability, stale-state, rollback or sensitive-action checks.
+## Tool coverage
 
-The legacy `Yolol100/Wordpress` private trust entry is separately pinned to its own repository ID and workflow and **never** accepts a public visibility claim. The separate repository is not required for canonical connector operation.
+| Area | Tools | What the agent can do |
+|---|---:|---|
+| Content | 5 posts/pages/CPTs · 4 taxonomies · 4 comments · 4 media · 6 menus · 1 options | draft, edit, schedule, publish; upload media, fix alt text; build nav menus |
+| Gutenberg & Site Editor | 15 (8 on classic themes) | read a page as a block tree and edit it by path; block types, patterns, FSE templates/parts, global styles, navigations |
+| Site administration | 5 users · 6 plugins · 5 themes · 4 files · 5 database · 4 WP-CLI/system · 1 site health | install/update/delete plugins & themes safely, manage roles, edit files in `wp-content`, repair tables, run WP-CLI |
+| Diagnostics | 10 | error log, HTTP & email tests, hooks, transients, REST routes, thumbnails, rewrite rules, snapshot, Connection Doctor |
+| Safety | 6 rollback · 2 batch/audit | list & undo changes, create/list/restore/delete checkpoints, batch execution, audit-log retrieval |
+| WooCommerce | 40 | products & variations, orders & refunds, customers, coupons, tax/shipping/payment settings, reports |
+| Wordfence | 17 | scans, blocks, firewall, live traffic, activity, settings |
+| ACF / Elementor | 9 / 7 | field groups, fields, repeaters / templates, page content, global styles, widgets |
+| Beaver Builder / SiteOrigin | 7 / 12 | builder pages, layouts with dry-run diff, modules, global settings / layouts and row/widget edits, prebuilt layouts, widgets, settings, Widgets Bundle activation |
+| Revisions / Events | 3 / 13 | list, diff & restore post revisions / The Events Calendar events, venues, organizers + Events Calendar Pro recurrence |
+| SEO / Cache / Forms | 4 / 4 / 1 | Yoast, Rank Math, All in One SEO & SEOPress meta read/write/audit / WP Rocket, LiteSpeed, W3TC / WPForms, Gravity Forms, CF7 |
 
-**Security and lifecycle:** switching any repository that has stored private request/result branches, workflow artifacts or logs back to public may expose historical client information. Do **not** change private to public until a documented security audit removes sensitive history and verifies exposure risks. Do not publish private request results in public branches or logs. This code change does not update an already installed WordPress plugin by itself; deploy a verified plugin release to each site using an authorized update path before expecting private OIDC to work.
+Most other page builders are supported too: a builder that keeps its layout in post content or post meta is edited through the standard post tools, with the same dry run and per-change undo.
 
-## Guarded fleet release preflight (no automatic deployment)
+Plus **17 read-only resources** (incl. `wordpress://tools/catalog`), **4 resource templates** (`wordpress://posts/{id}`, `wordpress://options/{name}`, `wordpress://plugins/{slug}`, `wordpress://users/{id}`) and **8 workflow prompts** with argument auto-completion. Integrations register only when their plugin is active.
 
-The canonical private WordPress API already exposes single-site `plugin.update` and `theme.update`. Both now accept optional `expected_target_version` for pinned native update offers and post-upgrade version readback. For multi-site release preparation, the repository includes an offline, non-executing `scripts/plan-fleet-release.py`, covered by the canonical contract tests. It operates only on an independently authorized private inventory. See `docs/PRIVATE-SITE-REGISTRY-ROADMAP.md`.
+## Requirements
 
-This is **not** direct ChatGPT OAuth, site registration, a hosted private control plane, GitHub-to-website deployment or proof of a usable Hostinger backup. No automatic site updates, hosting changes, backups or staging environments are created.
+- WordPress **6.2+** (tested up to 7.2)
+- PHP **8.0+**
+- A public HTTPS address for cloud apps (claude.ai, ChatGPT, Gemini, Grok, Perplexity, Muse, n8n Cloud); terminal tools also work on a local site, signing in through the browser or with a one-click API key
 
-## Native WordPress update notifications
+## Installation
 
-Starting with release 1.19.0, the plugin declares a canonical GitHub `Update URI` and offers newer, validated releases to WordPress Core through the native **Plugins → Update Now** flow. Only this plugin's updates are handled. The Core upgrader receives a temporary ZIP after the existing trusted GitHub release, SHA-256 and archive identity checks succeed; invalid or unavailable releases fail closed.
+1. **Plugins → Add New**, search for **Cowboy MCP**, install and activate — or download from [WordPress.org](https://wordpress.org/plugins/cowboy-mcp/).
+2. Open **Settings → Cowboy MCP**. The **Connections** tab has a panel for each app with its command or button pre-filled with your site's endpoint; most apps sign in through your browser.
+3. Need an API key instead (scripts, CI, editors without browser sign-in)? Create it in the app's panel (under **Use an API key instead** for apps that sign in). It is shown once and stored hashed.
 
-The existing guarded `connector.update.check` and `connector.update.apply` actions remain independent for already-installed older versions. **An installation still on 1.18.9 (`Update URI: false`) requires one supervised upgrade to 1.19.0 before native dashboard notices are enabled.** Manual site backups and a tested restore are recommended; WordPress Core's temporary backup protects only supported installation failures, not defects after a successful update.
+Updates arrive through the normal WordPress updates screen.
 
-## Zero-config GitHub connection
+## Connect your app
 
-Starting with version **1.19.6**, normal WordPress administrator **activation** is the only step needed to connect a new installation to the pinned Yolol100 GitHub OIDC workflow; there is no second pairing button. The activation is a deliberate grant of WordPress site administration to that exact repository, limited by WordPress capability checks and the connector public-safe action contract. The URL-bound and revocable site pairing added in 1.19.5 remains intact. Unattended WP-CLI/network activation, previously unpaired upgrades and site clones are not silently approved; use Settings → WordPress Connector to connect those cases. No long-lived credentials are required.
+Every app signs in through a consent screen on your own site; no API key to paste. The full matrix — plan gates, whether a local site works, and the date each row was last verified end to end — is at [cowboymcp.com/connect](https://cowboymcp.com/connect).
 
-1. Install and activate the plugin on the WordPress site.
-2. Presence can be checked at `/wp-json/webactueel-wordpress-connector/v1/presence`, **but this does not prove authorization**. After normal administrator activation, verify a trusted read-only GitHub OIDC request before claiming access. Other install modes can be connected in Settings → WordPress Connector.
-3. A ChatGPT-created runtime request includes its canonical `site_url` in `requests/*.json`.
-4. `wordpress-request.yml` validates the request without production credentials.
-5. The trusted `wordpress-zero-config-execute.yml` workflow requests a short-lived GitHub Actions OIDC token.
-6. WordPress verifies the JWT signature against GitHub's JWKS and binds it to repository ID `1341990468`, owner ID `22932777`, `main`, the exact executor workflow, the site-specific audience and a GitHub-hosted runner.
-7. Request-scoped assets and the final connector request are sent through authenticated HTTPS REST using short-lived OIDC tokens.
+| App | Plan needed | Button or command | Guide |
+|---|---|---|---|
+| Claude (claude.ai) | Any Claude plan; Free allows one custom connector. Team and Enterprise: an owner adds it first | Connections tab → **Add to Claude** | [connect-wordpress-to-claude](https://cowboymcp.com/connect-wordpress-to-claude) |
+| Claude Desktop | Same as claude.ai | Connections tab → **Add to Claude**, or Plugins (or Customize → Connectors) → Add custom connector | [connect-wordpress-to-claude-desktop](https://cowboymcp.com/connect-wordpress-to-claude-desktop) |
+| Claude Code | A Claude plan that includes Claude Code (Pro or Max), or API billing | Connections tab → Claude Code panel → run two lines (`claude mcp add -s user`, `claude mcp login`); on a subfolder site run `claude mcp add`, then `/mcp` → Authenticate; on an http:// local site the panel gives a one-click API key instead | [connect-wordpress-to-claude-code](https://cowboymcp.com/connect-wordpress-to-claude-code) |
+| ChatGPT | A personal Plus account, or a Business, Enterprise or Edu workspace with the **Create plugins with MCPs** permission; on the web. No Developer mode | Connections tab → ChatGPT panel → copy the connection link and click **Open ChatGPT**, then Plugins → Add → Add custom MCP server → Create as a plugin | [connect-wordpress-to-chatgpt](https://cowboymcp.com/connect-wordpress-to-chatgpt) |
+| Codex CLI and app | A ChatGPT plan that includes Codex (Plus, Pro, Business, Enterprise or Edu), or an API key | Connections tab → Codex panel → one `codex mcp add` command | [connect-wordpress-to-codex](https://cowboymcp.com/connect-wordpress-to-codex) |
+| Perplexity | Pro, Max or Enterprise. Free has no custom connectors | Connections tab → **Open Perplexity**, then Plugins (or Customize → Connectors) → Add custom → Add MCP connector | [connect-wordpress-to-perplexity](https://cowboymcp.com/connect-wordpress-to-perplexity) |
+| Grok | Any, including the free plan | Connections tab → **Open Grok**, then grok.com/connectors → New Connector → Custom | [connect-wordpress-to-grok](https://cowboymcp.com/connect-wordpress-to-grok) |
+| Gemini app | A personal Google account in the US, 18+, Gemini in English; no paid plan listed | Connections tab → **Open Gemini**, then Customize → Connectors → + Custom | [connect-wordpress-to-gemini](https://cowboymcp.com/connect-wordpress-to-gemini) |
+| Gemini CLI | A Google account; the free tier works | Connections tab → Gemini CLI panel → one `gemini mcp add` command, then `/mcp auth` | [connect-wordpress-to-gemini](https://cowboymcp.com/connect-wordpress-to-gemini) |
+| Muse (Meta) | Free; Meta offers Muse in the United States and Canada | Connections tab → Muse panel → **Copy message**, paste it into a new Muse chat | [connect-wordpress-to-muse](https://cowboymcp.com/connect-wordpress-to-muse) |
+| Muse Code | Same Muse account | Connections tab → Muse Code panel → two commands: `muse mcp add … --user` and `muse mcp login` | [connect-wordpress-to-muse#muse-code](https://cowboymcp.com/connect-wordpress-to-muse#muse-code) |
+| Cursor | Any Cursor plan | Connections tab → **Add to Cursor** | [connect-wordpress-to-cursor](https://cowboymcp.com/connect-wordpress-to-cursor) |
+| VS Code (GitHub Copilot) | Any Copilot plan, including Free | Connections tab → **Install in VS Code** | [connect-wordpress-to-vs-code](https://cowboymcp.com/connect-wordpress-to-vs-code) |
+| n8n | Any n8n Cloud plan, or self-hosted n8n (Community Edition included) | Connections tab → n8n panel; add an **MCP Client Tool** node with an MCP OAuth2 credential | [connect-wordpress-to-n8n](https://cowboymcp.com/connect-wordpress-to-n8n) |
+| OpenClaw | A running OpenClaw gateway | Connections tab → OpenClaw panel → **Copy message**, paste into your OpenClaw chat; or `openclaw mcp add` + `openclaw mcp login` | [connect-wordpress-to-openclaw](https://cowboymcp.com/connect-wordpress-to-openclaw) |
+| Hermes Agent | Hermes Agent by Nous Research; the chat path needs its connection tool, the terminal command works on every install | Connections tab → Hermes Agent panel → **Copy message**, paste into your Hermes chat; or one `hermes mcp add … --auth oauth` | [connect-wordpress-to-hermes-agent](https://cowboymcp.com/connect-wordpress-to-hermes-agent) |
+| Kimi Code (desktop app and CLI) | Any Kimi plan connects; using the tools needs a Kimi Code membership or another model provider set up in Kimi | Connections tab → Kimi Code panel → copy the plugin link, install it as a custom plugin and click **Connect** (CLI: `/plugins install`, then `/mcp-config login`) | — |
+| MiniMax Code (desktop app and `mcode`) | A MiniMax account; https sites or `http://localhost` | Connections tab → MiniMax Code panel → **Copy message**, paste it into a MiniMax Code chat, then **Test connection** (CLI: `mcode mcp login`) | — |
+| DeepSeek Harness | DeepSeek Harness; connects with an API key kept in its own settings folder | Connections tab → DeepSeek Harness panel → one command saves the key, then paste the message | — |
 
-The request itself remains strict: mutations require `confirm=true`; stale-state guards, capability checks, idempotency, readback and rollback remain active. Sensitive actions additionally require request-level confirmation and are blocked in public-repository mode.
+Windsurf, Cline, Zed, LibreChat and any other Streamable HTTP client connect with a scoped API key (config blocks below); Opencode signs in with the same browser flow.
 
-## Discovery boundary
+## Connecting an agent
 
-Installation makes a plugin presence endpoint recognizable once its domain is known, but GitHub cannot securely enumerate arbitrary unknown WordPress domains merely because a plugin was installed. Presence does not imply permission to make changes. Full automatic “which sites have this plugin?” discovery requires a separate authenticated site registry/pairing service. The connector does not fake that capability with web crawling or public data leakage.
+The endpoint is `https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint` (JSON-RPC 2.0 over Streamable HTTP, MCP `2025-11-25` and `2025-06-18`).
 
-## Public vs private GitHub runtime
+**Claude Code**
 
-The same canonical connector repository supports both modes, but never simultaneously. GitHub's signed `repository_visibility` determines the WordPress policy. Public runs are restricted to a reviewed action allowlist with sanitized receipts; private runs may access more registered actions only with the usual authorization, role, dry-run, confirmation and sensitive-data gates. Private GitHub-hosted runners can consume the account's Actions allowance.
+```bash
+claude mcp add -s user --transport http your-site https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint \
+  --header "Authorization: Bearer YOUR_API_KEY"
+```
 
-GitHub OIDC requires **no WordPress Application Password**. A directly connected REST/MCP client may use a separately revocable WordPress Application Password over HTTPS; never commit that credential to GitHub or store it in request files.
+**Claude desktop & web, ChatGPT (one-click, no key)** — click **Add to Claude** / **Open ChatGPT** on the Connections tab (browser sign-in is switched on for you; for ChatGPT copy the connection link from its panel and paste it as a custom MCP server), approve the consent screen on your site (choose full, read-only or drafts-only access). Requires a public HTTPS site.
 
-## Direct HTTPS REST
+**Claude Desktop on a local site** — use the `mcp-remote` bridge config shown on the Connections tab (`--allow-http` is needed for any http address other than `localhost`):
 
-Approved clients may still use WordPress-native authenticated REST sessions/Application Passwords. GitHub OIDC is the credential-free path for the canonical GitHub runtime, not a replacement for WordPress authentication standards used by other clients.
+```json
+{
+  "mcpServers": {
+    "your-site": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://yoursite.local/wp-json/cowboy-mcp/v1/endpoint", "--allow-http",
+        "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer YOUR_API_KEY" }
+    }
+  }
+}
+```
 
-## Native MCP transport
+**Cursor / Windsurf (Devin Desktop)** (`~/.cursor/mcp.json`, `~/.config/devin/mcp_config.json`)
 
-Version 1.17.1 hardens the native Ability bridge introduced in 1.17.0. Generic delegated reads remain available for client-exposed WordPress Abilities that explicitly declare `readonly=true` and `destructive=false`, with native validation/permissions plus bounded redacted output. Delegated writes are restricted to explicitly MCP-exposed native Elementor Core/Pro providers whose `execute_guarded` callback, exact provider ID and callback source prove ownership beneath an active canonical Elementor plugin root; names and categories are never treated as ownership proof. Explicit `mcp.public=false` remains authoritative. Completed writes with over-budget output return a bounded terminal success, while provider failures after execution starts become terminal request-ID outcomes so retries cannot blindly repeat the mutation.
+```json
+{
+  "mcpServers": {
+    "your-site": {
+      "url": "https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint",
+      "headers": { "Authorization": "Bearer YOUR_API_KEY" }
+    }
+  }
+}
+```
 
-Version 1.17.0 adds namespace-filtered WordPress Ability discovery and guarded Elementor Ability execution on private/direct authenticated transports. Native provider schemas, permissions and guards remain authoritative, and connector dry-run never invokes mutating Ability code.
+Cline: add `"type": "streamableHttp"` to the entry. VS Code (`.vscode/mcp.json`): use `servers` instead of `mcpServers` and add `"type": "http"`. Zed: put the same `url` + `headers` under `context_servers` in its settings.
 
-For Elementor this closes the MCP capability gap without copying Elementor internals: the connector dynamically reuses exposed native `elementor/*` abilities for the installed runtime, including Atomic composition/element operations, global classes/variables, default styles, Components, interactions/resources, dynamic-tag resources, settings and publish flows when those abilities are actually available. Future/Pro capabilities such as Loops remain target-dependent and are exposed only when the installed Elementor stack registers them under the same Ability contract.
+**Codex CLI** — Codex reads the key each time it starts, so add the `export` to your shell profile too.
 
-Version 1.16.1 adds guarded public-runtime Additional CSS inspection plus named managed CSS patches with dry-run fingerprinting, active-theme and `edit_css` gating, exact readback, rollback and sanitized public receipts. Full CSS replacement remains restricted to private/direct authenticated transports.
+```bash
+export COWBOY_MCP_API_KEY="YOUR_API_KEY"
+codex mcp add your-site --url https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint --bearer-token-env-var COWBOY_MCP_API_KEY
+```
 
-Version 1.16.0 adds an authenticated MCP endpoint at `/wp-json/webactueel-wordpress-connector/v1/mcp`. It is deliberately a thin transport over the existing Registry and Runner: MCP cannot bypass WordPress authentication, capabilities, dry-run, confirmation, stale-state guards, idempotency, readback or rollback.
+**Gemini CLI**
 
-The endpoint supports modern MCP `2026-07-28` discovery plus the legacy `2025-11-25` initialize flow and exposes only three bounded tools:
+```bash
+gemini mcp add --scope user --transport http your-site https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint \
+  --header "Authorization: Bearer YOUR_API_KEY"
+```
 
-- `wordpress_connector_actions` — action/security catalog;
-- `wordpress_connector_discover` — authenticated runtime discovery;
-- `wordpress_connector_execute` — execute one existing semantic connector action.
+**Gemini app, Grok, Perplexity, Meta Muse, OpenClaw, Hermes Agent, n8n (no key)** — each has its own panel on the Connections tab: the cloud apps take your connection link as a custom MCP server, Muse, OpenClaw and Hermes take a message you paste into their chat, and n8n's MCP Client Tool node uses MCP OAuth2. All of them sign in on your site through the browser.
 
-Real writes require `dry_run=false`, `confirm=true` and an explicit stable `request_id`. This repository does not add a hosted multi-site account registry, billing/usage quotas, shared cloud skills or a background-job SaaS layer; those remain separate control-plane concerns.
+Any client that speaks Streamable HTTP with a Bearer header works the same way (n8n, Opencode, LibreChat, your own agent). Opencode: `opencode mcp add your-site --url https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint --global --header "Authorization=Bearer YOUR_API_KEY"` (leave out `--global` on Opencode 1.x). Step-by-step guides per client: [cowboymcp.com](https://cowboymcp.com/guides).
+
+**Quick smoke test with curl**
+
+```bash
+curl -s -X POST https://yoursite.com/wp-json/cowboy-mcp/v1/endpoint \
+  -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cowboy_run","arguments":{"tool":"wp_site_info","arguments":{}}}}'
+```
 
 ## Safety model
 
-- HTTPS only.
-- Exact GitHub OIDC issuer/signature/audience/repository/workflow/ref checks.
-- No long-lived GitHub-to-WordPress credentials.
-- WordPress `manage_options` plus action-specific capability checks.
-- Dry-run by default; confirmed mutations only.
-- Sensitive data requires request-level `confirm=true` and is blocked from public GitHub runtime.
-- Public runtime returns sanitized receipts only.
-- Request assets remain bounded to 10 files / 25 MiB total and are transported only after trusted request validation.
-- Filesystem access remains bounded to approved non-secret paths and guarded writes.
-- No arbitrary shell/eval execution.
+- **Safe mode** (default on): tools annotated `destructiveHint` refuse to run until the call is resent with `confirm: true`; the refusal includes a preview.
+- **Dry run**: every non-read-only tool accepts `dry_run: true` and returns a preview without changing anything: the planned call, plus a resolved plan for plugin and theme installs, updates and deletes, single-post search-replace and settings changes.
+- **Undo journal**: before-state snapshots for journaled changes (posts, options, users, media, menus, terms, comments, WooCommerce objects, SEO meta, Gutenberg/FSE edits, search-replace rows, plugin/theme packages); `wp_list_changes` / `wp_undo_change`, batch undo, conflict detection, redo-on-undo; 7-day retention by default.
+- **Database checkpoints**: prefix-scoped dump of the site's tables, atomic restore; up to 5 kept; taken automatically before plugin/theme updates and mutating WP-CLI commands. Checkpoints restore tables, not uploaded files or code.
+- **Audit log**: every tool call, error and auth event in `{prefix}cowboy_mcp_audit_log` (key, tool, arguments, result, IP); pruned after 30 days; secrets redacted on read.
+- **Scoped credentials**: API keys and OAuth connections carry `{mode: full|read_only|drafts|custom, allowed_tools[]}`; enforced at dispatch, also for tools called through `cowboy_run` and batches. `readOnlyHint` is treated as a security boundary.
+- **Keys & limits**: keys stored as one-way hashes, shown once, revocable individually; per-key rate limit (120/min default); request `Origin` allowlist; OAuth tokens stored hashed, off by default, admin consent required.
+- **Guardrails**: protected-option denylist (`siteurl`, `active_plugins`, credentials, the plugin's own settings…), dangerous-SQL and WP-CLI blocklists (`eval`, `shell`, `db drop`, …) applied on a shell-style tokenizer, SSRF validation on outbound requests, `wp-content` path confinement with atomic writes, a PHP syntax check before every file write and no `mu-plugins` writes without Power mode, self-delete and last-administrator protection.
+- **Power mode**: an admin-only checkbox that lifts the curated guardrails for one-off jobs; it can never be enabled through the API, and it never lifts credential-option protection, secret redaction or self-protection.
+- **Connection Doctor**: one-click self-test (HTTPS, reachability, REST, OAuth discovery, host blockers such as Cloudflare challenges, ModSecurity-style WAFs, LiteSpeed caching) with fingerprinted causes and fixes; also `wp cowboy-mcp doctor` and the `wp_connection_doctor` tool.
 
-## Main capabilities
+## How it compares
 
-The connector covers posts/pages/CPTs, Gutenberg, Elementor, WooCommerce products/variations/attributes/coupons, bounded order reads, per-customer reads, shipping-zone geography and tax-class/rate reads, ACF values plus guarded private/direct complex schema creation (new field groups, image/relationship/group/repeater fields and nested sub fields), Yoast SEO, media, menus, taxonomies, Additional CSS, plugin settings, verified plugin package delivery, bounded plugin/theme filesystem work, system administration actions and canonical connector self-update.
+Factual, dated comparisons live on the site: [all WordPress MCP plugins compared](https://cowboymcp.com/compare) · [vs Novamira](https://cowboymcp.com/compare/cowboy-mcp-vs-novamira) · [vs AI Engine](https://cowboymcp.com/compare/cowboy-mcp-vs-ai-engine) · [vs WPVibe](https://cowboymcp.com/compare/cowboy-mcp-vs-wpvibe) · [vs InstaWP](https://cowboymcp.com/compare/cowboy-mcp-vs-instawp) · [vs the WordPress MCP Adapter](https://cowboymcp.com/compare/cowboy-mcp-vs-wordpress-mcp-adapter) · [self-hosted vs hosted](https://cowboymcp.com/compare/self-hosted-vs-hosted-wordpress-mcp). Short version: the endpoint is self-hosted with no relay or metering, every tool is free, and undo + checkpoints + audit log ship together.
 
-`connector.discover` returns the site/runtime overview once a target site is authenticated. Elementor writes use Elementor document APIs rather than direct `_elementor_data` mutation. Native Elementor MCP capabilities are additionally surfaced through the WordPress Abilities bridge instead of duplicating Elementor's Atomic/V4 business logic.
+## Architecture
 
-## Validation
-
-Run the canonical contract suite:
-
-```bash
-bash scripts/run-contracts.sh
+```
+cowboy-mcp.php                 # entry point, constants, activation/uninstall
+includes/
+  class-mcp-transport.php      # REST route, JSON-RPC dispatch, sessions (Streamable HTTP)
+  class-mcp-auth.php           # API keys (hashed), Bearer validation, rate limits, Origin allowlist
+  class-mcp-oauth.php          # OAuth 2.1 authorization server (discovery, DCR, consent, tokens)
+  class-mcp-security.php       # denylists, SSRF, SQL/WP-CLI gates, scoping, secret scrubbing
+  class-mcp-tools.php          # registry, gateway meta-tools, dispatch, lazy domain loading
+  class-mcp-rollback.php       # undo journal   class-mcp-checkpoint.php  # DB checkpoints
+  class-mcp-audit-log.php      # audit table    class-mcp-installer.php   # WP.org package installer
+  class-mcp-doctor.php         # Connection Doctor   class-mcp-compat.php  # admin-free reimplementations
+  class-mcp-resources.php / class-mcp-prompts.php / class-mcp-completion.php
+  tools/{core,gutenberg,acf,woocommerce,seo,forms,cache,elementor,beaver-builder,siteorigin,wordfence,events,abilities}/
+admin/                         # settings page (Connections, Activity, Logs, Settings, About), assets
+languages/                     # 12 bundled locales for the admin UI (ru, uk, zh_CN, ja, ko, es, fr, de, pt_BR, it, hi, id)
 ```
 
-CI includes isolated MySQL-backed WordPress/WooCommerce runtimes, WordPress 6.9 Abilities API coverage, and a controlled WordPress 7.1 + Elementor 4.3.4 MCP runtime that exercises native ability discovery, trusted-provider checks, read execution, a disposable native create-page mutation, readback and same-request-ID replay. This still does not prove every production host, Elementor Pro entitlement, frontend render, custom data store, WAF, cache layer or third-party plugin combination.
+Tool descriptions and error messages returned to agents are intentionally English; the admin UI is translated.
 
-See `docs/SETUP.md`, `docs/SECURITY.md`, `docs/ARCHITECTURE.md`, `docs/SCOPE.md` and `docs/ACTION-CATALOG.md`.
+### Extensibility
+
+- `cowboy_mcp_tools` filter — register your own tool definitions and handlers.
+- `cowboy_mcp_tool_allowed` filter — block specific tools per request.
+- `cowboy_mcp_allowed_origins` filter — extend the request `Origin` allowlist.
+
+## Development
+
+```bash
+npx wp-env start          # local WordPress at http://localhost:8890 with this checkout mounted as the plugin
+CLI="$(docker container ls -q --filter 'name=^[0-9a-f]+-cli-1$')"
+docker exec "$CLI" wp plugin check cowboy-mcp --format=csv   # Plugin Check (install it in wp-env first)
+find . -name '*.php' -not -path './node_modules/*' -exec php -l {} +  # syntax check
+```
+
+No build step. Pull requests welcome — keep the WordPress.org review invariants (no `wp-admin/includes` requires, no path constants, prepared/validated `$wpdb` queries, escaped output).
+
+## Support, reviews, security
+
+- **Questions and connection problems:** the [WordPress.org support forum](https://wordpress.org/support/plugin/cowboy-mcp/) — paste your Connection Doctor report; topics are usually answered within a day.
+- **Bugs and feature requests:** [GitHub issues](https://github.com/februality/cowboy-mcp/issues).
+- **Security issues:** please report privately through this repository's Security tab (private vulnerability reporting) rather than a public issue.
+- **Reviews:** if Cowboy MCP saves you time, a [review on WordPress.org](https://wordpress.org/support/plugin/cowboy-mcp/reviews/#new-post) helps other site owners find it.
+
+## License
+
+GPL-2.0-or-later. © Andrew Ivanov ([februality](https://profiles.wordpress.org/februality/)).

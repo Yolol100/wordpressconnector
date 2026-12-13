@@ -1,0 +1,3782 @@
+# Copyright (C) 2026 februality
+# This file is distributed under the same license as the Cowboy MCP package.
+msgid ""
+msgstr ""
+"Project-Id-Version: Cowboy MCP 1.6.7\n"
+"Report-Msgid-Bugs-To: https://cowboymcp.com\n"
+"POT-Creation-Date: 2026-11-30 18:12-0800\n"
+"PO-Revision-Date: 2026-08-24 12:26-0700\n"
+"Last-Translator: februality\n"
+"Language-Team: Hindi\n"
+"Language: hi_IN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Domain: cowboy-mcp\n"
+
+#: admin/class-mcp-admin-activity.php:64
+msgid "Change journal"
+msgstr "बदलाव जर्नल"
+
+#: admin/class-mcp-admin-activity.php:67
+msgid "No changes match these filters."
+msgstr "इन फ़िल्टरों से कोई बदलाव मेल नहीं खाता।"
+
+#: admin/class-mcp-admin-activity.php:67
+msgid "No journaled changes yet."
+msgstr "अभी तक कोई जर्नल किया गया परिवर्तन नहीं।"
+
+#: admin/class-mcp-admin-activity.php:72 admin/class-mcp-admin-activity.php:334
+msgid "ID"
+msgstr "ID"
+
+#: admin/class-mcp-admin-activity.php:73
+msgid "Time"
+msgstr "समय"
+
+#: admin/class-mcp-admin-activity.php:74 admin/class-mcp-admin-logs.php:59
+#: admin/class-mcp-admin-logs.php:89
+msgid "Tool"
+msgstr "टूल"
+
+#: admin/class-mcp-admin-activity.php:75
+msgid "Object"
+msgstr "ऑब्जेक्ट"
+
+#: admin/class-mcp-admin-activity.php:76 admin/class-mcp-admin-activity.php:288
+#: admin/class-mcp-admin-logs.php:88
+msgid "Key"
+msgstr "कुंजी"
+
+#: admin/class-mcp-admin-activity.php:77 admin/class-mcp-admin-activity.php:281
+#: admin/class-mcp-admin-logs.php:90
+msgid "Status"
+msgstr "स्थिति"
+
+#: admin/class-mcp-admin-activity.php:78 admin/class-mcp-admin-activity.php:148
+#: admin/class-mcp-admin-activity.php:151
+msgid "Undo"
+msgstr "पूर्ववत करें"
+
+#. translators: %s: link or plain text "#<change id>"
+#: admin/class-mcp-admin-activity.php:116
+#, php-format
+msgid "reverts %s"
+msgstr "%s को पूर्ववत करता है"
+
+#. translators: %s: short batch id
+#: admin/class-mcp-admin-activity.php:122
+#, php-format
+msgid "batch %s"
+msgstr "बैच %s"
+
+#. translators: %s: link or plain text "#<change id>"
+#: admin/class-mcp-admin-activity.php:135
+#, php-format
+msgid "by %s"
+msgstr "%s द्वारा"
+
+#. translators: 1: change ID number, 2: object name, 3: date and time of the change
+#: admin/class-mcp-admin-activity.php:147
+#, php-format
+msgid "Undo change #%1$s? Restores %2$s to how it was before %3$s."
+msgstr "बदलाव #%1$s पूर्ववत करें? %2$s को %3$s से पहले की स्थिति में लौटाया जाएगा।"
+
+#: admin/class-mcp-admin-activity.php:154
+msgid "Undo ALL active changes in this batch (newest first)?"
+msgstr "इस बैच के सभी सक्रिय परिवर्तन पूर्ववत करें (सबसे नए पहले)?"
+
+#: admin/class-mcp-admin-activity.php:154
+#: admin/class-mcp-admin-activity.php:157
+msgid "Undo batch"
+msgstr "बैच पूर्ववत करें"
+
+#: admin/class-mcp-admin-activity.php:178
+msgid "Undo conflict:"
+msgstr "पूर्ववत विरोध:"
+
+#: admin/class-mcp-admin-activity.php:184
+msgid "Force undo anyway"
+msgstr "फिर भी बलपूर्वक पूर्ववत करें"
+
+#. translators: %s: API key or app name
+#: admin/class-mcp-admin-activity.php:255
+#, php-format
+msgid "%s (revoked)"
+msgstr "%s (रद्द किया गया)"
+
+#: admin/class-mcp-admin-activity.php:266
+msgid "All"
+msgstr "सभी"
+
+#: admin/class-mcp-admin-activity.php:267
+msgid "Active"
+msgstr "सक्रिय"
+
+#: admin/class-mcp-admin-activity.php:268
+msgid "Undone"
+msgstr "पूर्ववत किए गए"
+
+#: admin/class-mcp-admin-activity.php:269
+msgid "Not undoable"
+msgstr "पूर्ववत नहीं हो सकते"
+
+#: admin/class-mcp-admin-activity.php:277
+#: admin/class-mcp-admin-activity.php:279
+msgid "Search tool or object"
+msgstr "टूल या ऑब्जेक्ट खोजें"
+
+#: admin/class-mcp-admin-activity.php:290
+msgid "All keys"
+msgstr "सभी कुंजियाँ"
+
+#: admin/class-mcp-admin-activity.php:297 admin/class-mcp-admin-logs.php:75
+msgid "Filter"
+msgstr "फ़िल्टर"
+
+#. translators: %s: number of journal entries
+#: admin/class-mcp-admin-activity.php:301
+#, php-format
+msgid "%s change"
+msgid_plural "%s changes"
+msgstr[0] "%s बदलाव"
+msgstr[1] "%s बदलाव"
+
+#: admin/class-mcp-admin-activity.php:316
+msgid "Database checkpoints"
+msgstr "डेटाबेस चेकपॉइंट"
+
+#. translators: 1: number of checkpoints stored, 2: maximum kept
+#: admin/class-mcp-admin-activity.php:319
+#, php-format
+msgid "%1$d of %2$d kept"
+msgstr "%2$d में से %1$d सहेजे गए"
+
+#: admin/class-mcp-admin-activity.php:321
+msgid ""
+"No checkpoints yet. One is taken automatically before mutating WP-CLI "
+"commands and plugin & theme updates."
+msgstr ""
+"अभी कोई चेकपॉइंट नहीं है। बदलाव करने वाले WP-CLI कमांड और प्लगइन व थीम अपडेट से पहले एक "
+"अपने-आप बन जाता है।"
+
+#: admin/class-mcp-admin-activity.php:321
+msgid ""
+"Restoring a checkpoint rewrites every site table. A pre-restore safety "
+"checkpoint is taken first."
+msgstr ""
+"चेकपॉइंट बहाल करने पर साइट की सभी तालिकाएँ दोबारा लिखी जाती हैं। इससे पहले एक सुरक्षा "
+"चेकपॉइंट बनाया जाता है।"
+
+#: admin/class-mcp-admin-activity.php:325
+#: admin/class-mcp-admin-activity.php:326
+msgid "Label (optional)"
+msgstr "लेबल (वैकल्पिक)"
+
+#: admin/class-mcp-admin-activity.php:327
+msgid "Create checkpoint now"
+msgstr "अभी चेकपॉइंट बनाएँ"
+
+#: admin/class-mcp-admin-activity.php:335
+#: admin/class-mcp-admin-connections.php:2406
+msgid "Created"
+msgstr "बनाया गया"
+
+#: admin/class-mcp-admin-activity.php:336
+msgid "Label"
+msgstr "लेबल"
+
+#: admin/class-mcp-admin-activity.php:337
+msgid "Size"
+msgstr "आकार"
+
+#: admin/class-mcp-admin-activity.php:338
+#: admin/class-mcp-admin-connections.php:2408
+msgid "Actions"
+msgstr "कार्रवाइयाँ"
+
+#. translators: 1: checkpoint ID number, 2: checkpoint creation date/time
+#: admin/class-mcp-admin-activity.php:354
+#, php-format
+msgid ""
+"Restore the database to checkpoint #%1$s (%2$s)? EVERYTHING changed since "
+"then — including changes made outside MCP — will be lost. A pre-restore "
+"safety checkpoint is taken first."
+msgstr ""
+"डेटाबेस को चेकपॉइंट #%1$s (%2$s) पर पुनर्स्थापित करें? उसके बाद बदली गई हर चीज़ — MCP के "
+"बाहर किए गए परिवर्तनों सहित — खो जाएगी। पहले एक पुनर्स्थापना-पूर्व सुरक्षा चेकपॉइंट लिया "
+"जाता है।"
+
+#: admin/class-mcp-admin-activity.php:355
+msgid "Really sure? This rewrites every site table."
+msgstr "सचमुच निश्चित हैं? यह साइट की हर तालिका को फिर से लिखता है।"
+
+#: admin/class-mcp-admin-activity.php:355
+#: admin/class-mcp-admin-activity.php:358
+msgid "Restore"
+msgstr "पुनर्स्थापित करें"
+
+#: admin/class-mcp-admin-activity.php:360
+#: admin/class-mcp-admin-activity.php:363
+msgid "Delete"
+msgstr "हटाएँ"
+
+#: admin/class-mcp-admin-activity.php:360
+msgid "Delete this checkpoint?"
+msgstr "इस चेकपॉइंट को हटाएँ?"
+
+#: admin/class-mcp-admin-connections.php:33
+msgid "the app"
+msgstr "ऐप"
+
+#. translators: %s: AI app name, e.g. Claude
+#: admin/class-mcp-admin-connections.php:143
+#, php-format
+msgid "Having trouble connecting %s?"
+msgstr "%s कनेक्ट करने में परेशानी हो रही है?"
+
+#. translators: %s: AI app name, e.g. ChatGPT
+#: admin/class-mcp-admin-connections.php:154
+#: admin/class-mcp-admin-connections.php:335
+#, php-format
+msgid "in %s, remove the connection to your site and add it again"
+msgstr "%s में, अपनी साइट से कनेक्शन हटाएं और उसे फिर से जोड़ें"
+
+#. translators: 1: AI app name, e.g. Claude, 2: how to try again in that app, e.g. "in Claude, open Settings → Connectors and click Connect next to your site"
+#: admin/class-mcp-admin-connections.php:164
+#, php-format
+msgid ""
+"%1$s couldn't reach your site to sign in. We've changed how your site "
+"handles sign-in so it works with your hosting. Please try again: %2$s."
+msgstr ""
+"%1$s साइन इन करने के लिए आपकी साइट तक नहीं पहुंच सका। हमने आपकी साइट के साइन-इन "
+"संभालने का तरीका बदल दिया है ताकि यह आपकी होस्टिंग के साथ काम करे। कृपया फिर से कोशिश "
+"करें: %2$s।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:170
+#, php-format
+msgid "%s found your site — approve access on the sign-in page."
+msgstr "%s को आपकी साइट मिल गई — साइन-इन पेज पर एक्सेस स्वीकृत करें।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:173
+#, php-format
+msgid "Approved — waiting for the first request from %s."
+msgstr "स्वीकृत — %s के पहले अनुरोध की प्रतीक्षा है।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:177
+#, php-format
+msgid "✓ Connected — %s reused your earlier connection."
+msgstr "✓ कनेक्ट हो गया — %s ने आपके पिछले कनेक्शन का दोबारा उपयोग किया।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:180
+#, php-format
+msgid "✓ Connected — %s can now use this site."
+msgstr "✓ कनेक्ट हो गया — %s अब इस साइट का उपयोग कर सकता है।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:183
+#, php-format
+msgid "%s tried to connect, but new connections were off."
+msgstr "%s ने कनेक्ट करने की कोशिश की, लेकिन नए कनेक्शन बंद थे।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:189
+#, php-format
+msgid "Pairing enabled, waiting for %s…"
+msgstr "पेयरिंग चालू है, %s की प्रतीक्षा है…"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:192
+#, php-format
+msgid "Waiting for %s…"
+msgstr "%s की प्रतीक्षा है…"
+
+#: admin/class-mcp-admin-connections.php:208
+msgid "Refresh list"
+msgstr "सूची रीफ़्रेश करें"
+
+#. translators: %s: countdown such as 29:59
+#: admin/class-mcp-admin-connections.php:213
+#, php-format
+msgid "New connections open · %s left"
+msgstr "नए कनेक्शन खुले हैं · %s बाक़ी"
+
+#: admin/class-mcp-admin-connections.php:217
+msgid "Disable pairing"
+msgstr "पेयरिंग बंद करें"
+
+#. translators: Claude's own menu names (Plugins; the older Customize, Connectors), as Claude shows them in your language.
+#: admin/class-mcp-admin-connections.php:235
+msgid ""
+"in Claude, open Plugins (or Customize → Connectors), choose your site and "
+"click Connect"
+msgstr ""
+"Claude में Plugins (या Customize → Connectors) खोलें, अपनी साइट चुनें और Connect पर "
+"क्लिक करें"
+
+#. translators: %s: the MCP server name used in the setup command, e.g. example-com
+#: admin/class-mcp-admin-connections.php:238
+#, php-format
+msgid "in Claude Code, run /mcp, choose “%s” and pick Authenticate"
+msgstr "Claude Code में /mcp चलाएँ, “%s” चुनें और Authenticate चुनें"
+
+#. translators: %s: a terminal command, e.g. codex mcp login example-com
+#: admin/class-mcp-admin-connections.php:240
+#, php-format
+msgid "run “%s” in your terminal"
+msgstr "अपने टर्मिनल में “%s” चलाएँ"
+
+#. translators: %s: the MCP server name, e.g. example.com. "Plugins · Skills", "Manage", "MCP" and "Test connection" are MiniMax Code's own labels: it shows them in English or Simplified Chinese (插件 · 技能, 管理, MCP, 测试连接), so keep English except in zh_CN. Verified with the desktop app 3.1.16 on 2026-11-21.
+#: admin/class-mcp-admin-connections.php:243
+#, php-format
+msgid ""
+"in MiniMax Code, open Plugins · Skills → Manage → MCP, click ⋯ next to "
+"“%1$s” and choose Test connection (in the terminal: mcode mcp login %1$s)"
+msgstr ""
+"MiniMax Code में Plugins · Skills → Manage → MCP खोलें, “%1$s” के पास ⋯ पर क्लिक "
+"करें और Test connection चुनें (टर्मिनल में: mcode mcp login %1$s)"
+
+#. translators: Cursor's own menu names (Customize, MCPs, Reload, Authenticate), as Cursor shows them in your language. Verified with Cursor 3.24 on 2026-11-07.
+#: admin/class-mcp-admin-connections.php:245
+msgid ""
+"in Cursor, open Customize → MCPs, click your site, choose Reload, then click "
+"Authenticate"
+msgstr ""
+"Cursor में Customize → MCPs खोलें, अपनी साइट पर क्लिक करें, Reload चुनें, फिर "
+"Authenticate पर क्लिक करें"
+
+#. translators: 1: the plugin's name as Kimi lists it, e.g. "My Site (Cowboy MCP)", 2: Kimi plugin id, e.g. cowboy-example-com, 3: MCP server name, e.g. example-com. "Settings", "Plugins" and "Connect" are Kimi Code's own labels: Kimi shows them in English or Simplified Chinese (设置, 插件, 授权), so keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:247
+#, php-format
+msgid ""
+"in Kimi Code, open Settings → Plugins → %1$s and click Connect (in the "
+"terminal: /new, then /mcp-config login plugin-%2$s:%3$s)"
+msgstr ""
+"Kimi Code में Settings → Plugins → %1$s खोलें और Connect क्लिक करें (टर्मिनल में: /"
+"new, फिर /mcp-config login plugin-%2$s:%3$s)"
+
+#. translators: %s: AI app name, e.g. MiniMax Code
+#: admin/class-mcp-admin-connections.php:404
+#, php-format
+msgid ""
+"Browser sign-in doesn't work for %s on sites that use http:// (it only opens "
+"sign-in pages over https or on localhost). Connect with an API key instead: "
+"create one below, then add the server."
+msgstr ""
+"http:// वाली साइटों पर %s के लिए ब्राउज़र साइन-इन काम नहीं करता (यह साइन-इन पेज "
+"केवल https या localhost पर खोलता है)। इसके बजाय API कुंजी से कनेक्ट करें: नीचे एक बनाएँ, "
+"फिर सर्वर जोड़ें।"
+
+#. translators: %s: AI app name, e.g. Gemini CLI
+#: admin/class-mcp-admin-connections.php:407
+#, php-format
+msgid ""
+"Browser sign-in doesn't work for %s on sites that run on this computer (it "
+"only signs in to localhost or a public https address). Connect with an API "
+"key instead: create one below, then run the command."
+msgstr ""
+"इस कंप्यूटर पर चलने वाली साइटों पर %s के लिए ब्राउज़र साइन-इन काम नहीं करता (यह केवल "
+"localhost या किसी सार्वजनिक https पते पर साइन इन करता है)। इसके बजाय API कुंजी से "
+"कनेक्ट करें: नीचे एक कुंजी बनाएँ, फिर कमांड चलाएँ।"
+
+#. translators: %s: AI app name, e.g. Claude Code
+#: admin/class-mcp-admin-connections.php:409
+#, php-format
+msgid ""
+"Browser sign-in doesn't work for %s on sites that use http:// (the app only "
+"sends sign-in codes over https or to localhost). Connect with an API key "
+"instead: create one below, then run the command."
+msgstr ""
+"http:// इस्तेमाल करने वाली साइटों पर %s के लिए ब्राउज़र साइन-इन काम नहीं करता (ऐप "
+"साइन-इन कोड केवल https पर या localhost को भेजता है)। इसके बजाय API कुंजी से कनेक्ट "
+"करें: नीचे एक कुंजी बनाएँ, फिर कमांड चलाएँ।"
+
+#: admin/class-mcp-admin-connections.php:459
+msgid ""
+"This site does not appear to be on a public HTTPS address, so ChatGPT cannot "
+"reach it from OpenAI's cloud. Use a terminal tool from the sidebar instead, "
+"or set the WordPress Site Address to a tunnel or staging URL."
+msgstr ""
+"यह साइट किसी सार्वजनिक HTTPS पते पर नहीं लगती, इसलिए ChatGPT OpenAI के क्लाउड से "
+"इस तक नहीं पहुँच सकता। इसके बजाय साइडबार से कोई टर्मिनल टूल इस्तेमाल करें, या WordPress "
+"साइट पता किसी टनल या स्टेजिंग URL पर सेट करें।"
+
+#. translators: %s: AI app name, e.g. Perplexity
+#: admin/class-mcp-admin-connections.php:463
+#, php-format
+msgid ""
+"This site does not appear to be on a public HTTPS address, so %s cannot "
+"reach it from the vendor's cloud. Use a terminal tool from the sidebar "
+"instead, or set the WordPress Site Address to a tunnel or staging URL."
+msgstr ""
+"यह साइट सार्वजनिक HTTPS पते पर नहीं लगती, इसलिए %s वेंडर के क्लाउड से इस तक नहीं पहुँच "
+"सकता। इसके बजाय साइडबार का कोई टर्मिनल टूल इस्तेमाल करें, या WordPress साइट पता "
+"किसी टनल या स्टेजिंग URL पर सेट करें।"
+
+#. translators: %s: a port number, e.g. 8443
+#: admin/class-mcp-admin-connections.php:467
+#, php-format
+msgid ""
+"Claude only connects to sites on the standard HTTPS port (443), so this "
+"site's address with port %s won't work in Claude. Use a terminal tool from "
+"the sidebar instead, or serve the site on port 443."
+msgstr ""
+"Claude केवल मानक HTTPS पोर्ट (443) वाली साइटों से जुड़ता है, इसलिए पोर्ट %s वाला इस "
+"साइट का पता Claude में काम नहीं करेगा। इसके बजाय साइडबार से कोई टर्मिनल टूल इस्तेमाल "
+"करें, या साइट को पोर्ट 443 पर चलाएँ।"
+
+#: admin/class-mcp-admin-connections.php:471
+msgid ""
+"This site does not appear to be on a public HTTPS address, so the Claude "
+"apps cannot reach it from Anthropic's cloud. Use a terminal tool or Claude "
+"Desktop from the sidebar instead, or set the WordPress Site Address to a "
+"tunnel or staging URL."
+msgstr ""
+"यह साइट किसी सार्वजनिक HTTPS पते पर नहीं लगती, इसलिए Claude ऐप्स Anthropic के "
+"क्लाउड से इस तक नहीं पहुँच सकते। इसके बजाय साइडबार से कोई टर्मिनल टूल या Claude "
+"Desktop इस्तेमाल करें, या WordPress साइट पता किसी टनल या स्टेजिंग URL पर सेट करें।"
+
+#: admin/class-mcp-admin-connections.php:482
+msgid "Already added, or on a Team or Enterprise plan?"
+msgstr "पहले से जोड़ा गया है, या Team या Enterprise प्लान पर हैं?"
+
+#: admin/class-mcp-admin-connections.php:485
+msgid ""
+"Already added? Claude reports that a connector with this URL already exists. "
+"Find it under <strong>Plugins</strong> (or <strong>Customize → Connectors</"
+"strong>) and click <strong>Connect</strong>."
+msgstr ""
+"पहले ही जोड़ चुके हैं? तब Claude बताता है कि इस URL वाला कनेक्टर पहले से मौजूद है। उसे "
+"<strong>Plugins</strong> (या <strong>Customize → Connectors</strong>) में ढूँढें "
+"और <strong>Connect</strong> पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:486
+msgid ""
+"Custom connectors work on every Claude plan (Free is limited to one). On "
+"Team and Enterprise, an organization owner adds the connector first under "
+"<strong>Organization settings → Connectors</strong> (<strong>Add → Custom → "
+"Web</strong>); members then click <strong>Connect</strong>."
+msgstr ""
+"कस्टम कनेक्टर हर Claude प्लान पर काम करते हैं (Free में केवल एक)। Team और Enterprise "
+"पर, संगठन का स्वामी पहले <strong>Organization settings → Connectors</strong> "
+"(<strong>Add → Custom → Web</strong>) में कनेक्टर जोड़ता है; इसके बाद सदस्य "
+"<strong>Connect</strong> पर क्लिक करते हैं।"
+
+#: admin/class-mcp-admin-connections.php:488
+msgid "Organization owner on Team or Enterprise?"
+msgstr "Team या Enterprise पर संगठन के स्वामी हैं?"
+
+#: admin/class-mcp-admin-connections.php:489
+msgid "Add it for your organization"
+msgstr "इसे अपने संगठन के लिए जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:504
+msgid ""
+"Site actually on a public HTTPS address? Use the cloud connector instead"
+msgstr ""
+"क्या साइट वास्तव में सार्वजनिक HTTPS पते पर है? तो इसके बजाय क्लाउड कनेक्टर का उपयोग करें"
+
+#: admin/class-mcp-admin-connections.php:535
+msgid ""
+"ChatGPT opens a sign-in page on <strong>your site</strong>. Click "
+"<strong>Approve</strong>. Back in ChatGPT, review the tools it found and "
+"install the plugin, then start a new chat and type <strong>@</strong> and "
+"its name."
+msgstr ""
+"ChatGPT <strong>आपकी साइट</strong> पर एक साइन-इन पेज खोलता है। "
+"<strong>Approve</strong> पर क्लिक करें। ChatGPT में वापस आकर मिले हुए टूल देखें और "
+"प्लगइन इंस्टॉल करें, फिर नई चैट शुरू करें और <strong>@</strong> और इसका नाम टाइप करें।"
+
+#: admin/class-mcp-admin-connections.php:536
+msgid ""
+"Claude opens a sign-in page on <strong>your site</strong> (if it shows a "
+"<strong>Connect</strong> button instead, click it). Click <strong>Approve</"
+"strong>, then switch the connector on under <strong>+ → Plugins</strong> (or "
+"<strong>+ → Connectors</strong>) in a chat."
+msgstr ""
+"Claude <strong>आपकी साइट</strong> पर एक साइन-इन पेज खोलता है (अगर इसके बजाय "
+"<strong>Connect</strong> बटन दिखे, तो उस पर क्लिक करें)। <strong>Approve</"
+"strong> क्लिक करें, फिर चैट में <strong>+ → Plugins</strong> (या <strong>+ → "
+"Connectors</strong>) के नीचे कनेक्टर चालू करें।"
+
+#: admin/class-mcp-admin-connections.php:549
+msgid "Add it to Claude"
+msgstr "Claude में जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:550
+msgid "Add to Claude"
+msgstr "Claude में जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:554
+msgid ""
+"Opens claude.ai with this site filled in. Check the address, then click "
+"<strong>Continue</strong> and <strong>Add</strong>. The connector shows up "
+"in the Claude app too."
+msgstr ""
+"claude.ai को इस साइट के साथ पहले से भरा हुआ खोलता है। पता जाँचें, फिर "
+"<strong>Continue</strong> और <strong>Add</strong> क्लिक करें। कनेक्टर Claude ऐप में "
+"भी दिखता है।"
+
+#: admin/class-mcp-admin-connections.php:555
+msgid ""
+"Opens claude.ai with this site filled in. Check the address, then click "
+"<strong>Continue</strong> and <strong>Add</strong>."
+msgstr ""
+"claude.ai को इस साइट के साथ पहले से भरा हुआ खोलता है। पता जाँचें, फिर "
+"<strong>Continue</strong> और <strong>Add</strong> क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:560
+msgid "Add it by hand instead"
+msgstr "इसके बजाय हाथ से जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:568
+#: admin/class-mcp-admin-connections.php:626
+#: admin/class-mcp-admin-connections.php:765
+#: admin/class-mcp-admin-connections.php:1478
+msgid "Approve access"
+msgstr "एक्सेस स्वीकृत करें"
+
+#: admin/class-mcp-admin-connections.php:577
+#: admin/class-mcp-admin-connections.php:744
+msgid "Copy your connection link"
+msgstr "अपना कनेक्शन लिंक कॉपी करें"
+
+#. translators: %s: a web address, e.g. chatgpt.com
+#. translators: %s: a web address, e.g. grok.com/connectors
+#: admin/class-mcp-admin-connections.php:585
+#: admin/class-mcp-admin-connections.php:612
+#: admin/class-mcp-admin-connections.php:751
+#, php-format
+msgid "Go to %s"
+msgstr "%s पर जाएँ"
+
+#: admin/class-mcp-admin-connections.php:590
+msgid ""
+"Sign in. Add the server in ChatGPT on the web; once installed, the plugin "
+"also works in the ChatGPT desktop and mobile apps."
+msgstr ""
+"साइन इन करें। सर्वर को वेब पर ChatGPT में जोड़ें; इंस्टॉल होने के बाद प्लगइन ChatGPT के "
+"डेस्कटॉप और मोबाइल ऐप में भी काम करता है।"
+
+#: admin/class-mcp-admin-connections.php:597
+#: admin/class-mcp-admin-connections.php:617
+#: admin/class-mcp-admin-connections.php:759
+msgid "Paste the link"
+msgstr "लिंक पेस्ट करें"
+
+#: admin/class-mcp-admin-connections.php:600
+msgid ""
+"Go to <code>Plugins</code>, click <strong>Add</strong> (or <strong>+</"
+"strong>) and choose <strong>Add custom MCP server</strong>."
+msgstr ""
+"<code>Plugins</code> पर जाएँ, <strong>Add</strong> (या <strong>+</strong>) पर "
+"क्लिक करें और <strong>Add custom MCP server</strong> चुनें।"
+
+#: admin/class-mcp-admin-connections.php:602
+msgid ""
+"Name it, paste the link as the <strong>Server URL</strong>, keep "
+"Authentication on <strong>OAuth</strong>, tick the risk acknowledgement and "
+"click <strong>Create as a plugin</strong>."
+msgstr ""
+"इसे एक नाम दें, लिंक को <strong>Server URL</strong> में पेस्ट करें, प्रमाणीकरण "
+"<strong>OAuth</strong> पर रहने दें, जोखिम की स्वीकृति पर टिक करें और <strong>Create "
+"as a plugin</strong> पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:605
+msgid ""
+"Only <strong>Create plugin</strong> and <strong>Upload plugin archive</"
+"strong> in the menu? Your workspace has not given you the <strong>Create "
+"plugins with MCPs</strong> permission; ask a workspace admin."
+msgstr ""
+"मेनू में सिर्फ़ <strong>Create plugin</strong> और <strong>Upload plugin archive</"
+"strong> हैं? आपके वर्कस्पेस ने आपको <strong>Create plugins with MCPs</strong> की "
+"अनुमति नहीं दी है; वर्कस्पेस एडमिन से कहें।"
+
+#. translators: %s: a web address, e.g. claude.ai
+#: admin/class-mcp-admin-connections.php:612
+msgid "Open the Claude app"
+msgstr "Claude ऐप खोलें"
+
+#: admin/class-mcp-admin-connections.php:631
+msgid "Which ChatGPT plans work?"
+msgstr "कौन-से ChatGPT प्लान काम करते हैं?"
+
+#: admin/class-mcp-admin-connections.php:632
+msgid ""
+"Custom MCP servers work in ChatGPT on the web. A personal <strong>Plus</"
+"strong> account can add and use one. In a <strong>Business, Enterprise or "
+"Edu</strong> workspace you need the <strong>Create plugins with MCPs</"
+"strong> permission: on Business only workspace admins and owners have it; on "
+"Enterprise and Edu an admin grants it by role."
+msgstr ""
+"कस्टम MCP सर्वर वेब पर ChatGPT में काम करते हैं। निजी <strong>Plus</strong> अकाउंट इसे "
+"जोड़ और इस्तेमाल कर सकता है। <strong>Business, Enterprise या Edu</strong> वर्कस्पेस "
+"में आपको <strong>Create plugins with MCPs</strong> अनुमति चाहिए: Business में यह "
+"सिर्फ़ वर्कस्पेस एडमिन और ओनर के पास होती है; Enterprise और Edu में एडमिन इसे भूमिका के "
+"अनुसार देता है।"
+
+#: admin/class-mcp-admin-connections.php:654
+msgid ""
+"Sign in, then open <strong>Plugins</strong> in the sidebar "
+"(<strong>Customize → Connectors</strong> on accounts that do not have it "
+"yet)."
+msgstr ""
+"साइन इन करें, फिर साइडबार में <strong>Plugins</strong> खोलें (जिन खातों में यह अभी "
+"नहीं है, उनमें <strong>Customize → Connectors</strong>)।"
+
+#: admin/class-mcp-admin-connections.php:655
+msgid ""
+"Click <strong>Add custom</strong> (<strong>+ Custom connector</strong> on "
+"the older page), choose <strong>Add MCP connector</strong> and, if asked, "
+"<strong>Remote</strong>. Give it a name, paste the link as the <strong>MCP "
+"server URL</strong> (keep OAuth and Streamable HTTP), tick the "
+"acknowledgement and click <strong>Add</strong>."
+msgstr ""
+"<strong>Add custom</strong> पर क्लिक करें (पुराने पेज पर <strong>+ Custom "
+"connector</strong>), <strong>Add MCP connector</strong> चुनें और पूछे जाने पर "
+"<strong>Remote</strong> चुनें। एक नाम दें, लिंक को <strong>MCP server URL</strong> "
+"के रूप में पेस्ट करें (OAuth और Streamable HTTP रहने दें), पुष्टि वाले बॉक्स पर टिक करें और "
+"<strong>Add</strong> पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:656
+msgid ""
+"Click the new connector’s card (then <strong>Add connector</strong> if it "
+"asks) — Perplexity opens the sign-in in a popup."
+msgstr ""
+"नए कनेक्टर के कार्ड पर क्लिक करें (पूछे जाने पर फिर <strong>Add connector</strong> पर) "
+"— Perplexity साइन-इन को एक पॉपअप में खोलता है।"
+
+#: admin/class-mcp-admin-connections.php:657
+msgid ""
+"<strong>Needs Perplexity Pro, Max or Enterprise.</strong> The free plan has "
+"no custom connectors."
+msgstr ""
+"<strong>Perplexity Pro, Max या Enterprise आवश्यक है।</strong> मुफ़्त प्लान में कस्टम "
+"कनेक्टर नहीं हैं।"
+
+#: admin/class-mcp-admin-connections.php:658
+msgid ""
+"Verified on Pro (2026-10-12). On Enterprise, an admin has to allow member "
+"custom connectors first."
+msgstr ""
+"Pro पर सत्यापित (2026-10-12)। Enterprise में एडमिन को पहले सदस्यों के कस्टम कनेक्टर की "
+"अनुमति देनी होती है।"
+
+#: admin/class-mcp-admin-connections.php:659
+msgid ""
+"Back in Perplexity, the connector shows a check mark. Ask a question that "
+"names it; Perplexity asks you to reply <code>yes</code> before its first "
+"tool run."
+msgstr ""
+"Perplexity में वापस आने पर कनेक्टर पर एक चेक मार्क दिखता है। ऐसा प्रश्न पूछें जिसमें उसका "
+"नाम हो; पहले टूल रन से पहले Perplexity आपसे <code>yes</code> का उत्तर देने को कहता है।"
+
+#: admin/class-mcp-admin-connections.php:665
+msgid ""
+"Click <strong>New Connector</strong>, choose <strong>Custom</strong>, give "
+"it a name and paste the link as the <strong>Server URL</strong>."
+msgstr ""
+"<strong>New Connector</strong> पर क्लिक करें, <strong>Custom</strong> चुनें, एक "
+"नाम दें और लिंक को <strong>Server URL</strong> के रूप में पेस्ट करें।"
+
+#: admin/class-mcp-admin-connections.php:666
+msgid ""
+"Click <strong>Add Connector</strong> — Grok opens the sign-in in a popup."
+msgstr ""
+"<strong>Add Connector</strong> पर क्लिक करें — Grok एक पॉपअप में साइन-इन खोलता है।"
+
+#: admin/class-mcp-admin-connections.php:667
+msgid ""
+"Connectors are available on every Grok plan, the free plan included "
+"(verified 2026-10-12). On Business and Enterprise workspaces an admin "
+"provisions the connector first."
+msgstr ""
+"कनेक्टर हर Grok प्लान पर उपलब्ध हैं, मुफ़्त प्लान सहित (2026-10-12 को सत्यापित)। "
+"Business और Enterprise वर्कस्पेस में पहले एक एडमिन कनेक्टर प्रोविज़न करता है।"
+
+#: admin/class-mcp-admin-connections.php:668
+msgid ""
+"Back in Grok, the connector shows as <strong>Added</strong>. In a chat, type "
+"<code>@</code> to pick it."
+msgstr ""
+"Grok में वापस आने पर कनेक्टर <strong>Added</strong> के रूप में दिखता है। चैट में इसे चुनने के "
+"लिए <code>@</code> टाइप करें।"
+
+#: admin/class-mcp-admin-connections.php:672
+msgid ""
+"Sign in to Gemini with a <strong>personal</strong> Google account — work and "
+"school accounts do not get Custom apps."
+msgstr ""
+"<strong>व्यक्तिगत</strong> Google खाते से Gemini में साइन इन करें — काम और स्कूल के "
+"खातों में Custom apps उपलब्ध नहीं हैं।"
+
+#: admin/class-mcp-admin-connections.php:674
+msgid ""
+"Open <strong>Customize → Connectors</strong>, click <strong>+ Custom</"
+"strong>, paste the link as the <strong>MCP Server URL</strong> and click "
+"<strong>Next</strong>. No <strong>+ Custom</strong> button? Google has not "
+"turned on custom connectors for your account yet."
+msgstr ""
+"<strong>Customize → Connectors</strong> खोलें, <strong>+ Custom</strong> पर "
+"क्लिक करें, लिंक को <strong>MCP Server URL</strong> के रूप में पेस्ट करें और "
+"<strong>Next</strong> पर क्लिक करें। <strong>+ Custom</strong> बटन नहीं दिख रहा? "
+"Google ने अभी आपके अकाउंट के लिए कस्टम कनेक्टर चालू नहीं किए हैं।"
+
+#: admin/class-mcp-admin-connections.php:675
+msgid ""
+"Follow Gemini’s prompts (tick the acknowledgement, <strong>Connect</strong>, "
+"<strong>Agree and continue</strong>) — Gemini opens the sign-in page."
+msgstr ""
+"Gemini के निर्देशों का पालन करें (पुष्टि वाले बॉक्स पर टिक, <strong>Connect</strong>, "
+"<strong>Agree and continue</strong>) — Gemini साइन-इन पेज खोलेगा।"
+
+#: admin/class-mcp-admin-connections.php:676
+msgid ""
+"Google lists no plan requirement (verified on a Google AI Plus account). You "
+"need a personal Google account in the United States, 18 or over, with Gemini "
+"in English and Keep Activity on; work and school accounts do not get Custom "
+"apps."
+msgstr ""
+"Google किसी प्लान की शर्त नहीं बताता (Google AI Plus खाते पर जाँचा गया)। आपको "
+"संयुक्त राज्य अमेरिका में व्यक्तिगत Google खाता, 18 या अधिक आयु, अंग्रेज़ी में Gemini और चालू "
+"Keep Activity चाहिए; काम और स्कूल के खातों में Custom apps उपलब्ध नहीं हैं।"
+
+#: admin/class-mcp-admin-connections.php:677
+msgid ""
+"Back in Gemini, click <strong>Connect</strong> on the “Save your custom app” "
+"card. In a chat, type <code>@</code> to pick the app; Gemini asks you to "
+"allow its first tool run."
+msgstr ""
+"Gemini में वापस जाकर “Save your custom app” कार्ड पर <strong>Connect</strong> "
+"क्लिक करें। चैट में ऐप चुनने के लिए <code>@</code> टाइप करें; पहली बार टूल चलाने पर "
+"Gemini आपसे अनुमति माँगेगा।"
+
+#: admin/class-mcp-admin-connections.php:684
+msgid "Or open the Muse app."
+msgstr "या Muse ऐप खोलें।"
+
+#: admin/class-mcp-admin-connections.php:685
+msgid ""
+"Paste it into a new chat and send it. If Muse asks to contact your site, "
+"allow it."
+msgstr ""
+"इसे एक नई चैट में पेस्ट करें और भेजें। अगर Muse आपकी साइट से संपर्क करने की अनुमति माँगे, तो "
+"अनुमति दें।"
+
+#: admin/class-mcp-admin-connections.php:686
+msgid ""
+"Click <strong>Connect</strong> on the connector card, then <strong>Connect</"
+"strong> again in the dialog — Muse opens the sign-in page in a new tab."
+msgstr ""
+"कनेक्टर कार्ड पर <strong>Connect</strong> क्लिक करें, फिर डायलॉग में दोबारा "
+"<strong>Connect</strong> क्लिक करें — Muse नए टैब में साइन-इन पेज खोलता है।"
+
+#: admin/class-mcp-admin-connections.php:692
+msgid ""
+"Meta offers Muse in the United States and Canada. Meta does not review "
+"custom connectors, so add only sites you manage."
+msgstr ""
+"Meta, Muse को संयुक्त राज्य अमेरिका और कनाडा में उपलब्ध कराता है। Meta कस्टम कनेक्टरों की "
+"समीक्षा नहीं करता, इसलिए केवल वही साइटें जोड़ें जिन्हें आप स्वयं संभालते हैं।"
+
+#: admin/class-mcp-admin-connections.php:693
+msgid ""
+"Muse asks you to approve the requests it sends to your site: <strong>Allow "
+"once</strong>, <strong>Allow for this site</strong> or <strong>Always allow</"
+"strong>."
+msgstr ""
+"Muse आपकी साइट पर भेजे जाने वाले अनुरोधों के लिए आपकी मंज़ूरी माँगता है: <strong>Allow "
+"once</strong>, <strong>Allow for this site</strong> या <strong>Always allow</"
+"strong>।"
+
+#: admin/class-mcp-admin-connections.php:695
+msgid ""
+"This site is behind Cloudflare: its Browser Integrity Check blocks Muse with "
+"error 1010. Turn it off for <code>/wp-json/cowboy-mcp/</code>."
+msgstr ""
+"यह साइट Cloudflare के पीछे है: उसका Browser Integrity Check, Muse को त्रुटि 1010 "
+"के साथ रोकता है। <code>/wp-json/cowboy-mcp/</code> के लिए इसे बंद करें।"
+
+#: admin/class-mcp-admin-connections.php:711
+msgid ""
+"<strong>Grok cannot sign in to this site.</strong> It looks for sign-in "
+"details only at the root of the domain, which belongs to another site here, "
+"so it asks for a Client ID instead. Use another app, such as claude.ai or "
+"ChatGPT."
+msgstr ""
+"<strong>Grok इस साइट में साइन इन नहीं कर सकता।</strong> वह साइन-इन जानकारी सिर्फ़ "
+"डोमेन की रूट पर ढूँढता है, जो यहाँ किसी दूसरी साइट की है, इसलिए वह इसके बजाय Client "
+"ID माँगता है। कोई दूसरा ऐप इस्तेमाल करें, जैसे claude.ai या ChatGPT।"
+
+#: admin/class-mcp-admin-connections.php:714
+msgid ""
+"<strong>Grok cannot sign in here yet.</strong> This host blocks <code>/.well-"
+"known/</code>, where Grok looks for sign-in details, so it asks for a Client "
+"ID instead. Let those requests through first (the Connection Doctor shows "
+"the rule)."
+msgstr ""
+"<strong>Grok अभी यहाँ साइन इन नहीं कर सकता।</strong> यह होस्ट <code>/.well-"
+"known/</code> को ब्लॉक करता है, जहाँ Grok साइन-इन जानकारी ढूँढता है, इसलिए वह इसके "
+"बजाय Client ID माँगता है। पहले इन रिक्वेस्ट को आने दें (Connection Doctor नियम दिखाता "
+"है)।"
+
+#. translators: %s: AI app name
+#: admin/class-mcp-admin-connections.php:741
+#, php-format
+msgid "Copy the message for %s"
+msgstr "%s के लिए संदेश कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:759
+msgid "Paste the message"
+msgstr "संदेश पेस्ट करें"
+
+#: admin/class-mcp-admin-connections.php:762
+msgid "Connect it"
+msgstr "इसे कनेक्ट करें"
+
+#. translators: %s: AI app name
+#: admin/class-mcp-admin-connections.php:769
+#, php-format
+msgid ""
+"%s opens a sign-in page on <strong>your site</strong>. Review what it is "
+"asking for and click <strong>Approve</strong>."
+msgstr ""
+"%s <strong>आपकी साइट</strong> पर एक साइन-इन पेज खोलता है। देखें कि वह क्या माँग रहा "
+"है और <strong>स्वीकृत करें</strong> पर क्लिक करें।"
+
+#. translators: %s: AI app name
+#: admin/class-mcp-admin-connections.php:776
+#, php-format
+msgid "Which %s plans work?"
+msgstr "%s के कौन-से प्लान काम करते हैं?"
+
+#. translators: %s: AI app name
+#: admin/class-mcp-admin-connections.php:807
+#: admin/class-mcp-admin-connections.php:1162
+#: admin/class-mcp-admin-connections.php:1180
+#: admin/class-mcp-admin-connections.php:1583
+#: admin/class-mcp-admin-connections.php:1593
+#, php-format
+msgid "Message for %s"
+msgstr "%s के लिए संदेश"
+
+#: admin/class-mcp-admin-connections.php:810
+#: admin/class-mcp-admin-connections.php:1165
+#: admin/class-mcp-admin-connections.php:1183
+#: admin/class-mcp-admin-connections.php:1586
+msgid "Copy message"
+msgstr "संदेश कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:816
+msgid "Connection link"
+msgstr "कनेक्शन लिंक"
+
+#: admin/class-mcp-admin-connections.php:816
+msgid "Copy connector URL"
+msgstr "कनेक्टर URL कॉपी करें"
+
+#. translators: %s: AI app name
+#: admin/class-mcp-admin-connections.php:829
+#, php-format
+msgid "Open %s"
+msgstr "%s खोलें"
+
+#: admin/class-mcp-admin-connections.php:831
+#: admin/class-mcp-admin-connections.php:884
+#: admin/class-mcp-admin-connections.php:2540
+msgid "(opens in a new tab)"
+msgstr "(नए टैब में खुलता है)"
+
+#: admin/class-mcp-admin-connections.php:841
+msgid "Turn on sign-in first:"
+msgstr "पहले साइन-इन चालू करें:"
+
+#: admin/class-mcp-admin-connections.php:842
+#: admin/class-mcp-admin-connections.php:2245
+msgid "Turn on browser sign-in"
+msgstr "ब्राउज़र साइन-इन चालू करें"
+
+#: admin/class-mcp-admin-connections.php:856
+msgid ""
+"In the <strong>Claude</strong> desktop app, open <code>Plugins</code> (or "
+"<code>Customize → Connectors</code>)."
+msgstr ""
+"<strong>Claude</strong> डेस्कटॉप ऐप में <code>Plugins</code> (या <code>Customize "
+"→ Connectors</code>) खोलें।"
+
+#: admin/class-mcp-admin-connections.php:857
+msgid ""
+"On <code>claude.ai</code>, open <code>Plugins</code> (or <code>Customize → "
+"Connectors</code>)."
+msgstr ""
+"<code>claude.ai</code> पर <code>Plugins</code> (या <code>Customize → "
+"Connectors</code>) खोलें।"
+
+#: admin/class-mcp-admin-connections.php:860
+msgid ""
+"Click <strong>+ Add</strong>, then <strong>Add custom connector</strong>."
+msgstr ""
+"<strong>+ Add</strong> पर क्लिक करें, फिर <strong>Add custom connector</strong> "
+"पर।"
+
+#: admin/class-mcp-admin-connections.php:866
+msgid ""
+"Name it, paste the link above and click <strong>Continue</strong>. Keep the "
+"sign-in settings Claude detects (either OAuth client option works) and "
+"finish with <strong>Add</strong>."
+msgstr ""
+"इसे एक नाम दें, ऊपर दिया लिंक पेस्ट करें और <strong>Continue</strong> पर क्लिक करें। "
+"Claude द्वारा पहचानी गई साइन-इन सेटिंग्स वैसी ही रहने दें (OAuth क्लाइंट का कोई भी "
+"विकल्प काम करता है) और अंत में <strong>Add</strong> पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:867
+msgid ""
+"Name it, paste the link from step 1 and click <strong>Continue</strong>. "
+"Keep the sign-in settings Claude detects (either OAuth client option works) "
+"and finish with <strong>Add</strong>."
+msgstr ""
+"इसे एक नाम दें, चरण 1 वाला लिंक पेस्ट करें और <strong>Continue</strong> पर क्लिक करें। "
+"Claude द्वारा पहचानी गई साइन-इन सेटिंग्स वैसी ही रहने दें (OAuth क्लाइंट का कोई भी "
+"विकल्प काम करता है) और अंत में <strong>Add</strong> पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:930
+msgid ""
+"This site runs on your computer, so the cloud connector cannot reach it. "
+"Claude Desktop connects through a <strong>local bridge</strong> instead: the "
+"open-source <code>mcp-remote</code> package, started with <code>npx</code> "
+"(needs Node.js). It signs in in your browser, and nothing is exposed to the "
+"internet."
+msgstr ""
+"यह साइट आपके कंप्यूटर पर चलती है, इसलिए क्लाउड कनेक्टर इस तक नहीं पहुँच सकता। Claude "
+"Desktop इसके बजाय एक <strong>लोकल ब्रिज</strong> से जुड़ता है: ओपन-सोर्स <code>mcp-"
+"remote</code> पैकेज, जो <code>npx</code> से शुरू होता है (Node.js चाहिए)। यह आपके "
+"ब्राउज़र में साइन इन करता है, और इंटरनेट पर कुछ भी उजागर नहीं होता।"
+
+#: admin/class-mcp-admin-connections.php:932
+#: admin/class-mcp-admin-connections.php:980
+msgid "Add the bridge to Claude Desktop"
+msgstr "Claude Desktop में ब्रिज जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:933
+#: admin/class-mcp-admin-connections.php:981
+msgid ""
+"Run this in Terminal (macOS) or PowerShell (Windows), then fully quit and "
+"reopen the Claude app."
+msgstr ""
+"इसे Terminal (macOS) या PowerShell (Windows) में चलाएँ, फिर Claude ऐप को पूरी तरह "
+"बंद करके दोबारा खोलें।"
+
+#: admin/class-mcp-admin-connections.php:934
+#: admin/class-mcp-admin-connections.php:945
+#: admin/class-mcp-admin-connections.php:958
+#: admin/class-mcp-admin-connections.php:982
+#: admin/class-mcp-admin-connections.php:988
+#: admin/class-mcp-admin-connections.php:1065
+#: admin/class-mcp-admin-connections.php:1142
+#: admin/class-mcp-admin-connections.php:1148
+#: admin/class-mcp-admin-connections.php:1149
+#: admin/class-mcp-admin-connections.php:1174
+#: admin/class-mcp-admin-connections.php:1186
+#: admin/class-mcp-admin-connections.php:1308
+#: admin/class-mcp-admin-connections.php:1386
+#: admin/class-mcp-admin-connections.php:1417
+#: admin/class-mcp-admin-connections.php:1506
+#: admin/class-mcp-admin-connections.php:1513
+#: admin/class-mcp-admin-connections.php:1516
+#: admin/class-mcp-admin-connections.php:1576
+msgid "Copy setup command"
+msgstr "सेटअप कमांड कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:934
+#: admin/class-mcp-admin-connections.php:937
+#: admin/class-mcp-admin-connections.php:958
+#: admin/class-mcp-admin-connections.php:962
+#: admin/class-mcp-admin-connections.php:982
+#: admin/class-mcp-admin-connections.php:1174
+#: admin/class-mcp-admin-connections.php:1186
+#: admin/class-mcp-admin-connections.php:1308
+#: admin/class-mcp-admin-connections.php:1386
+#: admin/class-mcp-admin-connections.php:1513
+#: admin/class-mcp-admin-connections.php:1516
+#: admin/class-mcp-admin-connections.php:1610
+msgid "terminal"
+msgstr "टर्मिनल"
+
+#: admin/class-mcp-admin-connections.php:942
+#: admin/class-mcp-admin-connections.php:985
+#: admin/class-mcp-admin-connections.php:1414
+msgid "Edit the config file instead"
+msgstr "इसके बजाय कॉन्फ़िग फ़ाइल संपादित करें"
+
+#: admin/class-mcp-admin-connections.php:944
+#: admin/class-mcp-admin-connections.php:987
+msgid ""
+"Add this to <code>claude_desktop_config.json</code>, then fully quit and "
+"reopen the Claude app."
+msgstr ""
+"इसे <code>claude_desktop_config.json</code> में जोड़ें, फिर Claude ऐप को पूरी तरह "
+"बंद करके दोबारा खोलें।"
+
+#: admin/class-mcp-admin-connections.php:947
+#: admin/class-mcp-admin-connections.php:990
+msgid ""
+"macOS: <code>~/Library/Application Support/Claude/"
+"claude_desktop_config.json</code>"
+msgstr ""
+"macOS: <code>~/Library/Application Support/Claude/"
+"claude_desktop_config.json</code>"
+
+#: admin/class-mcp-admin-connections.php:948
+#: admin/class-mcp-admin-connections.php:991
+msgid "Windows: <code>%APPDATA%\\Claude\\claude_desktop_config.json</code>"
+msgstr "Windows: <code>%APPDATA%\\Claude\\claude_desktop_config.json</code>"
+
+#: admin/class-mcp-admin-connections.php:953
+#: admin/class-mcp-admin-connections.php:1449
+#: admin/class-mcp-admin-connections.php:1501
+msgid "Use an API key instead"
+msgstr "इसके बजाय API कुंजी इस्तेमाल करें"
+
+#: admin/class-mcp-admin-connections.php:955
+#: admin/class-mcp-admin-connections.php:1503
+msgid "For headless setups, CI, or a tool that cannot open a browser."
+msgstr "हेडलेस सेटअप, CI, या ऐसे टूल के लिए जो ब्राउज़र नहीं खोल सकता।"
+
+#: admin/class-mcp-admin-connections.php:957
+msgid "Then run this instead, with the key in a header:"
+msgstr "फिर इसके बजाय यह चलाएँ, जिसमें कुंजी हेडर में है:"
+
+#: admin/class-mcp-admin-connections.php:959
+#: admin/class-mcp-admin-connections.php:983
+msgid ""
+"The key is stored in plain text in that file, so prefer a <strong>read-only</"
+"strong> key unless this connection needs to make changes, and revoke it here "
+"when you no longer use it."
+msgstr ""
+"कुंजी उस फ़ाइल में सादे टेक्स्ट में सहेजी जाती है, इसलिए जब तक इस कनेक्शन को बदलाव न करने "
+"हों, <strong>केवल-पढ़ने</strong> वाली कुंजी चुनें, और जब इसका इस्तेमाल न रहे तो इसे यहाँ "
+"रद्द कर दें।"
+
+#: admin/class-mcp-admin-connections.php:978
+msgid ""
+"Claude Desktop connects to this site through a <strong>local bridge</"
+"strong>: the open-source <code>mcp-remote</code> package, started with "
+"<code>npx</code> (needs Node.js). Nothing is exposed to the internet."
+msgstr ""
+"Claude Desktop इस साइट से एक <strong>लोकल ब्रिज</strong> के ज़रिए जुड़ता है: ओपन-"
+"सोर्स <code>mcp-remote</code> पैकेज, जो <code>npx</code> से शुरू होता है (Node.js "
+"ज़रूरी)। इंटरनेट पर कुछ भी उजागर नहीं होता।"
+
+#: admin/class-mcp-admin-connections.php:1003
+#: admin/class-mcp-admin-connections.php:1278
+#: admin/class-mcp-admin-connections.php:1465
+#: admin/class-mcp-admin-connections.php:1903
+msgid "Check it worked"
+msgstr "जाँचें कि यह काम कर गया"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1006
+#, php-format
+msgid ""
+"Open a new chat in Claude Desktop, click <strong>+</strong> and open "
+"<strong>Plugins</strong> (or <strong>Connectors</strong>) — <code>%s</code> "
+"should be listed. The first start takes a moment while the bridge downloads."
+msgstr ""
+"Claude Desktop में नई चैट खोलें, <strong>+</strong> पर क्लिक करें और "
+"<strong>Plugins</strong> (या <strong>Connectors</strong>) खोलें — सूची में "
+"<code>%s</code> दिखना चाहिए। पहली बार शुरू होने में थोड़ा समय लगता है क्योंकि ब्रिज "
+"डाउनलोड होता है।"
+
+#: admin/class-mcp-admin-connections.php:1007
+#: admin/class-mcp-admin-connections.php:1904
+msgid "Then try:"
+msgstr "फिर यह आज़माएँ:"
+
+#: admin/class-mcp-admin-connections.php:1062
+msgid "Getting a certificate error?"
+msgstr "प्रमाणपत्र त्रुटि आ रही है?"
+
+#: admin/class-mcp-admin-connections.php:1064
+msgid ""
+"Local sites usually use a self-signed certificate that AI tools reject. "
+"Since this site runs on this computer, use the plain <code>http://</code> "
+"address instead: the connection never leaves your machine. Avoid the "
+"<code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> workaround: it disables "
+"certificate checks for everything that tool connects to."
+msgstr ""
+"लोकल साइटें आमतौर पर स्व-हस्ताक्षरित प्रमाणपत्र इस्तेमाल करती हैं, जिसे AI टूल अस्वीकार कर "
+"देते हैं। चूँकि यह साइट इसी कंप्यूटर पर चलती है, इसके बजाय सादा <code>http://</code> "
+"पता इस्तेमाल करें: कनेक्शन कभी आपकी मशीन से बाहर नहीं जाता। "
+"<code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> वाले तरीक़े से बचें: यह उस टूल के हर "
+"कनेक्शन के लिए प्रमाणपत्र जाँच बंद कर देता है।"
+
+#. translators: %s: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1101
+#, php-format
+msgid ""
+"Run this in your terminal. Then start <code>claude</code>, run <code>/mcp</"
+"code>, choose <code>%s</code> and pick <strong>Authenticate</strong>: your "
+"browser opens to sign in."
+msgstr ""
+"इसे अपने टर्मिनल में चलाएँ। फिर <code>claude</code> शुरू करें, <code>/mcp</code> चलाएँ, "
+"<code>%s</code> चुनें और <strong>Authenticate</strong> चुनें: साइन इन करने के लिए "
+"आपका ब्राउज़र खुल जाता है।"
+
+#: admin/class-mcp-admin-connections.php:1102
+#: admin/class-mcp-admin-connections.php:1108
+msgid ""
+"Run these in your terminal. The second line opens your browser to sign in."
+msgstr ""
+"इन्हें अपने टर्मिनल में चलाएँ। दूसरी पंक्ति साइन इन करने के लिए आपका ब्राउज़र खोलती है।"
+
+#: admin/class-mcp-admin-connections.php:1103
+msgid "Run this in your terminal. Codex opens your browser to sign in."
+msgstr "इसे अपने टर्मिनल में चलाएँ। Codex साइन इन करने के लिए आपका ब्राउज़र खोलता है।"
+
+#. translators: %s: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1107
+#, php-format
+msgid ""
+"Run this in your terminal. Then start <code>gemini</code>, run <code>/mcp "
+"auth %s</code> and choose <strong>Yes</strong> when it asks to continue: "
+"your browser opens to sign in."
+msgstr ""
+"इसे अपने टर्मिनल में चलाएँ। फिर <code>gemini</code> शुरू करें, <code>/mcp auth %s</"
+"code> चलाएँ और जारी रखने के बारे में पूछे जाने पर <strong>Yes</strong> चुनें: साइन इन "
+"करने के लिए आपका ब्राउज़र खुलता है।"
+
+#: admin/class-mcp-admin-connections.php:1110
+msgid ""
+"Run these in your terminal. The second line prints a sign-in link; press "
+"Enter to open it in your browser."
+msgstr ""
+"इन्हें अपने टर्मिनल में चलाएँ। दूसरी पंक्ति एक साइन-इन लिंक दिखाती है; उसे अपने ब्राउज़र में "
+"खोलने के लिए Enter दबाएँ।"
+
+#: admin/class-mcp-admin-connections.php:1111
+msgid ""
+"Paste this into a MiniMax Code chat. It adds the server to its MCP config."
+msgstr ""
+"इसे MiniMax Code की चैट में चिपकाएँ। यह सर्वर को अपनी MCP कॉन्फ़िगरेशन में जोड़ देता है।"
+
+#: admin/class-mcp-admin-connections.php:1113
+msgid ""
+"Start <code>mcode</code> and paste this message. It adds the server to its "
+"MCP config; approve the edit when it asks."
+msgstr ""
+"<code>mcode</code> शुरू करें और यह संदेश चिपकाएँ। यह सर्वर को अपनी MCP कॉन्फ़िगरेशन में "
+"जोड़ देता है; पूछे जाने पर बदलाव को मंज़ूरी दें।"
+
+#: admin/class-mcp-admin-connections.php:1114
+msgid ""
+"Run these in Kimi Code (type <code>kimi</code> to start it). Each line is "
+"its own message."
+msgstr ""
+"इन्हें Kimi Code में चलाएँ (शुरू करने के लिए <code>kimi</code> टाइप करें)। हर लाइन एक "
+"अलग संदेश है।"
+
+#. translators: %s: the MCP server name shown in OpenClaw. "Settings", "MCP" and "Sign in" are OpenClaw's own labels.
+#: admin/class-mcp-admin-connections.php:1122
+#, php-format
+msgid ""
+"Paste this message into your OpenClaw chat and approve the config change. "
+"Then open <strong>Settings</strong> → <strong>MCP</strong> in OpenClaw and "
+"click <strong>Sign in</strong> next to <code>%s</code>."
+msgstr "यह संदेश अपनी OpenClaw चैट में पेस्ट करें और कॉन्फ़िग बदलाव को मंज़ूरी दें। फिर OpenClaw में <strong>Settings</strong> → <strong>MCP</strong> खोलें और <code>%s</code> के आगे <strong>Sign in</strong> पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:1123
+msgid ""
+"Paste this message into your OpenClaw chat and approve the config change. "
+"Then sign in from your terminal: run the last three lines under <strong>Use "
+"the terminal instead</strong>."
+msgstr "यह संदेश अपनी OpenClaw चैट में पेस्ट करें और कॉन्फ़िग बदलाव को मंज़ूरी दें। फिर टर्मिनल से साइन इन करें: <strong>इसके बजाय टर्मिनल इस्तेमाल करें</strong> के नीचे की आख़िरी तीन पंक्तियाँ चलाएँ।"
+
+#: admin/class-mcp-admin-connections.php:1124
+msgid ""
+"Paste this message into your Hermes chat. Hermes adds the server and sends "
+"you a sign-in link; open it in your browser."
+msgstr ""
+"यह संदेश अपनी Hermes चैट में पेस्ट करें। Hermes सर्वर जोड़कर आपको साइन-इन लिंक भेजेगा; उसे "
+"ब्राउज़र में खोलें।"
+
+#: admin/class-mcp-admin-connections.php:1129
+msgid ""
+"Already connected in the Kimi Code desktop app? You're done: both apps share "
+"the same connection."
+msgstr ""
+"Kimi Code डेस्कटॉप ऐप में पहले से कनेक्ट है? तो बस हो गया: दोनों ऐप एक ही कनेक्शन इस्तेमाल "
+"करते हैं।"
+
+#: admin/class-mcp-admin-connections.php:1131
+msgid ""
+"Already connected in the MiniMax Code desktop app? You're done: both apps "
+"share the same connection."
+msgstr ""
+"MiniMax Code डेस्कटॉप ऐप में पहले से कनेक्ट है? तो बस हो गया: दोनों ऐप एक ही कनेक्शन "
+"इस्तेमाल करते हैं।"
+
+#: admin/class-mcp-admin-connections.php:1133
+msgid ""
+"Already connected in <code>mcode</code>, the MiniMax Code terminal app? "
+"You're done: both apps share the same connection."
+msgstr ""
+"MiniMax Code के टर्मिनल ऐप <code>mcode</code> में पहले से कनेक्ट है? तो बस हो गया: "
+"दोनों ऐप एक ही कनेक्शन इस्तेमाल करते हैं।"
+
+#: admin/class-mcp-admin-connections.php:1135
+msgid "Add the server"
+msgstr "सर्वर जोड़ें"
+
+#. translators: "Trust and install" is Kimi Code's own button label (Kimi's UI is English/Chinese only); keep it in English.
+#: admin/class-mcp-admin-connections.php:1146
+msgid "Choose <strong>Trust and install</strong> when Kimi asks."
+msgstr "Kimi पूछे तो <strong>Trust and install</strong> चुनें।"
+
+#. translators: "Approve once" is Kimi Code's own menu choice (Kimi's UI is English/Chinese only); keep it in English.
+#: admin/class-mcp-admin-connections.php:1152
+msgid "Choose <strong>Approve once</strong>: your browser opens to sign in."
+msgstr "<strong>Approve once</strong> चुनें: साइन इन के लिए आपका ब्राउज़र खुलेगा।"
+
+#: admin/class-mcp-admin-connections.php:1156
+msgid ""
+"If Kimi answers that there is nothing to log in to, run <code>/new</code> "
+"once more and repeat this line."
+msgstr ""
+"अगर Kimi कहे कि लॉग इन करने के लिए कुछ नहीं है, तो <code>/new</code> एक बार और "
+"चलाएँ और यह लाइन दोहराएँ।"
+
+#. translators: %s: the MCP server name, e.g. example.com. "Plugins · Skills", "Manage", "MCP" and "Test connection" are MiniMax Code's own labels: it shows them in English or Simplified Chinese (插件 · 技能, 管理, MCP, 测试连接), so keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1170
+#, php-format
+msgid ""
+"Then sign in: in MiniMax Code open <strong>Plugins · Skills</strong> → "
+"<strong>Manage</strong> → <strong>MCP</strong>, click <strong>⋯</strong> "
+"next to <code>%s</code> and choose <strong>Test connection</strong>. Your "
+"browser opens; approve there."
+msgstr ""
+"फिर साइन इन करें: MiniMax Code में <strong>Plugins · Skills</strong> → "
+"<strong>Manage</strong> → <strong>MCP</strong> खोलें, <code>%s</code> के पास "
+"<strong>⋯</strong> पर क्लिक करें और <strong>Test connection</strong> चुनें। आपका "
+"ब्राउज़र खुलेगा; वहाँ अनुमति दें।"
+
+#: admin/class-mcp-admin-connections.php:1173
+msgid ""
+"Then run this in your terminal to sign in (or run <code>/mcp</code> in mcode "
+"and press Enter on the server). Your browser opens; approve there."
+msgstr ""
+"फिर साइन इन करने के लिए इसे अपने टर्मिनल में चलाएँ (या mcode में <code>/mcp</code> "
+"चलाएँ और सर्वर पर Enter दबाएँ)। आपका ब्राउज़र खुलेगा; वहाँ मंज़ूरी दें।"
+
+#: admin/class-mcp-admin-connections.php:1193
+msgid ""
+"Add <code>--no-browser</code> to the second line, open the printed URL in a "
+"local browser, then paste the address your browser ends on back into the "
+"terminal."
+msgstr ""
+"दूसरी पंक्ति में <code>--no-browser</code> जोड़ें, दिखाया गया URL किसी लोकल ब्राउज़र में "
+"खोलें, फिर ब्राउज़र जिस पते पर रुकता है उसे टर्मिनल में वापस पेस्ट करें।"
+
+#. translators: %s: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1197
+#, php-format
+msgid ""
+"Run <code>codex mcp login %s --no-browser</code>, open the printed URL in a "
+"local browser, then paste the address your browser ends on back into the "
+"terminal."
+msgstr ""
+"<code>codex mcp login %s --no-browser</code> चलाएँ, दिखाया गया URL किसी लोकल "
+"ब्राउज़र में खोलें, फिर ब्राउज़र जिस पते पर रुकता है उसे टर्मिनल में वापस पेस्ट करें।"
+
+#: admin/class-mcp-admin-connections.php:1200
+#: admin/class-mcp-admin-connections.php:1510
+msgid "Opencode 1.x: leave out <code>--global</code>."
+msgstr "Opencode 1.x: <code>--global</code> हटा दें।"
+
+#: admin/class-mcp-admin-connections.php:1202
+msgid ""
+"Add <code>--headless</code> and paste back the address your browser ends on."
+msgstr "<code>--headless</code> जोड़ें और ब्राउज़र जिस पते पर रुके, उसे वापस चिपकाएँ।"
+
+#. translators: MiniMax Code's own labels (Plugins · Skills, Manage, MCP, Add server; zh: 插件 · 技能, 管理, MCP, 添加服务器), keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1204
+msgid ""
+"Prefer a form? Add it under <strong>Plugins · Skills</strong> → "
+"<strong>Manage</strong> → <strong>MCP</strong> → <strong>Add server</strong> "
+"(Streamable HTTP, this URL)."
+msgstr ""
+"फ़ॉर्म पसंद है? इसे <strong>Plugins · Skills</strong> → <strong>Manage</strong> → "
+"<strong>MCP</strong> → <strong>Add server</strong> में जोड़ें (Streamable HTTP, "
+"यह URL)।"
+
+#: admin/class-mcp-admin-connections.php:1206
+msgid ""
+"Add <code>--no-browser</code> and open the printed link in a local browser."
+msgstr "<code>--no-browser</code> जोड़ें और दिखाया गया लिंक लोकल ब्राउज़र में खोलें।"
+
+#: admin/class-mcp-admin-connections.php:1208
+msgid ""
+"Using the Kimi Code extension in VS Code? Add the server from its MCP "
+"settings, then choose <strong>Auth</strong>."
+msgstr ""
+"VS Code में Kimi Code एक्सटेंशन इस्तेमाल कर रहे हैं? उसकी MCP सेटिंग्स से सर्वर जोड़ें, फिर "
+"<strong>Auth</strong> चुनें।"
+
+#: admin/class-mcp-admin-connections.php:1210
+msgid ""
+"If your browser ends on a <code>127.0.0.1</code> address that will not load, "
+"paste that address back into the chat; Hermes completes the sign-in from "
+"there."
+msgstr ""
+"अगर ब्राउज़र ऐसे <code>127.0.0.1</code> पते पर रुक जाए जो खुलता नहीं, तो वह पता "
+"वापस चैट में पेस्ट करें; Hermes वहीं से साइन-इन पूरा कर देगा।"
+
+#: admin/class-mcp-admin-connections.php:1213
+#: admin/class-mcp-admin-connections.php:1275
+msgid ""
+"Local https sites usually use a self-signed certificate that these tools "
+"reject: trust it in your tool."
+msgstr ""
+"लोकल https साइटें आमतौर पर स्व-हस्ताक्षरित प्रमाणपत्र इस्तेमाल करती हैं, जिसे ये टूल "
+"अस्वीकार कर देते हैं: अपने टूल में इस पर भरोसा करें।"
+
+#: admin/class-mcp-admin-connections.php:1218
+msgid "Over SSH?"
+msgstr "SSH पर हैं?"
+
+#. translators: 1: config file path, 2: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1228
+#, php-format
+msgid ""
+"Add this to <code>%1$s</code> (merge it if the file exists), then run "
+"<code>muse mcp login %2$s</code>."
+msgstr ""
+"इसे <code>%1$s</code> में जोड़ें (फ़ाइल पहले से हो तो मिला दें), फिर <code>muse mcp "
+"login %2$s</code> चलाएँ।"
+
+#. translators: %s: config file path
+#: admin/class-mcp-admin-connections.php:1230
+#, php-format
+msgid ""
+"Add this to <code>%s</code> (merge it if the file exists), then sign in as "
+"above."
+msgstr "इसे <code>%s</code> में जोड़ें (फ़ाइल पहले से हो तो मर्ज करें), फिर ऊपर बताए तरीके से साइन इन करें।"
+
+#. translators: %s: config file path. "Test connection" is MiniMax Code's own label (zh: 测试连接).
+#: admin/class-mcp-admin-connections.php:1232
+#, php-format
+msgid ""
+"Add this to <code>%s</code> (merge it if the file exists), then sign in with "
+"<strong>Test connection</strong> as above."
+msgstr ""
+"इसे <code>%s</code> में जोड़ें (फ़ाइल पहले से हो तो मिला दें), फिर ऊपर बताए अनुसार "
+"<strong>Test connection</strong> से साइन इन करें।"
+
+#. translators: 1: config file path, 2: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1234
+#, php-format
+msgid ""
+"Add this to <code>%1$s</code> (merge it if the file exists), then run "
+"<code>mcode mcp login %2$s</code>."
+msgstr ""
+"इसे <code>%1$s</code> में जोड़ें (अगर फ़ाइल पहले से है तो मर्ज करें), फिर <code>mcode mcp "
+"login %2$s</code> चलाएँ।"
+
+#. translators: 1: config file path, 2: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1236
+#, php-format
+msgid ""
+"Or, instead of the plugin, add this to <code>%1$s</code> (merge it if the "
+"file exists), then run <code>/new</code> and <code>/mcp-config login %2$s</"
+"code> in Kimi Code."
+msgstr ""
+"या प्लगइन की जगह इसे <code>%1$s</code> में जोड़ें (फ़ाइल हो तो मर्ज करें), फिर Kimi "
+"Code में <code>/new</code> और <code>/mcp-config login %2$s</code> चलाएँ।"
+
+#. translators: 1: config file path, 2: the MCP server name used in the command
+#: admin/class-mcp-admin-connections.php:1238
+#, php-format
+msgid ""
+"Add this to <code>%1$s</code>, then run <code>hermes mcp login %2$s</code>."
+msgstr ""
+"इसे <code>%1$s</code> में जोड़ें, फिर <code>hermes mcp login %2$s</code> चलाएँ।"
+
+#: admin/class-mcp-admin-connections.php:1258
+msgid ""
+"Already connected in the Kimi Code terminal app? You're done: both apps "
+"share the same connection (restart Kimi Code if the plugin is not listed "
+"yet)."
+msgstr ""
+"Kimi Code टर्मिनल ऐप में पहले से कनेक्ट है? तो बस हो गया: दोनों ऐप एक ही कनेक्शन इस्तेमाल "
+"करते हैं (अगर प्लगइन अभी सूची में नहीं है, तो Kimi Code दोबारा शुरू करें)।"
+
+#: admin/class-mcp-admin-connections.php:1259
+msgid "Copy the plugin link"
+msgstr "प्लगइन लिंक कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:1260
+msgid ""
+"This link downloads a small Kimi plugin made for this site. It contains only "
+"this site's address."
+msgstr ""
+"यह लिंक इस साइट के लिए बना एक छोटा Kimi प्लगइन डाउनलोड करता है। इसमें सिर्फ़ इस साइट "
+"का पता है।"
+
+#: admin/class-mcp-admin-connections.php:1261
+msgid "Copy link"
+msgstr "लिंक कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:1263
+msgid "Install it in Kimi Code"
+msgstr "इसे Kimi Code में इंस्टॉल करें"
+
+#. translators: "Settings", "Plugins", "Install custom plugin" and "Install" are Kimi Code's own labels: Kimi shows them in English or Simplified Chinese (设置 → 插件 → 安装自定义插件, 安装), so keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1266
+msgid ""
+"In Kimi Code, open <strong>Settings → Plugins → Install custom plugin</"
+"strong> (Settings is the gear next to your name), paste the link and click "
+"<strong>Install</strong>."
+msgstr ""
+"Kimi Code में <strong>Settings → Plugins → Install custom plugin</strong> खोलें "
+"(Settings आपके नाम के पास वाला गियर है), लिंक पेस्ट करें और <strong>Install</strong> "
+"क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:1269
+msgid "Connect and approve"
+msgstr "कनेक्ट करें और स्वीकृत करें"
+
+#. translators: %s: the plugin's name as Kimi lists it, e.g. "My Site (Cowboy MCP)". "Connect" is Kimi Code's own button label: Kimi shows it in English or Simplified Chinese (授权), so keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1272
+#, php-format
+msgid ""
+"Open the new plugin (%s) and click <strong>Connect</strong> next to your "
+"site. Your browser opens this site's sign-in page: pick the access level and "
+"click <strong>Approve</strong>."
+msgstr ""
+"नया प्लगइन (%s) खोलें और अपनी साइट के पास <strong>Connect</strong> क्लिक करें। आपका "
+"ब्राउज़र इस साइट का साइन-इन पेज खोलेगा: एक्सेस स्तर चुनें और <strong>Approve</strong> "
+"क्लिक करें।"
+
+#. translators: "Connected" is Kimi Code's own status label: Kimi shows it in English or Simplified Chinese (已授权), so keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1281
+msgid "The plugin shows <strong>Connected</strong>. Then try:"
+msgstr "प्लगइन <strong>Connected</strong> दिखाएगा। फिर आज़माएँ:"
+
+#: admin/class-mcp-admin-connections.php:1284
+msgid ""
+"Using the tools needs a Kimi Code membership or another model provider set "
+"up in Kimi; connecting works on any plan."
+msgstr ""
+"टूल इस्तेमाल करने के लिए Kimi Code सदस्यता या Kimi में सेट किया गया कोई दूसरा मॉडल "
+"प्रदाता चाहिए; कनेक्ट करना हर प्लान पर काम करता है।"
+
+#: admin/class-mcp-admin-connections.php:1299
+msgid "Use the terminal instead"
+msgstr "इसके बजाय टर्मिनल इस्तेमाल करें"
+
+#: admin/class-mcp-admin-connections.php:1302
+msgid ""
+"Run these in your terminal where OpenClaw is installed. OpenClaw signs in "
+"only while its Gateway is stopped, so the second line stops it and the last "
+"line starts it again. The third line prints a sign-in link; open it in your "
+"browser."
+msgstr "जिस मशीन पर OpenClaw इंस्टॉल है, उसके टर्मिनल में ये कमांड चलाएँ। OpenClaw सिर्फ़ तभी साइन इन करता है जब उसका Gateway बंद हो, इसलिए दूसरी पंक्ति उसे बंद करती है और आख़िरी पंक्ति फिर से शुरू करती है। तीसरी पंक्ति साइन-इन लिंक दिखाती है; उसे अपने ब्राउज़र में खोलें।"
+
+#: admin/class-mcp-admin-connections.php:1306
+msgid ""
+"Run this in your terminal. Hermes opens your browser to sign in, then asks "
+"which tools to enable — answer <code>Y</code> (press Enter again if nothing "
+"happens)."
+msgstr ""
+"इसे अपने टर्मिनल में चलाएँ। Hermes साइन इन के लिए ब्राउज़र खोलता है, फिर पूछता है कि कौन "
+"से टूल चालू करें — <code>Y</code> उत्तर दें। (कुछ न हो तो Enter फिर दबाएँ)"
+
+#. translators: 1: the MCP server name used in the command, 2: this site's sign-in server address
+#: admin/class-mcp-admin-connections.php:1314
+#, php-format
+msgid ""
+"OpenClaw running on another machine? Open the printed link in a local "
+"browser, copy the <code>code</code> from the address your browser ends on "
+"and run <code>openclaw mcp login %1$s --code &lt;code&gt; --issuer %2$s</"
+"code> before starting the Gateway again."
+msgstr "OpenClaw किसी दूसरी मशीन पर चल रहा है? दिखाए गए लिंक को स्थानीय ब्राउज़र में खोलें, ब्राउज़र जिस पते पर रुके उसमें से <code>code</code> कॉपी करें और Gateway को फिर से शुरू करने से पहले <code>openclaw mcp login %1$s --code &lt;code&gt; --issuer %2$s</code> चलाएँ।"
+
+#: admin/class-mcp-admin-connections.php:1317
+msgid ""
+"Over SSH? Open the printed link in a local browser and paste the address "
+"your browser ends on back into the terminal."
+msgstr ""
+"SSH से? प्रिंट हुआ लिंक लोकल ब्राउज़र में खोलें और ब्राउज़र जिस पते पर रुके उसे वापस टर्मिनल में "
+"पेस्ट करें।"
+
+#: admin/class-mcp-admin-connections.php:1363
+msgid "Add to Cursor"
+msgstr "Cursor में जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:1363
+msgid "Install in VS Code"
+msgstr "VS Code में इंस्टॉल करें"
+
+#: admin/class-mcp-admin-connections.php:1365
+msgid "Accept in Cursor. It opens your browser to sign in."
+msgstr "Cursor में स्वीकार करें। यह साइन इन के लिए आपका ब्राउज़र खोलता है।"
+
+#: admin/class-mcp-admin-connections.php:1366
+msgid ""
+"Confirm in VS Code and trust the server. It opens your browser to sign in."
+msgstr ""
+"VS Code में पुष्टि करें और सर्वर पर भरोसा करें। यह साइन इन के लिए आपका ब्राउज़र खोलता है।"
+
+#: admin/class-mcp-admin-connections.php:1369
+msgid ""
+"Approve there within about two minutes. If it takes longer, click "
+"Authenticate again in Cursor."
+msgstr ""
+"वहाँ लगभग दो मिनट के भीतर अनुमति दें। अगर इससे ज़्यादा समय लगे, तो Cursor में फिर से "
+"Authenticate पर क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:1373
+msgid "You need GitHub Copilot in VS Code for this (the free plan works)."
+msgstr "इसके लिए आपको VS Code में GitHub Copilot चाहिए (मुफ़्त प्लान काफ़ी है)।"
+
+#: admin/class-mcp-admin-connections.php:1383
+msgid "Use a command instead"
+msgstr "इसके बजाय कमांड इस्तेमाल करें"
+
+#: admin/class-mcp-admin-connections.php:1385
+msgid ""
+"Run this in your terminal (the <code>code</code> command ships with VS "
+"Code), then open Copilot Chat. It signs in on first use."
+msgstr ""
+"इसे अपने टर्मिनल में चलाएँ (<code>code</code> कमांड VS Code के साथ आता है), फिर "
+"Copilot Chat खोलें। पहली बार उपयोग पर यह साइन इन करता है।"
+
+#. translators: %s: path of the client's config file.
+#: admin/class-mcp-admin-connections.php:1392
+#, php-format
+msgid ""
+"Add this to <code>%s</code>, then restart Cursor. It signs in on first use."
+msgstr ""
+"इसे <code>%s</code> में जोड़ें, फिर Cursor दोबारा शुरू करें। पहली बार इस्तेमाल पर यह "
+"साइन इन करता है।"
+
+#. translators: %s: config file path
+#: admin/class-mcp-admin-connections.php:1410
+#, php-format
+msgid ""
+"Add this to <code>%s</code>, then restart the app. It signs in on first use."
+msgstr ""
+"इसे <code>%s</code> में जोड़ें, फिर ऐप दोबारा शुरू करें। पहली बार इस्तेमाल पर यह साइन इन "
+"करता है।"
+
+#: admin/class-mcp-admin-connections.php:1434
+msgid ""
+"n8n cloud connects from n8n's servers and cannot reach a local site; a self-"
+"hosted n8n on this machine works."
+msgstr ""
+"n8n cloud, n8n के सर्वरों से कनेक्ट होता है और लोकल साइट तक नहीं पहुँच सकता; इसी मशीन "
+"पर सेल्फ-होस्टेड n8n काम करता है।"
+
+#: admin/class-mcp-admin-connections.php:1436
+msgid "Add an MCP Client Tool node"
+msgstr "MCP Client Tool नोड जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:1437
+msgid ""
+"In your workflow, add the <strong>MCP Client Tool</strong> node to your "
+"agent and fill in:"
+msgstr "अपने वर्कफ़्लो में अपने एजेंट में <strong>MCP Client Tool</strong> नोड जोड़ें और भरें:"
+
+#: admin/class-mcp-admin-connections.php:1439
+msgid "Copy endpoint URL"
+msgstr "एंडपॉइंट URL कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:1439
+msgid "Endpoint"
+msgstr "Endpoint"
+
+#: admin/class-mcp-admin-connections.php:1440
+msgid "Server Transport"
+msgstr "Server Transport"
+
+#: admin/class-mcp-admin-connections.php:1441
+msgid ""
+"<strong>MCP OAuth2</strong> — create a new MCP OAuth2 API credential, keep "
+"<strong>Use Dynamic Client Registration</strong> on and click Connect. n8n "
+"registers itself with this site and opens the sign-in."
+msgstr ""
+"<strong>MCP OAuth2</strong> — एक नया MCP OAuth2 API क्रेडेंशियल बनाएँ, "
+"<strong>Use Dynamic Client Registration</strong> चालू रहने दें और Connect पर "
+"क्लिक करें। n8n खुद इस साइट पर रजिस्टर होकर साइन-इन खोल देता है।"
+
+#: admin/class-mcp-admin-connections.php:1441
+msgid "Authentication"
+msgstr "Authentication"
+
+#. translators: %s: URL of the Settings tab
+#: admin/class-mcp-admin-connections.php:1445
+#, php-format
+msgid ""
+"First add your n8n host under <a href=\"%s\">Settings → Additional allowed "
+"hosts</a>: on n8n cloud that is your own address, such as "
+"yourname.app.n8n.cloud."
+msgstr ""
+"पहले अपना n8n होस्ट <a href=\"%s\">सेटिंग्स → अतिरिक्त अनुमत होस्ट</a> में जोड़ें: n8n "
+"cloud पर यह आपका अपना पता होता है, जैसे yourname.app.n8n.cloud।"
+
+#. translators: %s: header name, X-Cowboy-MCP-Key
+#: admin/class-mcp-admin-connections.php:1454
+#, php-format
+msgid ""
+"Set Authentication to <strong>Header Auth</strong> instead and create a new "
+"Header Auth credential: Name <code>%s</code>, Value the key."
+msgstr ""
+"इसके बजाय Authentication को <strong>Header Auth</strong> पर सेट करें और एक नया "
+"Header Auth क्रेडेंशियल बनाएँ: Name <code>%s</code>, Value कुंजी।"
+
+#: admin/class-mcp-admin-connections.php:1457
+msgid ""
+"Set Authentication to <strong>Bearer Auth</strong> instead and paste the key "
+"into a new Bearer Auth credential."
+msgstr ""
+"इसके बजाय Authentication को <strong>Bearer Auth</strong> पर सेट करें और कुंजी को "
+"एक नए Bearer Auth क्रेडेंशियल में पेस्ट करें।"
+
+#: admin/class-mcp-admin-connections.php:1466
+msgid ""
+"Execute the node once — its Tools output lists <code>cowboy_discover</code> "
+"and <code>cowboy_run</code>."
+msgstr ""
+"नोड को एक बार चलाएँ — इसके Tools आउटपुट में <code>cowboy_discover</code> और "
+"<code>cowboy_run</code> दिखते हैं।"
+
+#: admin/class-mcp-admin-connections.php:1466
+msgid "Then ask your agent:"
+msgstr "फिर अपने एजेंट से पूछें:"
+
+#: admin/class-mcp-admin-connections.php:1479
+msgid ""
+"A sign-in page opens on <strong>your site</strong>. Pick the access level "
+"and click <strong>Approve</strong>."
+msgstr ""
+"<strong>आपकी साइट</strong> पर एक साइन-इन पेज खुलता है। एक्सेस स्तर चुनें और "
+"<strong>Approve</strong> क्लिक करें।"
+
+#: admin/class-mcp-admin-connections.php:1501
+msgid "Use an API key instead of the plugin"
+msgstr "प्लगइन की जगह API कुंजी इस्तेमाल करें"
+
+#: admin/class-mcp-admin-connections.php:1505
+msgid "Then add the server with the key in a header:"
+msgstr "फिर हेडर में कुंजी के साथ सर्वर जोड़ें:"
+
+#: admin/class-mcp-admin-connections.php:1508
+msgid ""
+"Codex reads the key each time it starts, so also add the <code>export</code> "
+"line to your shell profile (e.g. <code>~/.zshrc</code>)."
+msgstr ""
+"Codex हर बार शुरू होने पर कुंजी पढ़ता है, इसलिए <code>export</code> वाली पंक्ति अपनी "
+"शेल प्रोफ़ाइल (जैसे <code>~/.zshrc</code>) में भी जोड़ें।"
+
+#: admin/class-mcp-admin-connections.php:1512
+msgid ""
+"Kimi Code reads the key from <code>COWBOY_MCP_API_KEY</code> when it starts: "
+"put this line in your shell profile (e.g. <code>~/.zshrc</code>), then quit "
+"and reopen Kimi Code."
+msgstr ""
+"Kimi Code शुरू होते समय कुंजी <code>COWBOY_MCP_API_KEY</code> से पढ़ता है: यह लाइन "
+"अपनी शेल प्रोफ़ाइल में जोड़ें (जैसे <code>~/.zshrc</code>), फिर Kimi Code बंद करके "
+"दोबारा खोलें।"
+
+#: admin/class-mcp-admin-connections.php:1515
+msgid ""
+"Kimi Code reads the key from <code>COWBOY_MCP_API_KEY</code> when it starts, "
+"so run this before starting <code>kimi</code> and also add it to your shell "
+"profile (e.g. <code>~/.zshrc</code>):"
+msgstr ""
+"Kimi Code शुरू होते समय कुंजी <code>COWBOY_MCP_API_KEY</code> से पढ़ता है, इसलिए "
+"<code>kimi</code> शुरू करने से पहले इसे चलाएँ और इसे अपनी शेल प्रोफ़ाइल में भी जोड़ें (जैसे "
+"<code>~/.zshrc</code>):"
+
+#: admin/class-mcp-admin-connections.php:1518
+msgid ""
+"Add this to <code>~/.hermes/config.yaml</code> (if the file already has an "
+"<code>mcp_servers:</code> line, put the entry under it), then restart Hermes."
+msgstr ""
+"इसे <code>~/.hermes/config.yaml</code> में जोड़ें (अगर फ़ाइल में पहले से "
+"<code>mcp_servers:</code> पंक्ति है, तो प्रविष्टि उसके नीचे रखें), फिर Hermes को फिर "
+"से शुरू करें।"
+
+#: admin/class-mcp-admin-connections.php:1520
+msgid ""
+"Hermes asks for the key when you run this and stores it in "
+"<code>~/.hermes/.env</code>; the config file only references it."
+msgstr ""
+"इसे चलाने पर Hermes कुंजी माँगता है और उसे <code>~/.hermes/.env</code> में सहेजता है; "
+"कॉन्फ़िग फ़ाइल में केवल उसका संदर्भ रहता है।"
+
+#: admin/class-mcp-admin-connections.php:1534
+msgid "Create an API key"
+msgstr "एक API कुंजी बनाएँ"
+
+#: admin/class-mcp-admin-connections.php:1537
+msgid ""
+"<strong>Copy your key now</strong> — for security it will not be shown again."
+msgstr ""
+"<strong>अपनी कुंजी अभी कॉपी करें</strong> — सुरक्षा कारणों से यह दोबारा नहीं दिखाई "
+"जाएगी।"
+
+#: admin/class-mcp-admin-connections.php:1538
+msgid "API key"
+msgstr "API कुंजी"
+
+#: admin/class-mcp-admin-connections.php:1538
+msgid "Copy API key"
+msgstr "API कुंजी कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:1539
+msgid "I've saved my key"
+msgstr "मैंने अपनी कुंजी सहेज ली है"
+
+#: admin/class-mcp-admin-connections.php:1542
+msgid "Give it a name so you can recognize it later, then generate."
+msgstr "इसे एक नाम दें ताकि आप इसे बाद में पहचान सकें, फिर जेनरेट करें।"
+
+#. translators: %s: client name, e.g. "Claude Code"
+#: admin/class-mcp-admin-connections.php:1547
+#, php-format
+msgid "e.g. %s on my laptop"
+msgstr "उदा. मेरे लैपटॉप पर %s"
+
+#: admin/class-mcp-admin-connections.php:1550
+msgid "Generate API key"
+msgstr "API कुंजी जेनरेट करें"
+
+#: admin/class-mcp-admin-connections.php:1550
+msgid "Generate another key"
+msgstr "एक और कुंजी जेनरेट करें"
+
+#: admin/class-mcp-admin-connections.php:1564
+msgid "Run this in your terminal:"
+msgstr "इसे अपने टर्मिनल में चलाएँ:"
+
+#: admin/class-mcp-admin-connections.php:1565
+msgid ""
+"Run these in your terminal. Codex reads the key each time it starts, so also "
+"add the <code>export</code> line to your shell profile (e.g. <code>~/.zshrc</"
+"code>):"
+msgstr ""
+"इन्हें अपने टर्मिनल में चलाएँ। Codex हर बार शुरू होने पर कुंजी पढ़ता है, इसलिए "
+"<code>export</code> वाली पंक्ति अपनी शेल प्रोफ़ाइल (जैसे <code>~/.zshrc</code>) में "
+"भी जोड़ें:"
+
+#: admin/class-mcp-admin-connections.php:1566
+msgid ""
+"Add this to <code>~/.cursor/mcp.json</code> (create the file if it does not "
+"exist), then restart Cursor:"
+msgstr ""
+"इसे <code>~/.cursor/mcp.json</code> में जोड़ें (यदि फ़ाइल मौजूद नहीं है तो उसे बनाएँ), "
+"फिर Cursor को पुनः आरंभ करें:"
+
+#: admin/class-mcp-admin-connections.php:1567
+msgid ""
+"Save the key where DeepSeek Harness reads it. Run this in your terminal:"
+msgstr "कुंजी वहाँ सेव करें जहाँ DeepSeek Harness उसे पढ़ता है। इसे अपने टर्मिनल में चलाएँ:"
+
+#. translators: MiniMax Code's own labels (Plugins · Skills, Manage, MCP, Add server; zh: 插件 · 技能, 管理, MCP, 添加服务器), keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1569
+msgid ""
+"Add this to <code>~/.minimax/mcp.json</code> (merge it if the file exists), "
+"or enter the same URL and header under <strong>Plugins · Skills</strong> → "
+"<strong>Manage</strong> → <strong>MCP</strong> → <strong>Add server</strong> "
+"in the desktop app:"
+msgstr ""
+"इसे <code>~/.minimax/mcp.json</code> में जोड़ें (फ़ाइल पहले से हो तो मिला दें), या "
+"डेस्कटॉप ऐप में <strong>Plugins · Skills</strong> → <strong>Manage</strong> → "
+"<strong>MCP</strong> → <strong>Add server</strong> के तहत वही URL और हेडर डालें:"
+
+#: admin/class-mcp-admin-connections.php:1570
+msgid ""
+"Add this to <code>~/.minimax/mcp.json</code> (merge it if the file exists), "
+"then restart <code>mcode</code>:"
+msgstr ""
+"इसे <code>~/.minimax/mcp.json</code> में जोड़ें (फ़ाइल पहले से हो तो मिला दें), फिर "
+"<code>mcode</code> को दोबारा शुरू करें:"
+
+#: admin/class-mcp-admin-connections.php:1574
+msgid "Add the server to your tool"
+msgstr "सर्वर को अपने टूल में जोड़ें"
+
+#: admin/class-mcp-admin-connections.php:1578
+msgid ""
+"Then restart DeepSeek Harness so it reads the key. On Windows the file is "
+"<code>%USERPROFILE%\\.dsh\\.env</code>."
+msgstr ""
+"फिर DeepSeek Harness को रीस्टार्ट करें ताकि वह कुंजी पढ़ ले। Windows पर फ़ाइल "
+"<code>%USERPROFILE%\\.dsh\\.env</code> है।"
+
+#: admin/class-mcp-admin-connections.php:1579
+msgid ""
+"Then paste this into DeepSeek Harness (Standard or Creator mode) and approve "
+"the install when it asks:"
+msgstr ""
+"फिर इसे DeepSeek Harness (Standard या Creator मोड) में चिपकाएँ और पूछे जाने पर "
+"इंस्टॉल को मंज़ूरी दें:"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1872
+#, php-format
+msgid ""
+"Run <code>/mcp</code> in a new Claude Code session — <code>%s</code> should "
+"be listed as connected."
+msgstr ""
+"नए Claude Code सत्र में <code>/mcp</code> चलाएँ — <code>%s</code> कनेक्टेड के रूप में "
+"दिखना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1874
+#, php-format
+msgid ""
+"Start Codex and run <code>/mcp</code> — <code>%s</code> should be listed "
+"with its tools."
+msgstr ""
+"Codex शुरू करें और <code>/mcp</code> चलाएँ — <code>%s</code> अपने टूल्स के साथ सूचीबद्ध "
+"होना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1876
+#, php-format
+msgid ""
+"Run <code>opencode mcp list</code> — <code>%s</code> should be listed as "
+"connected."
+msgstr ""
+"<code>opencode mcp list</code> चलाएँ — <code>%s</code> कनेक्टेड के रूप में दिखना "
+"चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1878
+#, php-format
+msgid ""
+"Open <code>Customize</code> in the Cursor sidebar — <code>%s</code> should "
+"be listed and enabled. Errors show under <code>Output → MCP Logs</code>."
+msgstr ""
+"Cursor साइडबार में <code>Customize</code> खोलें — <code>%s</code> सूची में और सक्षम "
+"होना चाहिए। त्रुटियाँ <code>Output → MCP Logs</code> में दिखती हैं।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1880
+#, php-format
+msgid ""
+"Run <code>gemini mcp list</code> — <code>%s</code> should show as connected."
+msgstr ""
+"<code>gemini mcp list</code> चलाएँ — <code>%s</code> कनेक्टेड के रूप में दिखना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1882
+#, php-format
+msgid ""
+"Run <code>Chat: Open Customizations</code> from the Command Palette and open "
+"<code>Tools</code> — <code>%s</code> should be listed. Errors show under "
+"<code>MCP: List Servers → Show Output</code>."
+msgstr ""
+"कमांड पैलेट से <code>Chat: Open Customizations</code> चलाएँ और <code>Tools</code> "
+"खोलें — <code>%s</code> सूची में होना चाहिए। त्रुटियाँ <code>MCP: List Servers → "
+"Show Output</code> में दिखती हैं।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1884
+#, php-format
+msgid ""
+"Start <code>muse</code> and run <code>/mcp</code> — <code>%s</code> should "
+"be listed with its tools."
+msgstr ""
+"<code>muse</code> शुरू करें और <code>/mcp</code> चलाएँ — <code>%s</code> अपने टूल्स "
+"के साथ दिखना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1886
+#, php-format
+msgid ""
+"Ask DeepSeek Harness to list its tools — <code>%s</code> should be there."
+msgstr ""
+"DeepSeek Harness से उसके टूल्स की सूची दिखाने को कहें — उसमें <code>%s</code> होना "
+"चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#. translators: %s: the MCP server name. "Authorized", "Plugins · Skills", "Manage" and "MCP" are MiniMax Code's own labels (zh: 已授权, 插件 · 技能, 管理, MCP), keep English except in zh_CN.
+#: admin/class-mcp-admin-connections.php:1889
+#, php-format
+msgid ""
+"In MiniMax Code, <code>%s</code> should read <strong>Authorized</strong> "
+"under <strong>Plugins · Skills</strong> → <strong>Manage</strong> → "
+"<strong>MCP</strong>."
+msgstr ""
+"MiniMax Code में <strong>Plugins · Skills</strong> → <strong>Manage</strong> → "
+"<strong>MCP</strong> के तहत <code>%s</code> के आगे <strong>Authorized</strong> "
+"दिखना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1891
+#, php-format
+msgid ""
+"Start <code>mcode</code> and run <code>/mcp</code> — <code>%s</code> should "
+"be listed."
+msgstr ""
+"<code>mcode</code> शुरू करें और <code>/mcp</code> चलाएँ — <code>%s</code> सूची में "
+"दिखना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1894
+#, php-format
+msgid ""
+"In Kimi Code, run <code>/new</code>, then <code>/mcp</code> — <code>%s</"
+"code> should be listed as connected."
+msgstr ""
+"Kimi Code में <code>/new</code> चलाएँ, फिर <code>/mcp</code> — <code>%s</code> "
+"कनेक्टेड के रूप में दिखना चाहिए।"
+
+#. translators: %s: the MCP server name shown in the client. "Gateway" is OpenClaw's own name for its background service.
+#: admin/class-mcp-admin-connections.php:1897
+#, php-format
+msgid ""
+"Ask OpenClaw what the server can do — it should report 2 tools. While the "
+"OpenClaw Gateway is stopped, <code>openclaw mcp probe %s</code> also checks "
+"it from the terminal."
+msgstr ""
+"OpenClaw से पूछें कि सर्वर क्या कर सकता है — इसे 2 टूल दिखाने चाहिए। OpenClaw Gateway "
+"बंद होने पर <code>openclaw mcp probe %s</code> टर्मिनल से भी इसकी जाँच करता है।"
+
+#. translators: %s: the MCP server name shown in the client.
+#: admin/class-mcp-admin-connections.php:1899
+#, php-format
+msgid ""
+"Hermes replies with the tools it found; to check later, run <code>hermes mcp "
+"test %s</code>."
+msgstr ""
+"Hermes मिले हुए टूल बताता है; बाद में जाँचने के लिए <code>hermes mcp test %s</code> "
+"चलाएँ।"
+
+#. translators: %s: the MCP server name or the site's address.
+#: admin/class-mcp-admin-connections.php:1917
+#, php-format
+msgid ""
+"Using %s, tell me this site's name and WordPress version. Don't change "
+"anything."
+msgstr ""
+"%s का उपयोग करके मुझे इस साइट का नाम और WordPress संस्करण बताओ। कुछ भी मत बदलो।"
+
+#: admin/class-mcp-admin-connections.php:1918
+msgid "Copy prompt"
+msgstr "प्रॉम्प्ट कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:1923
+msgid "Try it"
+msgstr "आज़माएँ"
+
+#: admin/class-mcp-admin-connections.php:1925
+msgid "In a new chat, ask:"
+msgstr "नई चैट में पूछें:"
+
+#: admin/class-mcp-admin-connections.php:1947
+#: admin/class-mcp-admin-connections.php:2378
+msgid "Copy"
+msgstr "कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:1968
+msgid "Select all"
+msgstr "सभी चुनें"
+
+#: admin/class-mcp-admin-connections.php:1970
+msgid "Deselect all"
+msgstr "सभी अचयनित करें"
+
+#. translators: %s: tool category name
+#: admin/class-mcp-admin-connections.php:1978
+#, php-format
+msgid "Select all %s tools"
+msgstr "%s के सभी टूल चुनें"
+
+#: admin/class-mcp-admin-connections.php:1992
+msgid ""
+"Note: read-only MCP resources (site info, user list, recent posts, etc.) are "
+"always available to every credential regardless of tool scope."
+msgstr ""
+"नोट: केवल-पठन MCP संसाधन (साइट जानकारी, उपयोगकर्ता सूची, हाल की पोस्ट आदि) टूल "
+"स्कोप की परवाह किए बिना हर कुंजी और कनेक्शन के लिए हमेशा उपलब्ध होते हैं।"
+
+#: admin/class-mcp-admin-connections.php:2003
+msgid "Custom…"
+msgstr "कस्टम…"
+
+#: admin/class-mcp-admin-connections.php:2003
+#: admin/class-mcp-admin-connections.php:2027
+msgid "Drafts only"
+msgstr "केवल ड्राफ़्ट"
+
+#: admin/class-mcp-admin-connections.php:2003
+#: admin/class-mcp-admin-connections.php:2020
+#: admin/class-mcp-admin-connections.php:2034 includes/class-mcp-hub.php:224
+msgid "Full access"
+msgstr "पूर्ण एक्सेस"
+
+#: admin/class-mcp-admin-connections.php:2003
+#: admin/class-mcp-admin-connections.php:2024
+msgid "Read-only"
+msgstr "केवल पठन"
+
+#: admin/class-mcp-admin-connections.php:2006 includes/class-mcp-oauth.php:2783
+msgid "Access level"
+msgstr "एक्सेस स्तर"
+
+#: admin/class-mcp-admin-connections.php:2012
+msgid ""
+"Can create drafts and propose changes to live posts as draft copies. Never "
+"publishes or changes the live site."
+msgstr ""
+"ड्राफ़्ट बना सकता है और प्रकाशित पोस्ट में बदलावों को ड्राफ़्ट प्रतियों के रूप में सुझा सकता है। "
+"यह कभी प्रकाशित नहीं करता और लाइव साइट में कोई बदलाव नहीं करता।"
+
+#. translators: %d: number of tools this credential may call
+#. translators: %d: number of tools the connection may use
+#: admin/class-mcp-admin-connections.php:2031 includes/class-mcp-hub.php:228
+#, php-format
+msgid "Custom (%d tools)"
+msgstr "कस्टम (%d टूल)"
+
+#: admin/class-mcp-admin-connections.php:2038
+msgid "Unknown (blocked)"
+msgstr "अज्ञात (अवरुद्ध)"
+
+#: admin/class-mcp-admin-connections.php:2054
+msgid "Dismiss"
+msgstr "बंद करें"
+
+#. translators: 1: app name such as ChatGPT, 2: relative time such as "4 minutes"
+#: admin/class-mcp-admin-connections.php:2058
+#, php-format
+msgid "%1$s tried to connect %2$s ago, but new connections were off."
+msgstr "%1$s ने %2$s पहले कनेक्ट करने की कोशिश की, लेकिन नए कनेक्शन बंद थे।"
+
+#. translators: %d: number of attempts
+#: admin/class-mcp-admin-connections.php:2061
+#, php-format
+msgid "(%d attempt)"
+msgid_plural "(%d attempts)"
+msgstr[0] "(%d प्रयास)"
+msgstr[1] "(%d प्रयास)"
+
+#. translators: %s: host name
+#: admin/class-mcp-admin-connections.php:2066
+#, php-format
+msgid ""
+"Its sign-in address (%s) is not on the allowed list either — add it under "
+"Additional allowed hosts on the Settings tab."
+msgstr ""
+"इसका साइन-इन पता (%s) भी अनुमत सूची में नहीं है — इसे सेटिंग्स टैब में अतिरिक्त अनुमत होस्ट "
+"के अंतर्गत जोड़ें।"
+
+#. translators: %s: app name such as ChatGPT
+#: admin/class-mcp-admin-connections.php:2073
+#, php-format
+msgid "New connections are on — try again in %s now."
+msgstr "नए कनेक्शन चालू हैं — अभी %s में फिर से कोशिश करें।"
+
+#. translators: %s: countdown such as 29:59
+#: admin/class-mcp-admin-connections.php:2077
+#, php-format
+msgid "%s left"
+msgstr "%s शेष"
+
+#: admin/class-mcp-admin-connections.php:2084
+msgid "Enable for 30 minutes"
+msgstr "30 मिनट के लिए सक्षम करें"
+
+#. translators: %s: app name such as ChatGPT
+#: admin/class-mcp-admin-connections.php:2087
+#, php-format
+msgid "Then add the app again in %s."
+msgstr "फिर %s में ऐप को दोबारा जोड़ें।"
+
+#: admin/class-mcp-admin-connections.php:2131
+msgid "Browser sign-in can't be reached on this host."
+msgstr "इस होस्ट पर ब्राउज़र साइन-इन तक नहीं पहुंचा जा सकता।"
+
+#: admin/class-mcp-admin-connections.php:2131
+msgid ""
+"Something in front of WordPress (the web server, a firewall or a CDN) "
+"refuses the requests apps make to start signing in, so apps that sign in "
+"through the browser cannot connect."
+msgstr ""
+"WordPress के आगे कोई चीज़ (वेब सर्वर, फ़ायरवॉल या CDN) उन अनुरोधों को अस्वीकार कर रही "
+"है जिनसे ऐप साइन इन शुरू करते हैं, इसलिए ब्राउज़र से साइन इन करने वाले ऐप कनेक्ट नहीं हो "
+"सकते।"
+
+#: admin/class-mcp-admin-connections.php:2132
+#: admin/class-mcp-admin-connections.php:2157
+msgid "What to change on the server (or send this to your host):"
+msgstr "सर्वर पर क्या बदलना है (या इसे अपने होस्ट को भेजें):"
+
+#: admin/class-mcp-admin-connections.php:2134
+msgid "Until then, apps that accept an API key can connect with a key instead."
+msgstr "तब तक, जो ऐप API कुंजी स्वीकार करते हैं वे कुंजी से कनेक्ट हो सकते हैं।"
+
+#: admin/class-mcp-admin-connections.php:2156
+msgid ""
+"Apps can sign in, but every call they make then reaches WordPress without "
+"its key or sign-in token, so WordPress refuses it."
+msgstr ""
+"ऐप्स साइन इन कर सकते हैं, लेकिन उसके बाद उनकी हर कॉल WordPress तक उनकी कुंजी या साइन-"
+"इन टोकन के बिना पहुँचती है, इसलिए WordPress उसे अस्वीकार कर देता है।"
+
+#: admin/class-mcp-admin-connections.php:2156
+msgid "Your server removes the Authorization header."
+msgstr "आपका सर्वर Authorization हेडर हटा देता है।"
+
+#: admin/class-mcp-admin-connections.php:2160
+msgid ""
+"Or, for apps connected with an API key: copy their setup command from this "
+"page again. It now sends the key in a header your server keeps."
+msgstr ""
+"या, API कुंजी से जुड़े ऐप्स के लिए: इस पेज से उनका सेटअप कमांड फिर से कॉपी करें। अब यह कुंजी "
+"को ऐसे हेडर में भेजता है जिसे आपका सर्वर नहीं हटाता।"
+
+#: admin/class-mcp-admin-connections.php:2162
+msgid "Check again"
+msgstr "फिर से जाँचें"
+
+#: admin/class-mcp-admin-connections.php:2168
+msgid "The Authorization header now reaches WordPress."
+msgstr "Authorization हेडर अब WordPress तक पहुँच रहा है।"
+
+#: admin/class-mcp-admin-connections.php:2174
+msgid ""
+"The check could not reach this site from its own server, so it cannot tell "
+"whether the header gets through. The Connection Doctor below shows what "
+"failed."
+msgstr ""
+"जाँच इस साइट तक उसके अपने सर्वर से नहीं पहुँच सकी, इसलिए यह नहीं बता सकती कि हेडर "
+"पहुँचता है या नहीं। नीचे दिया गया कनेक्शन डायग्नोस्टिक दिखाता है कि क्या विफल हुआ।"
+
+#. translators: 1: plugin name in bold, e.g. WP Rocket, 2: the same plugin name
+#: admin/class-mcp-admin-connections.php:2238
+#, php-format
+msgid ""
+"%1$s also answers AI-app sign-in on this site. While browser sign-in is off "
+"here, an app that opens a sign-in page reaches %2$s instead and fails. Turn "
+"on browser sign-in before you connect an app."
+msgstr ""
+"%1$s भी इस साइट पर AI ऐप्स का साइन-इन संभालता है। जब तक यहाँ ब्राउज़र साइन-इन बंद "
+"है, साइन-इन पेज खोलने वाला ऐप %2$s पर पहुँचता है और विफल हो जाता है। कोई ऐप कनेक्ट "
+"करने से पहले ब्राउज़र साइन-इन चालू करें।"
+
+#: admin/class-mcp-admin-connections.php:2239
+msgid ""
+"Another plugin also answers AI-app sign-in on this site. While browser sign-"
+"in is off here, an app that opens a sign-in page reaches that plugin instead "
+"and fails. Turn on browser sign-in before you connect an app."
+msgstr ""
+"एक अन्य प्लगइन भी इस साइट पर AI ऐप्स का साइन-इन संभालता है। जब तक यहाँ ब्राउज़र साइन-"
+"इन बंद है, साइन-इन पेज खोलने वाला ऐप उस प्लगइन पर पहुँचता है और विफल हो जाता है। कोई "
+"ऐप कनेक्ट करने से पहले ब्राउज़र साइन-इन चालू करें।"
+
+#: admin/class-mcp-admin-connections.php:2267
+#: admin/class-mcp-admin-connections.php:2396
+msgid "Connect another app"
+msgstr "एक और ऐप कनेक्ट करें"
+
+#: admin/class-mcp-admin-connections.php:2267
+msgid "Connect your first app"
+msgstr "अपना पहला ऐप कनेक्ट करें"
+
+#: admin/class-mcp-admin-connections.php:2268
+msgid "Pick your AI app or coding tool — setup takes about a minute."
+msgstr "अपना AI ऐप या कोडिंग टूल चुनें — सेटअप में लगभग एक मिनट लगता है।"
+
+#: admin/class-mcp-admin-connections.php:2270
+msgid "Close"
+msgstr "बंद करें"
+
+#: admin/class-mcp-admin-connections.php:2278
+msgid "Which app do you want to connect?"
+msgstr "आप कौन सा ऐप कनेक्ट करना चाहते हैं?"
+
+#. translators: %s: AI client name, e.g. "Claude Code"
+#: admin/class-mcp-admin-connections.php:2289
+#, php-format
+msgid "Connect %s"
+msgstr "%s कनेक्ट करें"
+
+#: admin/class-mcp-admin-connections.php:2313
+msgid "No terminal needed"
+msgstr "किसी टर्मिनल की आवश्यकता नहीं"
+
+#: admin/class-mcp-admin-connections.php:2314
+msgid "Terminal & IDE tools"
+msgstr "टर्मिनल और IDE टूल"
+
+#: admin/class-mcp-admin-connections.php:2315
+msgid "Automation & developers"
+msgstr "ऑटोमेशन और डेवलपर"
+
+#: admin/class-mcp-admin-connections.php:2320
+msgid "AI clients"
+msgstr "AI क्लाइंट"
+
+#: admin/class-mcp-admin-connections.php:2337
+msgid "Beta"
+msgstr "बीटा"
+
+#: admin/class-mcp-admin-connections.php:2340
+msgid "Needs public URL"
+msgstr "सार्वजनिक URL आवश्यक"
+
+#: admin/class-mcp-admin-connections.php:2342
+msgid "Works locally"
+msgstr "लोकल पर काम करता है"
+
+#: admin/class-mcp-admin-connections.php:2391
+msgid "Connected apps"
+msgstr "कनेक्टेड ऐप्स"
+
+#: admin/class-mcp-admin-connections.php:2404
+msgid "Name"
+msgstr "नाम"
+
+#: admin/class-mcp-admin-connections.php:2405
+msgid "Access"
+msgstr "एक्सेस"
+
+#: admin/class-mcp-admin-connections.php:2407
+msgid "Last used"
+msgstr "अंतिम उपयोग"
+
+#: admin/class-mcp-admin-connections.php:2426
+msgid "Revoke this key? Any client using it will lose access."
+msgstr "इस कुंजी को रद्द करें? इसका उपयोग करने वाला कोई भी क्लाइंट एक्सेस खो देगा।"
+
+#. translators: 1: app name detected from its first request, 2: WordPress username of the approving admin
+#: admin/class-mcp-admin-connections.php:2436
+#, php-format
+msgid "%1$s · approved by %2$s"
+msgstr "%1$s · %2$s द्वारा स्वीकृत"
+
+#. translators: %s: WordPress username of the admin who approved the connection
+#: admin/class-mcp-admin-connections.php:2439
+#, php-format
+msgid "approved by %s"
+msgstr "%s द्वारा स्वीकृत"
+
+#: admin/class-mcp-admin-connections.php:2453
+msgid "Revoke this connection? The app will lose access immediately."
+msgstr "इस कनेक्शन को रद्द करें? ऐप तुरंत एक्सेस खो देगा।"
+
+#. translators: shown after the access level when a Hub connection may also manage Cowboy MCP settings
+#: admin/class-mcp-admin-connections.php:2477
+msgctxt "access badge suffix"
+msgid " + settings"
+msgstr " + सेटिंग्स"
+
+#. translators: %s: human-readable time difference, e.g. "2 hours"
+#: admin/class-mcp-admin-connections.php:2484 admin/class-mcp-admin.php:729
+#, php-format
+msgid "%s ago"
+msgstr "%s पहले"
+
+#: admin/class-mcp-admin-connections.php:2486
+msgid "Never"
+msgstr "कभी नहीं"
+
+#. translators: %s: credential name
+#: admin/class-mcp-admin-connections.php:2493
+#, php-format
+msgid "Actions for %s"
+msgstr "%s के लिए कार्रवाइयाँ"
+
+#: admin/class-mcp-admin-connections.php:2496
+msgid "Edit access…"
+msgstr "एक्सेस बदलें…"
+
+#: admin/class-mcp-admin-connections.php:2497
+msgid "Revoke"
+msgstr "रद्द करें"
+
+#: admin/class-mcp-admin-connections.php:2500
+msgid "Revoke…"
+msgstr "रद्द करें…"
+
+#. translators: %s: credential name
+#: admin/class-mcp-admin-connections.php:2513
+#, php-format
+msgid "Access for <strong>%s</strong>"
+msgstr "<strong>%s</strong> के लिए एक्सेस"
+
+#: admin/class-mcp-admin-connections.php:2517
+msgid "Can manage Cowboy MCP settings"
+msgstr "Cowboy MCP सेटिंग्स प्रबंधित कर सकता है"
+
+#: admin/class-mcp-admin-connections.php:2520
+#: admin/class-mcp-admin-settings.php:155 admin/class-mcp-admin.php:305
+msgid "Cancel"
+msgstr "वापस"
+
+#: admin/class-mcp-admin-connections.php:2521
+msgid "Save access"
+msgstr "एक्सेस सहेजें"
+
+#: admin/class-mcp-admin-connections.php:2534
+msgid "Connection Doctor"
+msgstr "कनेक्शन डायग्नोस्टिक"
+
+#: admin/class-mcp-admin-connections.php:2536
+msgid ""
+"Test whether AI clients can reach this site and get a copy-pasteable "
+"diagnosis for anything broken."
+msgstr ""
+"परीक्षण करें कि क्या AI क्लाइंट इस साइट तक पहुँच सकते हैं और किसी भी समस्या के लिए कॉपी-"
+"पेस्ट करने योग्य डायग्नोसिस प्राप्त करें।"
+
+#: admin/class-mcp-admin-connections.php:2539
+msgid ""
+"<strong>This site is behind Cloudflare.</strong> Some Cloudflare security "
+"settings, such as Browser Integrity Check and Bot Fight Mode, can block AI "
+"apps before WordPress sees them. Run the checks to test it."
+msgstr ""
+"<strong>यह साइट Cloudflare के पीछे है।</strong> Cloudflare की कुछ सुरक्षा सेटिंग्स, "
+"जैसे Browser Integrity Check और Bot Fight Mode, AI ऐप्स को WordPress तक पहुँचने से "
+"पहले ही रोक सकती हैं। जाँचने के लिए चेक चलाएँ।"
+
+#: admin/class-mcp-admin-connections.php:2540
+msgid "How to let AI apps through Cloudflare"
+msgstr "Cloudflare से AI ऐप्स को कैसे आने दें"
+
+#: admin/class-mcp-admin-connections.php:2543
+msgid "Run checks"
+msgstr "जांच चलाएं"
+
+#: admin/class-mcp-admin-connections.php:2544
+msgid "Copy report"
+msgstr "रिपोर्ट कॉपी करें"
+
+#: admin/class-mcp-admin-connections.php:2545
+msgid "Get help on WordPress.org"
+msgstr "WordPress.org पर सहायता प्राप्त करें"
+
+#. translators: %s: title of the live post this draft copy was made from
+#: admin/class-mcp-admin-drafts.php:39
+#, php-format
+msgid "Draft copy of: %s"
+msgstr "इसकी ड्राफ़्ट प्रति: %s"
+
+#: admin/class-mcp-admin-drafts.php:41
+msgid "Draft copy"
+msgstr "ड्राफ़्ट प्रति"
+
+#: admin/class-mcp-admin-drafts.php:44
+msgid "Has a draft copy"
+msgstr "ड्राफ़्ट प्रति मौजूद है"
+
+#: admin/class-mcp-admin-drafts.php:86 admin/class-mcp-admin-drafts.php:187
+msgid "Open the draft copy"
+msgstr "ड्राफ़्ट प्रति खोलें"
+
+#. translators: %s: link "Open the draft copy"
+#: admin/class-mcp-admin-drafts.php:88 admin/class-mcp-admin-drafts.php:184
+#, php-format
+msgid "An AI connection prepared changes to this post in a draft copy. %s"
+msgstr "एक AI कनेक्शन ने इस पोस्ट के बदलाव ड्राफ़्ट प्रति में तैयार किए हैं। %s"
+
+#: admin/class-mcp-admin-drafts.php:96 admin/class-mcp-admin-drafts.php:158
+msgid "The original post no longer exists."
+msgstr "मूल पोस्ट अब मौजूद नहीं है।"
+
+#: admin/class-mcp-admin-drafts.php:101 admin/class-mcp-admin-drafts.php:162
+msgid "an AI connection"
+msgstr "एक AI कनेक्शन"
+
+#. translators: 1: title of the original post (a link), 2: name of the AI connection that prepared the copy
+#: admin/class-mcp-admin-drafts.php:110 admin/class-mcp-admin-drafts.php:166
+#, php-format
+msgid ""
+"This is a draft copy of %1$s, prepared by %2$s. Review it, then copy the "
+"changes into the original and delete this copy."
+msgstr ""
+"यह %1$s की ड्राफ़्ट प्रति है, जिसे %2$s ने तैयार किया है। इसे जाँचें, फिर बदलावों को मूल "
+"पोस्ट में कॉपी करें और इस प्रति को हटा दें।"
+
+#: admin/class-mcp-admin-drafts.php:114 admin/class-mcp-admin-drafts.php:168
+msgid "Use Republish to replace the original."
+msgstr "मूल पोस्ट बदलने के लिए “फिर से प्रकाशित करें” का उपयोग करें।"
+
+#: admin/class-mcp-admin-drafts.php:119 admin/class-mcp-admin-drafts.php:172
+msgid "The original has changed since this copy was made."
+msgstr "यह प्रति बनने के बाद मूल पोस्ट बदल गई है।"
+
+#: admin/class-mcp-admin-logs.php:14
+msgid ""
+"Audit log is not available. Please deactivate and reactivate the plugin."
+msgstr "ऑडिट लॉग उपलब्ध नहीं है। कृपया प्लगइन को निष्क्रिय करके पुनः सक्रिय करें।"
+
+#: admin/class-mcp-admin-logs.php:37
+msgid "Auto-pruned after 30 days."
+msgstr "30 दिनों के बाद स्वतः साफ़ किया जाता है।"
+
+#: admin/class-mcp-admin-logs.php:38
+msgid "Clear all audit log entries? This cannot be undone."
+msgstr "सभी ऑडिट लॉग प्रविष्टियाँ साफ़ करें? इसे पूर्ववत नहीं किया जा सकता।"
+
+#: admin/class-mcp-admin-logs.php:38
+msgid "Really sure? Every audit log entry will be deleted."
+msgstr "क्या आप निश्चित हैं? ऑडिट लॉग की सभी प्रविष्टियाँ हटा दी जाएँगी।"
+
+#. translators: %s: total number of log entries
+#: admin/class-mcp-admin-logs.php:41
+#, php-format
+msgid "%s entries total"
+msgstr "कुल %s प्रविष्टियाँ"
+
+#: admin/class-mcp-admin-logs.php:44
+msgid "Clear All Logs"
+msgstr "सभी लॉग साफ़ करें"
+
+#: admin/class-mcp-admin-logs.php:51
+msgid "Event"
+msgstr "घटना"
+
+#: admin/class-mcp-admin-logs.php:53
+msgid "All events"
+msgstr "सभी घटनाएँ"
+
+#: admin/class-mcp-admin-logs.php:60
+msgid "e.g. wp_list_posts"
+msgstr "उदा. wp_list_posts"
+
+#: admin/class-mcp-admin-logs.php:62
+msgid "From"
+msgstr "से"
+
+#: admin/class-mcp-admin-logs.php:65
+msgid "To"
+msgstr "तक"
+
+#: admin/class-mcp-admin-logs.php:68
+msgid "Per page"
+msgstr "प्रति पृष्ठ"
+
+#: admin/class-mcp-admin-logs.php:77
+msgid "Reset"
+msgstr "रीसेट करें"
+
+#: admin/class-mcp-admin-logs.php:82
+msgid "No log entries found."
+msgstr "कोई लॉग प्रविष्टि नहीं मिली।"
+
+#: admin/class-mcp-admin-logs.php:87
+msgid "Timestamp"
+msgstr "टाइमस्टैम्प"
+
+#: admin/class-mcp-admin-logs.php:91
+msgid "IP"
+msgstr "IP"
+
+#: admin/class-mcp-admin-logs.php:106
+msgid "Show details"
+msgstr "विवरण दिखाएँ"
+
+#: admin/class-mcp-admin-settings.php:22
+msgid "General"
+msgstr "सामान्य"
+
+#: admin/class-mcp-admin-settings.php:23
+msgid "Server switch, safety gate and request limits."
+msgstr "सर्वर स्विच, सुरक्षा गेट और अनुरोध सीमाएँ।"
+
+#: admin/class-mcp-admin-settings.php:26
+msgid "MCP Server"
+msgstr "MCP सर्वर"
+
+#: admin/class-mcp-admin-settings.php:26
+msgid "When off, every MCP request is rejected."
+msgstr "बंद होने पर, प्रत्येक MCP अनुरोध अस्वीकार कर दिया जाता है।"
+
+#: admin/class-mcp-admin-settings.php:27
+msgid "Recommended"
+msgstr "अनुशंसित"
+
+#: admin/class-mcp-admin-settings.php:27
+msgid "Safe Mode"
+msgstr "सुरक्षित मोड"
+
+#: admin/class-mcp-admin-settings.php:27
+msgid ""
+"Tools marked as destructive (delete, drop, WP-CLI write commands, etc.) "
+"require <code>confirm: true</code> in the request."
+msgstr ""
+"विनाशकारी के रूप में चिह्नित टूल (delete, drop, WP-CLI राइट कमांड, आदि) को अनुरोध में "
+"<code>confirm: true</code> की आवश्यकता होती है।"
+
+#: admin/class-mcp-admin-settings.php:28
+msgid "Rate Limit"
+msgstr "दर सीमा"
+
+#: admin/class-mcp-admin-settings.php:28
+msgid "requests per minute, per key"
+msgstr "प्रति मिनट अनुरोध, प्रति कुंजी"
+
+#: admin/class-mcp-admin-settings.php:29
+msgid "Log all tool calls to <code>debug.log</code>."
+msgstr "सभी टूल कॉल्स को <code>debug.log</code> में लॉग करें।"
+
+#: admin/class-mcp-admin-settings.php:29
+msgid "Request Logging"
+msgstr "अनुरोध लॉगिंग"
+
+#: admin/class-mcp-admin-settings.php:29
+msgid "The audit log in Logs is always on."
+msgstr "लॉग में ऑडिट लॉग हमेशा चालू रहता है।"
+
+#: admin/class-mcp-admin-settings.php:35 admin/class-mcp-admin.php:741
+msgid "Connections"
+msgstr "कनेक्शन"
+
+#: admin/class-mcp-admin-settings.php:38
+msgid "Cowboy Hub connections"
+msgstr "Cowboy Hub कनेक्शन"
+
+#: admin/class-mcp-admin-settings.php:38
+msgid ""
+"Lets Cowboy Hub connect to this site after you approve it. Turning this off "
+"ends every Hub connection. They do not come back when you turn it on again."
+msgstr ""
+"आपकी स्वीकृति के बाद Cowboy Hub को इस साइट से कनेक्ट होने देता है। इसे बंद करने पर सभी "
+"Hub कनेक्शन समाप्त हो जाते हैं। इसे दोबारा चालू करने पर वे वापस नहीं आते।"
+
+#: admin/class-mcp-admin-settings.php:42
+msgid "Browser sign-in for other AI apps (OAuth)"
+msgstr "अन्य AI ऐप्स के लिए ब्राउज़र साइन-इन (OAuth)"
+
+#: admin/class-mcp-admin-settings.php:42
+msgid ""
+"Used by apps that connect without an API key: Claude Code, Codex, Cursor, VS "
+"Code, claude.ai, ChatGPT and more. Cowboy Hub does not need this. Exposes "
+"public OAuth discovery, registration and token endpoints; nothing is granted "
+"until an administrator approves in the browser. The Connections tab turns "
+"this on when you connect an app."
+msgstr ""
+"हर उस ऐप द्वारा उपयोग किया जाता है जो API कुंजी के बिना कनेक्ट होता है: Claude Code, "
+"Codex, Cursor, VS Code, claude.ai, ChatGPT और अन्य। Cowboy Hub को इसकी ज़रूरत "
+"नहीं है। यह सार्वजनिक OAuth डिस्कवरी, पंजीकरण और टोकन एंडपॉइंट उजागर करता है; जब तक "
+"कोई व्यवस्थापक ब्राउज़र में स्वीकृति न दे, कुछ भी प्रदान नहीं किया जाता। जब आप कोई ऐप "
+"कनेक्ट करते हैं तो कनेक्शन टैब इसे चालू कर देता है।"
+
+#: admin/class-mcp-admin-settings.php:43
+msgid ""
+"Anyone can start a connection request, so the site only sends approval back "
+"to known AI apps, and to localhost for command-line tools. Turning this off "
+"sends approvals to any web address, http or https."
+msgstr ""
+"कोई भी कनेक्शन अनुरोध शुरू कर सकता है, इसलिए साइट स्वीकृति केवल ज्ञात AI ऐप्स और कमांड-"
+"लाइन टूल के लिए localhost पर वापस भेजती है। इसे बंद करने पर स्वीकृतियाँ किसी भी वेब पते "
+"पर भेजी जाती हैं, http हो या https।"
+
+#: admin/class-mcp-admin-settings.php:44
+msgid "Only allow connections from known AI apps (recommended)"
+msgstr "केवल ज्ञात AI ऐप्स से कनेक्शन की अनुमति दें (अनुशंसित)"
+
+#: admin/class-mcp-admin-settings.php:48
+msgid "Allowed AI app hosts"
+msgstr "अनुमत AI ऐप होस्ट"
+
+#: admin/class-mcp-admin-settings.php:51
+msgid "Additional allowed hosts"
+msgstr "अतिरिक्त अनुमत होस्ट"
+
+#: admin/class-mcp-admin-settings.php:53
+msgid ""
+"One host name per line, for tools such as n8n or a self-hosted client. "
+"Subdomains are included."
+msgstr ""
+"प्रति पंक्ति एक होस्ट नाम, n8n या स्व-होस्टेड क्लाइंट जैसे टूल के लिए। सबडोमेन शामिल हैं।"
+
+#: admin/class-mcp-admin-settings.php:62
+msgid "Undo & Checkpoints"
+msgstr "पूर्ववत करें और चेकपॉइंट"
+
+#: admin/class-mcp-admin-settings.php:63
+msgid "What gets remembered so any change can be rolled back."
+msgstr "क्या याद रखा जाता है ताकि कोई भी बदलाव वापस लिया जा सके।"
+
+#: admin/class-mcp-admin-settings.php:66
+msgid ""
+"Lets changes made through MCP be undone from the Activity tab. Disabling "
+"stops new entries from being captured; existing history is kept until it "
+"expires."
+msgstr ""
+"MCP के माध्यम से किए गए परिवर्तनों को गतिविधि टैब से पूर्ववत करने देता है। अक्षम करने से नई "
+"प्रविष्टियाँ कैप्चर होना बंद हो जाती हैं; मौजूदा इतिहास उसकी समय-सीमा समाप्त होने तक "
+"रखा जाता है।"
+
+#: admin/class-mcp-admin-settings.php:66
+msgid "Undo Journal"
+msgstr "पूर्ववत जर्नल"
+
+#: admin/class-mcp-admin-settings.php:67
+msgid "Undo Retention"
+msgstr "पूर्ववत प्रतिधारण"
+
+#: admin/class-mcp-admin-settings.php:67
+msgid "days to keep undo history"
+msgstr "पूर्ववत इतिहास रखने के दिन"
+
+#: admin/class-mcp-admin-settings.php:68
+msgid "Checkpoint Limit"
+msgstr "चेकपॉइंट सीमा"
+
+#: admin/class-mcp-admin-settings.php:68
+msgid "checkpoints to keep"
+msgstr "रखे जाने वाले चेकपॉइंट"
+
+#: admin/class-mcp-admin-settings.php:69
+msgid "Auto-checkpoint before mutating WP-CLI commands"
+msgstr "परिवर्तनकारी WP-CLI कमांड से पहले स्वतः-चेकपॉइंट"
+
+#: admin/class-mcp-admin-settings.php:69
+msgid ""
+"Takes a full-database checkpoint before running a WP-CLI command that is not "
+"read-only, so it can be rolled back even if the command itself cannot be "
+"undone."
+msgstr ""
+"ऐसा WP-CLI कमांड चलाने से पहले पूरे डेटाबेस का चेकपॉइंट लेता है जो केवल-पठन नहीं है, ताकि "
+"कमांड को पूर्ववत न किए जा सकने पर भी उसे रोलबैक किया जा सके।"
+
+#: admin/class-mcp-admin-settings.php:70
+msgid "Auto-checkpoint before plugin & theme updates"
+msgstr "प्लगइन और थीम अपडेट से पहले स्वचालित चेकपॉइंट"
+
+#: admin/class-mcp-admin-settings.php:70
+msgid ""
+"Takes a full-database checkpoint before plugin or theme updates, so database "
+"migrations run by an update can be rolled back. The old files are separately "
+"backed up per update for undo."
+msgstr ""
+"प्लगइन या थीम अपडेट से पहले पूरे डेटाबेस का चेकपॉइंट बनाता है, ताकि अपडेट द्वारा चलाए गए "
+"डेटाबेस माइग्रेशन को वापस लाया जा सके। पूर्ववत करने के लिए पुरानी फ़ाइलों का हर अपडेट पर "
+"अलग से बैकअप रखा जाता है।"
+
+#: admin/class-mcp-admin-settings.php:76
+msgid "WordPress Abilities API"
+msgstr "WordPress Abilities API"
+
+#: admin/class-mcp-admin-settings.php:78
+msgid "Share tools with WordPress' own Abilities API, in both directions."
+msgstr "WordPress की अपनी Abilities API के साथ टूल साझा करें, दोनों दिशाओं में।"
+
+#: admin/class-mcp-admin-settings.php:81
+msgid "Expose tools as WordPress Abilities"
+msgstr "टूल को WordPress Abilities के रूप में उजागर करें"
+
+#: admin/class-mcp-admin-settings.php:81
+msgid ""
+"Registers every allowed tool as a cowboy-mcp/* ability so WP-CLI, the REST "
+"API, MCP adapters and AI agents can call it — with Cowboy's safe mode, audit "
+"log and undo."
+msgstr ""
+"हर अनुमत टूल को cowboy-mcp/* ability के रूप में पंजीकृत करता है ताकि WP-CLI, REST "
+"API, MCP एडाप्टर और AI एजेंट उसे कॉल कर सकें — Cowboy के सेफ मोड, ऑडिट लॉग और अनडू के "
+"साथ।"
+
+#: admin/class-mcp-admin-settings.php:82
+msgid ""
+"Shows abilities registered by other plugins as tools in the abilities "
+"category. They run their own permission checks and are not undoable."
+msgstr ""
+"अन्य प्लगइन द्वारा पंजीकृत abilities को abilities श्रेणी में टूल के रूप में दिखाता है। वे "
+"अपनी अनुमति जाँच स्वयं करती हैं और अनडू नहीं की जा सकतीं।"
+
+#: admin/class-mcp-admin-settings.php:82
+msgid "Use abilities from other plugins"
+msgstr "अन्य प्लगइन की abilities उपयोग करें"
+
+#: admin/class-mcp-admin-settings.php:86
+msgid "WordPress Abilities API requires WordPress 6.9 or newer."
+msgstr "WordPress Abilities API के लिए WordPress 6.9 या नया संस्करण आवश्यक है।"
+
+#: admin/class-mcp-admin-settings.php:93
+msgid "Power Mode"
+msgstr "पावर मोड"
+
+#: admin/class-mcp-admin-settings.php:94
+msgid "advanced · off by default"
+msgstr "उन्नत · डिफ़ॉल्ट रूप से बंद"
+
+#: admin/class-mcp-admin-settings.php:98
+msgid "Unlock advanced operations"
+msgstr "उन्नत ऑपरेशन अनलॉक करें"
+
+#: admin/class-mcp-admin-settings.php:101
+msgid ""
+"Power mode gives your AI agent the reach of a senior developer with server "
+"access: WP-CLI <code>eval</code> and <code>shell</code>, schema-changing "
+"SQL, writes anywhere in the install, requests to internal services, and "
+"admin-level user management. Many real jobs need exactly this. The audit "
+"log, the undo journal, and automatic checkpoints before WP-CLI writes all "
+"stay on."
+msgstr ""
+"Power mode आपके AI एजेंट को सर्वर एक्सेस वाले सीनियर डेवलपर जैसी पहुँच देता है: WP-CLI "
+"<code>eval</code> और <code>shell</code>, स्कीमा बदलने वाला SQL, इंस्टॉल में कहीं भी "
+"लिखना, आंतरिक सेवाओं को अनुरोध, और एडमिन स्तर का उपयोगकर्ता प्रबंधन। कई वास्तविक कामों "
+"को ठीक यही चाहिए। ऑडिट लॉग, undo जर्नल और WP-CLI लिखने से पहले के स्वचालित चेकपॉइंट "
+"सभी चालू रहते हैं।"
+
+#: admin/class-mcp-admin-settings.php:107
+msgid ""
+"<strong>Potential risk:</strong> with these limits lifted, anyone holding an "
+"API key can run code on this server. Turn it on for sites you control, with "
+"credentials you trust, and turn it off again when the job is done."
+msgstr ""
+"<strong>संभावित जोखिम:</strong> ये सीमाएँ हटने पर API key रखने वाला कोई भी व्यक्ति "
+"इस सर्वर पर कोड चला सकता है। इसे उन्हीं साइटों पर चालू करें जिन्हें आप नियंत्रित करते हैं, "
+"भरोसेमंद क्रेडेंशियल्स के साथ, और काम पूरा होने पर फिर से बंद कर दें।"
+
+#: admin/class-mcp-admin-settings.php:113
+msgid "What you gain"
+msgstr "आपको क्या मिलता है"
+
+#: admin/class-mcp-admin-settings.php:115
+msgid "Fix a fatal or run a one-off migration from the agent"
+msgstr "एजेंट से fatal error ठीक करना या एक बार का migration चलाना"
+
+#: admin/class-mcp-admin-settings.php:116
+msgid "Alter tables and clean up orphaned data"
+msgstr "टेबल बदलना और अनाथ डेटा साफ़ करना"
+
+#: admin/class-mcp-admin-settings.php:117
+msgid "Ship must-use plugins and edit any install file"
+msgstr "must-use प्लगइन डालना और इंस्टॉल की कोई भी फ़ाइल संपादित करना"
+
+#: admin/class-mcp-admin-settings.php:118
+msgid "Reach local, staging, and Docker-sibling services"
+msgstr "लोकल, staging और पड़ोसी Docker सेवाओं तक पहुँचना"
+
+#: admin/class-mcp-admin-settings.php:119
+msgid "Create administrators and reset passwords"
+msgstr "एडमिनिस्ट्रेटर बनाना और पासवर्ड रीसेट करना"
+
+#: admin/class-mcp-admin-settings.php:123
+msgid "Potential risks"
+msgstr "संभावित जोखिम"
+
+#: admin/class-mcp-admin-settings.php:125
+msgid "<code>eval</code> / <code>shell</code> via WP-CLI"
+msgstr "WP-CLI के ज़रिए <code>eval</code> / <code>shell</code>"
+
+#: admin/class-mcp-admin-settings.php:126
+msgid "Schema-changing and destructive SQL"
+msgstr "स्कीमा बदलने वाला और विनाशकारी SQL"
+
+#: admin/class-mcp-admin-settings.php:127
+msgid "Writing files anywhere"
+msgstr "कहीं भी फ़ाइलें लिखना"
+
+#: admin/class-mcp-admin-settings.php:128
+msgid "Requests to internal addresses"
+msgstr "आंतरिक पतों पर अनुरोध"
+
+#: admin/class-mcp-admin-settings.php:129
+msgid "Granting admin roles and setting passwords"
+msgstr "एडमिन भूमिकाएँ देना और पासवर्ड सेट करना"
+
+#: admin/class-mcp-admin-settings.php:133
+msgid "Always stays protected"
+msgstr "हमेशा सुरक्षित रहता है"
+
+#: admin/class-mcp-admin-settings.php:135
+msgid "Your MCP API keys"
+msgstr "आपकी MCP API कुंजियाँ"
+
+#: admin/class-mcp-admin-settings.php:136
+msgid "The plugin's own settings"
+msgstr "प्लगइन की अपनी सेटिंग्स"
+
+#: admin/class-mcp-admin-settings.php:137
+msgid "Self-delete and last-admin guards"
+msgstr "खुद को हटाने और अंतिम एडमिन की सुरक्षा"
+
+#: admin/class-mcp-admin-settings.php:138
+msgid "Secret redaction in results"
+msgstr "परिणामों में गोपनीय जानकारी छिपाना"
+
+#: admin/class-mcp-admin-settings.php:145
+#: admin/class-mcp-admin-settings.php:184 includes/class-mcp-hub.php:245
+msgid "Off"
+msgstr "बंद"
+
+#: admin/class-mcp-admin-settings.php:145
+#: admin/class-mcp-admin-settings.php:184 includes/class-mcp-hub.php:245
+msgid "On"
+msgstr "चालू"
+
+#. translators: %s: this site's host name, e.g. example.com
+#: admin/class-mcp-admin-settings.php:150
+#, php-format
+msgid "Type %s to turn on Power mode."
+msgstr "Power mode चालू करने के लिए %s टाइप करें।"
+
+#: admin/class-mcp-admin-settings.php:154
+msgid "Turn on"
+msgstr "चालू करें"
+
+#: admin/class-mcp-admin-settings.php:157
+msgid "It takes effect when you save."
+msgstr "यह सहेजने पर लागू होता है।"
+
+#: admin/class-mcp-admin-settings.php:162
+msgid "You have unsaved changes"
+msgstr "आपके बदलाव सहेजे नहीं गए हैं"
+
+#: admin/class-mcp-admin-settings.php:164
+msgid "Discard"
+msgstr "छोड़ें"
+
+#: admin/class-mcp-admin-settings.php:165
+msgid "Save Settings"
+msgstr "सेटिंग्स सहेजें"
+
+#: admin/class-mcp-admin.php:36 admin/class-mcp-admin.php:37
+#: admin/class-mcp-admin.php:752
+msgid "Cowboy MCP"
+msgstr "Cowboy MCP"
+
+#: admin/class-mcp-admin.php:96
+msgid "Cowboy MCP is active!"
+msgstr "Cowboy MCP सक्रिय है!"
+
+#: admin/class-mcp-admin.php:97
+msgid "Connect Claude, Cursor, or any MCP client — it takes about a minute."
+msgstr "Claude, Cursor या किसी भी MCP क्लाइंट को जोड़ें — इसमें लगभग एक मिनट लगता है।"
+
+#: admin/class-mcp-admin.php:98
+msgid "Connect your AI"
+msgstr "अपना AI जोड़ें"
+
+#: admin/class-mcp-admin.php:303
+msgid "Checking…"
+msgstr "जाँच हो रही है…"
+
+#: admin/class-mcp-admin.php:306
+msgid "Confirm"
+msgstr "पुष्टि करें"
+
+#: admin/class-mcp-admin.php:307
+msgid "Copied!"
+msgstr "कॉपी हो गया!"
+
+#: admin/class-mcp-admin.php:308
+msgid "Failed to copy"
+msgstr "कॉपी नहीं हो सका"
+
+#: admin/class-mcp-admin.php:309
+msgid "Not currently available (kept in this scope until you untick them)"
+msgstr "अभी उपलब्ध नहीं (अनचेक करने तक इस एक्सेस में बने रहेंगे)"
+
+#: admin/class-mcp-admin.php:321
+msgid "Running checks…"
+msgstr "जाँच चल रही है…"
+
+#. translators: %s: error message
+#: admin/class-mcp-admin.php:323
+#, php-format
+msgid "Doctor failed to run: %s"
+msgstr "डायग्नोस्टिक नहीं चल सका: %s"
+
+#: admin/class-mcp-admin.php:324
+msgid "Server-side checks"
+msgstr "सर्वर-साइड जाँच"
+
+#: admin/class-mcp-admin.php:325
+msgid "From your browser (outside the server)"
+msgstr "आपके ब्राउज़र से (सर्वर के बाहर)"
+
+#. translators: %s: how to fix a failed check
+#: admin/class-mcp-admin.php:327
+#, php-format
+msgid "Fix: %s"
+msgstr "समाधान: %s"
+
+#: admin/class-mcp-admin.php:329
+msgctxt "connection check result"
+msgid "pass"
+msgstr "सफल"
+
+#: admin/class-mcp-admin.php:330
+msgctxt "connection check result"
+msgid "warning"
+msgstr "चेतावनी"
+
+#: admin/class-mcp-admin.php:331
+msgctxt "connection check result"
+msgid "fail"
+msgstr "विफल"
+
+#: admin/class-mcp-admin.php:332
+msgctxt "connection check result"
+msgid "error"
+msgstr "त्रुटि"
+
+#: admin/class-mcp-admin.php:333
+msgctxt "connection check result"
+msgid "skipped"
+msgstr "छोड़ा गया"
+
+#: admin/class-mcp-admin.php:334
+msgctxt "connection check result"
+msgid "info"
+msgstr "जानकारी"
+
+#: admin/class-mcp-admin.php:336
+msgid "Use the other sign-in address"
+msgstr "दूसरा साइन-इन पता उपयोग करें"
+
+#: admin/class-mcp-admin.php:337
+msgid "Back to automatic"
+msgstr "स्वचालित पर वापस जाएं"
+
+#: admin/class-mcp-admin.php:338
+msgid "Some connected apps may need to sign in again after this change."
+msgstr "इस बदलाव के बाद कुछ जुड़े हुए ऐप्स को फिर से साइन इन करना पड़ सकता है।"
+
+#: admin/class-mcp-admin.php:339
+msgid "Saved. Run the checks again to see the result."
+msgstr "सहेजा गया। परिणाम देखने के लिए जांच फिर से चलाएं।"
+
+#: admin/class-mcp-admin.php:340
+msgid "Could not save the change. Reload the page and try again."
+msgstr "बदलाव सहेजा नहीं जा सका। पेज फिर से लोड करें और दोबारा कोशिश करें।"
+
+#. translators: %d: number of checks
+#: admin/class-mcp-admin.php:343
+#, php-format
+msgid "Failed: %d"
+msgstr "विफल: %d"
+
+#. translators: %d: number of checks
+#: admin/class-mcp-admin.php:345
+#, php-format
+msgid "Errors: %d"
+msgstr "त्रुटियाँ: %d"
+
+#. translators: %d: number of checks
+#: admin/class-mcp-admin.php:347
+#, php-format
+msgid "Warnings: %d"
+msgstr "चेतावनियाँ: %d"
+
+#. translators: %d: number of checks
+#: admin/class-mcp-admin.php:349
+#, php-format
+msgid "Passed: %d"
+msgstr "सफल: %d"
+
+#. translators: %d: number of checks
+#: admin/class-mcp-admin.php:351
+#, php-format
+msgid "Skipped: %d"
+msgstr "छोड़े गए: %d"
+
+#: admin/class-mcp-admin.php:353
+msgid "GET MCP endpoint"
+msgstr "MCP एंडपॉइंट पर GET"
+
+#: admin/class-mcp-admin.php:354
+msgid "POST MCP endpoint"
+msgstr "MCP एंडपॉइंट पर POST"
+
+#. translators: %s: discovery URL path, e.g. /oauth-authorization-server
+#: admin/class-mcp-admin.php:356
+#, php-format
+msgid "OAuth discovery %s"
+msgstr "OAuth डिस्कवरी %s"
+
+#. translators: %s: HTTP status code
+#: admin/class-mcp-admin.php:358
+#, php-format
+msgid "HTTP %s"
+msgstr "HTTP %s"
+
+#. translators: %s: HTTP status code
+#: admin/class-mcp-admin.php:360
+#, php-format
+msgid "HTTP %s, non-JSON body"
+msgstr "HTTP %s, जवाब JSON नहीं है"
+
+#. translators: %s: browser error message
+#: admin/class-mcp-admin.php:362
+#, php-format
+msgid "Network error: %s"
+msgstr "नेटवर्क त्रुटि: %s"
+
+#: admin/class-mcp-admin.php:363
+msgid ""
+"See the server-side result for this URL; if that passed, the block is at "
+"your network edge (CDN/WAF)."
+msgstr ""
+"इस URL का सर्वर-साइड परिणाम देखें; अगर वह सफल रहा, तो रुकावट आपके नेटवर्क के किनारे "
+"(CDN/WAF) पर है।"
+
+#: admin/class-mcp-admin.php:364
+msgid ""
+"Your browser could not reach the site at all (DNS, TLS, or connection "
+"refused). Remote AI clients will hit the same wall."
+msgstr ""
+"आपका ब्राउज़र साइट तक बिल्कुल नहीं पहुँच सका (DNS, TLS, या कनेक्शन अस्वीकृत)। रिमोट AI "
+"क्लाइंट भी इसी रुकावट से टकराएँगे।"
+
+#: admin/class-mcp-admin.php:414 admin/class-mcp-admin.php:435
+#: admin/class-mcp-admin.php:457
+msgid "Select an access level before saving."
+msgstr "सेव करने से पहले एक एक्सेस स्तर चुनें।"
+
+#: admin/class-mcp-admin.php:419
+msgid "API key created. Copy it now — it will only be shown once."
+msgstr "API कुंजी बनाई गई। इसे अभी कॉपी करें — यह केवल एक बार दिखाई जाएगी।"
+
+#: admin/class-mcp-admin.php:427
+msgid "API key revoked."
+msgstr "API कुंजी रद्द की गई।"
+
+#: admin/class-mcp-admin.php:437
+msgid "Key scope updated. It takes effect on the key's next request."
+msgstr "कुंजी का स्कोप अपडेट किया गया। यह इस कुंजी के अगले अनुरोध पर प्रभावी होगा।"
+
+#: admin/class-mcp-admin.php:439
+msgid "Could not update key scope."
+msgstr "कुंजी का स्कोप अपडेट नहीं किया जा सका।"
+
+#: admin/class-mcp-admin.php:448
+msgid "Connection revoked."
+msgstr "कनेक्शन रद्द किया गया।"
+
+#: admin/class-mcp-admin.php:459
+msgid ""
+"Connection scope updated. It takes effect on the connection's next request."
+msgstr "कनेक्शन का स्कोप अपडेट किया गया। यह इस कनेक्शन के अगले अनुरोध पर प्रभावी होगा।"
+
+#: admin/class-mcp-admin.php:461
+msgid "Could not update connection scope."
+msgstr "कनेक्शन का स्कोप अपडेट नहीं किया जा सका।"
+
+#: admin/class-mcp-admin.php:517
+msgid "Browser sign-in enabled."
+msgstr "ब्राउज़र साइन-इन चालू हो गया।"
+
+#: admin/class-mcp-admin.php:555
+msgid "Settings saved."
+msgstr "सेटिंग्स सहेजी गईं।"
+
+#: admin/class-mcp-admin.php:562
+msgid "Audit log cleared."
+msgstr "ऑडिट लॉग साफ़ किया गया।"
+
+#. translators: 1: change ID number, 2: optional note appended after the message
+#: admin/class-mcp-admin.php:580
+#, php-format
+msgid "Change #%1$d undone.%2$s"
+msgstr "परिवर्तन #%1$d पूर्ववत किया गया।%2$s"
+
+#. translators: 1: number of entries undone, 2: total number of entries in the batch
+#: admin/class-mcp-admin.php:595
+#, php-format
+msgid "%1$d of %2$d batch entries undone."
+msgstr "%2$d में से %1$d बैच प्रविष्टियाँ पूर्ववत की गईं।"
+
+#. translators: 1: checkpoint ID number, 2: human-readable file size
+#: admin/class-mcp-admin.php:611
+#, php-format
+msgid "Checkpoint #%1$d created (%2$s)."
+msgstr "चेकपॉइंट #%1$d बनाया गया (%2$s)।"
+
+#. translators: 1: restored checkpoint ID, 2: number of tables, 3: number of rows (formatted), 4: pre-restore safety checkpoint ID
+#: admin/class-mcp-admin.php:624
+#, php-format
+msgid ""
+"Database restored from checkpoint #%1$d — %2$d tables, %3$s rows, verified. "
+"Pre-restore safety checkpoint: #%4$d."
+msgstr ""
+"चेकपॉइंट #%1$d से डेटाबेस पुनर्स्थापित हुआ — %2$d टेबल, %3$s पंक्तियाँ, सत्यापित। "
+"पुनर्स्थापना से पहले का सुरक्षा चेकपॉइंट: #%4$d।"
+
+#. translators: 1: restored checkpoint ID, 2: number of tables, 3: number of rows (formatted), 4: pre-restore safety checkpoint ID
+#: admin/class-mcp-admin.php:627
+#, php-format
+msgid ""
+"Database restored from checkpoint #%1$d — %2$d tables, %3$s rows checked. "
+"Pre-restore safety checkpoint: #%4$d."
+msgstr ""
+"चेकपॉइंट #%1$d से डेटाबेस पुनर्स्थापित हुआ — %2$d टेबल, %3$s पंक्तियाँ जाँची गईं। पुनर्स्थापना "
+"से पहले का सुरक्षा चेकपॉइंट: #%4$d।"
+
+#: admin/class-mcp-admin.php:640
+msgid "Checkpoint deleted."
+msgstr "चेकपॉइंट हटाया गया।"
+
+#: admin/class-mcp-admin.php:742
+msgid "Activity"
+msgstr "गतिविधि"
+
+#: admin/class-mcp-admin.php:743
+msgid "Logs"
+msgstr "लॉग"
+
+#: admin/class-mcp-admin.php:744
+msgid "Settings"
+msgstr "सेटिंग्स"
+
+#: admin/class-mcp-admin.php:745
+msgid "About"
+msgstr "परिचय"
+
+#: admin/class-mcp-admin.php:757
+msgid "Cowboy MCP sections"
+msgstr "Cowboy MCP के अनुभाग"
+
+#: admin/class-mcp-admin.php:802
+msgid "Power mode is on. Open Power mode settings."
+msgstr "Power mode चालू है। Power mode सेटिंग्स खोलें।"
+
+#: admin/class-mcp-admin.php:802
+msgid "Power mode on"
+msgstr "Power mode चालू"
+
+#: admin/class-mcp-admin.php:804
+msgid "Power mode is off. Open Power mode settings."
+msgstr "Power mode बंद है। Power mode सेटिंग्स खोलें।"
+
+#: admin/class-mcp-admin.php:804
+msgid "Power mode off"
+msgstr "Power mode बंद"
+
+#: admin/class-mcp-admin.php:807
+msgid "Safe mode off"
+msgstr "Safe mode बंद"
+
+#: admin/class-mcp-admin.php:830
+msgid "Every request from AI apps is rejected."
+msgstr "AI ऐप्स के सभी अनुरोध अस्वीकार किए जाते हैं।"
+
+#: admin/class-mcp-admin.php:830
+msgid "MCP server is off."
+msgstr "MCP सर्वर बंद है।"
+
+#: admin/class-mcp-admin.php:831
+msgid "Turn on in Settings"
+msgstr "सेटिंग्स में चालू करें"
+
+#: admin/class-mcp-admin.php:859
+msgid "Pagination"
+msgstr "पृष्ठ-संख्या"
+
+#: admin/class-mcp-admin.php:860
+msgid "Previous"
+msgstr "पिछला"
+
+#. translators: 1: current page number, 2: total number of pages
+#: admin/class-mcp-admin.php:863
+#, php-format
+msgid "Page %1$d of %2$d"
+msgstr "पृष्ठ %2$d में से %1$d"
+
+#: admin/class-mcp-admin.php:865
+msgid "Next"
+msgstr "अगला"
+
+#: admin/class-mcp-admin.php:874
+msgid "Project home, guides, and news."
+msgstr "प्रोजेक्ट होम, गाइड और समाचार।"
+
+#: admin/class-mcp-admin.php:874
+msgid "Website"
+msgstr "वेबसाइट"
+
+#: admin/class-mcp-admin.php:875
+msgid "GitHub"
+msgstr "GitHub"
+
+#: admin/class-mcp-admin.php:875
+msgid "Source, issues & releases."
+msgstr "स्रोत, इश्यू और रिलीज़।"
+
+#: admin/class-mcp-admin.php:876
+msgid ""
+"Ask in the WordPress.org support forum. Paste your Connection Doctor report "
+"for a fast answer."
+msgstr ""
+"WordPress.org सपोर्ट फ़ोरम में पूछें। तेज़ जवाब के लिए अपनी कनेक्शन डायग्नोस्टिक रिपोर्ट "
+"पेस्ट करें।"
+
+#: admin/class-mcp-admin.php:876
+msgid "Get help"
+msgstr "सहायता प्राप्त करें"
+
+#: admin/class-mcp-admin.php:877
+msgid ""
+"Enjoying Cowboy MCP? A review on WordPress.org helps other site owners find "
+"it."
+msgstr ""
+"Cowboy MCP पसंद आ रहा है? WordPress.org पर एक समीक्षा अन्य साइट मालिकों को इसे "
+"खोजने में मदद करती है।"
+
+#: admin/class-mcp-admin.php:877 admin/class-mcp-feedback.php:192
+msgid "Leave a review"
+msgstr "समीक्षा लिखें"
+
+#. translators: %s: Model Context Protocol website URL.
+#: admin/class-mcp-admin.php:885
+#, php-format
+msgid ""
+"<strong>Cowboy MCP</strong> turns this WordPress site into a <a href=\"%s\" "
+"target=\"_blank\" rel=\"noopener noreferrer\">Model Context Protocol</a> "
+"server, so AI coding agents like Claude Code, Codex, and Opencode can read, "
+"edit, and manage the whole site through a single authenticated endpoint."
+msgstr ""
+"<strong>Cowboy MCP</strong> इस WordPress साइट को एक <a href=\"%s\" "
+"target=\"_blank\" rel=\"noopener noreferrer\">Model Context Protocol</a> "
+"सर्वर में बदल देता है, ताकि Claude Code, Codex, और Opencode जैसे AI कोडिंग एजेंट्स पूरी "
+"साइट को एक ही प्रमाणित एंडपॉइंट के माध्यम से पढ़, संपादित और प्रबंधित कर सकें।"
+
+#: admin/class-mcp-feedback.php:182
+msgid "How do you like Cowboy MCP so far?"
+msgstr "अब तक आपको Cowboy MCP कैसा लगा?"
+
+#: admin/class-mcp-feedback.php:184
+msgid "Great!"
+msgstr "बढ़िया!"
+
+#: admin/class-mcp-feedback.php:185
+msgid "Not so good"
+msgstr "कुछ खास नहीं"
+
+#: admin/class-mcp-feedback.php:186 admin/class-mcp-feedback.php:194
+#: admin/class-mcp-feedback.php:202
+msgid "Maybe later"
+msgstr "शायद बाद में"
+
+#: admin/class-mcp-feedback.php:190
+msgid ""
+"Glad to hear it! Would you leave a quick review on WordPress.org? It's the "
+"single best way to help other site owners find Cowboy MCP."
+msgstr ""
+"यह सुनकर खुशी हुई! क्या आप WordPress.org पर एक छोटी-सी समीक्षा लिखेंगे? दूसरे साइट "
+"मालिकों को Cowboy MCP खोजने में मदद करने का यह सबसे अच्छा तरीका है।"
+
+#: admin/class-mcp-feedback.php:193
+msgid "I already did"
+msgstr "मैं पहले ही लिख चुका/चुकी हूँ"
+
+#: admin/class-mcp-feedback.php:198
+msgid ""
+"Sorry about that — let's fix it. Open a support topic on WordPress.org; "
+"topics are usually answered within a day."
+msgstr ""
+"खेद है — चलिए इसे ठीक करते हैं। WordPress.org के सहायता फ़ोरम पर एक विषय खोलें; आमतौर "
+"पर एक दिन के भीतर जवाब मिल जाता है।"
+
+#: admin/class-mcp-feedback.php:200
+msgid "Open a support topic"
+msgstr "सहायता विषय खोलें"
+
+#: admin/class-mcp-feedback.php:201
+msgid "Run Connection Doctor"
+msgstr "कनेक्शन डायग्नोस्टिक चलाएँ"
+
+#: admin/class-mcp-feedback.php:206
+msgid "Thanks!"
+msgstr "धन्यवाद!"
+
+#: admin/class-mcp-hub-promo.php:88
+msgid "Every site you manage. One connection to your AI."
+msgstr "आपके द्वारा प्रबंधित हर साइट। आपके AI से एक ही कनेक्शन।"
+
+#: admin/class-mcp-hub-promo.php:89
+msgid ""
+"You already run this site through your AI. Hub does the same across every "
+"site you manage: content, plugin updates with backup and rollback, malware "
+"clean-up, speed, SEO, accessibility, client reports. Any host, any AI app, "
+"nothing has to move. This free plugin stays free."
+msgstr ""
+"आप इस साइट को पहले से ही अपने AI से चला रहे हैं। Hub यही काम आपकी हर साइट पर करता "
+"है: कंटेंट, बैकअप और रोलबैक के साथ प्लगइन अपडेट, मैलवेयर सफ़ाई, स्पीड, SEO, एक्सेसिबिलिटी, "
+"क्लाइंट रिपोर्ट। कोई भी होस्ट, कोई भी AI ऐप, कुछ भी स्थानांतरित करने की ज़रूरत नहीं। यह "
+"मुफ़्त प्लगइन मुफ़्त ही रहेगा।"
+
+#: admin/class-mcp-hub-promo.php:91
+msgid "One prompt, every site, every task"
+msgstr "एक प्रॉम्प्ट, हर साइट, हर काम"
+
+#: admin/class-mcp-hub-promo.php:92
+msgid "Ten sites or a hundred, one request"
+msgstr "दस साइटें हों या सौ, एक ही अनुरोध"
+
+#: admin/class-mcp-hub-promo.php:93
+msgid "Works even if the site is down"
+msgstr "साइट डाउन हो तब भी काम करता है"
+
+#: admin/class-mcp-hub-promo.php:94
+msgid "Schedule changes across the whole fleet"
+msgstr "अपनी सभी साइटों पर बदलाव शेड्यूल करें"
+
+#: admin/class-mcp-hub-promo.php:97
+msgid "Get early access"
+msgstr "अर्ली एक्सेस पाएँ"
+
+#: admin/class-mcp-hub-promo.php:103
+msgid "Hide the Cowboy Hub banner"
+msgstr "Cowboy Hub बैनर छिपाएँ"
+
+#: admin/class-mcp-hub-promo.php:124
+msgid "Managing multiple sites? Check out Cowboy Hub"
+msgstr "कई साइटें प्रबंधित करते हैं? Cowboy Hub देखें"
+
+#: admin/class-mcp-repair-notice.php:49
+msgid ""
+"Cowboy MCP could not record an undo point for the repair, so it stopped. "
+"Nothing was left half-repaired."
+msgstr ""
+"Cowboy MCP मरम्मत के लिए पूर्ववत बिंदु दर्ज नहीं कर सका, इसलिए वह रुक गया। कुछ भी आधा-"
+"अधूरा ठीक नहीं छोड़ा गया।"
+
+#. translators: %d: number of damaged values
+#: admin/class-mcp-repair-notice.php:55
+#, php-format
+msgid "Cowboy MCP found %d value damaged by an earlier checkpoint restore."
+msgid_plural ""
+"Cowboy MCP found %d values damaged by an earlier checkpoint restore."
+msgstr[0] "Cowboy MCP को पहले के चेकपॉइंट पुनर्स्थापन से क्षतिग्रस्त %d मान मिला।"
+msgstr[1] "Cowboy MCP को पहले के चेकपॉइंट पुनर्स्थापन से क्षतिग्रस्त %d मान मिले।"
+
+#: admin/class-mcp-repair-notice.php:57
+msgid ""
+"An older version's restore saved <code>%</code> signs incorrectly, which can "
+"break permalinks and page layouts."
+msgstr ""
+"पुराने संस्करण के पुनर्स्थापन ने <code>%</code> चिह्न गलत तरीके से सहेजे, जिससे पर्मालिंक और "
+"पेज लेआउट बिगड़ सकते हैं।"
+
+#: admin/class-mcp-repair-notice.php:61
+msgid "Repair now"
+msgstr "अभी ठीक करें"
+
+#: admin/class-mcp-repair-notice.php:62
+msgid "See what will change"
+msgstr "देखें क्या बदलेगा"
+
+#. translators: %d: number of further damaged values not listed
+#: admin/class-mcp-repair-notice.php:66
+#, php-format
+msgid "and %d more"
+msgstr "और %d"
+
+#: admin/class-mcp-repair-notice.php:70
+msgid ""
+"Cowboy MCP takes a checkpoint first, and you can undo the repair from the "
+"Activity tab."
+msgstr ""
+"Cowboy MCP पहले एक चेकपॉइंट बनाता है, और आप गतिविधि टैब से मरम्मत को पूर्ववत कर सकते हैं।"
+
+#. translators: %d: number of damaged values
+#: admin/class-mcp-repair-notice.php:77
+#, php-format
+msgid "Cowboy MCP is repairing %d damaged value…"
+msgid_plural "Cowboy MCP is repairing %d damaged values…"
+msgstr[0] "Cowboy MCP %d क्षतिग्रस्त मान ठीक कर रहा है…"
+msgstr[1] "Cowboy MCP %d क्षतिग्रस्त मान ठीक कर रहा है…"
+
+#: admin/class-mcp-repair-notice.php:78
+msgid "You can leave this page; it finishes in the background."
+msgstr "आप यह पेज छोड़ सकते हैं; मरम्मत पृष्ठभूमि में पूरी होगी।"
+
+#. translators: %d: number of repaired values
+#: admin/class-mcp-repair-notice.php:85
+#, php-format
+msgid "Cowboy MCP repaired %d value."
+msgid_plural "Cowboy MCP repaired %d values."
+msgstr[0] "Cowboy MCP ने %d मान ठीक किया।"
+msgstr[1] "Cowboy MCP ने %d मान ठीक किए।"
+
+#. translators: %s: URL of the Activity tab
+#: admin/class-mcp-repair-notice.php:89
+#, php-format
+msgid ""
+"Permalinks and layouts should look right again. Something off? <a "
+"href=\"%s\">Undo the repair</a> on the Activity tab."
+msgstr ""
+"पर्मालिंक और लेआउट अब फिर से सही दिखने चाहिए। कुछ गड़बड़ है? गतिविधि टैब पर <a "
+"href=\"%s\">मरम्मत पूर्ववत करें</a>।"
+
+#: admin/class-mcp-repair-notice.php:100
+msgid "Sorry, you are not allowed to do that."
+msgstr "क्षमा करें, आपको ऐसा करने की अनुमति नहीं है।"
+
+#: includes/class-mcp-hub.php:150
+msgid "(no name)"
+msgstr "(कोई नाम नहीं)"
+
+#: includes/class-mcp-hub.php:231
+msgid "Read only"
+msgstr "केवल पठन"
+
+#. translators: %s: site name
+#: includes/class-mcp-hub.php:236
+#, php-format
+msgid "A Cowboy Hub workspace now has access to %s."
+msgstr "एक Cowboy Hub वर्कस्पेस के पास अब %s का एक्सेस है।"
+
+#. translators: %s: workspace name, chosen by the workspace
+#: includes/class-mcp-hub.php:239
+#, php-format
+msgid "Workspace: \"%s\""
+msgstr "वर्कस्पेस: \"%s\""
+
+#. translators: %s: access level
+#: includes/class-mcp-hub.php:241
+#, php-format
+msgid "Access: %s"
+msgstr "एक्सेस: %s"
+
+#. translators: %s: Yes or No
+#: includes/class-mcp-hub.php:243
+#, php-format
+msgid "Can manage Cowboy MCP settings: %s"
+msgstr "Cowboy MCP सेटिंग्स प्रबंधित कर सकता है: %s"
+
+#: includes/class-mcp-hub.php:243
+msgid "No"
+msgstr "नहीं"
+
+#: includes/class-mcp-hub.php:243
+msgid "Yes"
+msgstr "हाँ"
+
+#. translators: %s: On or Off
+#: includes/class-mcp-hub.php:245
+#, php-format
+msgid "Power mode on this site: %s"
+msgstr "इस साइट पर Power mode: %s"
+
+#. translators: %s: WordPress username
+#: includes/class-mcp-hub.php:247
+#, php-format
+msgid "Approved by: %s"
+msgstr "स्वीकृत करने वाले: %s"
+
+#. translators: %s: date and time
+#: includes/class-mcp-hub.php:249
+#, php-format
+msgid "Time: %s"
+msgstr "समय: %s"
+
+#: includes/class-mcp-hub.php:251
+msgid "The workspace chose its own name. Cowboy Hub has not checked it."
+msgstr "वर्कस्पेस ने अपना नाम खुद चुना है। Cowboy Hub ने इसकी जाँच नहीं की है।"
+
+#: includes/class-mcp-hub.php:252
+msgid "To remove this access, open this page and click Revoke:"
+msgstr "यह एक्सेस हटाने के लिए, यह पेज खोलें और रद्द करें पर क्लिक करें:"
+
+#. translators: %s: site name
+#: includes/class-mcp-hub.php:256
+#, php-format
+msgid "Cowboy Hub connected to %s"
+msgstr "Cowboy Hub %s से कनेक्ट हो गया"
+
+#: includes/class-mcp-oauth.php:1472
+msgid "Unknown client"
+msgstr "अज्ञात क्लाइंट"
+
+#: includes/class-mcp-oauth.php:2378
+msgid "The OAuth connector is not enabled on this site."
+msgstr "इस साइट पर OAuth कनेक्टर सक्षम नहीं है।"
+
+#: includes/class-mcp-oauth.php:2382 includes/class-mcp-oauth.php:2478
+msgid ""
+"This connection request is for a different address than this site's MCP "
+"endpoint. Check the server URL in your AI app."
+msgstr ""
+"यह कनेक्शन अनुरोध इस साइट के MCP एंडपॉइंट से अलग पते के लिए है। अपने AI ऐप में सर्वर URL "
+"जाँचें।"
+
+#: includes/class-mcp-oauth.php:2413
+msgid ""
+"This site has no record of this app — it was revoked here, or the site's "
+"database was restored or copied from another site. To let it connect again: "
+"open Settings > Cowboy MCP > Connections in WordPress and click \"Enable for "
+"30 minutes\" in the notice about this app, then reconnect in the app and "
+"approve it here."
+msgstr ""
+"इस साइट पर इस ऐप का कोई रिकॉर्ड नहीं है — इसे यहाँ निरस्त किया गया था, या साइट का "
+"डेटाबेस पुनर्स्थापित किया गया या किसी दूसरी साइट से कॉपी किया गया। इसे दोबारा कनेक्ट "
+"करने के लिए: WordPress में सेटिंग्स > Cowboy MCP > कनेक्शन खोलें और इस ऐप की सूचना में "
+"\"30 मिनट के लिए सक्षम करें\" पर क्लिक करें, फिर ऐप में दोबारा कनेक्ट करें और यहाँ स्वीकृत "
+"करें।"
+
+#: includes/class-mcp-oauth.php:2433 includes/class-mcp-oauth.php:2458
+msgid "Invalid redirect_uri for this client."
+msgstr "इस क्लाइंट के लिए अमान्य redirect_uri।"
+
+#: includes/class-mcp-oauth.php:2442
+msgid "You must be an administrator to authorize this connection."
+msgstr "इस कनेक्शन को अधिकृत करने के लिए आपका व्यवस्थापक होना आवश्यक है।"
+
+#: includes/class-mcp-oauth.php:2474
+msgid ""
+"This connection request is missing a required security parameter (PKCE "
+"S256). Start the connection again from your AI app."
+msgstr ""
+"इस कनेक्शन अनुरोध में एक आवश्यक सुरक्षा पैरामीटर (PKCE S256) नहीं है। अपने AI ऐप से कनेक्शन "
+"फिर से शुरू करें।"
+
+#. translators: %s: host name the app asked to be sent back to
+#: includes/class-mcp-oauth.php:2487
+#, php-format
+msgid ""
+"This connection would send you to %s, which is not an allowed destination on "
+"this site. If you trust that app, an administrator can add its host under "
+"Settings > Cowboy MCP > Settings > Connections."
+msgstr ""
+"यह कनेक्शन आपको %s पर भेजेगा, जो इस साइट पर अनुमत गंतव्य नहीं है। यदि आप इस ऐप पर "
+"भरोसा करते हैं, तो कोई व्यवस्थापक सेटिंग्स > Cowboy MCP > सेटिंग्स > कनेक्शन में इसका होस्ट "
+"जोड़ सकता है।"
+
+#: includes/class-mcp-oauth.php:2504
+msgid "Security check failed. Please try again."
+msgstr "सुरक्षा जाँच विफल रही। कृपया पुनः प्रयास करें।"
+
+#. translators: %s: host name
+#: includes/class-mcp-oauth.php:2649
+#, php-format
+msgid ""
+"This app identifies itself with a document hosted on %s, which is not a "
+"known AI-app host on this site. If you trust that app, an administrator can "
+"add its host under Settings > Cowboy MCP > Settings > Connections."
+msgstr ""
+"यह ऐप %s पर होस्ट किए गए दस्तावेज़ से अपनी पहचान बताता है, जो इस साइट पर कोई ज्ञात "
+"AI ऐप होस्ट नहीं है। यदि आप इस ऐप पर भरोसा करते हैं, तो कोई व्यवस्थापक सेटिंग्स > "
+"Cowboy MCP > सेटिंग्स > कनेक्शन में इसका होस्ट जोड़ सकता है।"
+
+#. translators: %s: host name
+#: includes/class-mcp-oauth.php:2652
+#, php-format
+msgid ""
+"This app's identity document on %s points to a private or unreachable "
+"address, so it was not fetched."
+msgstr ""
+"%s पर इस ऐप का पहचान दस्तावेज़ किसी निजी या अप्राप्य पते की ओर इशारा करता है, इसलिए "
+"इसे प्राप्त नहीं किया गया।"
+
+#. translators: %s: host name
+#: includes/class-mcp-oauth.php:2656
+#, php-format
+msgid ""
+"This site could not download the app's identity document from %s. Check that "
+"the site can make outbound HTTPS requests, then start the connection again "
+"from your AI app."
+msgstr ""
+"यह साइट %s से ऐप का पहचान दस्तावेज़ डाउनलोड नहीं कर सकी। जाँचें कि साइट बाहर HTTPS "
+"अनुरोध भेज सकती है, फिर अपने AI ऐप से कनेक्शन फिर से शुरू करें।"
+
+#. translators: %s: host name
+#: includes/class-mcp-oauth.php:2659
+#, php-format
+msgid ""
+"The app's identity document on %s is invalid, so this connection was "
+"refused. Start the connection again from your AI app; if it keeps failing, "
+"the app vendor has to fix the document."
+msgstr ""
+"%s पर इस ऐप का पहचान दस्तावेज़ अमान्य है, इसलिए यह कनेक्शन अस्वीकार कर दिया गया। अपने "
+"AI ऐप से कनेक्शन फिर से शुरू करें; यदि यह बार-बार विफल हो, तो ऐप प्रदाता को दस्तावेज़ "
+"ठीक करना होगा।"
+
+#: includes/class-mcp-oauth.php:2667
+msgid "Connection error"
+msgstr "कनेक्शन त्रुटि"
+
+#: includes/class-mcp-oauth.php:2674
+msgid "An application"
+msgstr "एक एप्लिकेशन"
+
+#: includes/class-mcp-oauth.php:2713
+msgid "Authorize connection"
+msgstr "कनेक्शन अधिकृत करें"
+
+#. translators: %s: workspace name, chosen by the workspace
+#: includes/class-mcp-oauth.php:2725
+#, php-format
+msgid "Connect to the Cowboy Hub workspace %s"
+msgstr "Cowboy Hub वर्कस्पेस %s से कनेक्ट करें"
+
+#. translators: %s: application/client name
+#: includes/class-mcp-oauth.php:2728
+#, php-format
+msgid "%s wants to connect"
+msgstr "%s कनेक्ट करना चाहता है"
+
+#. translators: %s: site name
+#: includes/class-mcp-oauth.php:2734
+#, php-format
+msgid "It will act on %s as you, within the access you choose below."
+msgstr "यह आपकी ओर से, नीचे चुने गए एक्सेस की सीमा में, %s पर काम करेगा।"
+
+#. translators: %s: site name
+#: includes/class-mcp-oauth.php:2737
+#, php-format
+msgid ""
+"It will be able to read and manage %s through the MCP server, acting with "
+"your administrator permissions."
+msgstr ""
+"यह MCP सर्वर के माध्यम से %s को पढ़ और प्रबंधित कर सकेगा, और आपकी व्यवस्थापक अनुमतियों के "
+"साथ कार्य करेगा।"
+
+#. translators: %s: WordPress username
+#: includes/class-mcp-oauth.php:2743
+#, php-format
+msgid "Authorizing as %s"
+msgstr "%s के रूप में अधिकृत किया जा रहा है"
+
+#. translators: %s: host name of the address the browser is sent to after approval, e.g. chatgpt.com
+#: includes/class-mcp-oauth.php:2748
+#, php-format
+msgid "After you approve, you will be sent to %s"
+msgstr "स्वीकृत करने के बाद आपको %s पर भेजा जाएगा"
+
+#: includes/class-mcp-oauth.php:2751
+msgid ""
+"This workspace chose its own name. Cowboy Hub has not checked it. Approve "
+"only if you started this from your own Hub account."
+msgstr ""
+"वर्कस्पेस ने अपना नाम खुद चुना है। Cowboy Hub ने इसकी जाँच नहीं की है। केवल तभी स्वीकृत करें "
+"जब आपने इसे अपने Hub खाते से शुरू किया हो।"
+
+#. translators: %s: host name the identity document was fetched from, e.g. claude.ai
+#: includes/class-mcp-oauth.php:2755
+#, php-format
+msgid ""
+"Identity published by %s. Approve only if you just started this connection "
+"yourself."
+msgstr ""
+"पहचान %s द्वारा प्रकाशित। केवल तभी स्वीकृति दें जब आपने अभी स्वयं यह कनेक्शन शुरू किया हो।"
+
+#. translators: %s: the app's sign-in host, e.g. oauth-redirect.googleusercontent.com
+#: includes/class-mcp-oauth.php:2760
+#, php-format
+msgid ""
+"The app is named after its sign-in address (%s). Approve only if you just "
+"started this connection yourself."
+msgstr ""
+"ऐप का नाम उसके साइन-इन पते (%s) के आधार पर रखा गया है। केवल तभी स्वीकृत करें जब आपने "
+"अभी-अभी यह कनेक्शन स्वयं शुरू किया हो।"
+
+#: includes/class-mcp-oauth.php:2763
+msgid ""
+"The app name above is supplied by the app and is not verified. Approve only "
+"if you just started this connection yourself."
+msgstr ""
+"ऊपर दिया गया ऐप का नाम ऐप ने स्वयं दिया है और सत्यापित नहीं है। केवल तभी स्वीकृत करें जब "
+"आपने अभी-अभी यह कनेक्शन स्वयं शुरू किया हो।"
+
+#: includes/class-mcp-oauth.php:2766
+msgid ""
+"This site has no stored record of this connection. That is normal after a "
+"database restore or a staging sync. If you did not just start this from your "
+"AI app, choose Deny."
+msgstr ""
+"इस साइट पर इस कनेक्शन का कोई सहेजा हुआ रिकॉर्ड नहीं है। डेटाबेस रीस्टोर या स्टेजिंग सिंक के "
+"बाद यह सामान्य है। अगर आपने अभी-अभी अपने AI ऐप से यह शुरू नहीं किया है, तो अस्वीकार करें "
+"चुनें।"
+
+#: includes/class-mcp-oauth.php:2768
+msgid ""
+"This site has no record of this app. Approving registers it here and sends "
+"you to the address above. That is expected after you revoked the app on this "
+"site, or after a database restore or staging sync. If you did not just start "
+"this from your AI app, choose Deny."
+msgstr ""
+"इस साइट पर इस ऐप का कोई रिकॉर्ड नहीं है। स्वीकृत करने पर यह यहाँ पंजीकृत हो जाएगा और "
+"आपको ऊपर दिए गए पते पर भेजा जाएगा। इस साइट पर ऐप निरस्त करने के बाद, या डेटाबेस "
+"पुनर्स्थापना या स्टेजिंग सिंक के बाद ऐसा होना सामान्य है। यदि आपने अभी-अभी इसे अपने AI ऐप "
+"से शुरू नहीं किया है, तो अस्वीकार करें चुनें।"
+
+#. translators: %d: number of tools allowed in the connection's current custom scope
+#: includes/class-mcp-oauth.php:2789
+#, php-format
+msgid "Keep current custom scope (%d tools)"
+msgstr "मौजूदा कस्टम स्कोप बनाए रखें (%d टूल)"
+
+#: includes/class-mcp-oauth.php:2795
+msgid "Full access — read and manage the site"
+msgstr "पूर्ण एक्सेस — साइट पढ़ें और प्रबंधित करें"
+
+#: includes/class-mcp-oauth.php:2798
+msgid "Full access works like an admin login. It can install and run code."
+msgstr "पूर्ण एक्सेस एडमिन लॉगिन की तरह काम करता है। यह कोड इंस्टॉल और रन कर सकता है।"
+
+#: includes/class-mcp-oauth.php:2802
+msgid "Read-only — inspect the site, make no changes"
+msgstr "केवल पठन — साइट की जांच करें, कोई बदलाव न करें"
+
+#: includes/class-mcp-oauth.php:2807
+msgid "Drafts only — write drafts and propose changes; you publish"
+msgstr "केवल ड्राफ़्ट — ड्राफ़्ट लिखता है और बदलाव सुझाता है; प्रकाशित आप करते हैं"
+
+#: includes/class-mcp-oauth.php:2813
+msgid "Also allow"
+msgstr "यह भी अनुमति दें"
+
+#: includes/class-mcp-oauth.php:2816
+msgid "Manage this site's Cowboy MCP settings"
+msgstr "इस साइट की Cowboy MCP सेटिंग्स प्रबंधित करें"
+
+#: includes/class-mcp-oauth.php:2818
+msgid ""
+"It may switch Safe mode, undo and the dry-run default, and lower its own "
+"access. This option cannot raise access or turn on Power mode. Read-only and "
+"custom connections can only tighten these settings."
+msgstr ""
+"यह Safe mode, पूर्ववत करने और डिफ़ॉल्ट ड्राई-रन को बदल सकता है, और अपना एक्सेस कम कर "
+"सकता है। यह विकल्प एक्सेस नहीं बढ़ा सकता और न ही Power mode चालू कर सकता है। केवल-पठन "
+"और कस्टम कनेक्शन इन सेटिंग्स को सिर्फ़ सख़्त कर सकते हैं।"
+
+#: includes/class-mcp-oauth.php:2822
+msgid "Approve Power mode, which is already on"
+msgstr "Power mode स्वीकृत करें, जो पहले से चालू है"
+
+#: includes/class-mcp-oauth.php:2822
+msgid "Turn on Power mode"
+msgstr "Power mode चालू करें"
+
+#: includes/class-mcp-oauth.php:2824
+msgid ""
+"Safety limits are already lifted for every connection on this site. This "
+"records your OK and changes nothing else."
+msgstr ""
+"इस साइट के सभी कनेक्शनों के लिए सुरक्षा सीमाएँ पहले ही हटा दी गई हैं। यह केवल आपकी सहमति "
+"दर्ज करता है और कुछ और नहीं बदलता।"
+
+#: includes/class-mcp-oauth.php:2824
+msgid "This lifts safety limits for every connection on this site."
+msgstr "इससे इस साइट के सभी कनेक्शनों के लिए सुरक्षा सीमाएँ हट जाती हैं।"
+
+#: includes/class-mcp-oauth.php:2829
+msgid "Deny"
+msgstr "अस्वीकार करें"
+
+#: includes/class-mcp-oauth.php:2830
+msgid "Approve"
+msgstr "स्वीकृत करें"
+
+#. translators: %s: redirect URI
+#: includes/class-mcp-oauth.php:2835
+#, php-format
+msgid "Redirects to: %s"
+msgstr "यहाँ पुनर्निर्देशित करता है: %s"
