@@ -76,13 +76,13 @@ class Cowboy_MCP_Hub {
         return is_array( $s ) && ! empty( $s['enabled'] );
     }
 
-    /** The Hub switch alone, whatever the master switch says: absent means on. */
+    /** The Hub switch alone, whatever the master switch says: absent means off. */
     public static function switch_on(): bool {
         return self::switch_reads_on( get_option( 'cowboy_mcp_settings', [] ) );
     }
 
     private static function switch_reads_on( $settings ): bool {
-        return ! is_array( $settings ) || ! array_key_exists( 'hub_connections', $settings ) || (bool) $settings['hub_connections'];
+        return is_array( $settings ) && true === ( $settings['hub_connections'] ?? false );
     }
 
     /** Master switch on and the Hub switch not turned off. */

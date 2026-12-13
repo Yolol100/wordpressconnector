@@ -531,7 +531,7 @@ class Cowboy_MCP_Admin {
                 'rate_limit'    => max( 10, (int) sanitize_text_field( wp_unslash( $_POST['cowboy_mcp_rate_limit'] ?? '' ) ) ),
                 'oauth_enabled' => ! empty( $_POST['cowboy_mcp_oauth_enabled'] ),
                 // The Hub switch carries a marker field; without it the row was not rendered, so keep the stored value.
-                'hub_connections' => isset( $_POST['cowboy_mcp_hub_connections_shown'] ) ? ! empty( $_POST['cowboy_mcp_hub_connections'] ) : ( $existing['hub_connections'] ?? true ),
+                'hub_connections' => isset( $_POST['cowboy_mcp_hub_connections_shown'] ) ? ! empty( $_POST['cowboy_mcp_hub_connections'] ) : ( $existing['hub_connections'] ?? false ),
                 // No field for this yet: carry it forward.
                 'dry_run_default' => $existing['dry_run_default'] ?? false,
                 'oauth_redirect_allowlist'   => ! empty( $_POST['cowboy_mcp_oauth_redirect_allowlist'] ),

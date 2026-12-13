@@ -1,7 +1,8 @@
 <?php
 /**
- * Plugin Name: Cowboy MCP
- * Plugin URI:  https://cowboymcp.com
+ * Plugin Name: Webactueel MCP (development candidate)
+ * Plugin URI:  https://github.com/Yolol100/wordpressconnector
+ * Update URI:  https://github.com/Yolol100/wordpressconnector
  * Description: Turns your WordPress site into a Model Context Protocol (MCP) server so AI agents like Claude, ChatGPT, Cursor and Claude Code can read, edit, and manage everything on the site - with per-change undo and database checkpoints.
  * Version:     1.7.10
  * Author:      februality
@@ -166,7 +167,7 @@ register_activation_hook( __FILE__, function () {
             'log_requests'     => false,
             'rate_limit'       => 120,      // requests per minute
             'oauth_enabled'    => false,    // OAuth desktop connector OFF by default
-            'hub_connections'  => true,     // Cowboy Hub connections ON by default
+            'hub_connections'  => false,    // Optional external Hub requires a local opt-in
             'dry_run_default'  => false,
             'undo_enabled'           => true,
             'undo_retention_days'    => 7,
