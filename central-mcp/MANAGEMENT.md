@@ -601,8 +601,7 @@ The request flow is:
    fingerprint, and whether the native action supplied a recovery contract.
    A preview remains inspectable when recovery is unavailable, but apply is
    refused unless every mutation has a valid preview fingerprint and verified
-   recovery support. The separately previewed `connector.rollback` operation
-   uses its own snapshot fingerprint as its recovery contract.
+   recovery support. Manual rollback remains on its separate control path.
 4. `wordpress_management_<domain>_apply` requires the matching preview ID
    and `confirm=true`. The central site grant must also have
    `write_granted=1`. Runner rechecks the fingerprint immediately before
@@ -616,10 +615,12 @@ The request flow is:
    Expired or ambiguous dispatches become `unknown`; they are never
    automatically replayed.
 
+Sensitive and system-update previews require explicit per-request confirmation
+(`confirm=true`), bound into the encrypted intent and signed lease.
 Sensitive actions add `sites:management-sensitive`; system-update actions
 add `sites:management-system-updates`. The local WordPress owner must also
 explicitly select each action and the native site policy must allow the
-corresponding sensitive/system flag. Privileged capabilities, payload
+corresponding sensitive/system flag through explicit site configuration (the general native zero-config defaults do not grant eligibility for these central high-risk actions). Privileged capabilities, payload
 allowlists, target checks and adapter-specific confirmation remain in force.
 The queue itself never grants publishing, executable-file access, payments,
 or production deployment.

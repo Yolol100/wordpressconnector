@@ -8,6 +8,7 @@ import {outboundReady,loadOutboundKeys,limitedBody} from './outbound-read-http.m
 import {OUTBOUND_AUDIENCE} from './outbound-read-protocol.mjs';
 import {MANAGEMENT_WRITE_ACTION,dispatchManagementWrite,submitManagementWrite} from './outbound-management-write.mjs';
 import {dispatchManagementExecution,submitManagementExecution} from './outbound-management-execution.mjs';
+import {managementDomainForAction} from './management-execution-policy.mjs';
 
 export const MANAGEMENT_READ_SCOPE='sites:management-read';
 export const MANAGEMENT_READ_ACTIONS=Object.freeze(['connector.actions','plugin.list','theme.list','connector.discover','filesystem.inspect','post.list','acf.field_groups','woocommerce.product.list']);
@@ -20,7 +21,8 @@ const hex=(v,n=32)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const now=()=>Math.floor(Date.now()/1000);
 const exact=(v,k)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const action=a=>MANAGEMENT_READ_ACTIONS.includes(a);
-const supported=a=>name(a);
+const legacySupported=a=>action(a)||a===MANAGEMENT_WRITE_ACTION;
+const supported=a=>name(a)&&(legacySupported(a)||a==='connector.batch'||managementDomainForAction(a)!==null);
 const text=(s,n)=>typeof s==='string'&&enc.encode(s).byteLength<=n&&!/[\x00-\x1f\x7f]/.test(s);
 const name=s=>text(s,160)&&/^[a-z0-9][a-z0-9._-]*$/.test(s);
 const bool=v=>typeof v==='boolean';
@@ -57,8 +59,8 @@ export function validManagementReadResult(a,data){
   return new Set(list.map(x=>x?.name)).size===list.length&&list.every(x=>
    exact(x,['name','mutation','privileged','sensitive','system_update','capability','transport_supported','approved'])&&
    name(x.name)&&['mutation','privileged','sensitive','system_update','transport_supported','approved'].every(k=>bool(x[k]))&&
-   (x.capability===null||name(x.capability))&&x.transport_supported===supported(x.name)&&
-   (!x.approved||(x.transport_supported&&x.mutation===(x.name===MANAGEMENT_WRITE_ACTION)&&!x.sensitive&&!x.system_update)));
+   (x.capability===null||name(x.capability))&&(!x.transport_supported||supported(x.name))&&
+   (!legacySupported(x.name)||x.transport_supported)&&(!x.approved||x.transport_supported));
  }
  if(a==='connector.discover'){
   const builders=['gutenberg','elementor','elementor_pro','acf','woocommerce'];

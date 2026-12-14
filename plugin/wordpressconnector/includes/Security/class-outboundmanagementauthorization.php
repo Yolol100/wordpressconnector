@@ -58,26 +58,39 @@ final class OutboundManagementAuthorization {
 	}
 
 	/**
+	 * High-risk central management grants need an explicit local opt-in.
+	 * Keep the normal direct native transport's zero-config policy unchanged.
+	 *
+	 * @param string $flag Existing site policy flag.
+	 * @return bool
+	 */
+	private static function explicit_flag( string $flag ): bool {
+		$environment = getenv( $flag );
+		return ( defined( $flag ) || ( false !== $environment && '' !== $environment ) ) && Policy::flag( $flag );
+	}
+
+	/**
 	 * A descriptor is evidence of registered implementation, not permission.
 	 * Evaluate native policy for the actual approving WordPress identity.
 	 * Sensitive actions and system updates require separate contracts.
 	 *
-	 * @param array $action Native registry metadata.
+	 * @param array  $action Native registry metadata.
 	 * @param int    $owner WordPress owner identity.
 	 * @param string $name Registered native action name.
 	 * @return bool Whether the descriptor is eligible for routine approval.
 	 */
 	private static function eligible( array $action, int $owner, string $name = '' ): bool {
-		if ( $owner <= 0 || ! get_userdata( $owner ) || ! user_can( $owner, 'manage_options' ) ||
+		if ( in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ) ||
+			$owner <= 0 || ! get_userdata( $owner ) || ! user_can( $owner, 'manage_options' ) ||
 			Policy::publicRepositoryContext() ) {
 			return false;
 		}
 		// Sensitive and system-update actions remain unavailable unless their
 		// distinct site-side gates are explicitly enabled by the owner/operator.
-		if ( $action['sensitive'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_SENSITIVE' ) ) {
+		if ( $action['sensitive'] && ! self::explicit_flag( 'WPCONNECTOR_ALLOW_SENSITIVE' ) ) {
 			return false;
 		}
-		if ( $action['system_update'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES' ) ) {
+		if ( $action['system_update'] && ! self::explicit_flag( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES' ) ) {
 			return false;
 		}
 		if ( $action['privileged'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_PRIVILEGED' ) ) {

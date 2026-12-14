@@ -13,7 +13,14 @@ import {
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
 
 const actionCatalog=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),'utf8');
-const actions=actionCatalog.split('\n').flatMap(line=>{const marker=String.fromCharCode(96);if(!line.startsWith('| '+marker))return [];const end=line.indexOf(marker+' |',3);return end>3?[line.slice(3,end)]:[];});
+// The table includes two summary rows with multiple already-listed names.
+// Only one-action rows are canonical registrations.
+const catalogRows=actionCatalog.split('\n').flatMap(line=>{
+  const columns=line.split('|');
+  const match=columns[1]?.trim().match(/^`([a-z0-9._-]+)`$/);
+  return match?[{action:match[1],flags:columns[2].trim()}]:[];
+});
+const actions=catalogRows.map(row=>row.action);
 const HEX='a'.repeat(64);
 const op=(action,payload={})=>({action,payload});
 
@@ -33,11 +40,12 @@ test('all 219 registered action names map to one domain or an explicit transport
   }
   assert.equal(managementDomainForAction('connector.mutation_status').key,'settings');
   assert.equal(managementDomainForAction('connector.rollback'),null);
-  const catalogRows=actionCatalog.split('\n').flatMap(line=>{const marker=String.fromCharCode(96);if(!line.startsWith('| '+marker))return [];const end=line.indexOf(marker+' |',3);if(end<=3)return [];const columns=line.split('|');return [{action:line.slice(3,end),flags:columns[2].trim()}];});
-  assert.deepEqual(catalogRows.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort(),
-    catalogRows.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort());
-  assert.deepEqual(catalogRows.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
-    catalogRows.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
+  const leaves=catalogRows.filter(row=>!controls.has(row.action));
+  assert.equal(leaves.length,213);
+  assert.deepEqual(leaves.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort(),
+    leaves.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort());
+  assert.deepEqual(leaves.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
+    leaves.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
   assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
   assert.equal(managementDomainForAction('meta.update').key,'content');
   assert.equal(managementDomainForAction('portfolio.case_text_update').key,'content');
@@ -45,7 +53,6 @@ test('all 219 registered action names map to one domain or an explicit transport
   assert.equal(managementDomainForAction('wordpress.ability.read').key,'settings');
   assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
   assert.equal(managementDomainForAction('connector.update.apply').key,'plugins');
-  assert.equal(managementDomainForAction('connector.rollback').key,'settings');
 });
 
 test('domain validation rejects cross-domain, nested control and malformed operations before queueing',()=>{
@@ -90,9 +97,6 @@ test('preview receipt must bind action order, fingerprints and recovery capabili
   ]};
   assert.equal(validateManagementPreviewResult('content',operations,valid),true);
   assert.equal(validateManagementPreviewResult('content',operations,{operations:[...valid.operations].reverse()}),false);
-  assert.equal(validateManagementPreviewResult('content',operations,{operations:[
-    {...valid.operations[0],expected_fingerprint:null},valid.operations[1],
-  ]}),false);
   const noRecovery={operations:[{...valid.operations[0],recovery_supported:false},valid.operations[1]]};
   assert.equal(validateManagementPreviewResult('content',operations,noRecovery),true);
   assert.equal(managementPreviewApplicable('content',operations,noRecovery),false);

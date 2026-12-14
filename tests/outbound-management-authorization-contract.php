@@ -88,6 +88,9 @@ namespace {
 	$GLOBALS['binding'] = str_repeat( 'b', 32 );
 	Policy::setPublicRepositoryContext( false );
 	putenv( 'WPCONNECTOR_ALLOW_WRITES=true' );
+	putenv( 'WPCONNECTOR_ALLOW_PRIVILEGED=false' );
+	putenv( 'WPCONNECTOR_ALLOW_SENSITIVE' );
+	putenv( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES' );
 	$r = fixture_registry();
 	$blocked = false;
 	try { Policy::assertOptionKeyAllowed( Grant::OPTION ); } catch ( RuntimeException $e ) { $blocked = true; }
@@ -98,6 +101,12 @@ namespace {
 	foreach ( array( array( '*' ), array( 'missing.action' ), array( 'post.list', 'post.list' ), array( 'system.update' ), array( 'secret.read' ), array( array( 'post.list' ) ) ) as $invalid ) {
 		check_grant( ! Grant::approve( $r, $invalid ), 'Invalid or separate approval action denied' );
 	}
+	putenv( 'WPCONNECTOR_ALLOW_SENSITIVE=true' );
+	putenv( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES=true' );
+	check_grant( Grant::catalog( $r )['secret.read']['eligible'] && Grant::catalog( $r )['system.update']['eligible'], 'Explicit high-risk server opt-ins enable only eligibility' );
+	check_grant( null === Grant::authorization( $r, 'secret.read' ) && null === Grant::authorization( $r, 'system.update' ), 'Server flags never create local action consent' );
+	putenv( 'WPCONNECTOR_ALLOW_SENSITIVE' );
+	putenv( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES' );
 	check_grant( Grant::approve( $r, array( 'post.list', 'post.update' ) ), 'Explicit selected names' );
 	$a = Grant::authorization( $r, 'post.update' );
 	check_grant( is_array( $a ) && 42 === $a['owner'] && 64 === strlen( $a['epoch'] ), 'Current bounded local grant' );
@@ -157,6 +166,7 @@ namespace {
 		return array( 'code' => 200, 'headers' => array( 'content-type' => 'application/json', 'x-wp-read-signature' => $signature ), 'body' => $body );
 	}
 	check_grant( Grant::revoke(), 'Retire first fixture grant' );
+	putenv( 'WPCONNECTOR_ALLOW_PRIVILEGED' );
 	$site_pair = sodium_crypto_sign_keypair();
 	$server_pair = sodium_crypto_sign_keypair();
 	$GLOBALS['fixture_keys'] = array( sodium_crypto_sign_secretkey( $site_pair ), sodium_crypto_sign_publickey( $server_pair ) );
@@ -219,6 +229,22 @@ namespace {
 	$bad = $job;
 	unset( $bad['payload'] );
 	check_grant( null === $verify( $bad, $allowed ), 'Signed write without payload rejected' );
+	$batch = $job;
+	$batch['action'] = 'connector.batch';
+	$batch['mode'] = 'preview';
+	$batch['confirm'] = false;
+	$batch['payload'] = array( 'operations' => array( array( 'action' => 'post.update', 'payload' => array( 'content' => str_repeat( 'x', 3000 ) ) ) ) );
+	$batch_grants = array( 'connector.batch' => $allowed['site.identity.update'], 'post.update' => $allowed['site.identity.update'] );
+	check_grant( $batch === $verify( $batch, $batch_grants ), 'Signed preview over 2 KiB with explicit false confirmation accepted' );
+	$bad = $batch;
+	unset( $bad['confirm'] );
+	check_grant( null === $verify( $bad, $batch_grants ), 'Unsigned confirmation assumption refused' );
+	$bad = $batch;
+	$bad['mode'] = 'apply';
+	check_grant( null === $verify( $bad, $batch_grants ), 'Apply without confirmation refused' );
+	$bad['confirm'] = true;
+	check_grant( $bad === $verify( $bad, $batch_grants ), 'Explicitly confirmed signed apply accepted at envelope boundary' );
+	check_grant( null === $verify( $batch, array( 'connector.batch' => $batch_grants['connector.batch'] ) ), 'Batch transport permission alone cannot authorize a leaf' );
 	echo "PASS: native signed management inventory, actual catalog, bounded projection, wrong lease and revoked grant denial; bounded signed write envelope\n";
 
 	// Independent inventory extension: signed reads only, fixed queries and

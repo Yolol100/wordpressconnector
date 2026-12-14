@@ -99,7 +99,7 @@ final class OutboundManagementRead {
 				! sodium_crypto_sign_verify_detached( $signature, self::DOMAIN . "\njob\n" . $body, $server_key ) ) {
 				return null;
 			}
-			$job  = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
+			$job = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
 			if ( ! is_array( $job ) || ( 'connector.batch' !== ( $job['action'] ?? null ) && strlen( $body ) > 2048 ) ) {
 				return null;
 			}
@@ -111,8 +111,10 @@ final class OutboundManagementRead {
 				}
 			} elseif ( is_array( $job ) && 'connector.batch' === ( $job['action'] ?? null ) ) {
 				$keys[] = 'mode';
+				$keys[] = 'confirm';
 				$keys[] = 'payload';
 				if ( ! in_array( $job['mode'] ?? null, array( 'preview', 'apply' ), true ) ||
+					! is_bool( $job['confirm'] ?? null ) || ( 'apply' === $job['mode'] && ! $job['confirm'] ) ||
 					! self::valid_execution_payload( $job['payload'] ?? null, $job['mode'], $grants ) ) {
 					return null;
 				}
@@ -347,7 +349,7 @@ final class OutboundManagementRead {
 					'sensitive'           => $descriptor['sensitive'],
 					'system_update'       => $descriptor['system_update'],
 					'capability'          => $descriptor['capability'],
-					'transport_supported' => in_array( $name, self::ACTIONS, true ),
+					'transport_supported' => ! in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ),
 					'approved'            => isset( $active[ $name ] ),
 				);
 			}
@@ -482,6 +484,10 @@ final class OutboundManagementRead {
 						if ( OutboundManagementAuthorization::authorization( $registry, $operation['action'] ) !== $active[ $operation['action'] ] ) {
 							return;
 						}
+						$descriptor = $registry->descriptor( $operation['action'] );
+						if ( ( ! empty( $descriptor['sensitive'] ) || ! empty( $descriptor['system_update'] ) ) && ! $job['confirm'] ) {
+							return;
+						}
 					}
 					$id   = 'management-exec-' . $job['job'];
 					$data = $runner->run(
@@ -492,7 +498,7 @@ final class OutboundManagementRead {
 								'action'     => 'connector.batch',
 								'payload'    => $job['payload'],
 								'dry_run'    => 'preview' === $job['mode'],
-								'confirm'    => true,
+								'confirm'    => $job['confirm'],
 							)
 						),
 						array( 'management_execution' => true )

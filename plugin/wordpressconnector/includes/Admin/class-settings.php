@@ -304,12 +304,12 @@ final class Settings {
 				checked( null !== $grant && get_current_user_id() === $grant['owner'] );
 				echo '> <code>' . esc_html( $action ) . '</code>';
 				if ( 'connector.batch' === $action ) {
-				echo ' — ' . esc_html__( 'Transport voor goedgekeurde acties; voert zelf geen inhoudswijziging uit.', 'wordpressconnector' );
-			} elseif ( OutboundManagementWrite::ACTION === $action ) {
-				echo ' — ' . esc_html__( 'Sitetitel en slogan wijzigen met fingerprint, snapshot en readback.', 'wordpressconnector' );
-			} elseif ( isset( $read_labels[ $action ] ) ) {
-				echo ' — ' . esc_html( $read_labels[ $action ] );
-			}
+					echo ' — ' . esc_html__( 'Transport voor goedgekeurde acties; voert zelf geen inhoudswijziging uit.', 'wordpressconnector' );
+				} elseif ( OutboundManagementWrite::ACTION === $action ) {
+					echo ' — ' . esc_html__( 'Sitetitel en slogan wijzigen met fingerprint, snapshot en readback.', 'wordpressconnector' );
+				} elseif ( isset( $read_labels[ $action ] ) ) {
+					echo ' — ' . esc_html( $read_labels[ $action ] );
+				}
 				if ( ! empty( $descriptor['sensitive'] ) ) {
 					echo ' — ' . esc_html__( 'Gevoelige gegevens: afzonderlijke OAuth-toestemming en serverbeleid vereist.', 'wordpressconnector' );
 				} elseif ( ! empty( $descriptor['system_update'] ) ) {
