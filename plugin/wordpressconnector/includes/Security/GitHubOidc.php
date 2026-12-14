@@ -27,14 +27,15 @@ final class GitHubOidc {
 	private const JWKS_URL             = 'https://token.actions.githubusercontent.com/.well-known/jwks';
 	private const REPOSITORY_OWNER_ID  = '22932777';
 	private const TRUSTED_RUNTIMES     = array(
-		'Yolol100/wordpressconnector' => array(
+		'Yolol100/wordpressconnector'                 => array(
 			'repository_id' => '1341990468',
 			'workflow_ref'  => 'Yolol100/wordpressconnector/.github/workflows/wordpress-zero-config-execute.yml@refs/heads/main',
 			'visibility'    => array( 'public', 'private' ),
 		),
-		'Yolol100/Wordpress'          => array(
-			'repository_id' => '933904076',
-			'workflow_ref'  => 'Yolol100/Wordpress/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+		'Yolol100/webactueel-wordpress-control-plane' => array(
+			'repository_id' => '1496408450',
+			'workflow_ref'  => 'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+			'workflow_sha'  => '4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
 			'visibility'    => array( 'private' ),
 		),
 	);
@@ -138,6 +139,9 @@ final class GitHubOidc {
 			'event_name'          => 'workflow_dispatch',
 			'runner_environment'  => 'github-hosted',
 		);
+		if ( isset( $runtime['workflow_sha'] ) ) {
+			$expected['workflow_sha'] = (string) $runtime['workflow_sha'];
+		}
 		foreach ( $expected as $name => $value ) {
 			if ( ! isset( $claims[ $name ] ) || ! is_scalar( $claims[ $name ] ) || ! hash_equals( $value, (string) $claims[ $name ] ) ) {
 				throw new RuntimeException( 'GitHub OIDC claim is not trusted: ' . esc_html( $name ) . '.' );

@@ -7,8 +7,8 @@ The GitHub runtime is zero-config but not unauthenticated. `wordpress-zero-confi
 - issuer `https://token.actions.githubusercontent.com`;
 - RS256 signature against GitHub JWKS;
 - audience equal to this site's connector REST namespace;
-- repository is exactly one trusted runtime: public `Yolol100/wordpressconnector` or private `Yolol100/Wordpress`;
-- immutable repository ID matches that runtime (`1341990468` public, `933904076` private);
+- repository is exactly one trusted runtime: public `Yolol100/wordpressconnector` or private `Yolol100/webactueel-wordpress-control-plane`;
+- immutable repository ID matches that runtime (`1341990468` public, `1496408450` private);
 - immutable owner ID `22932777`;
 - ref `refs/heads/main`;
 - exact trusted workflow ref (`wordpress-zero-config-execute.yml` in the public repo, `wordpressconnector-zero-config-execute.yml` in the private control plane);
@@ -69,7 +69,7 @@ The native MCP route reuses the existing REST authorization callback. It does no
 
 ## Private control-plane mode
 
-The pinned `Yolol100/Wordpress` runtime is eligible for the private trust boundary **only when GitHub reports `repository_visibility=private`**. The repository was public when checked on 2026-10-14; therefore its privileged private action route is currently unavailable. Do not disable the visibility gate, export private results to it, or treat an OIDC transport success as private authorization. Its OIDC token must identify repository ID `933904076`, owner ID `22932777`, `refs/heads/main`, the exact `wordpressconnector-zero-config-execute.yml` workflow, `workflow_dispatch`, GitHub-hosted runner and `repository_visibility=private`. In this mode the public action allowlist is not applied, so the full registered connector action catalog can be used. This does not bypass connector security: mutations still require confirmation, action capabilities remain authoritative, sensitive actions remain confirmation-gated, stale-state/idempotency rules stay active, and filesystem/package operations retain their own bounds.
+The dedicated `Yolol100/webactueel-wordpress-control-plane` repository is private and is eligible for the private trust boundary **only when GitHub reports `repository_visibility=private`**. Its OIDC token must identify repository ID `1496408450`, owner ID `22932777`, `refs/heads/main`, the exact `wordpressconnector-zero-config-execute.yml` workflow, workflow SHA `4337cb9b09da8838daf68a8d0910785a1ad9a1e5`, `workflow_dispatch`, a GitHub-hosted runner and `repository_visibility=private`. The older `Yolol100/Wordpress` repository is public and is no longer trusted for private execution. Do not disable the visibility gate or export private results to a public repository. In this mode the public action allowlist is not applied, so the full registered connector action catalog can be used. This does not bypass connector security: mutations still require confirmation, action capabilities remain authoritative, sensitive actions remain confirmation-gated, stale-state/idempotency rules stay active, and filesystem/package operations retain their own bounds.
 
 ## Public repository mode
 
