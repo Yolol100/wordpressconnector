@@ -15,6 +15,10 @@ if ( ! Cowboy_MCP_Tools::domain_available( __FILE__ ) ) {
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_woo_get_shipping_zone', '[WooCommerce] Read one exact shipping zone, locations and method labels/status; omits shipping settings and credentials.', [ 'zone_id' => [ 'type' => 'integer', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
+        Cowboy_MCP_Tools::tool( 'wp_woo_list_tax_classes', '[WooCommerce] Read native standard and additional tax classes; no rates or settings writes.', [], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_woo_get_tax_rates', '[WooCommerce] List tax rates by tax class with pagination.', [
             'tax_class' => [ 'type' => 'string',  'description' => 'Tax class slug (empty string for standard)', 'default' => '' ],
             'per_page'  => [ 'type' => 'integer', 'description' => 'Results per page (max 100)', 'default' => 50 ],
@@ -129,6 +133,26 @@ return [
     ],
 
     'handlers' => [
+        'wp_woo_get_shipping_zone' => static function ( array $a ): array|WP_Error {
+            $id = $a['zone_id'] ?? null;
+            if ( ! is_int( $id ) || $id < 0 ) return new WP_Error( 'invalid_params', 'Nonnegative integer shipping zone ID required.' );
+            if ( ! current_user_can( 'manage_woocommerce' ) ) return new WP_Error( 'forbidden', 'WooCommerce management capability required.' );
+            $zone = WC_Shipping_Zones::get_zone( $id );
+            if ( ! $zone instanceof WC_Shipping_Zone || (int) $zone->get_id() !== $id ) return new WP_Error( 'not_found', 'Exact shipping zone not found.' );
+            $locs = $zone->get_zone_locations(); $methods = $zone->get_shipping_methods();
+            if ( count( $locs ) > 1000 || count( $methods ) > 1000 ) return new WP_Error( 'content_limit', 'Shipping zone exceeds read limit.' );
+            return [ 'id' => $id, 'name' => $zone->get_zone_name(), 'locations' => array_map( static fn($loc) => [ 'code' => $loc->code, 'type' => $loc->type ], $locs ), 'methods' => array_values( array_map( static fn($m) => [ 'id' => $m->id, 'instance' => (int) $m->instance_id, 'title' => $m->title, 'enabled' => $m->enabled ], $methods ) ) ];
+        },
+
+        'wp_woo_list_tax_classes' => static function ( array $a ): array|WP_Error {
+            if ( $a || ! current_user_can( 'manage_woocommerce' ) ) return new WP_Error( 'forbidden', 'WooCommerce management capability required.' );
+            $classes = [ [ 'name' => 'Standard', 'slug' => '' ] ];
+            $extra = WC_Tax::get_tax_classes();
+            if ( count( $extra ) > 1000 ) return new WP_Error( 'content_limit', 'Tax class inventory exceeds limit.' );
+            foreach ( $extra as $name ) $classes[] = [ 'name' => (string) $name, 'slug' => sanitize_title( $name ) ];
+            return [ 'classes' => $classes ];
+        },
+
         'wp_woo_get_tax_rates' => function ( array $a ): array {
             global $wpdb;
 

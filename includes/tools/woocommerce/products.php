@@ -178,6 +178,10 @@ if ( ! Cowboy_MCP_Tools::domain_available( __FILE__ ) ) {
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_woo_get_variation', '[WooCommerce] Read one exact variation and verify its variable parent. Reuses native product projection.', [ 'product_id' => [ 'type' => 'integer', 'required' => true ], 'variation_id' => [ 'type' => 'integer', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
+        Cowboy_MCP_Tools::tool( 'wp_woo_list_attributes', '[WooCommerce] Read global product attribute definitions from the native WooCommerce registry; no product-specific values or writes.', [], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_woo_list_products', '[WooCommerce] List WooCommerce products with filtering by status, type, category, tag, SKU, or search term. Supports pagination.', [
             'status'   => [ 'type' => 'string',  'description' => 'Product status: publish, draft, pending, private, trash, any', 'default' => 'any' ],
             'type'     => [ 'type' => 'string',  'description' => 'Product type: simple, variable, grouped, external', ],
@@ -435,6 +439,25 @@ return [
     ],
 
     'handlers' => [
+        'wp_woo_get_variation' => static function ( array $a ): array|WP_Error {
+            $pid = $a['product_id'] ?? null; $vid = $a['variation_id'] ?? null;
+            if ( ! is_int( $pid ) || ! is_int( $vid ) || $pid < 1 || $vid < 1 ) return new WP_Error( 'invalid_params', 'Positive integer parent and variation IDs required.' );
+            if ( ! current_user_can( 'manage_woocommerce' ) || ! current_user_can( 'read_post', $pid ) || ! current_user_can( 'read_post', $vid ) ) return new WP_Error( 'forbidden', 'WooCommerce product access required.' );
+            $p = wc_get_product( $pid ); $v = wc_get_product( $vid );
+            if ( ! $p || ! $p->is_type( 'variable' ) || ! $v instanceof WC_Product_Variation || (int) $v->get_parent_id() !== $pid || (int) $v->get_id() !== $vid ) return new WP_Error( 'not_found', 'Exact variation/parent pair not found.' );
+            return cowboy_mcp_woo_format_product( $v );
+        },
+
+        'wp_woo_list_attributes' => static function ( array $a ): array|WP_Error {
+            if ( $a || ! current_user_can( 'manage_woocommerce' ) ) return new WP_Error( 'forbidden', 'WooCommerce management capability required.' );
+            $all = wc_get_attribute_taxonomies();
+            if ( count( $all ) > 1000 ) return new WP_Error( 'content_limit', 'Attribute inventory exceeds read limit.' );
+            $rows = [];
+            foreach ( $all as $x ) $rows[] = [ 'id' => (int) $x->attribute_id, 'name' => $x->attribute_name, 'label' => $x->attribute_label, 'type' => $x->attribute_type, 'orderby' => $x->attribute_orderby, 'public' => (bool) $x->attribute_public ];
+            usort( $rows, static fn($a,$b) => $a['id'] <=> $b['id'] );
+            return [ 'attributes' => $rows ];
+        },
+
         'wp_woo_list_products' => function ( array $a ): array {
             $per_page = min( max( (int) ( $a['per_page'] ?? 20 ), 1 ), 100 );
             $page     = max( (int) ( $a['page'] ?? 1 ), 1 );

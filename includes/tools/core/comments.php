@@ -3,6 +3,8 @@ defined( 'ABSPATH' ) || exit;
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_get_comment', '[Comments] Read one exact ordinary comment or review; omits contact details, IP, private order notes and other internal comment types.', [ 'comment_id' => [ 'type' => 'integer', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_list_comments', '[Comments] List comments, product reviews, pingbacks and trackbacks with filtering and pagination. WooCommerce reviews carry rating and verified fields.', [
             'post_id'      => [ 'type' => 'integer', 'description' => 'Filter by post ID. Pass a product ID to list only that product\'s reviews.' ],
             'type'         => [ 'type' => 'string',  'description' => 'Filter by comment type: "comment" (visitor comments), "review" (WooCommerce product reviews), "pingback", "trackback", "pings" (pingbacks and trackbacks), "all" (every type), or a custom type registered by a plugin. Omit to return comments and reviews together.' ],
@@ -58,6 +60,23 @@ return [
     ],
 
     'handlers' => [
+        'wp_get_comment' => static function ( array $a ): array|WP_Error {
+            $id = $a['comment_id'] ?? null;
+            if ( ! is_int( $id ) || $id < 1 ) return new WP_Error( 'invalid_params', 'Positive integer comment ID required.' );
+            if ( ! current_user_can( 'moderate_comments' ) ) return new WP_Error( 'forbidden', 'Comment moderation capability required.' );
+            $c = get_comment( $id );
+            if ( ! $c instanceof WP_Comment || ! in_array( $c->comment_type, [ '', 'comment', 'pingback', 'trackback', 'review' ], true ) ) return new WP_Error( 'not_found', 'Ordinary comment not found.' );
+            $p = get_post( (int) $c->comment_post_ID );
+            if ( ! $p || ! in_array( $p->post_type, [ 'post', 'page', 'product' ], true ) || ! current_user_can( 'read_post', $p->ID ) ) return new WP_Error( 'forbidden', 'Comment target is not permitted.' );
+            if ( strlen( $c->comment_content ) > 65536 ) return new WP_Error( 'content_limit', 'Comment exceeds the exact read limit.' );
+            $row = [ 'comment_id' => $id, 'post_id' => (int) $c->comment_post_ID, 'author' => Cowboy_MCP_Security::scrub_secrets( $c->comment_author ), 'content' => Cowboy_MCP_Security::scrub_secrets( $c->comment_content ), 'date' => $c->comment_date_gmt, 'status' => wp_get_comment_status( $c ), 'parent' => (int) $c->comment_parent, 'type' => $c->comment_type ?: 'comment' ];
+            if ( $row['type'] === 'review' ) {
+                $rating = get_comment_meta( $id, 'rating', true );
+                $row['rating'] = $rating !== '' ? (int) $rating : null;
+            }
+            return $row;
+        },
+
 
         'wp_list_comments' => function ( array $a ): array {
             $per_page = min( max( (int) ( $a['per_page'] ?? 20 ), 1 ), 100 );

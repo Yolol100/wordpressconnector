@@ -95,6 +95,8 @@ function cowboy_mcp_menu_set_locations( int $menu_id, array $locations ): array 
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_get_menu', '[Menus] Read one exact classic menu with existing item IDs, flat parent/position projection and theme locations; no rewrite.', [ 'menu_id' => [ 'type' => 'integer', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_list_menus', '[Menus] List classic navigation menus, registered theme locations, and their assignments. If is_block_theme is true the active theme renders navigation from wp_navigation posts instead — edit those with wp_list_posts / wp_update_post (post_type: wp_navigation).', [], [
             'title'           => 'List Menus',
             'readOnlyHint'    => true,
@@ -159,6 +161,23 @@ return [
     ],
 
     'handlers' => [
+        'wp_get_menu' => static function ( array $a ): array|WP_Error {
+            $id = $a['menu_id'] ?? null;
+            if ( ! is_int( $id ) || $id < 1 ) return new WP_Error( 'invalid_params', 'Positive integer menu ID required.' );
+            if ( ! current_user_can( 'edit_theme_options' ) ) return new WP_Error( 'forbidden', 'Menu capability required.' );
+            $m = wp_get_nav_menu_object( $id );
+            if ( ! $m || (int) $m->term_id !== $id ) return new WP_Error( 'not_found', 'Exact classic menu not found.' );
+            $items = wp_get_nav_menu_items( $id ) ?: [];
+            if ( count( $items ) > 1000 ) return new WP_Error( 'content_limit', 'Menu exceeds the exact read limit.' );
+            $rows = [];
+            foreach ( $items as $item ) {
+                $rows[] = [ 'db_id' => (int) $item->db_id, 'parent_id' => (int) $item->menu_item_parent, 'position' => (int) $item->menu_order, 'title' => Cowboy_MCP_Security::scrub_secrets( $item->title ), 'url' => Cowboy_MCP_Security::redact_url_query( $item->url ), 'type' => $item->type, 'object' => $item->object, 'object_id' => (int) $item->object_id, 'target' => $item->target, 'classes' => array_values( array_filter( (array) $item->classes ) ) ];
+            }
+            $locations = [];
+            foreach ( get_nav_menu_locations() as $location => $held ) if ( (int) $held === $id ) $locations[] = $location;
+            return [ 'menu_id' => $id, 'name' => $m->name, 'slug' => $m->slug, 'locations' => $locations, 'items' => $rows, 'is_block_theme' => wp_is_block_theme() ];
+        },
+
 
         'wp_list_menus' => function ( array $a ): array|WP_Error {
             if ( ! current_user_can( 'edit_theme_options' ) ) {

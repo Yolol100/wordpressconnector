@@ -92,6 +92,8 @@ function cowboy_mcp_user_demotes_last_admin( WP_User $target, string $new_role )
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_list_roles', '[Users] Read role definitions and enabled capabilities for this site only, without users or credentials.', [], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_list_users', '[Users] List WordPress users with filtering and pagination.', [
             'search'   => [ 'type' => 'string',  'description' => 'Search across login, email, display name, and URL' ],
             'role'     => [ 'type' => 'string',  'description' => 'Filter by role slug (e.g. editor, subscriber)' ],
@@ -170,6 +172,19 @@ return [
         ]),
     ],
     'handlers' => [
+        'wp_list_roles' => static function ( array $a ): array|WP_Error {
+            if ( $a || ! current_user_can( Cowboy_MCP_Security::admin_capability() ) || ! current_user_can( 'list_users' ) ) return new WP_Error( 'forbidden', 'Administrator role inventory required.' );
+            $roles = wp_roles()->roles; $out = [];
+            if ( count( $roles ) > 200 ) return new WP_Error( 'content_limit', 'Role inventory exceeds the limit.' );
+            foreach ( $roles as $slug => $role ) {
+                $caps = array_keys( array_filter( (array) ( $role['capabilities'] ?? [] ) ) );
+                if ( count( $caps ) > 2000 ) return new WP_Error( 'content_limit', 'Role capability inventory exceeds the limit.' );
+                sort( $caps, SORT_STRING );
+                $out[] = [ 'role' => $slug, 'name' => (string) ( $role['name'] ?? '' ), 'capabilities' => $caps ];
+            }
+            return [ 'site_id' => get_current_blog_id(), 'roles' => $out ];
+        },
+
 
         'wp_list_users' => function ( array $a ): array|WP_Error {
             if ( ! current_user_can( 'list_users' ) ) {

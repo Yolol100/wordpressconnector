@@ -359,6 +359,53 @@ try {
     if($origCss instanceof WP_Post){wp_update_custom_css_post($origRaw,['stylesheet'=>$stylesheet,'preprocessed'=>$origPre]);}
     elseif($cssId>0){wp_delete_post($cssId,true);remove_theme_mod('custom_css_post_id');}
   }
+  // Exact read routes, real HTTP; independent fixtures and negative targets.
+  $post=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'WA Exact Reads','post_content'=>'WA fixture'],true);
+  if(is_wp_error($post)||!$post)throw new RuntimeException('Read fixture failed');
+  $term=wp_insert_term('WA Exact '.bin2hex(random_bytes(3)),'category');
+  $termId=is_wp_error($term)?0:(int)$term['term_id'];
+  $comment=wp_insert_comment(['comment_post_ID'=>$post,'comment_author'=>'WA fixture','comment_author_email'=>'private@example.invalid','comment_author_IP'=>'192.0.2.20','comment_content'=>'WA ordinary comment','comment_approved'=>1,'comment_type'=>'comment']);
+  $attachment=wp_insert_attachment(['post_title'=>'WA image','post_mime_type'=>'image/png','post_status'=>'inherit','post_parent'=>$post],false,$post,true);
+  $menu=wp_create_nav_menu('WA exact menu '.bin2hex(random_bytes(3)));
+  $menuItem=is_wp_error($menu)?0:wp_update_nav_menu_item($menu,0,['menu-item-title'=>'WA custom','menu-item-url'=>'https://qa.invalid/fixture','menu-item-type'=>'custom','menu-item-status'=>'publish']);
+  $cronHook='wa_qa_exact_read';$cronAt=time()+7200;$cronArgs=['private@example.invalid'];
+  wp_schedule_single_event($cronAt,$cronHook,$cronArgs);
+  try{
+    if(!$termId||!$comment||is_wp_error($attachment)||!$attachment||is_wp_error($menu)||is_wp_error($menuItem)||!$menuItem)throw new RuntimeException('Exact read fixture incomplete');
+    $r=calltool($read,'wp_get_term',['term_id'=>$termId,'taxonomy'=>'category']);
+    expect($r['ok']&&($r['data']['term_id']??null)===$termId&&($r['data']['taxonomy']??null)==='category','exact_term_read');
+    expect(!calltool($read,'wp_get_term',['term_id'=>$termId,'taxonomy'=>'post_tag'])['ok'],'exact_term_wrong_taxonomy_denied');
+    $r=calltool($read,'wp_get_comment',['comment_id'=>(int)$comment]);
+    expect($r['ok']&&($r['data']['comment_id']??null)===(int)$comment&&($r['data']['content']??null)==='WA ordinary comment'&&!array_key_exists('author_email',$r['data'])&&!str_contains(wp_json_encode($r['data']),'192.0.2.20'),'exact_comment_safe_read');
+    $r=calltool($read,'wp_get_media',['attachment_id'=>(int)$attachment]);
+    expect($r['ok']&&($r['data']['attachment_id']??null)===(int)$attachment&&($r['data']['title']??null)==='WA image'&&!array_key_exists('file',$r['data']),'exact_media_read');
+    expect(!calltool($read,'wp_get_media',['attachment_id'=>(int)$post])['ok'],'exact_media_wrong_type_denied');
+    $r=calltool($read,'wp_get_menu',['menu_id'=>(int)$menu]);
+    expect($r['ok']&&($r['data']['menu_id']??null)===(int)$menu&&array_column($r['data']['items']??[],'db_id')===[(int)$menuItem],'exact_menu_read_preserves_ids');
+    $r=calltool($read,'wp_get_option',['option_name'=>'blogname']);
+    expect($r['ok']&&($r['data']['value']??null)===get_option('blogname'),'allowlisted_option_read');
+    foreach(['cowboy_mcp_api_keys','admin_email','active_plugins'] as $opt)expect(!calltool($read,'wp_get_option',['option_name'=>$opt])['ok'],'protected_option_denied_'.$opt);
+    $r=calltool($read,'wp_site_identity_inspect');
+    expect($r['ok']&&array_keys($r['data']['fields']??[])===['blogname','blogdescription','timezone_string','WPLANG']&&($r['data']['fields']['blogname']??null)===get_option('blogname')&&strlen($r['data']['fingerprint']??'')===64,'exact_site_identity_read');
+    $r=calltool($read,'wp_get_theme_mod',['name'=>'nav_menu_locations']);
+    expect($r['ok']&&($r['data']['stylesheet']??null)===get_stylesheet()&&array_key_exists('value',$r['data']),'allowlisted_theme_mod_read');
+    expect(!calltool($read,'wp_get_theme_mod',['name'=>'arbitrary_secret'])['ok'],'arbitrary_theme_mod_denied');
+    $r=calltool($read,'wp_list_roles');
+    $roles=array_column($r['data']['roles']??[],'capabilities','role');
+    expect($r['ok']&&in_array('manage_options',$roles['administrator']??[],true)&&!in_array('manage_options',$roles['subscriber']??[],true),'native_roles_read');
+    $r=calltool($read,'wp_list_cron',['per_page'=>100]);
+    $events=$r['data']['events']??[];
+    expect($r['ok']&&in_array($cronHook,array_column($events,'hook'),true)&&!str_contains(wp_json_encode($r['data']),'private@example.invalid'),'native_cron_arguments_omitted');
+    expect(!calltool($read,'wp_list_cron',['per_page'=>101])['ok'],'native_cron_bound');
+    expect((int)wp_get_nav_menu_items($menu)[0]->db_id===(int)$menuItem&&get_comment($comment)->comment_author_email==='private@example.invalid','exact_reads_fixture_unchanged');
+  }finally{
+    wp_unschedule_event($cronAt,$cronHook,$cronArgs);
+    if(!is_wp_error($menu)&&$menu)wp_delete_nav_menu($menu);
+    if(!is_wp_error($attachment)&&$attachment)wp_delete_attachment($attachment,true);
+    if($comment)wp_delete_comment($comment,true);
+    if($termId)wp_delete_term($termId,'category');
+    wp_delete_post($post,true);
+  }
   // Native recovery policy: a new write is blocked by current policy; undo must obey it too.
   if(!is_file($path))file_put_contents($path,'/* original */');
   $sha=hash_file('sha256',$path);

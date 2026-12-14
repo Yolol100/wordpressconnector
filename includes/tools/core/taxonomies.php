@@ -3,6 +3,8 @@ defined( 'ABSPATH' ) || exit;
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_get_term', '[Taxonomies] Read one exact native taxonomy term; no arbitrary metadata.', [ 'term_id' => [ 'type' => 'integer', 'required' => true ], 'taxonomy' => [ 'type' => 'string', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_list_terms', '[Taxonomies] List taxonomy terms with filtering and pagination.', [
             'taxonomy'   => [ 'type' => 'string',  'description' => 'Taxonomy slug (e.g. category, post_tag, or custom)', 'required' => true ],
             'search'     => [ 'type' => 'string',  'description' => 'Search keyword' ],
@@ -56,6 +58,16 @@ return [
     ],
 
     'handlers' => [
+        'wp_get_term' => static function ( array $a ): array|WP_Error {
+            $tax = $a['taxonomy'] ?? null; $id = $a['term_id'] ?? null;
+            if ( ! is_string( $tax ) || $tax === '' || sanitize_key( $tax ) !== $tax || ! is_int( $id ) || $id < 1 ) return new WP_Error( 'invalid_params', 'Exact taxonomy and positive integer term ID required.' );
+            $obj = get_taxonomy( $tax );
+            if ( ! $obj || ! current_user_can( $obj->cap->manage_terms ) ) return new WP_Error( 'forbidden', 'Taxonomy is unavailable or not permitted.' );
+            $t = get_term( $id, $tax );
+            if ( ! $t instanceof WP_Term || (int) $t->term_id !== $id || $t->taxonomy !== $tax ) return new WP_Error( 'not_found', 'Exact term not found.' );
+            return [ 'term_id' => $id, 'taxonomy' => $tax, 'name' => $t->name, 'slug' => $t->slug, 'description' => Cowboy_MCP_Security::scrub_secrets( $t->description ), 'parent' => (int) $t->parent, 'count' => (int) $t->count ];
+        },
+
 
         'wp_list_terms' => function ( array $a ): array|WP_Error {
             $taxonomy = sanitize_key( $a['taxonomy'] );

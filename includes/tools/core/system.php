@@ -98,6 +98,8 @@ function cowboy_mcp_search_replace_plan( array $a ): array {
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_list_cron', '[System] List bounded scheduled WordPress events on this site. Omits callback arguments (may be sensitive); no event execution.', [ 'page' => [ 'type' => 'integer' ], 'per_page' => [ 'type' => 'integer' ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_site_info', '[System] Get comprehensive site information: WP version, active theme/plugins, PHP info, permalink structure, etc.', [], [ 'title' => 'Site Info', 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ], [
             'type' => 'object',
             'properties' => [
@@ -164,6 +166,21 @@ return [
 
     ],
     'handlers' => [
+        'wp_list_cron' => static function ( array $a ): array|WP_Error {
+            if ( ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ) return new WP_Error( 'forbidden', 'Administrator required.' );
+            $page = $a['page'] ?? 1; $limit = $a['per_page'] ?? 50;
+            if ( ! is_int( $page ) || ! is_int( $limit ) || $page < 1 || $page > 1000 || $limit < 1 || $limit > 100 ) return new WP_Error( 'invalid_params', 'Invalid event pagination.' );
+            $cron = _get_cron_array(); if ( ! is_array( $cron ) ) $cron = [];
+            $total = 0; $events = []; $offset = ($page - 1) * $limit;
+            ksort( $cron, SORT_NUMERIC );
+            foreach ( $cron as $ts => $hooks ) foreach ( (array) $hooks as $hook => $instances ) foreach ( (array) $instances as $event ) {
+                if ( ! is_array( $event ) ) continue;
+                if ( $total >= $offset && count( $events ) < $limit ) $events[] = [ 'hook' => Cowboy_MCP_Security::scrub_secrets( (string) $hook ), 'timestamp' => (int) $ts, 'schedule' => is_string( $event['schedule'] ?? null ) ? $event['schedule'] : null, 'interval' => isset( $event['interval'] ) ? (int) $event['interval'] : null ];
+                ++$total;
+            }
+            return [ 'site_id' => get_current_blog_id(), 'events' => $events, 'total' => $total, 'page' => $page, 'per_page' => $limit, 'arguments_omitted' => true ];
+        },
+
         'wp_site_info' => function ( array $a = [] ): array {
             $theme = wp_get_theme();
 

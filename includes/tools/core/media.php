@@ -306,6 +306,8 @@ function cowboy_mcp_media_process_image( string $tmp, string $name, array $a ) {
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_get_media', '[Media] Read exact attachment metadata with the same native projection as media list; no raw EXIF, storage path or arbitrary metadata.', [ 'attachment_id' => [ 'type' => 'integer', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_upload_media', '[Media] Upload a media file from a ChatGPT chat attachment, a remote URL, or base64 data. Images can be resized and converted (jpeg, png, webp, avif) on the way in. ChatGPT: pass the attached file as cowboy_run\'s top-level file input, not inside arguments.', cowboy_mcp_media_upload_properties(), [
             'title'           => 'Upload Media',
             'readOnlyHint'    => false,
@@ -360,6 +362,22 @@ return [
 
     ],
     'handlers' => [
+        'wp_get_media' => static function ( array $a ): array|WP_Error {
+            $id = $a['attachment_id'] ?? null;
+            if ( ! is_int( $id ) || $id < 1 ) return new WP_Error( 'invalid_params', 'Positive integer attachment ID required.' );
+            if ( ! current_user_can( 'upload_files' ) ) return new WP_Error( 'forbidden', 'Media library capability required.' );
+            $p = get_post( $id );
+            if ( ! $p instanceof WP_Post || $p->post_type !== 'attachment' || $p->post_status !== 'inherit' || ! current_user_can( 'read_post', $id ) ) return new WP_Error( 'not_found', 'Exact readable attachment not found.' );
+            if ( $p->post_parent > 0 && ! current_user_can( 'read_post', $p->post_parent ) ) return new WP_Error( 'forbidden', 'Attachment parent is not permitted.' );
+            $row = cowboy_mcp_format_attachment( $p );
+            foreach ( [ 'title', 'alt_text', 'caption', 'description' ] as $field ) {
+                if ( strlen( (string) $row[$field] ) > 65536 ) return new WP_Error( 'content_limit', 'Attachment metadata exceeds the read limit.' );
+                $row[$field] = Cowboy_MCP_Security::scrub_secrets( (string) $row[$field] );
+            }
+            if ( is_string( $row['url'] ) ) $row['url'] = Cowboy_MCP_Security::redact_url_query( $row['url'] );
+            return $row;
+        },
+
         'wp_upload_media' => function ( array $a ) {
 
             $checked = cowboy_mcp_media_check_args( $a );

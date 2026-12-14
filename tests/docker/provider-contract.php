@@ -81,6 +81,38 @@ try {
      if($ok){$r=calltool($key,'wp_edit_blocks',$args,$session);expect(!$r['ok'],'gutenberg_stale_hash_rejected');$r=calltool($key,'wp_undo_change',['change_id'=>$cid,'confirm'=>true],$session);clean_post_cache($id);expect($r['ok']&&get_post($id)->post_content===$old,'gutenberg_undo_native');}
    }
  });
+ section('woocommerce_exact_reads',function()use($key,$session){
+   $ro=Cowboy_MCP_Auth::generate_key('Woo exact read fixture',['mode'=>'read_only']);$read=$ro['key'];
+   $aid=0;$zone=null;$parent=null;$variation=null;
+   try{
+     $aid=wc_create_attribute(['name'=>'WA QA exact','slug'=>'waqa-exact','type'=>'select','order_by'=>'menu_order','has_archives'=>false]);
+     if(is_wp_error($aid)||!$aid)throw new RuntimeException('Attribute fixture failed');
+     $r=calltool($read,'wp_woo_list_attributes');
+     $attrs=array_column($r['data']['attributes']??[],'name','id');
+     expect($r['ok']&&($attrs[$aid]??null)==='waqa-exact','woo_native_global_attributes');
+     $r=calltool($read,'wp_woo_list_tax_classes');
+     $classes=$r['data']['classes']??[];
+     expect($r['ok']&&($classes[0]['slug']??null)===''&&count($classes)===1+count(WC_Tax::get_tax_classes()),'woo_native_tax_classes');
+     $zone=new WC_Shipping_Zone();$zone->set_zone_name('WA exact zone');$zone->add_location('NL','country');$zone->save();
+     $zid=(int)$zone->get_id();
+     $r=calltool($read,'wp_woo_get_shipping_zone',['zone_id'=>$zid]);
+     expect($r['ok']&&($r['data']['id']??null)===$zid&&($r['data']['locations'][0]['code']??null)==='NL','woo_exact_shipping_zone');
+     $r=calltool($read,'wp_woo_get_shipping_zone',['zone_id'=>0]);
+     expect($r['ok']&&($r['data']['id']??null)===0,'woo_rest_of_world_zone');
+     expect(!calltool($read,'wp_woo_get_shipping_zone',['zone_id'=>2147483647])['ok'],'woo_missing_shipping_zone_denied');
+     $parent=new WC_Product_Variable();$parent->set_name('WA exact variable');$parent->set_status('draft');$parent->save();
+     $variation=new WC_Product_Variation();$variation->set_parent_id($parent->get_id());$variation->set_regular_price('19.50');$variation->save();
+     $r=calltool($read,'wp_woo_get_variation',['product_id'=>(int)$parent->get_id(),'variation_id'=>(int)$variation->get_id()]);
+     expect($r['ok']&&($r['data']['id']??null)===(int)$variation->get_id()&&($r['data']['parent_id']??null)===(int)$parent->get_id()&&($r['data']['regular_price']??null)==='19.50','woo_exact_variation_parent');
+     expect(!calltool($read,'wp_woo_get_variation',['product_id'=>(int)$variation->get_id(),'variation_id'=>(int)$variation->get_id()])['ok'],'woo_wrong_variation_parent_denied');
+   }finally{
+     if($variation instanceof WC_Product_Variation)$variation->delete(true);
+     if($parent instanceof WC_Product_Variable)$parent->delete(true);
+     if($zone instanceof WC_Shipping_Zone&&$zone->get_id())$zone->delete(true);
+     if(is_int($aid)&&$aid>0)wc_delete_attribute($aid);
+     Cowboy_MCP_Auth::revoke_key($ro['id']);
+   }
+ });
  section('woocommerce',function()use($key,$session){
    global $fixturePosts;
    $r=calltool($key,'wp_woo_create_product',['name'=>'WA synthetic product','type'=>'simple','status'=>'draft','regular_price'=>'19.00','sku'=>'WA-QA-'.bin2hex(random_bytes(4)),'manage_stock'=>true,'stock_quantity'=>7],$session);

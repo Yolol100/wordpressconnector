@@ -214,6 +214,8 @@ function cowboy_mcp_custom_css_mutate( array $a, bool $patch ): array|WP_Error {
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_get_theme_mod', '[Themes] Read one nonsecret allowlisted active-theme modification. No arbitrary or inactive-theme setting access.', [ 'name' => [ 'type' => 'string', 'required' => true ] ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
+
         Cowboy_MCP_Tools::tool( 'wp_custom_css_inspect', '[Themes] Read stored WordPress Additional CSS for one exact installed stylesheet using Core custom_css APIs. Requires site administrator and edit_css. Does not read or modify theme files. Known secret-shaped values are redacted; only exact complete output includes a SHA-256.', [
             'stylesheet' => [ 'type' => 'string', 'description' => 'Exact installed stylesheet key; defaults to active theme when omitted' ],
         ], [
@@ -286,6 +288,19 @@ return [
     ],
 
     'handlers' => [
+        'wp_get_theme_mod' => static function ( array $a ): array|WP_Error {
+            if ( ! current_user_can( 'edit_theme_options' ) ) return new WP_Error( 'forbidden', 'Theme capability required.' );
+            $name = $a['name'] ?? null;
+            if ( ! is_string( $name ) || ! in_array( $name, [ 'custom_logo', 'background_color', 'header_textcolor', 'nav_menu_locations' ], true ) ) return new WP_Error( 'protected_option', 'Theme modification is outside the nonsecret allowlist.' );
+            $mods = get_theme_mods(); $v = is_array( $mods ) ? ( $mods[$name] ?? null ) : null;
+            if ( $name === 'nav_menu_locations' && $v !== null ) {
+                if ( ! is_array( $v ) || count( $v ) > 1000 ) return new WP_Error( 'provider_response', 'Unexpected menu locations.' );
+                foreach ( $v as $slug => $mid ) if ( ! is_string( $slug ) || ! is_numeric( $mid ) ) return new WP_Error( 'provider_response', 'Unexpected menu location value.' );
+                $v = array_map( 'intval', $v );
+            } elseif ( $v !== null && ( ! is_scalar( $v ) || strlen( (string) $v ) > 1024 ) ) return new WP_Error( 'provider_response', 'Unexpected theme modification value.' );
+            return [ 'stylesheet' => get_stylesheet(), 'name' => $name, 'exists' => $v !== null, 'value' => Cowboy_MCP_Security::redact_option_value( $v ) ];
+        },
+
 
         'wp_custom_css_inspect' => static function ( array $a ): array|WP_Error {
             if ( $denied = cowboy_mcp_custom_css_policy() ) return $denied;
