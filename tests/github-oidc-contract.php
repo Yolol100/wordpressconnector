@@ -287,23 +287,26 @@ $privateJwt=$token(array(
     'repository_id'=>'1496408450',
     'repository_visibility'=>'private',
     'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+    'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
 ));
 $privateUserId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$privateJwt)));
 if(1!==$privateUserId||Policy::publicRepositoryContext()){fwrite(STDERR,"Trusted private control-plane token was not accepted as private runtime.\n");exit(1);}
 
-// The trusted private executor is pinned to the commit that last changed its workflow file.
+// GitHub signs the commit at the selected workflow ref, including when the workflow file itself has not changed.
+// The previously pinned commit must fail closed after rotating the exact pin.
+foreach (array('4337cb9b09da8838daf68a8d0910785a1ad9a1e5', str_repeat('0', 40)) as $untrustedWorkflowSha) {
 try {
     $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
         'repository'=>'Yolol100/webactueel-wordpress-control-plane',
         'repository_id'=>'1496408450',
         'repository_visibility'=>'private',
         'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-        'workflow_sha'=>str_repeat('0', 40),
+        'workflow_sha'=>$untrustedWorkflowSha,
     )))));
     fwrite(STDERR,"Private control-plane accepted an unpinned workflow SHA.\n");exit(1);
 } catch (RuntimeException $e) {
     if (false === strpos($e->getMessage(), 'workflow_sha')) throw $e;
+}
 }
 // The former public Wordpress repository must not retain private trust.
 try {
@@ -332,7 +335,7 @@ try{
         'repository_id'=>'1496408450',
         'repository_visibility'=>'public',
         'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+    'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
     )))));
     fwrite(STDERR,"Private control-plane accepted public visibility.\n");exit(1);
 }catch(RuntimeException $e){if(false===strpos($e->getMessage(),'visibility'))throw $e;}
