@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {outboundPilot} from '../outbound-pilot-config.mjs';
+import {outboundPilot,outboundManagement} from '../outbound-pilot-config.mjs';
 import {STAGING} from '../staging-config.mjs';
 import {isRetiredEnrollmentClient,parseRetiredEnrollmentClients} from '../auth/src/enrollment-client-retirement.mjs';
 
@@ -58,4 +58,30 @@ test('switching profiles retains every previously dedicated enrollment client ex
     assert.throws(()=>parseRetiredEnrollmentClients(value));
   assert.throws(()=>outboundPilot({...env,...old,CENTRAL_OUTBOUND_BROWSER_CLIENT_ID:retired},true,primary,null));
   assert.throws(()=>outboundPilot({...env,...old,CENTRAL_STAGING_GITHUB_CLIENT_ID:retired},true,primary,null));
+});
+
+
+test('outbound management is default-off and staging-only',()=>{
+  assert.deepEqual(outboundManagement({},true,null),{read:false,write:false,client:null});
+  assert.deepEqual(outboundManagement({},false,null),{read:false,write:false,client:null});
+  const pilot=outboundPilot(env,true,primary,null);
+  const readEnv={...env,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID:'https://chatgpt.com/oauth/client.json'};
+  assert.deepEqual(outboundManagement(readEnv,true,pilot),{read:true,write:false,client:'https://chatgpt.com/oauth/client.json'});
+  assert.throws(()=>outboundManagement(readEnv,false,pilot),/staging/);
+  assert.throws(()=>outboundManagement(readEnv,true,null),/staging pilot/);
+});
+
+test('management write needs the read gate and the exact existing ChatGPT client',()=>{
+  const pilot=outboundPilot(env,true,primary,null);
+  const base={...env,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID:'https://chatgpt.com/oauth/client.json'};
+  assert.deepEqual(outboundManagement({...base,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'true'},true,pilot),
+    {read:true,write:true,client:'https://chatgpt.com/oauth/client.json'});
+  for(const patch of [
+    {CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'false',CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'true'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'enabled'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID:'OtherMcpClient123'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID:env.CENTRAL_OUTBOUND_BROWSER_CLIENT_ID},
+    {CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID:env.CENTRAL_STAGING_GITHUB_CLIENT_ID},
+  ]) assert.throws(()=>outboundManagement({...base,...patch},true,pilot));
 });
