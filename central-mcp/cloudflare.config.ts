@@ -63,6 +63,7 @@ export default defineConfig(({ mode, isPreview }) => {
         SITE_PRIVATE_VAULT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.vault}),
         SITE_PRIVATE_EGRESS_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.egress}),
       }:{}),
+      DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
       AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),
