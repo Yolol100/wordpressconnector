@@ -259,3 +259,11 @@ Verified by native HTTP [49207920456](https://github.com/Yolol100/wordpressconne
 - G→P: yoast.features.inspect, yoast.templates.inspect, yoast.site_representation.inspect, gtranslate.settings.inspect, auto_image_attributes.inspect, optimizer.settings.inspect. Shared wp_provider_settings_inspect uses fixed named profiles, installed active provider version checks and limited safe projection. All five actual providers pass their targeted read tests. No writes or legacy recovery equivalence; no effective frontend-state claim.
 
 Cumulative R=68, P=68, G=64, I=19, total 219. Historical audited rows remain pinned. This is incremental source/route evidence only; never count R as complete verified behavioral equivalence.
+
+## Guarded mutation delta — 2026-12-14
+
+- P→P: site.identity.update now has wp_site_identity_update, single existing title/tagline per operation only; exact four-field fingerprint and scoped undo. Timezone, locale, multi-field atomicity and legacy protocol differ.
+- G→P: post.literal_replace now has wp_post_literal_replace, native exact 1–25 literal matches in an ordinary publish/draft page with exact preview fingerprint and guarded recovery. No Elementor, password-protected pages or unsupported markup. Existing broad wp_search_replace remains distinct.
+- G→P: gtranslate.settings.update, auto_image_attributes.update, optimizer.settings.update now have shared wp_provider_setting_update with exact tested active versions and one existing allowlisted scalar, no Asset CleanUp write. Native tested four field transitions only. Existing other keys preserved, no generic raw settings or credentials returned or journaled; no full provider write/legacy restore equivalence.
+
+Evidence: [49210294956](https://github.com/Yolol100/wordpressconnector/actions/runs/49210294956), [49210701325](https://github.com/Yolol100/wordpressconnector/actions/runs/49210701325). Cumulative R=68/P=72/G=60/I=19, 219 total. R remains related route, not full behavioral equivalence. No production changes.
