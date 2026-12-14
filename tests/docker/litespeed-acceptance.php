@@ -63,12 +63,29 @@ try{
  qa($p['ok']&&!$p['cached']&&($p['data']['purge_dispatched']??false)===true,'target_mcp_purge_dispatch');
  $r=request($a['path']);qa(!hit($r)&&content_is($r,$a['new']),'target_purge_fresh_database_content');
  $r=request($b['path']);echo 'LITESPEED_POST_SCOPE_DIAG '.json_encode(['http'=>$r['http'],'cache'=>$r['cache'],'old'=>old_is($r,$b),'new'=>content_is($r,$b['new'])],JSON_THROW_ON_ERROR).PHP_EOL;qa(hit($r)&&old_is($r,$b),'unrelated_cache_preserved');
- // A provider may legitimately invalidate related home pages on a post purge.
- // Rewarm the home with its current value, mutate only that row again, then test home scope.
- $r=request('/');$home['old']=str_contains($r['body'],$home['new'])?$home['new']:$home['old'];
+ // Related-home invalidation can complete between the first two requests.
+ // Establish a repeatable known cache hit before independently testing home
+ // purge; never accept an unknown body or infer the marker from a cache miss.
+ $variant=null;$previous=null;$observed=[];
+ $deadline=microtime(true)+5.0;
+ for($i=0;$i<30&&microtime(true)<$deadline;$i++){
+   $r=request('/');
+   $seen=content_is($r,$home['new'])?'updated':(old_is($r,$home)?'original':null);
+   $observed[]=['http'=>$r['http'],'cache'=>$r['cache'],'variant'=>$seen,'control'=>$r['control']];
+   if(hit($r)&&$seen!==null&&$previous===$seen){$variant=$seen;break;}
+   $previous=hit($r)?$seen:null;
+   usleep(100000);
+ }
+ echo 'LITESPEED_HOME_REWARM_DIAG '.json_encode($observed,JSON_THROW_ON_ERROR).PHP_EOL;
+ qa($variant!==null,'home_cached_before_home_scope');
+ // Keep the previous marker exact, including distinguishing its _UPDATED
+ // suffix when the server still holds the original content.
+ $previousHome=$home;
+ $home['old']=$variant==='updated'?$home['new']:$home['old'];
  $home['new']='WAQA_LS_HOME2_'.bin2hex(random_bytes(6));
- $r=request('/');qa(hit($r)&&old_is($r,$home),'home_cached_before_home_scope');
  mutate($home);
+ $r=request('/');
+ qa(hit($r)&&old_is($r,$home)&&($variant==='updated'||!content_is($r,$previousHome['new'])),'home_stale_hit_before_explicit_purge');
  $p=toolcall($owner,'wp_cache_flush',['scope'=>'home','confirm'=>true,'dry_run'=>false]);
  qa($p['ok']&&($p['data']['purge_dispatched']??false)===true,'home_mcp_purge_dispatch');
  $r=request('/');qa(!hit($r)&&content_is($r,$home['new']),'home_purge_fresh_database_content');
