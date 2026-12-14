@@ -107,7 +107,9 @@ Apply schema-outbound-management-write.sql after the management-read
 migration only in an independently approved staging registry. Both Workers
 require OUTBOUND_MANAGEMENT_WRITE_ENABLED=1 and the existing inventory flag;
 the auth Worker additionally requires the same approved app client pin in
-OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. Neither flag is enabled by this change.
+OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. The staging pilot currently enables
+management reads only; writes remain disabled until the separate central site
+write grant is approved. Source configuration keeps both switches default-off.
 A read-only enrollment, a file canary consent or the native action catalog
 never authorizes a write. Other registered mutations are not exposed by this
 profile. Native post.update, elementor.patch_element, acf.update and
