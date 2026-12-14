@@ -552,8 +552,10 @@ public release or widened site permission are implied by the candidate.
 
 The Cloudflare configuration keeps outbound management disabled by default.
 For the isolated staging pilot, set `CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED=true` and pin
-`CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID=https://chatgpt.com/oauth/client.json` to expose the
-bounded inventory scope to the existing ChatGPT app. The write switch remains
+`CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID=https://chatgpt.com/oauth/client.json` to expose the
+bounded inventory scope to the existing ChatGPT app. Preserve the existing file-canary
+configuration with `CENTRAL_OUTBOUND_FILE_CANARY_ENABLED=true` and an exact
+`CENTRAL_OUTBOUND_FILE_CANARY_ORIGINS` allowlist. The write switch remains
 false unless the separate central site write grant is independently approved;
 when enabled, read must also be enabled. These deployment switches never
 create a local WordPress action grant or a central site grant.
