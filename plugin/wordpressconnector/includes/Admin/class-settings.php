@@ -294,9 +294,8 @@ final class Settings {
 			'woocommerce.product.list' => __( 'Maximaal 50 gepubliceerde catalogusproducten, alleen identificatiegegevens.', 'wordpressconnector' ),
 		);
 		$selectable  = false;
-		foreach ( OutboundManagementRead::ACTIONS as $action ) {
-			$eligible = ! empty( $catalog[ $action ]['eligible'] ) && ( ( OutboundManagementWrite::ACTION === $action ) === $catalog[ $action ]['mutation'] ) &&
-				empty( $catalog[ $action ]['sensitive'] ) && empty( $catalog[ $action ]['system_update'] );
+		foreach ( $catalog as $action => $descriptor ) {
+			$eligible = ! empty( $descriptor['eligible'] );
 
 			$grant = $stored ? OutboundManagementAuthorization::authorization( $this->registry, $action ) : null;
 			if ( $eligible ) {
@@ -304,10 +303,17 @@ final class Settings {
 				echo '<p><label><input type="checkbox" name="wpconnector_management_actions[]" value="' . esc_attr( $action ) . '"';
 				checked( null !== $grant && get_current_user_id() === $grant['owner'] );
 				echo '> <code>' . esc_html( $action ) . '</code>';
-				if ( OutboundManagementWrite::ACTION === $action ) {
-					echo ' — ' . esc_html__( 'Schrijven: uitsluitend sitetitel en slogan, inclusief noodzakelijke controle en herstelkopie.', 'wordpressconnector' );
+					if ( 'connector.batch' === $action ) {
+					echo ' — ' . esc_html__( 'Transport voor goedgekeurde acties; voert zelf geen inhoudswijziging uit.', 'wordpressconnector' );
+				} elseif ( OutboundManagementWrite::ACTION === $action ) {
+					echo ' — ' . esc_html__( 'Sitetitel en slogan wijzigen met fingerprint, snapshot en readback.', 'wordpressconnector' );
 				} elseif ( isset( $read_labels[ $action ] ) ) {
 					echo ' — ' . esc_html( $read_labels[ $action ] );
+				}
+				if ( ! empty( $descriptor['sensitive'] ) ) {
+					echo ' — ' . esc_html__( 'Gevoelige gegevens: afzonderlijke OAuth-toestemming en serverbeleid vereist.', 'wordpressconnector' );
+				} elseif ( ! empty( $descriptor['system_update'] ) ) {
+					echo ' — ' . esc_html__( 'Systeemwijziging: afzonderlijke OAuth-toestemming en serverbeleid vereist.', 'wordpressconnector' );
 				}
 				if ( null !== $grant && get_current_user_id() !== $grant['owner'] ) {
 					echo ' — ' . esc_html__( 'Toegestaan via een andere beheerder; selecteer expliciet om onder jouw naam te autoriseren.', 'wordpressconnector' );

@@ -7,6 +7,7 @@ import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys,limitedBody} from './outbound-read-http.mjs';
 import {OUTBOUND_AUDIENCE} from './outbound-read-protocol.mjs';
 import {MANAGEMENT_WRITE_ACTION,dispatchManagementWrite,submitManagementWrite} from './outbound-management-write.mjs';
+import {dispatchManagementExecution,submitManagementExecution} from './outbound-management-execution.mjs';
 
 export const MANAGEMENT_READ_SCOPE='sites:management-read';
 export const MANAGEMENT_READ_ACTIONS=Object.freeze(['connector.actions','plugin.list','theme.list','connector.discover','filesystem.inspect','post.list','acf.field_groups','woocommerce.product.list']);
@@ -19,7 +20,7 @@ const hex=(v,n=32)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const now=()=>Math.floor(Date.now()/1000);
 const exact=(v,k)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const action=a=>MANAGEMENT_READ_ACTIONS.includes(a);
-const supported=a=>action(a)||a===MANAGEMENT_WRITE_ACTION;
+const supported=a=>name(a)&&(action(a)||a===MANAGEMENT_WRITE_ACTION||a==='connector.batch');
 const text=(s,n)=>typeof s==='string'&&enc.encode(s).byteLength<=n&&!/[\x00-\x1f\x7f]/.test(s);
 const name=s=>text(s,160)&&/^[a-z0-9][a-z0-9._-]*$/.test(s);
 const bool=v=>typeof v==='boolean';
@@ -31,7 +32,7 @@ const aad=(binding,epoch,a,job)=>enc.encode(JSON.stringify([DOMAIN,binding,epoch
 const deny=()=>new AccessDenied('Management inventory unavailable');
 const headers={'cache-control':'no-store','x-content-type-options':'nosniff'};
 const empty=status=>new Response(null,{status,headers});
-const MAX_RESULT=65536;
+const MAX_RESULT=262144;
 const FRESH=1800;
 const TTL=2592000;
 const currentGrant='g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>?'
@@ -45,7 +46,7 @@ export function managementReadReady(env){
 export const isManagementReadRoute=request=>routes.has(new URL(request.url).pathname);
 
 function validActions(list){
- return Array.isArray(list)&&list.length>0&&list.length<=MANAGEMENT_READ_ACTIONS.length+1&&
+ return Array.isArray(list)&&list.length>0&&list.length<=2048&&
   new Set(list).size===list.length&&list.every(supported);
 }
 export function validManagementReadResult(a,data){
@@ -140,7 +141,7 @@ export async function handleManagementReadHttp(request,env){
   request.headers.get('content-type')!=='application/json')return empty(403);
  try{
   if((await env.OUTBOUND_READ_LIMIT.limit({key:'wordpress-outbound-read'}))?.success!==true)return empty(429);
-  const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:2048),v=JSON.parse(body),t=now(),db=env.REGISTRY;
+  const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:(kind==='poll'?32768:2048)),v=JSON.parse(body),t=now(),db=env.REGISTRY;
   const keys=['aud','site','grant','nonce','ts','epoch',...(kind==='poll'?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
   if(!exact(v,keys)||v.aud!==OUTBOUND_AUDIENCE||v.grant!==binding||!hex(v.epoch,64)||!hex(v.nonce)||
    !Number.isSafeInteger(v.ts)||v.ts<t-30||v.ts>t+5)return empty(403);
@@ -179,12 +180,14 @@ export async function handleManagementReadHttp(request,env){
     envelope={aud:v.aud,site:v.site,grant:binding,nonce:v.nonce,epoch:v.epoch,job:j.id,lease,exp:j.lease_until,action:j.action};
    }else{
     envelope=await dispatchManagementWrite(env,v,attempt,lease,resultKey);
+    if(!envelope)envelope=await dispatchManagementExecution(env,v,attempt,lease,resultKey);
     if(!envelope)return empty(204);
    }
    const payload=JSON.stringify(envelope);
    return new Response(payload,{status:200,headers:{...headers,'content-type':'application/json','x-wp-read-signature':url64(await crypto.subtle.sign('Ed25519',jobKey,frame('job',payload)))}});
   }
   if(v.action===MANAGEMENT_WRITE_ACTION)return empty(await submitManagementWrite(env,v)?204:403);
+  if(v.action==='connector.batch')return empty(await submitManagementExecution(env,v)?204:403);
   if(!hex(v.job)||!hex(v.lease)||!validManagementReadResult(v.action,v.data))return empty(403);
   const {resultKey}=await loadOutboundKeys(env),iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(binding,v.epoch,v.action,v.job)},resultKey,enc.encode(JSON.stringify(v.data)));

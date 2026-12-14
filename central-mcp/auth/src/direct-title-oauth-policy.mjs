@@ -8,7 +8,14 @@ const managementScopes=Object.values(DIRECT_MANAGEMENT_SCOPES);
 import {FILE_CANARY_SCOPE} from '../../src/outbound-file-canary-policy.mjs';
 import {MANAGEMENT_READ_SCOPE} from '../../src/outbound-management-read.mjs';
 import {MANAGEMENT_WRITE_SCOPE} from '../../src/outbound-management-write.mjs';
-const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes,FILE_CANARY_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE];
+import {
+  MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE,
+  MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,
+} from '../../src/management-execution-policy.mjs';
+const executionReadScopes=[...MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE];
+const executionWriteScopes=[...MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE];
+const allDirect=[DIRECT_DRAFT_TITLE_SCOPE,...managementScopes,FILE_CANARY_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,
+  ...executionReadScopes,...executionWriteScopes,MANAGEMENT_EXECUTION_SCOPE];
 const direct=s=>Array.isArray(s)?s.filter(x=>allDirect.includes(x)):[];
 export function directTitleOAuthPolicy(env,base){
   const pins=new Map();
@@ -28,6 +35,11 @@ export function directTitleOAuthPolicy(env,base){
   enable(env.OUTBOUND_MANAGEMENT_READ_ENABLED,env.OUTBOUND_MANAGEMENT_READ_CLIENT_ID,[MANAGEMENT_READ_SCOPE]);
   if(env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_READ_ENABLED!=='1')throw Error('Management write requires the existing inventory transport');
   enable(env.OUTBOUND_MANAGEMENT_WRITE_ENABLED,env.OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID,[MANAGEMENT_WRITE_SCOPE]);
+  enable(env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED,env.OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID,executionReadScopes);
+  if(env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED==='1'&&
+    (env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='1'||env.OUTBOUND_MANAGEMENT_READ_ENABLED!=='1'||env.OUTBOUND_MANAGEMENT_WRITE_ENABLED!=='1'))
+    throw Error('General management execution writes require the existing read and write transports');
+  enable(env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED,env.OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID,executionWriteScopes);
   // One existing app, not another OAuth identity with overlapping privileges.
   if(new Set(pins.values()).size>1)throw Error('Direct capabilities must use the same approved client');
   function accept(request){

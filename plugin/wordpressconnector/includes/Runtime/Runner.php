@@ -416,6 +416,10 @@ final class Runner {
 				throw new RuntimeException( 'Confirmed public batch operation requires expected_fingerprint at index ' . (int) $index . '.' );
 			}
 			$descriptor = $this->registry->descriptor( $action );
+			if ( ! empty( $context['management_execution'] ) && empty( $context['dry_run'] ) &&
+				! empty( $descriptor['mutation'] ) && null === $expected ) {
+				throw new RuntimeException( 'Central management writes require the exact fingerprint returned by their approved preview.' );
+			}
 			if ( Policy::publicRepositoryContext() ) {
 				$descriptor = $this->public_descriptor( $action, $operation['payload'], $descriptor, ! empty( $context['dry_run'] ), $expected );
 			}
@@ -447,14 +451,30 @@ final class Runner {
 					$operation['expected_fingerprint'],
 					$operation['expected_state_token']
 				);
-				if ( isset( $result['_rollback'] ) && is_array( $result['_rollback'] ) ) {
+				$recovery_supported = isset( $result['_rollback'] ) && is_array( $result['_rollback'] );
+				$current_fingerprint = isset( $result['_current_fingerprint'] ) && is_string( $result['_current_fingerprint'] ) &&
+					preg_match( '/^[a-f0-9]{64}\\z/', $result['_current_fingerprint'] )
+					? $result['_current_fingerprint'] : null;
+				$readback_verified = true === ( $result['readback_verified'] ?? false );
+				if ( $recovery_supported ) {
 					array_unshift( $rollbacks, $result['_rollback'] );
 				}
 				unset( $result['_rollback'], $result['_current_fingerprint'] );
-				$results[] = array(
-					'action' => $action,
-					'result' => $result,
-				);
+				if ( ! empty( $context['management_execution'] ) ) {
+					$results[] = array(
+						'action'               => $action,
+						'mutation'             => ! empty( $descriptor['mutation'] ),
+						'expected_fingerprint' => $current_fingerprint,
+						'recovery_supported'   => $recovery_supported,
+						'readback_verified'    => $readback_verified,
+						'result'               => $result,
+					);
+				} else {
+					$results[] = array(
+						'action' => $action,
+						'result' => $result,
+					);
+				}
 			}
 		} catch ( Throwable $error ) {
 			$compensation = array();

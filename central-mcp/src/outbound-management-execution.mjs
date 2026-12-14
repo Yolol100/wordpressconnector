@@ -1,0 +1,228 @@
+// Default-off general management queue over the existing signed outbound site binding.
+// ChatGPT never sends a native action directly to WordPress: the resource validates
+// domain scopes and grants, encrypts a bounded intent, then signs a one-use job for
+// the WordPress cron Runner. Unknown writes are never re-leased or retried.
+import {STAGING} from '../staging-config.mjs';
+import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
+import {loadAuthorizedSitesByOrigin} from './registry.mjs';
+import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
+import {
+  MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,
+  MANAGEMENT_EXECUTION_SYSTEM_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,
+  managementScopesForOperations,validateManagementOperations,validateManagementPreviewResult,
+} from './management-execution-policy.mjs';
+
+const MANAGEMENT_READ_SCOPE='sites:management-read';
+const MANAGEMENT_WRITE_SCOPE='sites:management-write';
+const DOMAIN='webactueel/wordpress-outbound-management-execution/v1';
+const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
+const now=()=>Math.floor(Date.now()/1000);
+const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+const hex=(v,n=32)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
+const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const b64=a=>{const bytes=new Uint8Array(a);let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);};
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const aad=row=>enc.encode(JSON.stringify([DOMAIN,row.binding_id,row.epoch,row.id,row.mode]));
+const deny=()=>new AccessDenied('Central management execution unavailable; inspect the existing request before attempting another change');
+const MAX_REQUEST=262144,FRESH=1800,TTL=1800;
+
+export function managementExecutionReady(env){
+ return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&
+  env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1';
+}
+export function managementExecutionWriteReady(env){
+ return managementExecutionReady(env)&&env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&
+  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED==='1';
+}
+export function managementExecutionScopes(){
+ return [MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,
+  MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE,
+  ...MANAGEMENT_EXECUTION_DOMAINS.flatMap(d=>[d.readScope,d.writeScope])];
+}
+async function keys(env){return (await loadOutboundKeys(env)).resultKey;}
+async function encrypt(key,row,value){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const bytes=enc.encode(JSON.stringify(value));
+ if(bytes.byteLength>MAX_REQUEST)throw deny();
+ const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(row)},key,bytes);
+ return b64(iv)+'.'+b64(cipher);
+}
+async function decryptPayload(key,row){
+ if(typeof row.payload_ciphertext!=='string')throw deny();
+ const parts=row.payload_ciphertext.split('.');
+ if(parts.length!==2)throw deny();
+ return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(parts[0]),additionalData:aad(row)},key,unb64(parts[1]))));
+}
+async function decryptResult(key,row){
+ if(typeof row.result_ciphertext!=='string')throw deny();
+ const parts=row.result_ciphertext.split('.');
+ if(parts.length!==2)throw deny();
+ return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(parts[0]),additionalData:aad(row)},key,unb64(parts[1]))));
+}
+function hasScopes(actor,scopes){return Array.isArray(actor?.scopes)&&scopes.every(scope=>actor.scopes.includes(scope));}
+function scopeChallenge(scopes){
+ const required=[...new Set(['sites:read',...scopes])].join(' ');
+ return {isError:true,content:[{type:'text',text:'Separate OAuth consent is required for the requested WordPress management domain and action classes. No job was created.'}],
+  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href+'", error="insufficient_scope", scope="'+required+'"']}};
+}
+async function selected(env,actor,siteUrl,domainKey,mode,operations){
+ if(!managementExecutionReady(env)||!record(actor)||actor.tenantId!==STAGING.tenant)throw deny();
+ assertReadPrincipal(actor);
+ const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
+ if(!domain)throw deny();
+ if(mode==='apply'&&!managementExecutionWriteReady(env))throw deny();
+ const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,siteUrl);
+ if(sites.length!==1||sites[0].site_url!==siteUrl)throw deny();
+ const t=now();
+ const row=await env.REGISTRY.prepare(
+  'SELECT b.id AS binding_id,g.epoch,g.expires_at,g.actions,s.read_granted,s.write_granted FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL'
+ ).bind(actor.tenantId,actor.subject,sites[0].site_id,siteUrl,t,t-FRESH).first();
+ if(!row||!hex(row.binding_id)||!hex(row.epoch,64)||!Number.isSafeInteger(row.expires_at)||row.expires_at<=t)throw deny();
+ let granted;
+ try{granted=JSON.parse(row.actions);}catch{throw deny();}
+ if(!Array.isArray(granted)||!granted.includes('connector.batch')||
+   operations.some(op=>!granted.includes(op.action)))throw deny();
+ if(mode==='apply'&&row.write_granted!==1)throw deny();
+ return {site_id:sites[0].site_id,binding_id:row.binding_id,epoch:row.epoch,expires_at:row.expires_at,
+  domain,tenant_id:actor.tenantId,subject:actor.subject};
+}
+function validateScopes(actor,domain,operations,mode){
+ const scopes=managementScopesForOperations(domain,operations,mode);
+ return hasScopes(actor,scopes)?null:scopeChallenge(scopes);
+}
+function previewApplicable(domainKey,operations,result){
+ const batch=result?.data;
+ return record(batch)&&validateManagementPreviewResult(domainKey,operations,batch);
+}
+function applyPayload(domainKey,operations,result){
+ if(!previewApplicable(domainKey,operations,result))throw new AccessDenied('At least one requested mutation has no native fingerprint or verified recovery contract; no write was queued');
+ const previews=result.data.operations;
+ return {operations:operations.map((op,index)=>{
+  const p=previews[index];
+  return p.mutation?{...op,expected_fingerprint:p.expected_fingerprint}:op;
+ })};
+}
+function verifiedApply(result,operations){
+ if(!result||result.ok!==true||result.action!=='connector.batch'||result.dry_run!==false||
+  !record(result.data)||!Array.isArray(result.data.operations)||result.data.operations.length!==operations.length)return false;
+ const writes=result.data.operations.filter(x=>x?.mutation===true);
+ if(!writes.length)return true;
+ return typeof result.data.rollback_request_id==='string'&&result.data.rollback_request_id.length>=8&&
+  writes.every(x=>x.recovery_supported===true&&x.readback_verified===true);
+}
+async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId){
+ const selectedSite=await selected(env,actor,siteUrl,domainKey,mode,operations);
+ const challenge=validateScopes(actor,domainKey,operations,mode);
+ if(challenge)return challenge;
+ const db=env.REGISTRY,t=now(),job=id(),resultKey=await keys(env);
+ const row={id:job,binding_id:selectedSite.binding_id,epoch:selectedSite.epoch,mode};
+ const ciphertext=await encrypt(resultKey,row,{operations});
+ const inserted=await db.prepare(
+  "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) ON CONFLICT DO NOTHING RETURNING id"
+ ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,Math.min(t+TTL,selectedSite.expires_at),ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode).first();
+ if(inserted?.id!==job)throw deny();
+ return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,job_id:job,status:'queued',executed:false,expires_in_seconds:Math.min(TTL,selectedSite.expires_at-t)};
+}
+async function loadJob(env,actor,siteUrl,domainKey,jobId,mode){
+ if(!hex(jobId))throw deny();
+ const site=await selected(env,actor,siteUrl,domainKey,mode,[]);
+ const t=now();
+ const row=await env.REGISTRY.prepare(
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.expires_at>? AND j.state IN ('ready','complete','unknown')"
+ ).bind(jobId,site.binding_id,site.epoch,siteUrl,actor.tenantId,actor.subject,site.site_id,domainKey,mode,t).first();
+ if(!row)throw deny();
+ return {site,row};
+}
+export async function managementExecutionTool(env,actor,domainKey,input,mode){
+ assertReadPrincipal(actor);
+ if(!record(input)||typeof input.site_url!=='string'||typeof input.request_id!=='string'||
+  !/^[A-Za-z0-9_-]{12,80}$/.test(input.request_id))throw deny();
+ if(mode==='preview'){
+  if(input.job_id!==undefined){
+   if(Object.keys(input).some(k=>!['site_url','request_id','job_id'].includes(k)))throw deny();
+   const {site,row}=await loadJob(env,actor,input.site_url,domainKey,input.job_id,'preview');
+   const payload=await decryptPayload(await keys(env),row);
+   const challenge=validateScopes(actor,domainKey,payload.operations,'preview');
+   if(challenge)return challenge;
+   const result=await decryptResult(await keys(env),row);
+   return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,preview_id:row.id,status:'preview_ready',executed:true,result};
+  }
+  if(Object.keys(input).some(k=>!['site_url','request_id','operations'].includes(k)))throw deny();
+  const operations=validateManagementOperations(domainKey,input.operations,'preview');
+  return enqueue(env,actor,input.site_url,domainKey,input.request_id,'preview',operations,null);
+ }
+ if(mode==='apply'){
+  if(input.job_id!==undefined){
+   if(Object.keys(input).some(k=>!['site_url','request_id','job_id'].includes(k)))throw deny();
+   const {site,row}=await loadJob(env,actor,input.site_url,domainKey,input.job_id,'apply');
+   const payload=await decryptResult(await keys(env),row);
+   return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state==='complete'?'complete':'unknown',executed:row.state==='complete',result:payload};
+  }
+  if(Object.keys(input).some(k=>!['site_url','request_id','preview_id','confirm'].includes(k))||
+   input.confirm!==true||!hex(input.preview_id))throw deny();
+  const site=await selected(env,actor,input.site_url,domainKey,'apply',[]);
+  const t=now();
+  const preview=await env.REGISTRY.prepare(
+   "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode='preview' AND j.request_id=? AND j.state='ready' AND j.expires_at>?"
+  ).bind(input.preview_id,site.binding_id,site.epoch,input.site_url,actor.tenantId,actor.subject,site.site_id,domainKey,input.request_id,t).first();
+  if(!preview)throw deny();
+  const resultKey=await keys(env),original=await decryptPayload(resultKey,preview),previewResult=await decryptResult(resultKey,preview);
+  const operations=validateManagementOperations(domainKey,original.operations,'preview');
+  const challenge=validateScopes(actor,domainKey,operations,'apply');
+  if(challenge)return challenge;
+  const payload=applyPayload(domainKey,operations,previewResult);
+  return enqueue(env,actor,input.site_url,domainKey,input.request_id,'apply',payload.operations,input.preview_id);
+ }
+ throw deny();
+}
+
+export async function dispatchManagementExecution(env,v,attempt,lease,resultKey){
+ if(!managementExecutionReady(env)||!Array.isArray(v.actions)||!v.actions.includes('connector.batch'))return null;
+ const db=env.REGISTRY,t=now();
+ const row=await db.prepare(
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='queued' AND j.expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) ORDER BY j.created_at LIMIT 1"
+ ).bind(v.grant,v.epoch,v.site,t,t,t-FRESH,attempt).first();
+ if(!row)return null;
+ const payload=await decryptPayload(resultKey,row);
+ if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||
+  payload.operations.some(op=>!v.actions.includes(op.action)))return null;
+ const normalized=validateManagementOperations(row.domain,payload.operations,row.mode);
+ const stamp=now(),deadline=Math.min(stamp+25,v.consent_exp??stamp+25,row.expires_at);
+ if(deadline<=stamp||v.ts<stamp-30)return null;
+ const claimed=await db.prepare(
+  "UPDATE outbound_management_execution_jobs SET state='dispatched',lease=?,deadline=? WHERE id=? AND state='queued' AND expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (outbound_management_execution_jobs.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) RETURNING id"
+ ).bind(lease,deadline,row.id,stamp,row.binding_id,row.origin,row.epoch,stamp,stamp-FRESH,attempt).first();
+ if(claimed?.id!==row.id)return null;
+ return {aud:v.aud,site:v.site,grant:v.grant,nonce:v.nonce,epoch:v.epoch,job:row.id,lease,exp:deadline,
+  action:'connector.batch',mode:row.mode,payload:{operations:normalized}};
+}
+export async function submitManagementExecution(env,v){
+ if(!managementExecutionReady(env)||!hex(v.job)||!hex(v.lease)||v.action!=='connector.batch'||!record(v.data))return false;
+ const db=env.REGISTRY,t=now();
+ const row=await db.prepare(
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='dispatched' AND j.lease=? AND j.deadline>? AND j.expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch'))"
+ ).bind(v.job,v.grant,v.epoch,v.site,v.lease,t,t,t,t-FRESH).first();
+ if(!row)return false;
+ const result=v.data,requestId='management-exec-'+row.id;
+ if(result.request_id!==requestId||result.action!=='connector.batch'||result.dry_run!==(row.mode==='preview')||
+  typeof result.ok!=='boolean'||!record(result.data)||!Array.isArray(result.data.operations))return false;
+ const resultKey=await keys(env),stamp=now();
+ let state='unknown',receipt={status:'unknown',executed:null};
+ if(result.ok===true&&row.mode==='preview'){
+  const original=await decryptPayload(resultKey,row);
+  if(!record(original)||!Array.isArray(original.operations)||!validateManagementPreviewResult(row.domain,original.operations,result.data))return false;
+  state='ready';receipt={status:'preview_ready',executed:false};
+ }else if(result.ok===true&&row.mode==='apply'){
+  const original=await decryptPayload(resultKey,row);
+  const writes=result.data.operations.filter(x=>x?.mutation===true);
+  const verified=!writes.length||(typeof result.data.rollback_request_id==='string'&&
+    writes.every(x=>x.recovery_supported===true&&x.readback_verified===true));
+  if(verified){state='complete';receipt={status:'verified',executed:true,rollback_request_id:result.data.rollback_request_id??null};}
+  else receipt={status:'unknown',executed:null,reason:'Native readback or recovery verification was not returned'};
+ }
+ const cipher=await encrypt(resultKey,row,result);
+ const update=await db.prepare(
+  "UPDATE outbound_management_execution_jobs SET state=?,lease=NULL,deadline=NULL,payload_ciphertext=CASE WHEN ?='ready' THEN payload_ciphertext ELSE NULL END,result_ciphertext=?,receipt=?,expires_at=MIN(expires_at,?) WHERE id=? AND state='dispatched' AND lease=? RETURNING id"
+ ).bind(state,state,cipher,JSON.stringify(receipt),stamp+300,row.id,v.lease).first();
+ return update?.id===row.id;
+}

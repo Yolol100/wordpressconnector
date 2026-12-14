@@ -66,15 +66,25 @@ final class OutboundManagementAuthorization {
 	 * @param int   $owner WordPress owner identity.
 	 * @return bool Whether the descriptor is eligible for routine approval.
 	 */
-	private static function eligible( array $action, int $owner ): bool {
+	private static function eligible( array $action, int $owner, string $name = '' ): bool {
 		if ( $owner <= 0 || ! get_userdata( $owner ) || ! user_can( $owner, 'manage_options' ) ||
-			Policy::publicRepositoryContext() || $action['sensitive'] || $action['system_update'] ) {
+			Policy::publicRepositoryContext() ) {
+			return false;
+		}
+		// Sensitive and system-update actions remain unavailable unless their
+		// distinct site-side gates are explicitly enabled by the owner/operator.
+		if ( $action['sensitive'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_SENSITIVE' ) ) {
+			return false;
+		}
+		if ( $action['system_update'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES' ) ) {
 			return false;
 		}
 		if ( $action['privileged'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_PRIVILEGED' ) ) {
 			return false;
 		}
-		if ( $action['mutation'] && ! Policy::flag( 'WPCONNECTOR_ALLOW_WRITES' ) ) {
+		// connector.batch is a transport envelope, not a provider mutation.
+		// Its leaf actions are independently granted and rechecked by Runner.
+		if ( $action['mutation'] && 'connector.batch' !== $name && ! Policy::flag( 'WPCONNECTOR_ALLOW_WRITES' ) ) {
 			return false;
 		}
 		return null === $action['capability'] || user_can( $owner, $action['capability'] );
@@ -94,7 +104,7 @@ final class OutboundManagementAuthorization {
 		$owner   = get_current_user_id();
 		$catalog = array();
 		foreach ( $registry->catalog() as $name => $action ) {
-			$catalog[ $name ] = $action + array( 'eligible' => self::eligible( $action, $owner ) );
+			$catalog[ $name ] = $action + array( 'eligible' => self::eligible( $action, $owner, (string) $name ) );
 		}
 		return $catalog;
 	}
@@ -131,7 +141,7 @@ final class OutboundManagementAuthorization {
 		$grants  = array();
 		foreach ( $actions as $name ) {
 			if ( ! is_string( $name ) || isset( $grants[ $name ] ) || ! isset( $catalog[ $name ] ) ||
-				! self::eligible( $catalog[ $name ], $owner ) ) {
+				! self::eligible( $catalog[ $name ], $owner, $name ) ) {
 				return false;
 			}
 			$fingerprint = self::fingerprint( $catalog[ $name ] );
@@ -177,7 +187,7 @@ final class OutboundManagementAuthorization {
 			}
 		}
 		$catalog = $registry->catalog();
-		if ( ! isset( $catalog[ $name ] ) || ! self::eligible( $catalog[ $name ], $record['owner'] ) ||
+		if ( ! isset( $catalog[ $name ] ) || ! self::eligible( $catalog[ $name ], $record['owner'], $name ) ||
 			! hash_equals( $record['actions'][ $name ], self::fingerprint( $catalog[ $name ] ) ) ) {
 			return null;
 		}
@@ -186,6 +196,31 @@ final class OutboundManagementAuthorization {
 			'owner'      => $record['owner'],
 			'expires_at' => $record['expires_at'],
 		);
+	}
+
+	/**
+	 * Return every exact, currently valid owner-approved action for the current
+	 * connection. The signed outbound poll uses this list; no caller can widen it.
+	 *
+	 * @param Registry $registry Current installed action registry.
+	 * @return array<string, array> Action names mapped to their owner grant.
+	 */
+	public static function approved_actions( Registry $registry ): array {
+		$record = self::saved();
+		if ( ! is_array( $record ) || ! is_array( $record['actions'] ?? null ) ) {
+			return array();
+		}
+		$approved = array();
+		foreach ( array_keys( $record['actions'] ) as $name ) {
+			if ( is_string( $name ) ) {
+				$grant = self::authorization( $registry, $name );
+				if ( null !== $grant ) {
+					$approved[ $name ] = $grant;
+				}
+			}
+		}
+		ksort( $approved, SORT_STRING );
+		return $approved;
 	}
 
 	/**
