@@ -4,6 +4,14 @@ defined( 'ABSPATH' ) || exit;
 /** Only the exact provider releases verified in native QA are writable. */
 function cowboy_mcp_provider_write_descriptor( string $profile ): ?array {
     return match ( $profile ) {
+        'yoast_features' => [ 'file' => 'wordpress-seo/wp-seo.php', 'version' => '29.0', 'option' => 'wpseo',
+            'types' => array_fill_keys( [ 'keyword_analysis_active', 'content_analysis_active', 'inclusive_language_analysis_active',
+                'enable_admin_bar_menu', 'enable_cornerstone_content' ], 'bool' ) ],
+        // A single group and lock for titles AND organization data: neither
+        // operation may race or silently supersede the other's recovery.
+        'yoast_titles' => [ 'file' => 'wordpress-seo/wp-seo.php', 'version' => '29.0', 'option' => 'wpseo_titles',
+            'types' => [ 'title-page' => 'title', 'metadesc-page' => 'text', 'title-post' => 'title', 'metadesc-post' => 'text',
+                'title-tax-category' => 'term_title', 'metadesc-tax-category' => 'text', 'company_name' => 'text', 'org-description' => 'text' ] ],
         'gtranslate' => [ 'file' => 'gtranslate/gtranslate.php', 'version' => '5.0.2', 'option' => 'GTranslate',
             'types' => [ 'default_language' => 'language', 'detect_browser_language' => 'bool' ] ],
         'auto_image_attributes' => [ 'file' => 'auto-image-attributes-from-filename-with-bulk-updater/auto-image-attributes-from-filename-with-bulk-updater.php',
@@ -36,6 +44,10 @@ function cowboy_mcp_provider_write_stored_valid( string $type, $v ): bool {
     return match ( $type ) {
         'bool' => in_array( $v, [ true, false, 0, 1, '0', '1' ], true ),
         'language' => in_array( $v, [ 'nl', 'en' ], true ),
+        'title', 'term_title', 'text' => is_string( $v ) && strlen( $v ) <= 512 && preg_match( '//u', $v ) === 1 &&
+            ! preg_match( '/[\x00-\x1f\x7f<>]/', $v ) && sanitize_text_field( $v ) === $v &&
+            Cowboy_MCP_Security::scrub_secrets( $v ) === $v &&
+            ( $type === 'text' || str_contains( $v, $type === 'title' ? '%%title%%' : '%%term_title%%' ) ),
         'count' => ( is_int( $v ) && $v >= 0 && $v <= 6 ) || ( is_string( $v ) && preg_match( '/\A[0-6]\z/D', $v ) === 1 ),
         default => false,
     };
@@ -49,6 +61,28 @@ function cowboy_mcp_provider_write_language_ok( array $raw ): bool {
         foreach ( $raw[$key] as $language ) if ( ! is_string( $language ) || strlen( $language ) > 20 ) return false;
     }
     return true;
+}
+
+/**
+ * Yoast merges defaults and filters get_option(); compare the actual existing
+ * row too, without disabling any provider hooks or reading arbitrary options.
+ * No raw data leaves this helper except to the internal guarded write path.
+ */
+function cowboy_mcp_provider_yoast_raw( string $group ): array|WP_Error {
+    if ( ! in_array( $group, [ 'wpseo', 'wpseo_titles' ], true ) ) return new WP_Error( 'protected_option', 'Unsupported Yoast group.' );
+    global $wpdb;
+    $stored = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, $group ) );
+    if ( ! is_string( $stored ) || strlen( $stored ) > 250000 || $wpdb->last_error !== '' ) return new WP_Error( 'provider_response', 'Existing bounded Yoast option row required.' );
+    $raw = maybe_unserialize( $stored );
+    if ( ! is_array( $raw ) || count( $raw ) > 300 ) return new WP_Error( 'provider_response', 'Invalid Yoast option group.' );
+    ksort( $raw, SORT_STRING );
+    return $raw;
+}
+function cowboy_mcp_provider_yoast_schema( string $group ) {
+    if ( ! class_exists( 'WPSEO_Options' ) || ! method_exists( 'WPSEO_Options', 'get_option_instance' ) ||
+         ! current_user_can( 'wpseo_manage_options' ) ) return null;
+    $schema = WPSEO_Options::get_option_instance( $group );
+    return is_object( $schema ) && method_exists( $schema, 'get_defaults' ) && method_exists( $schema, 'is_disabled' ) ? $schema : null;
 }
 
 /**
@@ -74,16 +108,24 @@ function cowboy_mcp_provider_write_state( string $profile ): array|WP_Error {
             $fields[$key] = $v;
         }
     } else {
-        $raw = get_option( $d['option'], null );
+        $yoast = str_starts_with( $profile, 'yoast_' );
+        $raw = $yoast ? cowboy_mcp_provider_yoast_raw( $d['option'] ) : get_option( $d['option'], null );
+        if ( is_wp_error( $raw ) ) return $raw;
         if ( ! is_array( $raw ) || count( $raw ) > 300 ) return new WP_Error( 'provider_response', 'Provider option group is unavailable or outside bounds.' );
         $encoded = wp_json_encode( $raw );
         if ( ! is_string( $encoded ) || strlen( $encoded ) > 250000 ) return new WP_Error( 'provider_response', 'Provider option group exceeds safe bounds.' );
         if ( $profile === 'gtranslate' && ! cowboy_mcp_provider_write_language_ok( $raw ) ) {
             return new WP_Error( 'protected_state', 'GTranslate source must be present in both existing language lists.' );
         }
-        $effective = $profile === 'auto_image_attributes' ? iaff_get_settings() : $raw;
+        $effective = $yoast ? get_option( $d['option'], null ) : ( $profile === 'auto_image_attributes' ? iaff_get_settings() : $raw );
+        if ( $yoast ) {
+            $schema = cowboy_mcp_provider_yoast_schema( $d['option'] );
+            if ( $schema === null || ! is_array( $defaults = $schema->get_defaults() ) ) return new WP_Error( 'provider_unavailable', 'Native Yoast option schema and capability required.' );
+        }
         if ( ! is_array( $effective ) ) return new WP_Error( 'provider_response', 'Native provider option accessor unavailable.' );
         foreach ( $d['types'] as $key => $type ) {
+            if ( $yoast && ( ! array_key_exists( $key, $defaults ) || $schema->is_disabled( $key ) ||
+                ( in_array( $key, [ 'company_name', 'org-description' ], true ) && ( $raw['company_or_person'] ?? null ) !== 'company' ) ) ) continue;
             $v = $raw[$key] ?? null; $e = $effective[$key] ?? null;
             if ( ! cowboy_mcp_provider_write_stored_valid( $type, $v ) ||
                  ! cowboy_mcp_provider_write_stored_valid( $type, $e ) ||
@@ -108,7 +150,8 @@ function cowboy_mcp_provider_write_value( string $profile, string $field, $value
     }
     if ( $type === 'count' && is_int( $value ) && $value >= 0 && $value <= 6 ) return is_string( $old ) ? (string) $value : $value;
     if ( $type === 'language' && in_array( $value, [ 'nl', 'en' ], true ) ) return $value;
-    return new WP_Error( 'invalid_params', 'Use a strict boolean, integer count 0-6, or nl/en according to the selected field.' );
+    if ( in_array( $type, [ 'title', 'term_title', 'text' ], true ) && cowboy_mcp_provider_write_stored_valid( $type, $value ) ) return $value;
+    return new WP_Error( 'invalid_params', 'Use the selected field type: boolean, bounded count, supported language or safe text/template.' );
 }
 
 /** Validate the exact transition in both directions, including current provider policy. */
@@ -129,6 +172,10 @@ function cowboy_mcp_provider_write_transition( string $profile, array $before, a
     }
     if ( count( $changed ) !== 1 ) return false;
     $key = $changed[0]; $new = $after['fields'][$key];
+    if ( str_starts_with( $profile, 'yoast_' ) ) {
+        $schema = cowboy_mcp_provider_yoast_schema( $d['option'] );
+        if ( $schema === null || ! array_key_exists( $key, $schema->get_defaults() ) || $schema->is_disabled( $key ) ) return false;
+    }
     if ( $profile === 'gtranslate' ) {
         $raw = get_option( 'GTranslate', null );
         if ( ! is_array( $raw ) ) return false;
@@ -156,14 +203,31 @@ function cowboy_mcp_provider_write_apply( string $profile, array $before, array 
     if ( $profile === 'ewww' ) {
         if ( ! ewww_image_optimizer_set_option( $key, $new ) ) return new WP_Error( 'provider_write_failed', 'Native EWWW setting save failed.' );
     } else {
-        $raw = get_option( $d['option'], null );
+        $yoast = str_starts_with( $profile, 'yoast_' );
+        $raw = $yoast ? cowboy_mcp_provider_yoast_raw( $d['option'] ) : get_option( $d['option'], null );
         if ( ! is_array( $raw ) || ( $raw[$key] ?? null ) !== $old ||
              ! hash_equals( $before['other_hmac'], hash_hmac( 'sha256', serialize( array_diff_key( $raw, $before['fields'] ) ), wp_salt( 'auth' ) ) ) ) {
             return new WP_Error( 'stale_text', 'Provider stored option group changed.' );
         }
         foreach ( $before['fields'] as $name => $v ) if ( ( $raw[$name] ?? null ) !== $v ) return new WP_Error( 'stale_text', 'Provider selected fields changed.' );
         $raw[$key] = $new;
-        if ( ! update_option( $d['option'], $raw ) ) return new WP_Error( 'provider_write_failed', 'Native provider option save failed.' );
+        if ( $yoast ) {
+            // Yoast's native sanitizer can normalize unrelated option keys.
+            // Abort BEFORE the database update if it does so. Compare the
+            // complete raw group without exposing it; never bypass sanitation.
+            $group = $d['option'];
+            $expected = $raw; ksort( $expected, SORT_STRING );
+            $guard = static function ( $candidate, $option, $previous ) use ( $group, $expected ) {
+                if ( $option !== $group ) return $candidate;
+                if ( ! is_array( $candidate ) ) return $previous;
+                $check = $candidate; ksort( $check, SORT_STRING );
+                return $check === $expected ? $candidate : $previous;
+            };
+            add_filter( 'pre_update_option', $guard, PHP_INT_MAX, 3 );
+            try { $saved = update_option( $group, $raw ); }
+            finally { remove_filter( 'pre_update_option', $guard, PHP_INT_MAX ); }
+            if ( ! $saved ) return new WP_Error( 'provider_write_failed', 'Yoast declined the exact save or would normalize unrelated fields.' );
+        } elseif ( ! update_option( $d['option'], $raw ) ) return new WP_Error( 'provider_write_failed', 'Native provider option save failed.' );
     }
     return true;
 }

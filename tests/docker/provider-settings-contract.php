@@ -70,6 +70,26 @@ try{
    verify('yoast_site_representation','stored_option_only','company_name','WA QA organization');
    check(!read_profile('gtranslate')['ok'],'inactive_provider_refused');
    check(!read_profile('yoast_features',['option'=>'cowboy_mcp_api_keys'])['ok'],'arbitrary_option_parameter_refused');
+   if(getenv('WA_PROVIDER_WRITES')==='1'){
+     // Independently read the complete existing raw provider option row.
+     // A native save of the baseline first allows provider normalization
+     // BEFORE the measured operation, not during the guarded mutation.
+     $rawRead=static function(string $name){
+       global $wpdb;$raw=maybe_unserialize($wpdb->get_var($wpdb->prepare('SELECT option_value FROM %i WHERE option_name=%s',$wpdb->options,$name)));
+       if(!is_array($raw))throw new RuntimeException('Missing Yoast raw fixture');ksort($raw,SORT_STRING);return $raw;
+     };
+     $opts=fresh_option('wpseo');$opts['keyword_analysis_active']=true;update_option('wpseo',$opts);
+     $titles=fresh_option('wpseo_titles');$titles['title-page']='WA QA %%title%%';$titles['company_or_person']='company';$titles['company_name']='WA QA organization';update_option('wpseo_titles',$titles);
+     $original=$rawRead('wpseo');$changed=$original;$changed['keyword_analysis_active']=false;
+     verify_write('yoast_features','keyword_analysis_active',false,static fn()=>$rawRead('wpseo'),$original,$changed);
+     $original=$rawRead('wpseo_titles');$changed=$original;$changed['title-page']='WA QA changed %%title%%';
+     verify_write('yoast_titles','title-page','WA QA changed %%title%%',static fn()=>$rawRead('wpseo_titles'),$original,$changed);
+     $changed=$original;$changed['company_name']='WA QA changed organization';
+     verify_write('yoast_titles','company_name','WA QA changed organization',static fn()=>$rawRead('wpseo_titles'),$original,$changed);
+     check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>'yoast_titles','field'=>'title-page','value'=>'No page variable','dry_run'=>true])['ok'],'yoast_required_content_variable');
+     check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>'yoast_titles','field'=>'noindex-page','value'=>true,'dry_run'=>true])['ok'],'yoast_index_policy_not_writable');
+     check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>'yoast_titles','field'=>'company_or_person','value'=>'person','dry_run'=>true])['ok'],'yoast_representation_type_not_writable');
+   }
  }elseif($case==='gtranslate'){
    $raw=get_option('GTranslate',[]);if(!is_array($raw))$raw=[];
    $raw['default_language']='nl';$raw['incl_langs']=['nl','en'];$raw['api_key']='WA_QA_PRIVATE_FIXTURE';

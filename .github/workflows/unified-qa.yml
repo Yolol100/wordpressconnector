@@ -125,7 +125,7 @@ jobs:
         run: sh scripts/run-native-docker-qa.sh
 
   provider-settings-native:
-    if: contains(github.event.head_commit.message, '[provider-reads]') || contains(github.event.head_commit.message, '[ewww-retry]') || contains(github.event.head_commit.message, '[provider-writes]')
+    if: contains(github.event.head_commit.message, '[provider-reads]') || contains(github.event.head_commit.message, '[ewww-retry]') || contains(github.event.head_commit.message, '[provider-writes]') || contains(github.event.head_commit.message, '[yoast-writes]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -133,11 +133,11 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        provider: ${{ fromJSON(contains(github.event.head_commit.message, '[provider-writes]') && '["gtranslate","image-attributes","ewww"]' || contains(github.event.head_commit.message, '[ewww-retry]') && '["ewww"]' || '["yoast","gtranslate","image-attributes","ewww","asset-cleanup"]') }}
+        provider: ${{ fromJSON(contains(github.event.head_commit.message, '[yoast-writes]') && '["yoast"]' || contains(github.event.head_commit.message, '[provider-writes]') && '["gtranslate","image-attributes","ewww"]' || contains(github.event.head_commit.message, '[ewww-retry]') && '["ewww"]' || '["yoast","gtranslate","image-attributes","ewww","asset-cleanup"]') }}
     env:
       WA_QA_PROFILE: provider-reads
       WA_PROVIDER_CASE: ${{ matrix.provider }}
-      WA_PROVIDER_WRITES: ${{ contains(github.event.head_commit.message, '[provider-writes]') && '1' || '0' }}
+      WA_PROVIDER_WRITES: ${{ (contains(github.event.head_commit.message, '[provider-writes]') || contains(github.event.head_commit.message, '[yoast-writes]')) && '1' || '0' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
