@@ -1,5 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/guarded-provider.php';
 
 /**
  * Native, exact, narrow text mutations. The recovery journal only contains
@@ -22,6 +23,7 @@ function cowboy_mcp_guarded_text_policy( string $target ): ?WP_Error {
         return new WP_Error( 'forbidden', 'Guarded text writes require a single-site administrator.' );
     }
     if ( $target === 'identity' ) return null;
+    if ( str_starts_with( $target, 'provider:' ) && cowboy_mcp_provider_write_descriptor( substr( $target, 9 ) ) !== null ) return null;
     if ( ! preg_match( '/\Apage:([1-9][0-9]{0,17})\z/D', $target, $m ) ||
          (string) (int) $m[1] !== $m[1] || ! current_user_can( 'edit_post', (int) $m[1] ) ) {
         return new WP_Error( 'forbidden', 'Exact editable page required.' );
@@ -38,6 +40,7 @@ function cowboy_mcp_guarded_text_safe_page( $text ): bool {
 
 function cowboy_mcp_guarded_text_state( string $target ): array|WP_Error {
     if ( $denied = cowboy_mcp_guarded_text_policy( $target ) ) return $denied;
+    if ( str_starts_with( $target, 'provider:' ) ) return cowboy_mcp_provider_write_state( substr( $target, 9 ) );
     if ( $target === 'identity' ) {
         $fields = cowboy_mcp_guarded_text_fields();
         if ( is_wp_error( $fields ) ) return $fields;
@@ -80,6 +83,7 @@ function cowboy_mcp_guarded_text_identity_value( string $field, $value ): bool {
 
 /** Validate both directions before writing; a corrupt journal cannot widen the target. */
 function cowboy_mcp_guarded_text_transition( string $target, array $before, array $after ): bool {
+    if ( str_starts_with( $target, 'provider:' ) ) return cowboy_mcp_provider_write_transition( substr( $target, 9 ), $before, $after );
     if ( $target === 'identity' ) {
         if ( array_keys( $before ) !== [ 'fields' ] || array_keys( $after ) !== [ 'fields' ] ||
              ! is_array( $before['fields'] ) || ! is_array( $after['fields'] ) ||
@@ -119,9 +123,11 @@ function cowboy_mcp_guarded_text_lock_owned( string $target, string $lock ): boo
 /** Read-only planning, also used before the generic dispatcher dry-run intercept. */
 function cowboy_mcp_guarded_text_plan( string $tool, array $a ): array|WP_Error {
     $identity = $tool === 'wp_site_identity_update';
-    if ( ! $identity && $tool !== 'wp_post_literal_replace' ) return new WP_Error( 'invalid_params', 'Unsupported guarded text tool.' );
+    $provider = $tool === 'wp_provider_setting_update';
+    if ( ! $identity && ! $provider && $tool !== 'wp_post_literal_replace' ) return new WP_Error( 'invalid_params', 'Unsupported guarded text tool.' );
     $allowed = $identity ? [ 'field', 'value', 'expected_fingerprint', 'confirm', 'dry_run' ] :
-        [ 'post_id', 'find', 'replace', 'expected_matches', 'expected_fingerprint', 'confirm', 'dry_run' ];
+        ( $provider ? [ 'profile', 'field', 'value', 'expected_fingerprint', 'confirm', 'dry_run' ] :
+        [ 'post_id', 'find', 'replace', 'expected_matches', 'expected_fingerprint', 'confirm', 'dry_run' ] );
     if ( array_diff( array_keys( $a ), $allowed ) ||
          ( array_key_exists( 'confirm', $a ) && ! is_bool( $a['confirm'] ) ) ||
          ( array_key_exists( 'dry_run', $a ) && ! is_bool( $a['dry_run'] ) ) ||
@@ -138,6 +144,11 @@ function cowboy_mcp_guarded_text_plan( string $tool, array $a ): array|WP_Error 
             return new WP_Error( 'invalid_params', 'Only a valid plain-text blogname or blogdescription may be changed.' );
         }
         $target = 'identity';
+    } elseif ( $provider ) {
+        $profile = $a['profile'] ?? null; $field = $a['field'] ?? null;
+        if ( ! is_string( $profile ) || cowboy_mcp_provider_write_descriptor( $profile ) === null ||
+             ! is_string( $field ) || ! array_key_exists( 'value', $a ) ) return new WP_Error( 'invalid_params', 'Exact writable provider profile and field required.' );
+        $target = 'provider:' . $profile;
     } else {
         $id = $a['post_id'] ?? null;
         if ( ! is_int( $id ) || $id < 1 || ! is_string( $a['find'] ?? null ) || ! is_string( $a['replace'] ?? null ) ||
@@ -164,6 +175,11 @@ function cowboy_mcp_guarded_text_plan( string $tool, array $a ): array|WP_Error 
             return new WP_Error( 'recovery_unavailable', 'Existing identity value cannot be restored exactly under the native text policy.' );
         }
         $public['field'] = $field;
+    } elseif ( $provider ) {
+        $v = cowboy_mcp_provider_write_value( $profile, $field, $a['value'], $before );
+        if ( is_wp_error( $v ) ) return $v;
+        $after['fields'][$field] = $v;
+        $public += [ 'profile' => $profile, 'field' => $field, 'version' => $before['version'], 'runtime_effect_verified' => false ];
     } else {
         $count = substr_count( $before['text'], $a['find'] );
         if ( $count < 1 || $count > 25 || ( array_key_exists( 'expected_matches', $a ) && $count !== $a['expected_matches'] ) ) {
@@ -188,6 +204,10 @@ function cowboy_mcp_guarded_text_check_page( array $a ): array|WP_Error {
     $p = cowboy_mcp_guarded_text_plan( 'wp_post_literal_replace', $a );
     return is_wp_error( $p ) ? $p : $a;
 }
+function cowboy_mcp_guarded_text_check_provider( array $a ): array|WP_Error {
+    $p = cowboy_mcp_guarded_text_plan( 'wp_provider_setting_update', $a );
+    return is_wp_error( $p ) ? $p : $a;
+}
 
 /** Exact native API and readback; no SQL replacement or unrelated field restore. */
 function cowboy_mcp_guarded_text_apply( string $target, array $before, array $after, string $lock ): bool|WP_Error {
@@ -196,7 +216,10 @@ function cowboy_mcp_guarded_text_apply( string $target, array $before, array $af
          cowboy_mcp_guarded_text_state( $target ) !== $before ) {
         return new WP_Error( 'stale_text', 'Exact text target, policy or lock changed.' );
     }
-    if ( $target === 'identity' ) {
+    if ( str_starts_with( $target, 'provider:' ) ) {
+        $saved = cowboy_mcp_provider_write_apply( substr( $target, 9 ), $before, $after );
+        if ( is_wp_error( $saved ) ) return $saved;
+    } elseif ( $target === 'identity' ) {
         foreach ( [ 'blogname', 'blogdescription' ] as $key ) {
             if ( $before['fields'][$key] !== $after['fields'][$key] ) {
                 if ( ! update_option( $key, $after['fields'][$key] ) ) return new WP_Error( 'text_write_failed', 'Native option save was not verified.' );

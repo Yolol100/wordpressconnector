@@ -4,6 +4,12 @@ require_once __DIR__ . '/guarded-text.php';
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_provider_setting_update', '[Settings] Change ONE existing allowlisted GTranslate, Auto Image Attributes or EWWW setting on the exact tested provider release. Preview first, then exact fingerprint and confirm: true. No secrets, no arbitrary options, no multisite, no Asset CleanUp writes. Exact stored/native accessor readback and scoped recovery; frontend effect not verified.', [
+            'profile' => [ 'type' => 'string', 'enum' => [ 'gtranslate', 'auto_image_attributes', 'ewww' ], 'required' => true ],
+            'field' => [ 'type' => 'string', 'required' => true ],
+            'value' => [ 'type' => [ 'boolean', 'integer', 'string' ], 'required' => true, 'description' => 'Strict boolean toggles, integer 0-6 for EWWW above-fold count, or nl/en for GTranslate default_language' ],
+            'expected_fingerprint' => [ 'type' => 'string', 'description' => 'Exact before_fingerprint from dry-run preview' ],
+        ], [ 'readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => true, 'openWorldHint' => false ] ),
         Cowboy_MCP_Tools::tool( 'wp_site_identity_update', '[Settings] Change only the existing single-site title or tagline. Preview first, then send its exact fingerprint and confirm: true. Native save, persistent recovery and readback. Does not change timezone, locale, URLs or other settings.', [
             'field' => [ 'type' => 'string', 'enum' => [ 'blogname', 'blogdescription' ], 'required' => true ],
             'value' => [ 'type' => 'string', 'required' => true ],
@@ -34,6 +40,9 @@ return [
         ]),
     ],
     'handlers' => [
+        'wp_provider_setting_update' => static function ( array $a ): array|WP_Error {
+            return cowboy_mcp_guarded_text_mutate( 'wp_provider_setting_update', $a );
+        },
         'wp_site_identity_update' => static function ( array $a ): array|WP_Error {
             return cowboy_mcp_guarded_text_mutate( 'wp_site_identity_update', $a );
         },

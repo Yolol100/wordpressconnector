@@ -6,13 +6,17 @@ require '/var/www/html/wp-load.php';
 if(get_bloginfo('name')!=='Webactueel Docker QA'||home_url()!=='http://qa.invalid'||DB_NAME!=='waqa'||is_multisite())exit(3);
 wp_set_current_user(1);
 $key=Cowboy_MCP_Auth::generate_key('Provider settings readonly',['mode'=>'read_only']);
+$writer=Cowboy_MCP_Auth::generate_key('Provider settings guarded writes');
 $passed=[];$failed=[];$case=getenv('WA_PROVIDER_CASE');$version=getenv('QA_PROVIDER_VERSION');
 function check(bool $ok,string $label):void{global $passed,$failed;if($ok)$passed[]=$label;else $failed[]=$label;}
 function read_profile(string $profile,array $extra=[]):array{
- global $key,$version;
+ global $key;
+ return provider_tool($key,'wp_provider_settings_inspect',['profile'=>$profile]+$extra);
+}
+function provider_tool(array $key,string $tool,array $args):array{
  $h=['Host: qa.invalid','Content-Type: application/json','Accept: application/json, text/event-stream','MCP-Protocol-Version: 2025-11-25','Authorization: Bearer '.$key['key']];
  $ch=curl_init('http://127.0.0.1/?rest_route=/cowboy-mcp/v1/endpoint');
- $payload=['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'wp_provider_settings_inspect','arguments'=>['profile'=>$profile]+$extra]];
+ $payload=['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$tool,'arguments'=>(object)$args]];
  curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>wp_json_encode($payload),CURLOPT_HTTPHEADER=>$h,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>20]);
  $b=curl_exec($ch);$http=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
  if(!is_string($b))throw new RuntimeException('HTTP failed');
@@ -26,6 +30,33 @@ function verify(string $profile,string $source,string $field,$expected):void{
  check($r['ok']&&($d['version']??null)===$version&&($d['profile']??null)===$profile&&($d['settings_source']??null)===$source&&array_key_exists($field,$fields)&&$fields[$field]===$expected&&($d['field_count']??null)===count($fields)&&($d['runtime_effect_verified']??null)===false&&($d['write_supported']??null)===false,$profile.'_exact_native_read');
  check(!str_contains(wp_json_encode($d),'WA_QA_PRIVATE_FIXTURE')&&!array_key_exists('api_key',$fields),$profile.'_private_field_omitted');
 }
+function verify_write(string $profile,string $field,$value,callable $readRaw,$original,$changed):void{
+ global $writer,$key;
+ $args=['profile'=>$profile,'field'=>$field,'value'=>$value];
+ $p=provider_tool($writer,'wp_provider_setting_update',$args+['dry_run'=>true]);
+ $finger=$p['data']['plan']['before_fingerprint']??'';
+ check($p['ok']&&strlen($finger)===64&&$readRaw()===$original,$profile.'_write_preview_no_change');
+ check(!provider_tool($key,'wp_provider_setting_update',$args+['expected_fingerprint'=>$finger,'confirm'=>true])['ok'],$profile.'_write_readonly_refused');
+ check(!provider_tool($writer,'wp_provider_setting_update',$args+['expected_fingerprint'=>str_repeat('0',64),'confirm'=>true])['ok'],$profile.'_write_stale_refused');
+ check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>$profile,'field'=>'api_key','value'=>'blocked','confirm'=>true])['ok'],$profile.'_write_unlisted_refused');
+ check(!provider_tool($writer,'wp_provider_setting_update',$args+['expected_fingerprint'=>$finger])['ok'],$profile.'_write_confirmation_required');
+ $r=provider_tool($writer,'wp_provider_setting_update',$args+['expected_fingerprint'=>$finger,'confirm'=>true]);
+ $id=(int)($r['data']['change_id']??0);
+ check($r['ok']&&$id>0&&($r['data']['readback_verified']??false)&&$readRaw()===$changed,$profile.'_exact_write_other_settings_preserved');
+ $row=$id?Cowboy_MCP_Rollback::get_row($id):null;
+ check(($row['status']??null)==='active'&&($row['object_type']??null)==='guarded_text'&&!str_contains(wp_json_encode($row['before_state']??[]),'WA_QA_PRIVATE_FIXTURE'),$profile.'_durable_narrow_journal');
+ if($id){
+   $u=provider_tool($writer,'wp_undo_change',['change_id'=>$id,'confirm'=>true]);$redo=(int)($u['data']['redo_change_id']??0);
+   check($u['ok']&&($u['data']['verified']??false)&&$readRaw()===$original&&$redo>0,$profile.'_exact_undo');
+   if($redo){
+     $r=provider_tool($writer,'wp_undo_change',['change_id'=>$redo,'confirm'=>true]);$id2=(int)($r['data']['redo_change_id']??0);
+     check($r['ok']&&($r['data']['verified']??false)&&$readRaw()===$changed,$profile.'_exact_redo');
+     if($id2){$r=provider_tool($writer,'wp_undo_change',['change_id'=>$id2,'confirm'=>true]);check($r['ok']&&$readRaw()===$original,$profile.'_fixture_restored');}
+   }
+ }
+}
+// Independent CLI reader clears only this disposable process's option cache.
+function fresh_option(string $name){wp_cache_delete('alloptions','options');wp_cache_delete($name,'options');return get_option($name,null);}
 try{
  check(!read_profile('arbitrary_option')['ok'],'unknown_profile_refused');
  if($case==='yoast'){
@@ -45,11 +76,22 @@ try{
    update_option('GTranslate',$raw);
    verify('gtranslate','stored_option_only','default_language','nl');
    $r=read_profile('gtranslate');check(($r['data']['fields']['incl_langs']??null)===['nl','en'],'gtranslate_exact_language_list');
+   if(getenv('WA_PROVIDER_WRITES')==='1'){
+     $raw=fresh_option('GTranslate');$raw['fincl_langs']=['nl','en'];$raw['detect_browser_language']=0;update_option('GTranslate',$raw);
+     $original=fresh_option('GTranslate');$changed=$original;$changed['detect_browser_language']=1;
+     verify_write('gtranslate','detect_browser_language',true,static fn()=>fresh_option('GTranslate'),$original,$changed);
+     $changed=$original;$changed['default_language']='en';
+     verify_write('gtranslate','default_language','en',static fn()=>fresh_option('GTranslate'),$original,$changed);
+   }
  }elseif($case==='image-attributes'){
    if(!function_exists('iaff_get_settings'))throw new RuntimeException('Native image attributes accessor missing');
    $raw=get_option('iaff_settings',[]);if(!is_array($raw))$raw=[];
    $raw['image_title']='1';$raw['api_key']='WA_QA_PRIVATE_FIXTURE';update_option('iaff_settings',$raw);
    verify('auto_image_attributes','native_provider_accessor','image_title',true);
+   if(getenv('WA_PROVIDER_WRITES')==='1'){
+     $original=fresh_option('iaff_settings');$changed=$original;$changed['image_title']='0';
+     verify_write('auto_image_attributes','image_title',false,static fn()=>fresh_option('iaff_settings'),$original,$changed);
+   }
  }elseif($case==='ewww'){
    if(!function_exists('ewww_image_optimizer_set_option')||!function_exists('ewww_image_optimizer_get_option'))throw new RuntimeException('Native EWWW accessors missing');
    // WordPress preserves a just-saved scalar's PHP type in the current request,
@@ -59,12 +101,16 @@ try{
    $v=ewww_image_optimizer_get_option('ewww_image_optimizer_lazy_load',null);
    check($v==='1','ewww_native_fixture_value');
    verify('ewww','native_provider_accessor','ewww_image_optimizer_lazy_load','1');
+   if(getenv('WA_PROVIDER_WRITES')==='1'){
+     $option='ewww_image_optimizer_lazy_load';
+     verify_write('ewww',$option,false,static fn()=>fresh_option('ewww_image_optimizer_lazy_load'),'1','0');
+   }
  }elseif($case==='asset-cleanup'){
    $raw=['minify_loaded_css'=>'1','combine_loaded_js'=>'0','api_key'=>'WA_QA_PRIVATE_FIXTURE'];
    update_option('wpassetcleanup_settings',wp_json_encode($raw));
    verify('asset_cleanup','stored_option_only','minify_loaded_css','1');
  }else throw new RuntimeException('Unknown fixture profile');
 } catch(Throwable $e){$failed[]='exception:'.get_class($e).':'.$e->getMessage();}
-finally{Cowboy_MCP_Auth::revoke_key($key['id']);}
+finally{Cowboy_MCP_Auth::revoke_key($key['id']);Cowboy_MCP_Auth::revoke_key($writer['id']);}
 echo 'PROVIDER_SETTINGS_RESULT '.wp_json_encode(['case'=>$case,'version'=>$version,'passed'=>count($passed),'checks'=>$passed,'failed'=>$failed],JSON_THROW_ON_ERROR).PHP_EOL;
 exit($failed?1:0);

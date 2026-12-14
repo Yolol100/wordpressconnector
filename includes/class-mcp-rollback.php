@@ -223,7 +223,7 @@ class Cowboy_MCP_Rollback {
 		if ( isset( self::NOT_UNDOABLE[ $tool ] ) ) {
 			return false;
 		}
-		if ( isset( self::STRATEGIES[ $tool ] ) || in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch', 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ) {
+		if ( isset( self::STRATEGIES[ $tool ] ) || in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch', 'wp_site_identity_update', 'wp_post_literal_replace', 'wp_provider_setting_update' ], true ) ) {
 			return true;
 		}
 		return class_exists( 'Cowboy_MCP_Installer' ) && in_array( $tool, Cowboy_MCP_Installer::TOOLS, true );
@@ -256,7 +256,7 @@ class Cowboy_MCP_Rollback {
 			// wp_delete_media journals from inside the handler too: the before-state
 			// records the trash directory the handler creates, which does not exist
 			// at dispatch time.
-			if ( in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch', 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ) {
+			if ( in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch', 'wp_site_identity_update', 'wp_post_literal_replace', 'wp_provider_setting_update' ], true ) ) {
 				return null; // these handlers reserve their own exact recovery state
 			}
 
@@ -579,8 +579,9 @@ class Cowboy_MCP_Rollback {
 	}
 
 	public static function reserve_guarded_text( string $tool, string $target, array $before, array $after, string $lock ): int|WP_Error {
-		if ( ! in_array( $tool, [ 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ||
+		if ( ! in_array( $tool, [ 'wp_site_identity_update', 'wp_post_literal_replace', 'wp_provider_setting_update' ], true ) ||
 		     ( $tool === 'wp_site_identity_update' ) !== ( $target === 'identity' ) ||
+		     ( $tool === 'wp_provider_setting_update' ) !== str_starts_with( $target, 'provider:' ) ||
 		     ! cowboy_mcp_guarded_text_lock_owned( $target, $lock ) ||
 		     ! cowboy_mcp_guarded_text_transition( $target, $before, $after ) ||
 		     cowboy_mcp_guarded_text_state( $target ) !== $before ) {

@@ -92,6 +92,7 @@ class Cowboy_MCP_Tools {
         'wp_custom_css_patch' => 'cowboy_mcp_custom_css_check_patch',
         'wp_site_identity_update' => 'cowboy_mcp_guarded_text_check_identity',
         'wp_post_literal_replace' => 'cowboy_mcp_guarded_text_check_page',
+        'wp_provider_setting_update' => 'cowboy_mcp_guarded_text_check_provider',
         'wp_search_replace'   => 'cowboy_mcp_search_replace_normalize_args',
         'wp_upload_media'     => 'cowboy_mcp_media_check_args',
         'wp_acf_update_field' => 'cowboy_mcp_acf_check_args',
@@ -798,7 +799,7 @@ class Cowboy_MCP_Tools {
                 'after_bytes' => strlen( $css_plan['after']['css'] ),
             ];
         }
-        if ( in_array( $name, [ 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ) {
+        if ( in_array( $name, [ 'wp_site_identity_update', 'wp_post_literal_replace', 'wp_provider_setting_update' ], true ) ) {
             $plan = cowboy_mcp_guarded_text_plan( $name, $args );
             // Do not include source content or text values in the preview.
             unset( $preview['parameters']['value'], $preview['parameters']['find'], $preview['parameters']['replace'] );
