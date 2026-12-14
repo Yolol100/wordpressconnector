@@ -97,6 +97,7 @@ function previewApplicable(domainKey,operations,result){
 function applyPayload(domainKey,operations,result){
  if(!previewApplicable(domainKey,operations,result))throw new AccessDenied('At least one requested mutation has no native fingerprint or verified recovery contract; no write was queued');
  const previews=result.data.operations;
+ if(!previews.some(item=>item.mutation===true))throw new AccessDenied('The selected preview contains no mutation to apply');
  return {operations:operations.map((op,index)=>{
   const p=previews[index];
   return p.mutation?{...op,expected_fingerprint:p.expected_fingerprint}:op;
@@ -128,7 +129,7 @@ async function loadJob(env,actor,siteUrl,domainKey,jobId,mode){
  const site=await selected(env,actor,siteUrl,domainKey,mode,[]);
  const t=now();
  const row=await env.REGISTRY.prepare(
-  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.expires_at>? AND j.state IN ('ready','complete','unknown')"
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.expires_at>? AND j.state IN ('queued','dispatched','ready','complete','unknown')"
  ).bind(jobId,site.binding_id,site.epoch,siteUrl,actor.tenantId,actor.subject,site.site_id,domainKey,mode,t).first();
  if(!row)throw deny();
  return {site,row};
@@ -156,7 +157,7 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
    if(Object.keys(input).some(k=>!['site_url','request_id','job_id'].includes(k)))throw deny();
    const {site,row}=await loadJob(env,actor,input.site_url,domainKey,input.job_id,'apply');
    const payload=await decryptResult(await keys(env),row);
-   return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state==='complete'?'complete':'unknown',executed:row.state==='complete',result:payload};
+   return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state,executed:row.state==='complete'?true:(['queued','dispatched'].includes(row.state)?false:null),result:payload};
   }
   if(Object.keys(input).some(k=>!['site_url','request_id','preview_id','confirm'].includes(k))||
    input.confirm!==true||!hex(input.preview_id))throw deny();

@@ -6,7 +6,7 @@ export const MANAGEMENT_EXECUTION_SENSITIVE_SCOPE='sites:management-sensitive';
 export const MANAGEMENT_EXECUTION_SYSTEM_SCOPE='sites:management-system-updates';
 
 export const MANAGEMENT_EXECUTION_DOMAINS=Object.freeze([
-  Object.freeze({key:'content',label:'Content',prefixes:['post.','term.','menu.','comment.'],
+  Object.freeze({key:'content',label:'Content',prefixes:['post.','term.','menu.','comment.','meta.','portfolio.'],
     readScope:'sites:management:content:read',writeScope:'sites:management:content:write'}),
   Object.freeze({key:'media',label:'Media',prefixes:['media.'],
     readScope:'sites:management:media:read',writeScope:'sites:management:media:write'}),
@@ -44,10 +44,11 @@ export const MANAGEMENT_EXECUTION_ALL_SCOPES=Object.freeze([...new Set([
   MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE,
 ])]);
 
-const CONTROL_ACTIONS=new Set([
-  'connector.batch','connector.read_batch','connector.rollback','connector.cleanup',
-  'connector.mutation_status','wordpress.ability.execute','wordpress.ability.execute_approved',
+export const MANAGEMENT_EXECUTION_CONTROL_ACTIONS=Object.freeze([
+  'connector.batch','connector.read_batch','connector.cleanup',
+  'wordpress.ability.execute','wordpress.ability.execute_approved',
 ]);
+const CONTROL_ACTIONS=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
 const SENSITIVE_PREFIXES=[
   'comment.','user.','role.','multisite.','network_option.','option.',
   'woocommerce.customer.','woocommerce.order.','woocommerce.fulfillment.'
