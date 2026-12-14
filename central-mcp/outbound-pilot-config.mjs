@@ -57,7 +57,7 @@ export function outboundManagement(env,staging,pilot) {
   if(writeEnabled&&!readEnabled)throw new Error('Outbound management write requires read inventory');
   if(!readEnabled&&!writeEnabled)return {read:false,write:false,client:null};
   if(!staging||!pilot)throw new Error('Outbound management is restricted to the isolated staging pilot');
-  const client=ref(env,'CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID',/^https:\/\/chatgpt\\.com\/oauth\/client\\.json$/);
+  const client=ref(env,'CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID',/^https:\/\/chatgpt\.com\/oauth\/client\.json$/);
   if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)
     throw new Error('Management scopes require the existing ChatGPT app client, not an enrollment client');
   return {read:readEnabled,write:writeEnabled,client};
