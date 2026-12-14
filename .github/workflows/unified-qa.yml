@@ -105,7 +105,7 @@ jobs:
         run: sh scripts/run-php-compatibility.sh
 
   runtime-matrix:
-    if: contains(github.event.head_commit.message, '[runtime-matrix]')
+    if: contains(github.event.head_commit.message, '[runtime-matrix]') || contains(github.event.head_commit.message, '[matrix-retry]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -113,7 +113,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        profile: [wp62-php80, wp69-php82, wp71-php84, wp71-php85, wp72-php86, multisite]
+        profile: ${{ fromJSON(contains(github.event.head_commit.message, '[matrix-retry]') && '["wp72-php86","multisite"]' || '["wp62-php80","wp69-php82","wp71-php84","wp71-php85","wp72-php86","multisite"]') }}
     env:
       WA_QA_PROFILE: matrix
       WA_MATRIX_CASE: ${{ matrix.profile }}

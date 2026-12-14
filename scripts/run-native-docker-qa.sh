@@ -193,19 +193,34 @@ global $wpdb;
 $actual=[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()];
 echo 'NATIVE_RUNTIME='.json_encode($actual,JSON_THROW_ON_ERROR).PHP_EOL;
 $php=getenv('QA_EXPECTED_PHP');
-if($actual[0]!==getenv('QA_EXPECTED_WP')||!(PHP_VERSION===$php||str_starts_with(PHP_VERSION,$php.'.'))||$actual[2]!=='11.4.14'||!get_user_by('id',1))exit(1);
+$wp=getenv('QA_EXPECTED_WP');
+// WordPress Core uses "7.2" for its zero patch release; its official Docker
+// image tag is 7.2.0. Do not relax any nonzero patch identity.
+$wpMatch=$actual[0]===$wp||($wp==='7.2.0'&&$actual[0]==='7.2');
+if(!$wpMatch||!(PHP_VERSION===$php||str_starts_with(PHP_VERSION,$php.'.'))||$actual[2]!=='11.4.14'||!get_user_by('id',1))exit(1);
 PHP
 if [ "$network_mode" = multi ]; then
   docker exec -i -u www-data "$wp" php <<'PHP'
 <?php
+define('WP_INSTALLING_NETWORK',true);
 $_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
 require '/var/www/html/wp-load.php';
 require_once ABSPATH.'wp-admin/includes/upgrade.php';
 if(is_multisite()||get_bloginfo('name')!=='Webactueel Docker QA'||DB_NAME!=='waqa'||home_url()!=='http://qa.invalid')exit(3);
 wp_set_current_user(1);
+// The native wp-admin/network.php sets these multisite table properties
+// explicitly on the single-site bootstrap before install_network().
+global $wpdb;
+foreach($wpdb->tables('ms_global') as $table=>$prefixed)$wpdb->$table=$prefixed;
 install_network();
+foreach($wpdb->tables('ms_global') as $table=>$prefixed){
+ $actual=$wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$wpdb->esc_like($prefixed)));
+ if($actual!==$prefixed)throw new RuntimeException('Native network table creation failed');
+}
 $r=populate_network(1,'qa.invalid','qa@example.invalid','Webactueel Docker QA Network','/',false);
-if(is_wp_error($r)||$r!==true)throw new RuntimeException('Network population failed');
+$network=$wpdb->get_var($wpdb->prepare('SELECT id FROM %i WHERE domain=%s AND path=%s',$wpdb->site,'qa.invalid','/'));
+$root=$wpdb->get_var($wpdb->prepare('SELECT blog_id FROM %i WHERE domain=%s AND path=%s',$wpdb->blogs,'qa.invalid','/'));
+if(is_wp_error($r)||$r!==true||(int)$network!==1||(int)$root!==1||$wpdb->last_error!=='')throw new RuntimeException('Native network population did not create verified identity');
 echo 'MATRIX_NETWORK_POPULATED'.PHP_EOL;
 PHP
   docker exec -i -u 0 "$wp" php <<'PHP'

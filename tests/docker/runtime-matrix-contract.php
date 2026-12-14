@@ -5,7 +5,8 @@ $_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_
 require '/var/www/html/wp-load.php';
 require_once ABSPATH.'wp-admin/includes/plugin.php';
 require_once ABSPATH.'wp-admin/includes/user.php';
-if(get_bloginfo('name')!=='Webactueel Docker QA'||home_url()!=='http://qa.invalid'||DB_NAME!=='waqa'||!is_plugin_active('webactueel-mcp/cowboy-mcp.php'))exit(3);
+if(is_multisite())require_once ABSPATH.'wp-admin/includes/ms.php';
+if(get_bloginfo('name')!=='Webactueel Docker QA'||untrailingslashit(home_url())!=='http://qa.invalid'||DB_NAME!=='waqa'||!is_plugin_active('webactueel-mcp/cowboy-mcp.php'))exit(3);
 $passed=[];$failed=[];$keys=[];$users=[];$posts=[];
 function check(bool $condition,string $name):void{global $passed,$failed;if($condition)$passed[]=$name;else $failed[]=$name;}
 function need(bool $condition,string $name):void{check($condition,$name);if(!$condition)throw new RuntimeException($name);}
@@ -26,6 +27,10 @@ function tool(string $key,string $name,array $args=[],string $path='/'):array{re
 function make_key(string $label,?array $scope=null):string{global $keys;$r=Cowboy_MCP_Auth::generate_key($label,$scope);$keys[]=[get_current_blog_id(),$r['id']];return $r['key'];}
 function user_fixture(string $role):int{global $users;$slug='waqa_'.bin2hex(random_bytes(6));$u=wp_insert_user(['user_login'=>$slug,'user_pass'=>wp_generate_password(32,true,true),'user_email'=>$slug.'@example.invalid','role'=>$role]);if(is_wp_error($u))throw new RuntimeException('Role fixture failed');$users[]=(int)$u;return (int)$u;}
 function post_fixture(string $marker):int{global $posts;$id=wp_insert_post(['post_title'=>$marker,'post_status'=>'publish','post_type'=>'page','post_content'=>$marker],true);if(is_wp_error($id)||!$id)throw new RuntimeException('Post fixture failed');$posts[]=[get_current_blog_id(),(int)$id];return (int)$id;}
+function fresh_title(int $site,int $post):string{
+ $switch=get_current_blog_id()!==$site;if($switch)switch_to_blog($site);
+ try{clean_post_cache($post);return (string)get_post($post)->post_title;}finally{if($switch)restore_current_blog();}
+}
 function identity(string $key,string $path,string $name,int $site):bool{
  $r=tool($key,'wp_site_identity_inspect',[],$path);
  return $r['ok']&&($r['data']['fields']['blogname']??null)===$name&&($r['data']['site_id']??null)===$site;
@@ -84,9 +89,9 @@ try{
    check($r['ok']&&($r['data']['content']??null)==='WA_MATRIX_ROOT','root_post_local_read');
    $r=tool($childKey,'wp_update_post',['post_id'=>$childPost,'title'=>'WA_MATRIX_CHILD_EDIT','confirm'=>true,'dry_run'=>false],'/qa-child/');
    $cid=(int)($r['data']['change_id']??0);
-   need($r['ok']&&$cid>0&&get_blog_post($childId,$childPost)->post_title==='WA_MATRIX_CHILD_EDIT'&&get_post($id)->post_title==='WA_MATRIX_ROOT','child_write_root_unchanged');
+   need($r['ok']&&$cid>0&&fresh_title($childId,$childPost)==='WA_MATRIX_CHILD_EDIT'&&fresh_title(1,$id)==='WA_MATRIX_ROOT','child_write_root_unchanged');
    $r=tool($childKey,'wp_undo_change',['change_id'=>$cid,'confirm'=>true,'dry_run'=>false],'/qa-child/');
-   check($r['ok']&&get_blog_post($childId,$childPost)->post_title==='WA_MATRIX_CHILD','child_scoped_undo');
+   check($r['ok']&&fresh_title($childId,$childPost)==='WA_MATRIX_CHILD','child_scoped_undo');
  }
 } catch(Throwable $e){$failed[]='exception:'.get_class($e).':'.$e->getMessage();}
 finally{
