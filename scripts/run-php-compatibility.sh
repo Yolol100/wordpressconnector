@@ -10,7 +10,12 @@ trap 'rm -rf -- "$tmp"' 0
 git archive --format=tar "$sha" cowboy-mcp.php admin includes tests > "$tmp/source.tar"
 bad=0
 # 8.0/8.1 are EOL, tested only because the existing plugin declares PHP 8.0.
-for version in 8.0.30 8.1.34 8.2.35 8.3.37 8.4.26 8.5.13 8.6.0; do
+case "${WA_PHP80_ONLY:-false}" in
+  true) versions='8.0.30';;
+  false) versions='8.0.30 8.1.34 8.2.35 8.3.37 8.4.26 8.5.13 8.6.0';;
+  *) exit 2;;
+esac
+for version in $versions; do
   image="php:$version-cli"
   echo "PHP_MATRIX_BEGIN $version"
   if ! docker pull "$image"; then
@@ -27,6 +32,7 @@ for version in 8.0.30 8.1.34 8.2.35 8.3.37 8.4.26 8.5.13 8.6.0; do
       tar -xf -
       lint() {
         label="$1"; shift
+        count=0; failed=0
         find "$@" -type f -name "*.php" | while IFS= read -r file; do
           count=$(( ${count:-0} + 1 ))
           if ! result="$(php -l "$file" 2>&1)"; then

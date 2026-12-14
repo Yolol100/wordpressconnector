@@ -2824,7 +2824,7 @@ class Cowboy_MCP_Rollback {
 				: Cowboy_MCP_Security::redact_option_value( $state['value'] );
 		}
 		if ( $object_type === 'custom_css' ) {
-			$state['css'] = '(Additional CSS, ' . strlen( (string) ( $state['css'] ?? '' ) ) . ' bytes)';
+			// The shared audit redactor masks CSS once, preserving its real byte count.
 			unset( $state['preprocessed'] );
 		}
 		$state = Cowboy_MCP_Audit_Log::redact_sensitive( $state );

@@ -29,11 +29,18 @@ require COWBOY_MCP_PATH.'includes/class-mcp-security.php';
 require COWBOY_MCP_PATH.'includes/class-mcp-compat.php';
 $r=new ReflectionClass(Cowboy_MCP_Tools::class);
 $t=hrtime(true);
-$r->getMethod('load_domains')->invoke(null,false);
+$load=$r->getMethod('load_domains');
+if(PHP_VERSION_ID<80100)$load->setAccessible(true);
+$load->invoke(null,false);
 $ms=(hrtime(true)-$t)/1000000;
-$defs=$r->getProperty('tools')->getValue();
-$handlers=$r->getProperty('handlers')->getValue();
-$map=$r->getProperty('tool_map')->getValue();
+$readProperty=static function(string $name)use($r){
+    $property=$r->getProperty($name);
+    if(PHP_VERSION_ID<80100)$property->setAccessible(true);
+    return $property->getValue();
+};
+$defs=$readProperty('tools');
+$handlers=$readProperty('handlers');
+$map=$readProperty('tool_map');
 $names=array_column($defs,'name');
 if(count($names)!==count(array_unique($names))||count($names)!==count($map)||array_diff($names,array_keys($handlers))||array_diff(array_keys($handlers),$names))throw new RuntimeException('Registry definition/handler mismatch');
 foreach($handlers as $handler)if(!is_callable($handler))throw new RuntimeException('Non-callable handler');
@@ -42,4 +49,13 @@ foreach(['wp_elementor_audit_atomic_readiness','wp_elementor_check_contrast'] as
 if(($map['wp_read_batch']['annotations']['readOnlyHint']??null)!==true||($map['wp_read_batch']['inputSchema']['properties']['calls']['maxItems']??null)!==25)throw new RuntimeException('Read batch security/bound contract');
 $schema=$map['wp_delete_file']['inputSchema'];
 if(!in_array('expected_sha256',$schema['required']??[],true))throw new RuntimeException('Missing delete checksum contract');
+// The journal uses the common audit redactor once; prove exact byte count and
+// absence of preprocessed CSS, without accessing any real journal or database.
+require_once COWBOY_MCP_PATH.'includes/class-mcp-audit-log.php';
+require_once COWBOY_MCP_PATH.'includes/class-mcp-rollback.php';
+$preview=(new ReflectionClass(Cowboy_MCP_Rollback::class))->getMethod('preview_state');
+if(PHP_VERSION_ID<80100)$preview->setAccessible(true);
+$sample='.test { color: red; }';
+$masked=$preview->invoke(null,['css'=>$sample,'preprocessed'=>'private source','stylesheet'=>'fixture'],'custom_css','fixture');
+if(($masked['css']??null)!=='(Additional CSS, '.strlen($sample).' bytes)'||array_key_exists('preprocessed',$masked))throw new RuntimeException('CSS journal projection mismatch');
 echo json_encode(['profile'=>$all?'synthetic-optional-providers':'core-only','registered_tools'=>count($names),'handler_count'=>count($handlers),'duplicates'=>0,'registry_load_ms'=>round($ms,3),'peak_bytes'=>memory_get_peak_usage(true)],JSON_THROW_ON_ERROR).PHP_EOL;
