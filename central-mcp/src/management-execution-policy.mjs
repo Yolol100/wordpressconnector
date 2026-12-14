@@ -85,6 +85,12 @@ export function managementScopesForOperations(domainKey,operations,mode){
   if(operations.some(op=>isSystemManagementAction(op?.action)))scopes.push(MANAGEMENT_EXECUTION_SYSTEM_SCOPE);
   return [...new Set(scopes)];
 }
+export const MANAGEMENT_EXECUTION_PAYLOAD_DEPTH=59;
+function validPayloadDepth(value,depth=1){
+  if(value===null||typeof value!=='object')return true;
+  if(depth>MANAGEMENT_EXECUTION_PAYLOAD_DEPTH)return false;
+  return Object.values(value).every(child=>validPayloadDepth(child,depth+1));
+}
 export function validateManagementOperations(domainKey,operations,mode){
   const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
   if(!domain||!Array.isArray(operations)||operations.length<1||operations.length>25||
@@ -97,6 +103,7 @@ export function validateManagementOperations(domainKey,operations,mode){
       managementDomainForAction(op.action)?.key!==domainKey||!plain(op.payload)){
       throw new Error('Unsupported or malformed management operation at index '+index);
     }
+    if(!validPayloadDepth(op.payload))throw new Error('Management payload exceeds maximum nesting depth at index '+index);
     const item={action:op.action,payload:op.payload};
     if(op.expected_fingerprint!==undefined){
       if(typeof op.expected_fingerprint!=='string'||!HEX.test(op.expected_fingerprint))throw new Error('Invalid expected_fingerprint at index '+index);

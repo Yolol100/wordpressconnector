@@ -297,6 +297,10 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='0';
  assert.equal((await pollNow()).status,204);assert.equal(row(apply.job_id).state,'queued');
  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='1';
+ const previewExpiry=row(preview.job_id).expires_at;
+ clock+=900; // WordPress's actual scheduled poll interval.
+ assert.ok(clock>previewExpiry);
+ assert.ok(row(apply.job_id).expires_at>clock);
  const dispatch=await pollNow();assert.equal(dispatch.status,200);
  const aj=await dispatch.json();assert.equal(aj.job,apply.job_id);assert.equal(aj.confirm,true);assert.equal(aj.payload.operations[0].expected_fingerprint,fingerprint);
  const applied={...previewItem,readback_verified:true};
@@ -315,6 +319,9 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  run('UPDATE outbound_management_execution_jobs SET deadline=? WHERE id=?',stamp()-1,nextApply.job_id);
  assert.equal((await pollNow()).status,204);
  assert.equal(row(nextApply.job_id).state,'unknown');
+ const uncertain=await call('content',ops,'apply',{request_id:'fixture-preview-002',job_id:nextApply.job_id});
+ assert.equal(uncertain.status,'unknown');assert.equal(uncertain.executed,null);assert.equal(uncertain.receipt.executed,null);
+
  const third=await read('fixture-preview-003');
  const thirdDispatch=await pollNow();assert.equal(thirdDispatch.status,200);
  const tj=await thirdDispatch.json();assert.equal((await receipt(tj,native(tj,[previewItem]))).status,204);

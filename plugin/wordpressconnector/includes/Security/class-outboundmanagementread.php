@@ -99,7 +99,7 @@ final class OutboundManagementRead {
 				! sodium_crypto_sign_verify_detached( $signature, self::DOMAIN . "\njob\n" . $body, $server_key ) ) {
 				return null;
 			}
-			$job = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
+			$job = json_decode( $body, true, 64, JSON_THROW_ON_ERROR );
 			if ( ! is_array( $job ) || ( 'connector.batch' !== ( $job['action'] ?? null ) && strlen( $body ) > 2048 ) ) {
 				return null;
 			}

@@ -603,7 +603,9 @@ The request flow is:
    refused unless every mutation has a valid preview fingerprint and verified
    recovery support. Manual rollback remains on its separate control path.
 4. `wordpress_management_<domain>_apply` requires the matching preview ID
-   and `confirm=true`. The central site grant must also have
+   and `confirm=true` before the preview expires. The approved intent has a
+   separate dispatch window of at most 30 minutes, bounded by the current
+   local grant; it survives the normal 15-minute cron interval. The central site grant must also have
    `write_granted=1`. Runner rechecks the fingerprint immediately before
    each write, serializes mutations, records the rollback snapshot, and
    returns only a verified receipt after adapter readback succeeds.
@@ -613,7 +615,8 @@ The request flow is:
    before exposing it through ChatGPT. Batch failures attempt reverse-order
    compensation for snapshots already returned by adapters.
    Expired or ambiguous dispatches become `unknown`; they are never
-   automatically replayed.
+   automatically replayed. Both dispatched and unknown jobs report
+   `executed:null`, never definite non-execution.
 
 Sensitive and system-update previews require explicit per-request confirmation
 (`confirm=true`), bound into the encrypted intent and signed lease.
@@ -622,6 +625,8 @@ add `sites:management-system-updates`. The local WordPress owner must also
 explicitly select each action and the native site policy must allow the
 corresponding sensitive/system flag through explicit site configuration (the general native zero-config defaults do not grant eligibility for these central high-risk actions). Privileged capabilities, payload
 allowlists, target checks and adapter-specific confirmation remain in force.
+Signed payloads are bounded to 256 KiB and 59 nested leaf containers
+(the PHP decoder also counts the four enclosing containers).
 The queue itself never grants publishing, executable-file access, payments,
 or production deployment.
 

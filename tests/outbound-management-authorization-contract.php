@@ -236,6 +236,16 @@ namespace {
 	$batch['payload'] = array( 'operations' => array( array( 'action' => 'post.update', 'payload' => array( 'content' => str_repeat( 'x', 3000 ) ) ) ) );
 	$batch_grants = array( 'connector.batch' => $allowed['site.identity.update'], 'post.update' => $allowed['site.identity.update'] );
 	check_grant( $batch === $verify( $batch, $batch_grants ), 'Signed preview over 2 KiB with explicit false confirmation accepted' );
+	$nested = array( 'value' => 'text' );
+	for ( $i = 1; $i < 59; ++$i ) {
+		$nested = array( 'child' => $nested );
+	}
+	$deep = $batch;
+	$deep['payload']['operations'][0]['payload'] = $nested;
+	check_grant( $deep === $verify( $deep, $batch_grants ), 'Signed depth-59 leaf reaches PHP with bounded envelope depth' );
+	$deep['payload']['operations'][0]['payload'] = array( 'child' => $nested );
+	check_grant( null === $verify( $deep, $batch_grants ), 'Signed payload above depth bound rejected' );
+
 	$bad = $batch;
 	unset( $bad['confirm'] );
 	check_grant( null === $verify( $bad, $batch_grants ), 'Unsigned confirmation assumption refused' );

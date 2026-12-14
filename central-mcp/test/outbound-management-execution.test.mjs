@@ -70,6 +70,14 @@ test('domain validation rejects cross-domain, nested control and malformed opera
     [{action:'post.update',payload:{},expected_fingerprint:HEX}]);
 });
 
+test('nested Elementor data stays within the signed PHP decoder contract',()=>{
+  const nested=depth=>{let payload={value:'text'};for(let i=1;i<depth;i++)payload={child:payload};return payload;};
+  for(const depth of [13,20,59]){
+    const operations=[op('elementor.replace_document',nested(depth))];
+    assert.deepEqual(validateManagementOperations('elementor',operations,'preview'),operations);
+  }
+  assert.throws(()=>validateManagementOperations('elementor',[op('elementor.replace_document',nested(60))],'preview'),/nesting depth/);
+});
 test('OAuth scopes are domain-specific and add separate sensitive/system permissions',()=>{
   const content=managementScopesForOperations('content',[op('post.update')],'preview');
   assert.ok(content.includes(MANAGEMENT_EXECUTION_SCOPE));

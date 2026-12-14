@@ -119,28 +119,30 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
  const challenge=validateScopes(actor,domainKey,operations,mode);
  if(challenge)return challenge;
  const db=env.REGISTRY,t=now(),job=id(),resultKey=await keys(env);
- let expiresAt=Math.min(t+TTL,selectedSite.expires_at);
+ const expiresAt=Math.min(t+TTL,selectedSite.expires_at);
  if(previewId){
   const preview=await db.prepare("SELECT expires_at FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain=? AND mode='preview' AND request_id=? AND state='ready' AND expires_at>?")
    .bind(previewId,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,t).first();
   if(!preview)throw deny();
-  expiresAt=Math.min(expiresAt,preview.expires_at);
+  // The preview must still be valid at approval, not at the next cron poll.
+  // The approved intent has its own bounded lifetime; Runner rechecks state.
  }
  const row={id:job,binding_id:selectedSite.binding_id,epoch:selectedSite.epoch,mode};
  await retireExpired(db,selectedSite.binding_id,selectedSite.epoch,siteUrl,t);
  const ciphertext=await encrypt(resultKey,row,{operations,confirm});
  const inserted=await db.prepare(
-  "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) ON CONFLICT DO NOTHING RETURNING id"
- ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(operations.map(x=>x.action))).first();
+  "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id"
+ ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(operations.map(x=>x.action)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
  if(inserted?.id!==job)throw deny();
- return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,job_id:job,status:'queued',executed:false,expires_in_seconds:Math.min(TTL,selectedSite.expires_at-t)};
+ return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,job_id:job,status:'queued',executed:false,expires_in_seconds:expiresAt-t};
 }
 async function loadJob(env,actor,siteUrl,domainKey,jobId,requestId,mode){
  if(!hex(jobId))throw deny();
  const site=await selected(env,actor,siteUrl,domainKey,mode,[]);
  const t=now();
+ await retireExpired(env.REGISTRY,site.binding_id,site.epoch,siteUrl,t);
  const row=await env.REGISTRY.prepare(
-  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.request_id=? AND j.expires_at>? AND j.state IN ('queued','ready','complete','unknown','dispatched')"
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.request_id=? AND (j.expires_at>? OR j.state IN ('unknown','cancelled')) AND j.state IN ('queued','ready','complete','unknown','dispatched','cancelled')"
  ).bind(jobId,site.binding_id,site.epoch,siteUrl,actor.tenantId,actor.subject,site.site_id,domainKey,mode,requestId,t).first();
  if(!row)throw deny();
  return {site,row};
@@ -171,7 +173,7 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
    const {site,row}=await loadJob(env,actor,input.site_url,domainKey,input.job_id,input.request_id,'preview');
    const challenge=await authorizeJob(env,actor,input.site_url,domainKey,row,'preview');
    if(challenge)return challenge;
-   if(row.state!=='ready')return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state,executed:row.state==='dispatched'?null:false,result:null,receipt:row.receipt?JSON.parse(row.receipt):null};
+   if(row.state!=='ready')return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state,executed:['dispatched','unknown'].includes(row.state)?null:false,result:null,receipt:row.receipt?JSON.parse(row.receipt):null};
    const result=await decryptResult(await keys(env),row);
    return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,preview_id:row.id,status:'preview_ready',executed:true,result};
   }
@@ -187,7 +189,7 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
    const challenge=await authorizeJob(env,actor,input.site_url,domainKey,row,'apply');
    if(challenge)return challenge;
    const receipt=row.receipt?JSON.parse(row.receipt):null;
-   if(row.state!=='complete')return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state,executed:row.state==='dispatched'?null:false,result:null,receipt};
+   if(row.state!=='complete')return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state,executed:['dispatched','unknown'].includes(row.state)?null:false,result:null,receipt};
    const payload=await decryptResult(await keys(env),row);
    return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:'complete',executed:true,result:payload,receipt};
   }
