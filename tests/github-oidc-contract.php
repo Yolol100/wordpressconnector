@@ -283,13 +283,41 @@ try {
 }
 
 $privateJwt=$token(array(
-    'repository'=>'Yolol100/Wordpress',
-    'repository_id'=>'933904076',
+    'repository'=>'Yolol100/webactueel-wordpress-control-plane',
+    'repository_id'=>'1496408450',
     'repository_visibility'=>'private',
-    'workflow_ref'=>'Yolol100/Wordpress/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+    'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
 ));
 $privateUserId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$privateJwt)));
 if(1!==$privateUserId||Policy::publicRepositoryContext()){fwrite(STDERR,"Trusted private control-plane token was not accepted as private runtime.\n");exit(1);}
+
+// The trusted private executor is pinned to the commit that last changed its workflow file.
+try {
+    $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
+        'repository'=>'Yolol100/webactueel-wordpress-control-plane',
+        'repository_id'=>'1496408450',
+        'repository_visibility'=>'private',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+        'workflow_sha'=>str_repeat('0', 40),
+    )))));
+    fwrite(STDERR,"Private control-plane accepted an unpinned workflow SHA.\n");exit(1);
+} catch (RuntimeException $e) {
+    if (false === strpos($e->getMessage(), 'workflow_sha')) throw $e;
+}
+// The former public Wordpress repository must not retain private trust.
+try {
+    $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
+        'repository'=>'Yolol100/Wordpress',
+        'repository_id'=>'933904076',
+        'repository_visibility'=>'private',
+        'workflow_ref'=>'Yolol100/Wordpress/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+    )))));
+    fwrite(STDERR,"Retired public Wordpress repository was accepted as a private runtime.\n");exit(1);
+} catch (RuntimeException $e) {
+    if (false === strpos($e->getMessage(), 'repository is not trusted')) throw $e;
+}
+
 Policy::assertActionAllowed(array(
     'name'=>'user.create',
     'mutation'=>true,
@@ -300,10 +328,11 @@ Policy::assertActionAllowed(array(
 
 try{
     $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
-        'repository'=>'Yolol100/Wordpress',
-        'repository_id'=>'933904076',
+        'repository'=>'Yolol100/webactueel-wordpress-control-plane',
+        'repository_id'=>'1496408450',
         'repository_visibility'=>'public',
-        'workflow_ref'=>'Yolol100/Wordpress/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
     )))));
     fwrite(STDERR,"Private control-plane accepted public visibility.\n");exit(1);
 }catch(RuntimeException $e){if(false===strpos($e->getMessage(),'visibility'))throw $e;}

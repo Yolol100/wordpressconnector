@@ -2,6 +2,8 @@
 
 Content moved without deletion from the original plugin readme. The WordPress readme keeps a bounded Description and Changelog for plugin directory parsers.
 
+Version 1.20.34 pins the private full-action GitHub OIDC runtime to the dedicated private repository `Yolol100/webactueel-wordpress-control-plane`, immutable repository ID `1496408450`, exact `main` workflow reference and workflow-file SHA `4337cb9b09da8838daf68a8d0910785a1ad9a1e5`. The previously referenced `Yolol100/Wordpress` repository is public and is removed from private trust. The public connector runtime retains its restrictive action allowlist. This does not add WordPress write grants or enable unattended updates; the private runtime still uses the existing administrator pairing, native WordPress capabilities, action validation, explicit mutation confirmation, idempotency, stale-state checks, readback and rollback.
+
 == Other Notes ==
 
 = Release Notes =

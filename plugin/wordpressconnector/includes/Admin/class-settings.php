@@ -421,7 +421,7 @@ final class Settings {
 		echo '<p class="description">' . esc_html__( 'This connection uses short-lived GitHub Actions OIDC tokens, not a stored API key.', 'wordpressconnector' ) . '</p>';
 		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Site authorization', 'wordpressconnector' ) . '</h3>';
 		echo '<p class="wpconnector-state">' . esc_html( $paired ? __( 'Trusted workflow authorized on this site', 'wordpressconnector' ) : __( 'Not connected', 'wordpressconnector' ) ) . '</p>';
-		echo '<p>' . esc_html__( 'Administrator activation normally pairs this site with the pinned Yolol100/wordpressconnector workflow. Only sites you manage should be paired. A moved or cloned site needs new authorization.', 'wordpressconnector' ) . '</p>';
+		echo '<p>' . esc_html__( 'Administrator activation normally pairs this site with the pinned Webactueel WordPress Connector GitHub runtimes (public-safe and private full-action control plane). Only sites you manage should be paired. A moved or cloned site needs new authorization.', 'wordpressconnector' ) . '</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'wpconnector_site_pairing' );
 		echo '<input type="hidden" name="action" value="wpconnector_site_pairing" />';

@@ -2,7 +2,7 @@
 
 ## 1. Install
 
-Install and **activate** `plugin/wordpressconnector` as a WordPress administrator on the target site. **Activation itself approves the pinned `Yolol100/wordpressconnector` GitHub workflow**, with WordPress Core activation capability/nonce already enforced: there is no second authorization step in normal wp-admin installations. The connection remains scoped to that WordPress site and the activating administrator; it can be revoked at Settings → WordPress Connector. A file upload without activation, unattended WP-CLI activation, network-wide activation, or upgrade of an older unpaired site does not silently grant GitHub administrator access: an administrator can use **Reconnect trusted GitHub Actions** when necessary. Do not install this remote-management plugin on a site that you do not authorize the named GitHub owner to manage.
+Install and **activate** `plugin/wordpressconnector` as a WordPress administrator on the target site. **Activation itself approves the site-bound trusted Webactueel GitHub OIDC runtimes (the public-safe connector workflow and the separately pinned private full-action control plane)**, with WordPress Core activation capability/nonce already enforced: there is no second authorization step in normal wp-admin installations. The connection remains scoped to that WordPress site and the activating administrator; it can be revoked at Settings → WordPress Connector. A file upload without activation, unattended WP-CLI activation, network-wide activation, or upgrade of an older unpaired site does not silently grant GitHub administrator access: an administrator can use **Reconnect trusted GitHub Actions** when necessary. Do not install this remote-management plugin on a site that you do not authorize the named GitHub owner to manage.
 
 The plugin immediately registers:
 
@@ -123,7 +123,7 @@ GitHub cannot securely enumerate arbitrary unknown WordPress domains merely beca
 
 ## 4. Private full-action control plane
 
-For full connector administration a separately verified **private** `Yolol100/Wordpress` repository is required with its trusted `wordpressconnector-request.yml` -> `wordpressconnector-zero-config-execute.yml` flow. Private request branches may use the full registered action catalog and may persist full `results/*.json`. This is still not an unrestricted shell: connector confirmation, WordPress capabilities, semantic payload validation, idempotency, stale-state protection, readback/rollback and filesystem/package guards remain enforced.
+For full connector administration a separately verified **private** `Yolol100/webactueel-wordpress-control-plane` repository is required with its trusted `wordpressconnector-request.yml` -> `wordpressconnector-zero-config-execute.yml` flow, pinned to workflow SHA `4337cb9b09da8838daf68a8d0910785a1ad9a1e5`. Private request branches may use the full registered action catalog and may persist full `results/*.json`. This is still not an unrestricted shell: connector confirmation, WordPress capabilities, semantic payload validation, idempotency, stale-state protection, readback/rollback and filesystem/package guards remain enforced.
 
 ## 5. Repository visibility and public-mode restrictions
 
