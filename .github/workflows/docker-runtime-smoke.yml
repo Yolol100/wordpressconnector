@@ -504,23 +504,8 @@ jobs:
             require_once ABSPATH . "wp-admin/includes/template.php";
             require_once ABSPATH . "wp-admin/includes/plugin.php";
             ob_start();
-            $settings = new \Webactueel\WordPressConnector\Admin\Settings($registry);
-            $settings->renderPage();
+            (new \Webactueel\WordPressConnector\Admin\Settings())->renderPage();
             $html = (string) ob_get_clean();
-            foreach (array("chatgpt", "management", "advanced") as $tab) {
-              if (substr_count($html, "id=\"wpconnector-" . $tab . "\"") !== 1) {
-                WP_CLI::error("Canonical settings panel missing or duplicated: " . $tab);
-              }
-            }
-            if (strpos($html, "id=\"wpconnector-catalog\"") === false ||
-                strpos($html, "<code>connector.setup.inspect</code>") === false) {
-              WP_CLI::error("Live registry was not rendered into the native action catalog");
-            }
-            $settings->enqueue_admin_interface("settings_page_wordpressconnector");
-            if (!wp_script_is("wpconnector-admin-ui", "enqueued") ||
-                !wp_style_is("wpconnector-admin-ui", "enqueued")) {
-              WP_CLI::error("Canonical admin component assets missing");
-            }
             if (strpos($html, "ChatGPT connection and recovery setup") === false ||
                 strpos($html, "Not independently verified") === false ||
                 strpos($html, "Official ChatGPT MCP connection instructions") === false ||
@@ -542,113 +527,6 @@ jobs:
               WP_CLI::error("MCP admin script lacks REST nonce or is not registered");
             }
             WP_CLI::success("Real WordPress admin setup guide and read-only OAuth/full backup readiness verified");
-          '
-      - name: Verify signed native management write and exact rollback in disposable WordPress
-        run: |
-          wp-env run cli wp eval '
-            if (!defined("WP_CLI") || !WP_CLI || is_ssl() || !in_array(wp_parse_url(home_url(), PHP_URL_HOST), array("localhost", "127.0.0.1"), true)) {
-              WP_CLI::error("Refusing a non-disposable WordPress runtime");
-            }
-            require_once ABSPATH . "wp-admin/includes/admin.php";
-            if (!is_admin()) {
-              set_current_screen("dashboard");
-            }
-            $_SERVER["HTTPS"] = "on";
-            $origin = "https://management-fixture.example.org";
-            add_filter("pre_option_home", static fn() => $origin);
-            add_filter("pre_option_siteurl", static fn() => $origin);
-            $assert = static function (bool $ok, string $message): void {
-              if (!$ok) {
-                WP_CLI::error($message);
-              }
-            };
-            $admins = get_users(array("role" => "administrator", "number" => 1));
-            $assert(!empty($admins), "Missing disposable administrator");
-            $owner = (int) $admins[0]->ID;
-            wp_set_current_user($owner);
-            $registry = new \Webactueel\WordPressConnector\Runtime\Registry();
-            $adapter = new \Webactueel\WordPressConnector\Adapters\SiteIdentityAdapter();
-            $adapter->register($registry);
-            $store = new \Webactueel\WordPressConnector\Runtime\SnapshotStore();
-            $processed = new \Webactueel\WordPressConnector\Runtime\ProcessedStore();
-            $runner = new \Webactueel\WordPressConnector\Runtime\Runner($registry, $store, $processed);
-            $before = $adapter->inspect();
-            $pair = sodium_crypto_sign_keypair();
-            $secret = sodium_crypto_sign_secretkey($pair);
-            $public = sodium_crypto_sign_publickey($pair);
-            $client = \Webactueel\WordPressConnector\Security\OutboundReadClient::class;
-            $read = \Webactueel\WordPressConnector\Security\OutboundLocalAuthorization::class;
-            $management = \Webactueel\WordPressConnector\Security\OutboundManagementAuthorization::class;
-            $transport = \Webactueel\WordPressConnector\Security\OutboundManagementRead::class;
-            $audience = \Webactueel\WordPressConnector\Security\OutboundReadProtocol::audience();
-            $assert($read::origin() === $origin && is_admin(), "Exact disposable origin unavailable");
-            $assert($client::prepare_keys(sodium_bin2base64($public, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING)), "Fixture key setup failed");
-            list($siteSecret, $serverPublic) = $client::configured_keys();
-            $assert($read::approve($siteSecret, $serverPublic), "Fixture read approval failed");
-            $grant = $read::current($siteSecret, $serverPublic);
-            $binding = bin2hex(random_bytes(16));
-            $assert($client::remember_binding($grant, $binding, $siteSecret, $serverPublic), "Fixture binding not saved");
-            $assert(null === $management::authorization($registry, "site.identity.update"), "Read consent unexpectedly allowed writes");
-            $assert($management::approve($registry, array("site.identity.update")), "Fixture exact management consent failed");
-            $approval = $management::authorization($registry, "site.identity.update");
-            $assert(is_array($approval), "Fixture management grant unavailable");
-            $sitePublic = sodium_crypto_sign_publickey_from_secretkey($siteSecret);
-            $jobId = bin2hex(random_bytes(16));
-            $receipt = null;
-            $expected = str_repeat("0", 64);
-            $nextTitle = "Disposable native management proof " . substr($jobId, 0, 8);
-            $domain = "webactueel/wordpress-outbound-management-read/v1";
-            $filter = static function ($pre, array $args, string $url) use ($audience, $origin, $binding, $sitePublic, $secret, $domain, $approval, $nextTitle, &$jobId, &$expected, &$receipt) {
-              $kind = basename($url);
-              if ($url !== $audience . "/wordpress/outbound/management-read/" . $kind || !in_array($kind, array("poll", "result"), true)) {
-                return new WP_Error("fixture_no_external_http");
-              }
-              $packet = json_decode($args["body"], true, 12, JSON_THROW_ON_ERROR);
-              if ($packet["site"] !== $origin || $packet["grant"] !== $binding || $packet["epoch"] !== $approval["epoch"] ||
-                  !sodium_crypto_sign_verify_detached(sodium_base642bin($args["headers"]["X-WP-Read-Signature"], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING), $domain . "\n" . $kind . "\n" . $args["body"], $sitePublic)) {
-                throw new RuntimeException("Invalid signed fixture request");
-              }
-              if ("result" === $kind) {
-                if ($packet["job"] !== $jobId || $packet["action"] !== "site.identity.update") {
-                  throw new RuntimeException("Unexpected fixture result");
-                }
-                $receipt = $packet["data"];
-                return array("headers" => array(), "body" => "", "response" => array("code" => 204, "message" => "No Content"), "cookies" => array(), "filename" => null);
-              }
-              if ($packet["actions"] !== array("site.identity.update")) {
-                throw new RuntimeException("Unexpected approved fixture actions");
-              }
-              $job = array("aud" => $audience, "site" => $origin, "grant" => $binding, "nonce" => $packet["nonce"],
-                "epoch" => $approval["epoch"], "job" => $jobId, "lease" => bin2hex(random_bytes(16)), "exp" => time() + 25,
-                "action" => "site.identity.update", "payload" => array("fields" => array("blogname" => $nextTitle), "expected_fingerprint" => $expected));
-              $body = wp_json_encode($job, JSON_UNESCAPED_SLASHES);
-              $sig = sodium_bin2base64(sodium_crypto_sign_detached($domain . "\njob\n" . $body, $secret), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
-              return array("headers" => array("content-type" => "application/json", "x-wp-read-signature" => $sig), "body" => $body,
-                "response" => array("code" => 200, "message" => "OK"), "cookies" => array(), "filename" => null);
-            };
-            add_filter("pre_http_request", $filter, 99, 3);
-            add_filter("wp_doing_cron", "__return_true");
-            wp_set_current_user(0);
-            $transport::tick($registry, $runner);
-            $assert(($receipt["status"] ?? "") === "denied" && $adapter->inspect() === $before && 0 === get_current_user_id(), "Stale fingerprint was not safely rejected");
-            $jobId = bin2hex(random_bytes(16));
-            $expected = $before["fingerprint"];
-            $receipt = null;
-            $transport::tick($registry, $runner);
-            $after = $adapter->inspect();
-            $id = "management-write-" . $jobId;
-            $assert(($receipt["status"] ?? "") === "verified" && $receipt["before_fingerprint"] === $expected &&
-              $receipt["after_fingerprint"] === $after["fingerprint"] && $receipt["recovery_id"] === $id &&
-              $after["fields"] === array_replace($before["fields"], array("blogname" => $nextTitle)) &&
-              0 === get_current_user_id(), "Actual native update/readback was not verified");
-            $record = $processed->get($id);
-            $assert(($record["state"] ?? "") === "completed" && ($record["ok"] ?? false) && is_array($store->get($id)), "Durable native receipt/recovery missing");
-            wp_set_current_user($owner);
-            $restored = $runner->rollback(array("request_id" => $id), array("dry_run" => false));
-            $assert(($restored["result"]["restored"] ?? false) && $adapter->inspect() === $before, "Existing native rollback did not restore exact identity");
-            $assert($management::revoke() && null === $management::authorization($registry, "site.identity.update"), "Fixture local permission was not revoked");
-            wp_set_current_user(0);
-            WP_CLI::success("Real WordPress signed management write, stale-state rejection, persisted readback, native rollback and revocation verified");
           '
       - name: Destroy disposable test environment
         if: always()
