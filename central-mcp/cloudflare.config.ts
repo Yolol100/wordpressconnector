@@ -1,13 +1,15 @@
 import { bindings, defineConfig, exports as workerExports } from "cf/config";
 import {STAGING, PRODUCTION, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
 
-import { outboundPilot } from "./outbound-pilot-config.mjs";
+import { outboundPilot, outboundFileCanary, outboundManagement } from "./outbound-pilot-config.mjs";
 
 export default defineConfig(({ mode, isPreview }) => {
   const staging = isStagingMode(mode, isPreview);
   const productionRegistry = "23eaa16d-61f1-4c69-bf15-fb189fee6e7d";
   const vpc = privateVpcForExistingApp(process.env,staging,productionRegistry);
   const pilot = outboundPilot(process.env,staging,productionRegistry,vpc);
+  const management = outboundManagement(process.env,staging,pilot);
+  const fileCanary = outboundFileCanary(process.env,staging,pilot);
   return {
   worker: {
     name: staging ? STAGING.resourceName : "webactueel-central-mcp",
@@ -45,6 +47,9 @@ export default defineConfig(({ mode, isPreview }) => {
         OUTBOUND_READ_JOB_SIGNER:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.signer}),
         OUTBOUND_READ_RESULT_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.result}),
       }:{}),
+      ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1')}:{}),
+      ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1')}:{}),
+      ...(fileCanary.enabled?{OUTBOUND_FILE_CANARY_ENABLED:bindings.text('1'),OUTBOUND_FILE_CANARY_ORIGIN:bindings.text(fileCanary.origins),OUTBOUND_FILE_CANARY_SUCCESSOR_ENABLED:bindings.text(fileCanary.successor?'1':'0')}:{}),
       ...(vpc?{
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
         ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile),SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client)}:{}),

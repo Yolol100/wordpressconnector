@@ -2,13 +2,15 @@ import {bindings, defineConfig} from 'cf/config';
 import {STAGING, PRODUCTION, isStagingMode, stagingAuth, stagingRegistry, privateVpcForExistingApp} from '../staging-config.mjs';
 import {HOSTING_STAGING_RESOURCE} from './src/hosting-resource-policy.mjs';
 
-import {outboundPilot} from "../outbound-pilot-config.mjs";
+import {outboundPilot,outboundFileCanary,outboundManagement} from "../outbound-pilot-config.mjs";
 
 export default defineConfig(({mode, isPreview}) => {
   const staging = isStagingMode(mode, isPreview);
   const protectedRegistryId = '23eaa16d-61f1-4c69-bf15-fb189fee6e7d';
   const vpc = privateVpcForExistingApp(process.env,staging,protectedRegistryId);
   const pilot = outboundPilot(process.env,staging,protectedRegistryId,vpc);
+  const management = outboundManagement(process.env,staging,pilot);
+  const fileCanary = outboundFileCanary(process.env,staging,pilot);
   const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
   if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');
   const productionKvId = '9112d5d0c4b34e0ba8e28ae6737506e4';
@@ -51,6 +53,9 @@ export default defineConfig(({mode, isPreview}) => {
         OUTBOUND_FIRST_BROWSER_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.browser}),
         OUTBOUND_FIRST_SETUP:bindings.worker({worker:STAGING.resourceName,exportName:'OutboundFirstSetup'}),
       }:{}),
+      ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_READ_CLIENT_ID:bindings.text(management.client)}:{}),
+      ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:bindings.text(management.client)}:{}),
+      ...(fileCanary.enabled?{OUTBOUND_FILE_CANARY_ENABLED:bindings.text('1'),OUTBOUND_FILE_CANARY_CLIENT_ID:bindings.text(fileCanary.client)}:{}),
       ...(vpc?{
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
         ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile)}:{}),

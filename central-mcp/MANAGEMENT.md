@@ -107,7 +107,9 @@ Apply schema-outbound-management-write.sql after the management-read
 migration only in an independently approved staging registry. Both Workers
 require OUTBOUND_MANAGEMENT_WRITE_ENABLED=1 and the existing inventory flag;
 the auth Worker additionally requires the same approved app client pin in
-OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. Neither flag is enabled by this change.
+OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. The staging pilot currently enables
+management reads only; writes remain disabled until the separate central site
+write grant is approved. Source configuration keeps both switches default-off.
 A read-only enrollment, a file canary consent or the native action catalog
 never authorizes a write. Other registered mutations are not exposed by this
 profile. Native post.update, elementor.patch_element, acf.update and
@@ -544,3 +546,16 @@ single file canary remains a transport proof, not the product authorization
 model or a prerequisite repeated for every website or action. Retire
 proven-unused compatibility routes after migration. No production changes,
 public release or widened site permission are implied by the candidate.
+
+
+## Staging deployment switches
+
+The Cloudflare configuration keeps outbound management disabled by default.
+For the isolated staging pilot, set `CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED=true` and pin
+`CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID=https://chatgpt.com/oauth/client.json` to expose the
+bounded inventory scope to the existing ChatGPT app. Preserve the existing file-canary
+configuration with `CENTRAL_OUTBOUND_FILE_CANARY_ENABLED=true` and an exact
+`CENTRAL_OUTBOUND_FILE_CANARY_ORIGINS` allowlist. The write switch remains
+false unless the separate central site write grant is independently approved;
+when enabled, read must also be enabled. These deployment switches never
+create a local WordPress action grant or a central site grant.
