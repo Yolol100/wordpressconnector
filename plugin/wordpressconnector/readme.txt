@@ -36,7 +36,7 @@ Background updates are optional. In Plugins, the site administrator can enable *
 
 
 = 1.20.33 =
-* Unpublished candidate: owner-only read connection check using the existing pinned signed identity-read grant. Repair a missing native cron event without new enrollment or management consent; expose only bounded status and verify the result in ChatGPT. Existing file and management policies are unchanged.
+* Add the owner-only read connection check using the existing pinned signed identity-read grant. Repair a missing native cron event without new enrollment or management consent; expose only bounded status and verify the result in ChatGPT. Existing file and management policies are unchanged.
 
 = 1.20.32 =
 * Unpublished staging candidate: one strictly job-bound successor for an expired, never-dispatched temporary TXT test. Preserve the previous record and require fresh, separate owner consent. No general write grants or automatic retry of dispatched jobs.
