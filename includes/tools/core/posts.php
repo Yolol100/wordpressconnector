@@ -148,6 +148,13 @@ function cowboy_mcp_parse_post_date( string $raw ): array|WP_Error {
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_post_literal_replace', '[Content] Replace 1-25 exact literal plain-text occurrences in the stored content of one ordinary published/draft page. Preview first, then supply its exact fingerprint, match count and confirm: true. Native WordPress save and scoped recovery. Not a page-builder or visual text-node operation.', [
+            'post_id' => [ 'type' => 'integer', 'required' => true ],
+            'find' => [ 'type' => 'string', 'required' => true ],
+            'replace' => [ 'type' => 'string', 'required' => true ],
+            'expected_matches' => [ 'type' => 'integer', 'minimum' => 1, 'maximum' => 25 ],
+            'expected_fingerprint' => [ 'type' => 'string', 'description' => 'Exact before_fingerprint from the preview' ],
+        ], [ 'readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => false, 'openWorldHint' => false ] ),
         Cowboy_MCP_Tools::tool( 'wp_list_posts', '[Content] List posts, pages, or custom post types with filtering and pagination.', [
             'post_type' => [ 'type' => 'string',  'description' => 'Post type slug (default "post")', 'default' => 'post' ],
             'status'    => [ 'type' => 'string',  'description' => 'Post status: publish, draft, pending, trash, any (default "any")', 'default' => 'any' ],
@@ -229,6 +236,9 @@ return [
     ],
 
     'handlers' => [
+        'wp_post_literal_replace' => static function ( array $a ): array|WP_Error {
+            return cowboy_mcp_guarded_text_mutate( 'wp_post_literal_replace', $a );
+        },
 
         'wp_list_posts' => function ( array $a ): array {
             $per_page = min( max( (int) ( $a['per_page'] ?? 20 ), 1 ), 100 );

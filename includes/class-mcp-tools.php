@@ -90,6 +90,8 @@ class Cowboy_MCP_Tools {
         'wp_delete_file' => 'cowboy_mcp_webactueel_delete_args',
         'wp_custom_css_update' => 'cowboy_mcp_custom_css_check_update',
         'wp_custom_css_patch' => 'cowboy_mcp_custom_css_check_patch',
+        'wp_site_identity_update' => 'cowboy_mcp_guarded_text_check_identity',
+        'wp_post_literal_replace' => 'cowboy_mcp_guarded_text_check_page',
         'wp_search_replace'   => 'cowboy_mcp_search_replace_normalize_args',
         'wp_upload_media'     => 'cowboy_mcp_media_check_args',
         'wp_acf_update_field' => 'cowboy_mcp_acf_check_args',
@@ -795,6 +797,12 @@ class Cowboy_MCP_Tools {
                 'changed' => $css_plan['before'] !== $css_plan['after'],
                 'after_bytes' => strlen( $css_plan['after']['css'] ),
             ];
+        }
+        if ( in_array( $name, [ 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ) {
+            $plan = cowboy_mcp_guarded_text_plan( $name, $args );
+            // Do not include source content or text values in the preview.
+            unset( $preview['parameters']['value'], $preview['parameters']['find'], $preview['parameters']['replace'] );
+            $preview['plan'] = is_wp_error( $plan ) ? [ 'error' => $plan->get_error_code() ] : $plan['public'];
         }
         // wp_update_mcp_settings: what would change. The arguments passed their check before this.
         if ( $name === 'wp_update_mcp_settings' ) {

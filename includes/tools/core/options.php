@@ -1,8 +1,14 @@
 <?php
 defined( 'ABSPATH' ) || exit;
+require_once __DIR__ . '/guarded-text.php';
 
 return [
     'tools' => [
+        Cowboy_MCP_Tools::tool( 'wp_site_identity_update', '[Settings] Change only the existing single-site title or tagline. Preview first, then send its exact fingerprint and confirm: true. Native save, persistent recovery and readback. Does not change timezone, locale, URLs or other settings.', [
+            'field' => [ 'type' => 'string', 'enum' => [ 'blogname', 'blogdescription' ], 'required' => true ],
+            'value' => [ 'type' => 'string', 'required' => true ],
+            'expected_fingerprint' => [ 'type' => 'string', 'description' => 'Exact before_fingerprint from preview or identity inspection' ],
+        ], [ 'readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => true, 'openWorldHint' => false ] ),
         Cowboy_MCP_Tools::tool( 'wp_provider_settings_inspect', '[Settings] Read a fixed nonsecret settings profile for an active supported provider: Yoast features/templates/site representation, GTranslate, Image Attributes, EWWW or Asset CleanUp. No arbitrary keys, credentials, settings writes or multisite network settings. Stored projections are not effective runtime proof.', [
             'profile' => [ 'type' => 'string', 'enum' => [ 'yoast_features', 'yoast_templates', 'yoast_site_representation', 'gtranslate', 'auto_image_attributes', 'ewww', 'asset_cleanup' ], 'required' => true ],
         ], [ 'readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false ] ),
@@ -28,6 +34,9 @@ return [
         ]),
     ],
     'handlers' => [
+        'wp_site_identity_update' => static function ( array $a ): array|WP_Error {
+            return cowboy_mcp_guarded_text_mutate( 'wp_site_identity_update', $a );
+        },
         'wp_provider_settings_inspect' => static function ( array $a ): array|WP_Error {
             if ( is_multisite() || ! current_user_can( Cowboy_MCP_Security::admin_capability() ) ) return new WP_Error( 'forbidden', 'Provider settings inspection requires a single-site administrator.' );
             $profile = $a['profile'] ?? null;

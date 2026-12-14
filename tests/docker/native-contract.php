@@ -406,6 +406,89 @@ try {
     if($termId)wp_delete_term($termId,'category');
     wp_delete_post($post,true);
   }
+  // Guarded native text: verified before-state, exact save and narrow restore.
+  $identityOriginal=(string)get_option('blogdescription');
+  $identityArgs=['field'=>'blogdescription','value'=>'WA guarded identity fixture'];
+  try{
+    $preview=calltool($key,'wp_site_identity_update',$identityArgs+['dry_run'=>true]);
+    $finger=$preview['data']['plan']['before_fingerprint']??'';
+    $start=calltool($read,'wp_site_identity_inspect');
+    expect($preview['ok']&&strlen($finger)===64&&$finger===($start['data']['fingerprint']??null)&&get_option('blogdescription')===$identityOriginal,'guarded_identity_exact_preview_no_write');
+    expect(!calltool($read,'wp_site_identity_update',$identityArgs+['expected_fingerprint'=>$finger,'confirm'=>true])['ok'],'guarded_identity_readonly_denied');
+    expect(!calltool($key,'wp_site_identity_update',$identityArgs+['expected_fingerprint'=>str_repeat('0',64),'confirm'=>true])['ok'],'guarded_identity_stale_refused');
+    expect(!calltool($key,'wp_site_identity_update',['field'=>'home','value'=>'https://example.invalid','confirm'=>true])['ok'],'guarded_identity_other_option_refused');
+    expect(!calltool($key,'wp_site_identity_update',$identityArgs+['expected_fingerprint'=>$finger])['ok'],'guarded_identity_confirmation_required');
+    $r=calltool($key,'wp_site_identity_update',$identityArgs+['expected_fingerprint'=>$finger,'confirm'=>true]);
+    $change=(int)($r['data']['change_id']??0);
+    $fresh=calltool($read,'wp_site_identity_inspect');$expected=$start['data']['fields']??[];$expected['blogdescription']=$identityArgs['value'];
+    expect($r['ok']&&$change>0&&!empty($r['data']['readback_verified'])&&($fresh['data']['fields']??null)===$expected,'guarded_identity_native_exact_readback');
+    $row=$change?Cowboy_MCP_Rollback::get_row($change):null;
+    expect(($row['status']??null)==='active'&&($row['object_type']??null)==='guarded_text'&&($row['before_state']['fields']['blogdescription']??null)===$identityOriginal,'guarded_identity_persisted_before_image');
+    if($change){
+      $undo=calltool($key,'wp_undo_change',['change_id'=>$change,'confirm'=>true]);$redo=(int)($undo['data']['redo_change_id']??0);
+      $fresh=calltool($read,'wp_site_identity_inspect');
+      expect($undo['ok']&&($undo['data']['verified']??false)&&($fresh['data']['fields']??null)===($start['data']['fields']??null)&&$redo>0,'guarded_identity_exact_undo');
+      if($redo){
+        $again=calltool($key,'wp_undo_change',['change_id'=>$redo,'confirm'=>true]);$fresh=calltool($read,'wp_site_identity_inspect');
+        expect($again['ok']&&($again['data']['verified']??false)&&($fresh['data']['fields']??null)===$expected,'guarded_identity_exact_redo');
+        $id2=(int)($again['data']['redo_change_id']??0);
+        if($id2)calltool($key,'wp_undo_change',['change_id'=>$id2,'confirm'=>true]);
+      }
+    }
+  }finally{update_option('blogdescription',$identityOriginal);}
+  $original='<p>WA Old phrase and WA Old phrase.</p>';
+  $new='<p>WA New phrase and WA New phrase.</p>';
+  $page=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'WA guarded page','post_content'=>$original],true);
+  $sibling=wp_insert_post(['post_type'=>'page','post_status'=>'draft','post_title'=>'WA guarded sibling','post_content'=>$original],true);
+  if(is_wp_error($page)||!$page||is_wp_error($sibling)||!$sibling)throw new RuntimeException('Guarded page fixtures failed');
+  $page=(int)$page;$sibling=(int)$sibling;
+  update_post_meta($page,'wa_qa_unrelated_meta','preserve');
+  $pageArgs=['post_id'=>$page,'find'=>'Old phrase','replace'=>'New phrase'];
+  $getText=static function($id){clean_post_cache($id);return get_post($id)->post_content;};
+  try{
+    $preview=calltool($key,'wp_post_literal_replace',$pageArgs+['dry_run'=>true]);
+    $plan=$preview['data']['plan']??[];$finger=$plan['before_fingerprint']??'';
+    expect($preview['ok']&&($plan['match_count']??null)===2&&($plan['before_content_sha256']??null)===hash('sha256',$original)&&($plan['after_content_sha256']??null)===hash('sha256',$new)&&strlen($finger)===64&&$getText($page)===$original,'guarded_page_exact_preview_no_write');
+    expect(!calltool($read,'wp_post_literal_replace',$pageArgs+['expected_matches'=>2,'expected_fingerprint'=>$finger,'confirm'=>true])['ok'],'guarded_page_readonly_refused');
+    expect(!calltool($key,'wp_post_literal_replace',$pageArgs+['expected_matches'=>1,'expected_fingerprint'=>$finger,'confirm'=>true])['ok'],'guarded_page_wrong_match_count');
+    expect(!calltool($key,'wp_post_literal_replace',$pageArgs+['expected_matches'=>2,'expected_fingerprint'=>str_repeat('0',64),'confirm'=>true])['ok'],'guarded_page_stale_refused');
+    expect(!calltool($key,'wp_post_literal_replace',$pageArgs+['confirm'=>true])['ok'],'guarded_page_requires_preview_guard');
+    expect(!calltool($key,'wp_post_literal_replace',['post_id'=>$page,'find'=>'Old phrase','replace'=>'<script>bad</script>','dry_run'=>true])['ok'],'guarded_page_unsafe_phrase_refused');
+    $r=calltool($key,'wp_post_literal_replace',$pageArgs+['expected_matches'=>2,'expected_fingerprint'=>$finger,'confirm'=>true]);
+    $cid=(int)($r['data']['change_id']??0);
+    expect($r['ok']&&$cid>0&&($r['data']['readback_verified']??false)&&$getText($page)===$new&&$getText($sibling)===$original&&get_post_meta($page,'wa_qa_unrelated_meta',true)==='preserve','guarded_page_exact_native_write_only_target');
+    $row=$cid?Cowboy_MCP_Rollback::get_row($cid):null;
+    expect(($row['status']??null)==='active'&&($row['before_state']['text']??null)===$original&&($row['object_id']??null)==='page:'.$page,'guarded_page_persisted_before_image');
+    if($cid){
+      wp_update_post(['ID'=>$page,'post_title'=>'WA unrelated later title']);
+      $undo=calltool($key,'wp_undo_change',['change_id'=>$cid,'confirm'=>true]);$redo=(int)($undo['data']['redo_change_id']??0);
+      expect($undo['ok']&&($undo['data']['verified']??false)&&$getText($page)===$original&&get_post($page)->post_title==='WA unrelated later title'&&$redo>0,'guarded_page_undo_preserves_later_title');
+      if($redo){
+        $again=calltool($key,'wp_undo_change',['change_id'=>$redo,'confirm'=>true]);
+        expect($again['ok']&&($again['data']['verified']??false)&&$getText($page)===$new,'guarded_page_exact_redo');
+        $id2=(int)($again['data']['redo_change_id']??0);
+        wp_update_post(['ID'=>$page,'post_content'=>'<p>WA later external text.</p>']);
+        expect($id2>0&&!calltool($key,'wp_undo_change',['change_id'=>$id2,'confirm'=>true])['ok']&&!calltool($key,'wp_undo_change',['change_id'=>$id2,'confirm'=>true,'force'=>true])['ok']&&$getText($page)==='<p>WA later external text.</p>','guarded_page_later_content_conflict_preserved');
+      }
+    }
+    // Simulated interruption before/after the native save, using real persistent rows.
+    wp_update_post(['ID'=>$page,'post_content'=>$original]);
+    Cowboy_MCP_Tools::boot_domains();wp_set_current_user(1);
+    $target='page:'.$page;$before=cowboy_mcp_guarded_text_state($target);
+    if(is_wp_error($before))throw new RuntimeException('Guarded page state unavailable');
+    $after=$before;$after['text']=$new;
+    foreach([false,true] as $applied){
+      $lock=cowboy_mcp_guarded_text_lock($target);if(is_wp_error($lock))throw new RuntimeException('Guarded page lock unavailable');
+      try{
+        $pending=Cowboy_MCP_Rollback::reserve_guarded_text('wp_post_literal_replace',$target,$before,$after,$lock);
+        if(is_wp_error($pending))throw new RuntimeException('Guarded page reserve failed');
+        if($applied){$saved=cowboy_mcp_guarded_text_apply($target,$before,$after,$lock);if(is_wp_error($saved))throw new RuntimeException('Guarded pending save failed');}
+      }finally{cowboy_mcp_webactueel_release_file_lock($lock);}
+      if(!$applied)expect(!calltool($key,'wp_post_literal_replace',$pageArgs+['expected_matches'=>2,'expected_fingerprint'=>cowboy_mcp_guarded_text_fingerprint($target,$before),'confirm'=>true])['ok'],'guarded_page_pending_blocks_write');
+      $r=calltool($key,'wp_undo_change',['change_id'=>$pending,'confirm'=>true]);
+      expect($r['ok']&&($r['data']['verified']??false)&&$getText($page)===$original&&($applied?($r['data']['undone']??false):($r['data']['reconciled']??false)),$applied?'guarded_page_reconcile_after_save':'guarded_page_reconcile_before_save');
+    }
+  }finally{wp_delete_post($page,true);wp_delete_post($sibling,true);}
   // Native recovery policy: a new write is blocked by current policy; undo must obey it too.
   if(!is_file($path))file_put_contents($path,'/* original */');
   $sha=hash_file('sha256',$path);

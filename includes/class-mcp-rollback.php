@@ -223,7 +223,7 @@ class Cowboy_MCP_Rollback {
 		if ( isset( self::NOT_UNDOABLE[ $tool ] ) ) {
 			return false;
 		}
-		if ( isset( self::STRATEGIES[ $tool ] ) || in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch' ], true ) ) {
+		if ( isset( self::STRATEGIES[ $tool ] ) || in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch', 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ) {
 			return true;
 		}
 		return class_exists( 'Cowboy_MCP_Installer' ) && in_array( $tool, Cowboy_MCP_Installer::TOOLS, true );
@@ -256,7 +256,7 @@ class Cowboy_MCP_Rollback {
 			// wp_delete_media journals from inside the handler too: the before-state
 			// records the trash directory the handler creates, which does not exist
 			// at dispatch time.
-			if ( in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch' ], true ) ) {
+			if ( in_array( $tool, [ 'wp_delete_media', 'wp_custom_css_update', 'wp_custom_css_patch', 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ) {
 				return null; // these handlers reserve their own exact recovery state
 			}
 
@@ -574,6 +574,57 @@ class Cowboy_MCP_Rollback {
 		} catch ( \Throwable $e ) { return null; }
 	}
 
+	public static function pending_guarded_text_id( string $target ): int|WP_Error|null {
+		return self::pending_exact_id( 'guarded_text', $target );
+	}
+
+	public static function reserve_guarded_text( string $tool, string $target, array $before, array $after, string $lock ): int|WP_Error {
+		if ( ! in_array( $tool, [ 'wp_site_identity_update', 'wp_post_literal_replace' ], true ) ||
+		     ( $tool === 'wp_site_identity_update' ) !== ( $target === 'identity' ) ||
+		     ! cowboy_mcp_guarded_text_lock_owned( $target, $lock ) ||
+		     ! cowboy_mcp_guarded_text_transition( $target, $before, $after ) ||
+		     cowboy_mcp_guarded_text_state( $target ) !== $before ) {
+			return new WP_Error( 'recovery_unavailable', 'Exact guarded text state is unavailable.' );
+		}
+		$prior = self::pending_guarded_text_id( $target );
+		if ( is_wp_error( $prior ) ) return $prior;
+		if ( $prior !== null ) return new WP_Error( 'recovery_pending', 'Resolve guarded text recovery #' . $prior . ' first.' );
+		$hash = self::state_hash( $after );
+		$id = self::insert_row( [
+			'tool' => $tool, 'action' => 'update', 'object_type' => 'guarded_text', 'object_id' => $target,
+			'object_label' => 'Guarded text: ' . $target, 'before_state' => $before,
+			'after_hash' => $hash, 'status' => self::STATUS_PENDING,
+		] );
+		$row = $id ? self::get_row( $id ) : null;
+		if ( $row === null || $row['status'] !== self::STATUS_PENDING || $row['object_type'] !== 'guarded_text' ||
+		     $row['object_id'] !== $target || ! empty( $row['before_state_corrupt'] ) || $row['before_state'] !== $before ||
+		     $row['after_hash'] !== $hash || ! cowboy_mcp_guarded_text_lock_owned( $target, $lock ) ) {
+			return new WP_Error( 'recovery_unavailable', 'Persistent text recovery could not be verified; no mutation attempted.' );
+		}
+		return $id;
+	}
+
+	public static function settle_guarded_text( int $id, string $lock, bool $success ): ?string {
+		global $wpdb;
+		try {
+			$row = self::get_row( $id );
+			if ( $row === null || $row['object_type'] !== 'guarded_text' || $row['status'] !== self::STATUS_PENDING ||
+			     ! empty( $row['before_state_corrupt'] ) || ! cowboy_mcp_guarded_text_lock_owned( $row['object_id'], $lock ) ) return null;
+			$live = cowboy_mcp_guarded_text_state( $row['object_id'] );
+			if ( ! is_array( $live ) ) return null;
+			if ( $success && self::state_hash( $live ) === $row['after_hash'] ) {
+				$status = self::STATUS_ACTIVE; $reason = null;
+			} elseif ( ! $success && $live === $row['before_state'] ) {
+				$status = self::STATUS_NOT_UNDOABLE; $reason = 'Prepared text change did not alter the verified before-state.';
+			} else return null;
+			if ( ! cowboy_mcp_guarded_text_lock_owned( $row['object_id'], $lock ) ) return null;
+			$updated = $wpdb->update( self::table(), [ 'status' => $status, 'not_undoable_reason' => $reason ],
+				[ 'id' => $id, 'status' => self::STATUS_PENDING ] );
+			$verified = $updated === 1 ? self::get_row( $id ) : null;
+			return $verified !== null && $verified['status'] === $status ? $status : null;
+		} catch ( \Throwable $e ) { return null; }
+	}
+
 	public static function commit( ?array $capture, mixed $result ): ?int {
 		if ( $capture === null ) {
 			return null;
@@ -758,6 +809,11 @@ class Cowboy_MCP_Rollback {
 	 */
 	public static function snapshot( string $type, string $id ): ?array {
 		switch ( $type ) {
+			case 'guarded_text':
+				if ( ! function_exists( 'cowboy_mcp_guarded_text_state' ) ) return null;
+				$text_state = cowboy_mcp_guarded_text_state( $id );
+				return is_array( $text_state ) ? $text_state : null;
+
 			case 'custom_css':
 				if ( ! function_exists( 'cowboy_mcp_custom_css_state' ) ) return null;
 				$state = cowboy_mcp_custom_css_state( $id );
@@ -2062,6 +2118,16 @@ class Cowboy_MCP_Rollback {
 
 	public static function undo( int $change_id, bool $force = false, string $actor = 'mcp' ): array|WP_Error {
 		$row = self::get_row( $change_id );
+		if ( $row !== null && $row['object_type'] === 'guarded_text' && in_array( $row['status'], [ self::STATUS_ACTIVE, self::STATUS_PENDING ], true ) ) {
+			if ( 'admin' !== $actor && ( $denied = self::undo_policy( $row, $force ) ) ) return $denied;
+			if ( class_exists( 'Cowboy_MCP_Tools' ) ) Cowboy_MCP_Tools::boot_domains();
+			if ( $force ) return new WP_Error( 'text_force_denied', 'Guarded text undo cannot override a later or unknown change.' );
+			if ( $denied = cowboy_mcp_guarded_text_policy( (string) $row['object_id'] ) ) return $denied;
+			$lock = cowboy_mcp_guarded_text_lock( (string) $row['object_id'] );
+			if ( is_wp_error( $lock ) ) return $lock;
+			try { return self::undo_locked( $change_id, false, $actor, null, null, $lock ); }
+			finally { cowboy_mcp_webactueel_release_file_lock( $lock ); }
+		}
 		if ( $row !== null && $row['object_type'] === 'custom_css' && in_array( $row['status'], [ self::STATUS_ACTIVE, self::STATUS_PENDING ], true ) ) {
 			if ( 'admin' !== $actor && ( $denied = self::undo_policy( $row, $force ) ) ) return $denied;
 			if ( class_exists( 'Cowboy_MCP_Tools' ) ) Cowboy_MCP_Tools::boot_domains();
@@ -2090,14 +2156,14 @@ class Cowboy_MCP_Rollback {
 		}
 	}
 
-	private static function undo_locked( int $change_id, bool $force, string $actor, ?string $file_lock = null, ?string $css_lock = null ): array|WP_Error {
+	private static function undo_locked( int $change_id, bool $force, string $actor, ?string $file_lock = null, ?string $css_lock = null, ?string $text_lock = null ): array|WP_Error {
 		global $wpdb;
 		$row = self::get_row( $change_id );
 		if ( $row === null ) {
 			return new WP_Error( 'not_found', "Change #{$change_id} not found in the undo journal." );
 		}
 		if ( ! empty( $row['before_state_corrupt'] ) ) return new WP_Error( 'recovery_corrupt', 'Captured before-state is corrupt; no restore was attempted.' );
-		if ( $row['status'] === self::STATUS_PENDING && ! in_array( $row['object_type'], [ 'file', 'custom_css' ], true ) ) return new WP_Error( 'recovery_pending', 'Unsupported pending recovery record.' );
+		if ( $row['status'] === self::STATUS_PENDING && ! in_array( $row['object_type'], [ 'file', 'custom_css', 'guarded_text' ], true ) ) return new WP_Error( 'recovery_pending', 'Unsupported pending recovery record.' );
 		if ( $row['status'] === self::STATUS_UNDONE ) {
 			return new WP_Error( 'already_undone', "Change #{$change_id} was already undone (by {$row['undone_by']} at {$row['undone_at']})." );
 		}
@@ -2131,24 +2197,38 @@ class Cowboy_MCP_Rollback {
 			if ( $prior !== null && $prior !== $change_id ) return new WP_Error( 'recovery_pending', 'Resolve pending CSS change #' . $prior . ' first.' );
 		}
 
+		if ( 'guarded_text' === $type ) {
+			if ( $text_lock === null || ! cowboy_mcp_guarded_text_lock_owned( $id, $text_lock ) || $force ) return new WP_Error( 'text_lock_unavailable', 'Exact guarded text lock is required; forced undo is refused.' );
+			if ( $denied = cowboy_mcp_guarded_text_policy( $id ) ) return $denied;
+			$prior = self::pending_guarded_text_id( $id );
+			if ( is_wp_error( $prior ) ) return $prior;
+			if ( $prior !== null && $prior !== $change_id ) return new WP_Error( 'recovery_pending', 'Resolve pending guarded text change #' . $prior . ' first.' );
+		}
+
 		// ── Conflict check: has the object changed since this edit? ──
 		if ( $type === 'db_rows' ) {
 			$current      = [ 'values' => self::db_rows_current_values( $row['before_state']['rows'] ?? [] ) ];
 			$current_hash = self::state_hash( $current );
 			$pre_undo     = null; // redo state built by swapping old/new below
 		} else {
-			$pre_undo = 'file' === $type ? self::exact_file_state( $id ) : ( 'custom_css' === $type ? cowboy_mcp_custom_css_state( $id ) : self::snapshot( $type, $id ) );
+			$pre_undo = match ( $type ) {
+				'file' => self::exact_file_state( $id ),
+				'custom_css' => cowboy_mcp_custom_css_state( $id ),
+				'guarded_text' => cowboy_mcp_guarded_text_state( $id ),
+				default => self::snapshot( $type, $id ),
+			};
+			if ( 'guarded_text' === $type && ( ! is_array( $pre_undo ) || ! is_array( $row['before_state'] ) ) ) return new WP_Error( 'recovery_unavailable', 'Exact existing text state is unavailable.' );
 			if ( 'custom_css' === $type && ( ! is_array( $pre_undo ) || ! is_array( $row['before_state'] ) ) ) return new WP_Error( 'recovery_unavailable', 'Exact existing CSS state is unavailable.' );
 			if ( is_wp_error( $pre_undo ) ) return $pre_undo;
 			$current_hash = self::state_hash( $pre_undo );
 		}
 		if ( $row['status'] === self::STATUS_PENDING ) {
 			if ( $pre_undo === $row['before_state'] ) {
-				if ( ( 'custom_css' === $type ? self::settle_css( $change_id, $css_lock, false ) : self::settle_file( $change_id, $file_lock, false ) ) !== self::STATUS_NOT_UNDOABLE ) return new WP_Error( 'recovery_pending', 'No mutation found, but journal reconciliation failed.' );
+				if ( ( match ( $type ) { 'guarded_text' => self::settle_guarded_text( $change_id, $text_lock, false ), 'custom_css' => self::settle_css( $change_id, $css_lock, false ), default => self::settle_file( $change_id, $file_lock, false ) } ) !== self::STATUS_NOT_UNDOABLE ) return new WP_Error( 'recovery_pending', 'No mutation found, but journal reconciliation failed.' );
 				return [ 'undone' => false, 'reconciled' => true, 'verified' => true, 'change_id' => $change_id, 'note' => 'No exact target change occurred.' ];
 			}
 			if ( $current_hash !== $row['after_hash'] ) return new WP_Error( 'recovery_conflict', 'Pending recovery does not match the intended after-state; manual reconciliation required.' );
-			if ( ( 'custom_css' === $type ? self::settle_css( $change_id, $css_lock, true ) : self::settle_file( $change_id, $file_lock, true ) ) !== self::STATUS_ACTIVE ) return new WP_Error( 'recovery_pending', 'Could not activate the verified pending recovery.' );
+			if ( ( match ( $type ) { 'guarded_text' => self::settle_guarded_text( $change_id, $text_lock, true ), 'custom_css' => self::settle_css( $change_id, $css_lock, true ), default => self::settle_file( $change_id, $file_lock, true ) } ) !== self::STATUS_ACTIVE ) return new WP_Error( 'recovery_pending', 'Could not activate the verified pending recovery.' );
 			$row['status'] = self::STATUS_ACTIVE;
 		}
 		// The creation of a drafts-only connection's draft copy is hashed without
@@ -2170,7 +2250,11 @@ class Cowboy_MCP_Rollback {
 		}
 
 		// ── Apply the inverse ──
-		$restored = 'custom_css' === $type ? cowboy_mcp_custom_css_apply( $id, $pre_undo, $row['before_state'], $css_lock ) : self::restore( $type, $id, $row['before_state'] );
+		$restored = match ( $type ) {
+			'guarded_text' => cowboy_mcp_guarded_text_apply( $id, $pre_undo, $row['before_state'], $text_lock ),
+			'custom_css' => cowboy_mcp_custom_css_apply( $id, $pre_undo, $row['before_state'], $css_lock ),
+			default => self::restore( $type, $id, $row['before_state'] ),
+		};
 		if ( is_wp_error( $restored ) ) {
 			return $restored;
 		}
@@ -2179,6 +2263,8 @@ class Cowboy_MCP_Rollback {
 		}
 
 		if ( 'custom_css' === $type && ! cowboy_mcp_custom_css_lock_owned( $id, $css_lock ) ) return new WP_Error( 'css_recovery_required', 'CSS undo state is uncertain; inspect the journal before retrying.' );
+
+		if ( 'guarded_text' === $type && ! cowboy_mcp_guarded_text_lock_owned( $id, $text_lock ) ) return new WP_Error( 'text_recovery_required', 'Text undo state is uncertain; inspect the journal before retrying.' );
 
 		// ── Journal the undo itself (redo capability) ──
 		$redo_action = match ( $row['action'] ) {
@@ -2822,6 +2908,10 @@ class Cowboy_MCP_Rollback {
 			$state['value'] = Cowboy_MCP_Security::is_sensitive_option( $object_id )
 				? '[REDACTED]'
 				: Cowboy_MCP_Security::redact_option_value( $state['value'] );
+		}
+		if ( $object_type === 'guarded_text' ) {
+			// Only hashes/length in the journal listing; the private before-image is retained for undo.
+			return [ 'target' => $object_id, 'sha256' => self::state_hash( $state ), 'bytes' => strlen( (string) wp_json_encode( $state ) ) ];
 		}
 		if ( $object_type === 'custom_css' ) {
 			// The shared audit redactor masks CSS once, preserving its real byte count.
