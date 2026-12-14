@@ -123,7 +123,7 @@ GitHub cannot securely enumerate arbitrary unknown WordPress domains merely beca
 
 ## 4. Private full-action control plane
 
-For full connector administration a separately verified **private** `Yolol100/webactueel-wordpress-control-plane` repository is required with its trusted `wordpressconnector-request.yml` -> `wordpressconnector-zero-config-execute.yml` flow, pinned to workflow SHA `4337cb9b09da8838daf68a8d0910785a1ad9a1e5`. Private request branches may use the full registered action catalog and may persist full `results/*.json`. This is still not an unrestricted shell: connector confirmation, WordPress capabilities, semantic payload validation, idempotency, stale-state protection, readback/rollback and filesystem/package guards remain enforced.
+For full connector administration a separately verified **private** `Yolol100/webactueel-wordpress-control-plane` repository is required with its trusted `wordpressconnector-request.yml` -> `wordpressconnector-zero-config-execute.yml` flow, pinned to workflow SHA `be22e4a14d3ac0a03483819e43e592fb754d24a0` (the exact GitHub workflow-ref commit, not the last commit modifying the YAML file). Private request branches may use the full registered action catalog and may persist full `results/*.json`. This is still not an unrestricted shell: connector confirmation, WordPress capabilities, semantic payload validation, idempotency, stale-state protection, readback/rollback and filesystem/package guards remain enforced.
 
 ## 5. Repository visibility and public-mode restrictions
 
