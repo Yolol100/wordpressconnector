@@ -45,3 +45,20 @@ export function outboundPilot(env,staging,protectedRegistryId,vpc) {
   const rate=Number(ref(env,'CENTRAL_OUTBOUND_RATE_NAMESPACE',/^[1-9][0-9]{4,8}$/));
   return {registry,store,signer,result,browser,client,owner,serverKey,rate,retiredClients};
 }
+
+// The existing ChatGPT client receives only separately enabled staging scopes.
+// These switches never create a site grant or a local WordPress owner approval.
+export function outboundManagement(env,staging,pilot) {
+  const read=env.CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED??'false';
+  const write=env.CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED??'false';
+  if(!['true','false'].includes(read)||!['true','false'].includes(write))
+    throw new Error('Invalid outbound management feature switch');
+  const readEnabled=read==='true',writeEnabled=write==='true';
+  if(writeEnabled&&!readEnabled)throw new Error('Outbound management write requires read inventory');
+  if(!readEnabled&&!writeEnabled)return {read:false,write:false,client:null};
+  if(!staging||!pilot)throw new Error('Outbound management is restricted to the isolated staging pilot');
+  const client=ref(env,'CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID',/^https:\/\/chatgpt\\.com\/oauth\/client\\.json$/);
+  if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)
+    throw new Error('Management scopes require the existing ChatGPT app client, not an enrollment client');
+  return {read:readEnabled,write:writeEnabled,client};
+}
