@@ -34,7 +34,7 @@ export default defineConfig(({ mode, isPreview }) => {
         persist: false,
       },
     },
-    ...(vpc?{exports:{PrivateSiteReadVault:workerExports.durableObject({storage:'sqlite'})}}:{}),
+    ...(staging||vpc?{exports:{PrivateSiteReadVault:workerExports.durableObject({storage:'sqlite'})}}:{}),
     env: {
       ...(pilot?{
         OUTBOUND_READ_ENABLED:bindings.text('1'),
