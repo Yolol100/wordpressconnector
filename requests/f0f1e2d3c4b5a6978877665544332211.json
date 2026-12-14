@@ -1,0 +1,8 @@
+{
+  "site_url": "https://andrewbaeten.nl",
+  "request_id": "f0f1e2d3c4b5a6978877665544332211",
+  "action": "connector.update.check",
+  "payload": {},
+  "dry_run": true,
+  "confirm": false
+}
