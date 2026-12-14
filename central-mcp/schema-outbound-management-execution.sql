@@ -32,8 +32,17 @@ CREATE TABLE IF NOT EXISTS outbound_management_execution_jobs (
  )
 );
 -- @statement
+DROP INDEX IF EXISTS outbound_management_execution_open;
+-- @statement
+DROP INDEX IF EXISTS outbound_management_execution_unknown_write;
+-- @statement
 CREATE UNIQUE INDEX IF NOT EXISTS outbound_management_execution_open
  ON outbound_management_execution_jobs(origin,mode) WHERE state IN ('queued','dispatched');
+-- An unresolved apply outcome blocks every later write on the same site.
+-- A completed result does not block the next independently previewed request.
+-- @statement
+CREATE UNIQUE INDEX IF NOT EXISTS outbound_management_execution_write_guard
+ ON outbound_management_execution_jobs(origin) WHERE mode='apply' AND state IN ('queued','dispatched','unknown');
 -- @statement
 CREATE INDEX IF NOT EXISTS outbound_management_execution_binding
  ON outbound_management_execution_jobs(binding_id,epoch,state,expires_at);
@@ -43,12 +52,15 @@ CREATE INDEX IF NOT EXISTS outbound_management_execution_preview
 -- @statement
 CREATE TRIGGER IF NOT EXISTS outbound_management_execution_retire
  AFTER UPDATE OF active,actions ON outbound_management_read_grants
- WHEN OLD.active=1 AND (NEW.active=0 OR NOT EXISTS(SELECT 1 FROM json_each(NEW.actions) WHERE value='connector.batch'))
+ WHEN OLD.active=1 AND (NEW.active=0 OR EXISTS(
+  SELECT 1 FROM json_each(OLD.actions) old_action
+  WHERE NOT EXISTS(SELECT 1 FROM json_each(NEW.actions) new_action WHERE new_action.value=old_action.value)
+ ))
  BEGIN
   UPDATE outbound_management_execution_jobs
    SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'unknown' END,
-       payload_ciphertext=NULL
-   WHERE binding_id=OLD.binding_id AND epoch=OLD.epoch AND state IN ('queued','dispatched','ready');
+       lease=NULL,deadline=NULL,payload_ciphertext=NULL,result_ciphertext=NULL,receipt=NULL
+   WHERE binding_id=OLD.binding_id AND epoch=OLD.epoch AND state IN ('queued','dispatched','ready','unknown');
  END;
 -- @statement
 CREATE TRIGGER IF NOT EXISTS outbound_management_execution_write_retire
@@ -57,7 +69,19 @@ CREATE TRIGGER IF NOT EXISTS outbound_management_execution_write_retire
  BEGIN
   UPDATE outbound_management_execution_jobs
    SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'unknown' END,
-       payload_ciphertext=NULL
+       lease=NULL,deadline=NULL,payload_ciphertext=NULL,result_ciphertext=NULL,receipt=NULL
    WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject AND site_id=OLD.site_id
-     AND mode='apply' AND state IN ('queued','dispatched');
+     AND mode='apply' AND state IN ('queued','dispatched','unknown');
+ END;
+
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_management_execution_read_retire
+ AFTER UPDATE OF read_granted,revoked_at ON central_site_grants
+ WHEN (OLD.read_granted=1 AND NEW.read_granted=0) OR (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+ BEGIN
+  UPDATE outbound_management_execution_jobs
+   SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'unknown' END,
+       lease=NULL,deadline=NULL,payload_ciphertext=NULL,result_ciphertext=NULL,receipt=NULL
+   WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject AND site_id=OLD.site_id
+     AND state IN ('queued','dispatched','ready','unknown');
  END;

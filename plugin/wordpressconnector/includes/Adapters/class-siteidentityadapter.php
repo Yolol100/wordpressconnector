@@ -112,7 +112,7 @@ final class SiteIdentityAdapter {
 			'_current_fingerprint' => $fingerprint,
 			// The same exact before-image can be used for rollback after the
 			// Runner has rechecked the preview fingerprint under its mutation lock.
-			'_rollback'             => array(
+			'_rollback'            => array(
 				'action'  => 'site.identity.restore',
 				'payload' => array(
 					'fields'                     => $before,

@@ -87,6 +87,7 @@ namespace {
 	$GLOBALS['read'] = str_repeat( 'a', 32 );
 	$GLOBALS['binding'] = str_repeat( 'b', 32 );
 	Policy::setPublicRepositoryContext( false );
+	putenv( 'WPCONNECTOR_ALLOW_WRITES=true' );
 	$r = fixture_registry();
 	$blocked = false;
 	try { Policy::assertOptionKeyAllowed( Grant::OPTION ); } catch ( RuntimeException $e ) { $blocked = true; }

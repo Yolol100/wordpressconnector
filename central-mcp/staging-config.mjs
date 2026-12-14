@@ -134,3 +134,8 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
     service:reference(env,'CENTRAL_LIVE_WORDPRESS_VPC_SERVICE_ID',uuid,env.CENTRAL_STAGING_PRIVATE_VPC_SERVICE_ID),
     client:reference(env,'CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID',ids,retired)};
 }
+
+// General management execution is opt-in and pinned to the disposable
+// staging site. Production origins are deliberately excluded.
+export const STAGING_MANAGEMENT_EXECUTION_ORIGINS = Object.freeze(['https://test.vroomrijscholen.nl']);
+export const STAGING_MANAGEMENT_EXECUTION_DEFAULTS = Object.freeze({enabled:'0',writeEnabled:'0',origin:''});

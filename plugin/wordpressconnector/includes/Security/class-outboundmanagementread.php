@@ -56,7 +56,7 @@ final class OutboundManagementRead {
 			return null;
 		}
 		$body = wp_json_encode( $scope + $fields + array( 'ts' => time() ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 266240 : ( 'poll' === $kind ? 32768 : 2048 ) ) ) {
+		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 264192 : ( 'poll' === $kind ? 32768 : 2048 ) ) ) {
 			return null;
 		}
 		$proof = sodium_bin2base64( sodium_crypto_sign_detached( self::DOMAIN . "\n" . $kind . "\n" . $body, $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
@@ -72,7 +72,7 @@ final class OutboundManagementRead {
 				'redirection'         => 0,
 				'sslverify'           => true,
 				'timeout'             => 5,
-				'limit_response_size' => 2048,
+				'limit_response_size' => 'poll' === $kind ? 264192 : 2048,
 			)
 		);
 	}
@@ -89,7 +89,7 @@ final class OutboundManagementRead {
 	 * @return array|null
 	 */
 	public static function verify_job( array $scope, array $grants, string $nonce, string $body, string $proof, string $server_key ): ?array {
-		if ( strlen( $body ) > 32768 || 32 !== strlen( $server_key ) || ! self::hex( $nonce ) ||
+		if ( strlen( $body ) > 264192 || 32 !== strlen( $server_key ) || ! self::hex( $nonce ) ||
 			1 !== preg_match( '/^[A-Za-z0-9_-]{86}\z/', $proof ) ) {
 			return null;
 		}
@@ -100,6 +100,9 @@ final class OutboundManagementRead {
 				return null;
 			}
 			$job  = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
+			if ( ! is_array( $job ) || ( 'connector.batch' !== ( $job['action'] ?? null ) && strlen( $body ) > 2048 ) ) {
+				return null;
+			}
 			$keys = array( 'aud', 'site', 'grant', 'nonce', 'epoch', 'job', 'lease', 'exp', 'action' );
 			if ( is_array( $job ) && OutboundManagementWrite::ACTION === ( $job['action'] ?? null ) ) {
 				$keys[] = 'payload';
@@ -141,7 +144,8 @@ final class OutboundManagementRead {
 	private static function valid_execution_payload( $payload, string $mode, array $grants ): bool {
 		if ( ! is_array( $payload ) || 1 !== count( $payload ) || ! isset( $payload['operations'] ) ||
 			! is_array( $payload['operations'] ) || ! $payload['operations'] ||
-			count( $payload['operations'] ) > 25 || ! array_is_list( $payload['operations'] ) ) {
+			count( $payload['operations'] ) > 25 || array_values( $payload['operations'] ) !== $payload['operations'] ||
+			strlen( (string) wp_json_encode( $payload ) ) > 262144 ) {
 			return false;
 		}
 		foreach ( $payload['operations'] as $operation ) {
@@ -479,7 +483,7 @@ final class OutboundManagementRead {
 							return;
 						}
 					}
-					$id = 'management-exec-' . $job['job'];
+					$id   = 'management-exec-' . $job['job'];
 					$data = $runner->run(
 						Request::fromArray(
 							array(

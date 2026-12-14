@@ -18,12 +18,13 @@ import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-dr
 import {DIRECT_DRAFT_TITLE_SCOPE} from './direct-draft-title-broker.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES} from './management-policy.mjs';
 import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
-import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool,managementExecutionScopes} from './outbound-management-execution.mjs';
-import {MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
+import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool} from './outbound-management-execution.mjs';
+import {MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
 
 const READ_SCOPE = 'sites:read';
 // Each alternative still needs the exact capability scope and independent site consent.
 const scopedSchemes=(scopes)=>({securitySchemes:scopes.map(scope=>({type:'oauth2',scopes:[READ_SCOPE,scope]}))});
+const combinedScopedScheme=(scopes)=>({securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE,...scopes]}]});
 const selected=readProfile(bindings.SITE_ENROLLMENT_PROFILE);
 
 function requestActor(context) {
@@ -135,7 +136,7 @@ function createServer() {
       server.registerTool('wordpress_management_'+domain.key+'_preview',{
         description:'Prepare a bounded 1-25 action preview for the exact approved WordPress site and domain. No mutation occurs. Every leaf must have an active local owner grant. A mutation can be applied only if its native preview supplies a stale-state fingerprint and a verified rollback contract. Use job_id to collect the preview result.',
         annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
-        _meta:scopedSchemes([domain.readScope]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,domain.readScope]),
         inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
           operations:z.array(operationSchema).min(1).max(25).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
       },async(input,context)=>{
@@ -150,9 +151,9 @@ function createServer() {
   if(managementExecutionWriteReady(bindings)){
     for(const domain of MANAGEMENT_EXECUTION_DOMAINS){
       server.registerTool('wordpress_management_'+domain.key+'_apply',{
-        description:'Apply the exact previously collected preview for this WordPress site and domain. Requires confirm=true and the preview_id returned by the preview tool. All mutation leaves need the original fingerprint, a native rollback snapshot and verified readback. Unknown outcomes are never retried automatically. No publishing or deployment occurs outside the site-side action policy.',
+        description:'Apply the exact previously collected preview for this WordPress site and domain. Call only after the user explicitly approves this exact preview; a general request for an outcome is not approval for destructive, sensitive, system-update, ecommerce or file-deletion actions. Requires confirm=true and the preview_id returned by the preview tool. All mutation leaves need the original fingerprint, a native rollback snapshot and verified readback. Unknown outcomes are never retried automatically. No publishing or deployment occurs outside the site-side action policy.',
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-        _meta:scopedSchemes([domain.writeScope]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,domain.writeScope]),
         inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
           preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional(),
           job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},

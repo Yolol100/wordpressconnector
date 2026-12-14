@@ -20,7 +20,7 @@ const hex=(v,n=32)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const now=()=>Math.floor(Date.now()/1000);
 const exact=(v,k)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const action=a=>MANAGEMENT_READ_ACTIONS.includes(a);
-const supported=a=>name(a)&&(action(a)||a===MANAGEMENT_WRITE_ACTION||a==='connector.batch');
+const supported=a=>name(a);
 const text=(s,n)=>typeof s==='string'&&enc.encode(s).byteLength<=n&&!/[\x00-\x1f\x7f]/.test(s);
 const name=s=>text(s,160)&&/^[a-z0-9][a-z0-9._-]*$/.test(s);
 const bool=v=>typeof v==='boolean';

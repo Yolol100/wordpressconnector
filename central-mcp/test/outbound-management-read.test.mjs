@@ -17,7 +17,7 @@ const stamp=()=>Math.floor(Date.now()/1000);
 
 test('existing signed connection: separate inventory grant, native action selection, encrypted one-use receipt, isolation and retirement',async t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
- for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql'])
+ for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
   db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
  const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
  const registry={

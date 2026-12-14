@@ -63,7 +63,8 @@ final class OutboundManagementAuthorization {
 	 * Sensitive actions and system updates require separate contracts.
 	 *
 	 * @param array $action Native registry metadata.
-	 * @param int   $owner WordPress owner identity.
+	 * @param int    $owner WordPress owner identity.
+	 * @param string $name Registered native action name.
 	 * @return bool Whether the descriptor is eligible for routine approval.
 	 */
 	private static function eligible( array $action, int $owner, string $name = '' ): bool {

@@ -62,11 +62,11 @@ test('switching profiles retains every previously dedicated enrollment client ex
 
 
 test('outbound management is default-off and staging-only',()=>{
-  assert.deepEqual(outboundManagement({},true,null),{read:false,write:false,client:null});
-  assert.deepEqual(outboundManagement({},false,null),{read:false,write:false,client:null});
+  assert.deepEqual(outboundManagement({},true,null),{read:false,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:null});
+  assert.deepEqual(outboundManagement({},false,null),{read:false,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:null});
   const pilot=outboundPilot(env,true,primary,null);
   const readEnv={...env,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:'https://chatgpt.com/oauth/client.json'};
-  assert.deepEqual(outboundManagement(readEnv,true,pilot),{read:true,write:false,client:'https://chatgpt.com/oauth/client.json'});
+  assert.deepEqual(outboundManagement(readEnv,true,pilot),{read:true,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:'https://chatgpt.com/oauth/client.json'});
   assert.throws(()=>outboundManagement(readEnv,false,pilot),/staging/);
   assert.throws(()=>outboundManagement(readEnv,true,null),/staging pilot/);
 });
@@ -75,7 +75,7 @@ test('management write needs the read gate and the exact existing ChatGPT client
   const pilot=outboundPilot(env,true,primary,null);
   const base={...env,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:'https://chatgpt.com/oauth/client.json'};
   assert.deepEqual(outboundManagement({...base,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'true'},true,pilot),
-    {read:true,write:true,client:'https://chatgpt.com/oauth/client.json'});
+    {read:true,write:true,executionRead:false,executionWrite:false,executionOrigin:null,client:'https://chatgpt.com/oauth/client.json'});
   for(const patch of [
     {CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'false',CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'true'},
     {CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'enabled'},
@@ -104,4 +104,31 @@ test('file canary configuration is default-off and retains only exact staging or
     {CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:'OtherMcpClient123'},
     {CENTRAL_OUTBOUND_FILE_CANARY_SUCCESSOR_ENABLED:'true',CENTRAL_OUTBOUND_FILE_CANARY_ENABLED:'false'},
   ]) assert.throws(()=>outboundFileCanary({...canary,...patch},true,pilot));
+});
+
+test('general management execution is default-off and pinned to one disposable staging origin',()=>{
+  const pilot=outboundPilot(env,true,primary,null);
+  const chatgpt='https://chatgpt.com/oauth/client.json';
+  assert.deepEqual(outboundManagement({},true,null),{
+    read:false,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:null,
+  });
+  const base={...env,CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:chatgpt,
+    CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',
+    CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'true',
+    CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl'};
+  assert.deepEqual(outboundManagement(base,true,pilot),{
+    read:true,write:false,executionRead:true,executionWrite:false,
+    executionOrigin:'https://test.vroomrijscholen.nl',client:chatgpt,
+  });
+  assert.throws(()=>outboundManagement({...base,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://andrewbaeten.nl'},true,pilot),/staging WordPress origin/);
+  assert.throws(()=>outboundManagement({...base,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'false'},true,pilot),/requires the signed management-read transport/);
+  assert.throws(()=>outboundManagement(base,false,pilot),/staging pilot/);
+  const write={...base,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'true',
+    CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'true'};
+  assert.deepEqual(outboundManagement(write,true,pilot),{
+    read:true,write:true,executionRead:true,executionWrite:true,
+    executionOrigin:'https://test.vroomrijscholen.nl',client:chatgpt,
+  });
+  assert.throws(()=>outboundManagement({...write,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'},true,pilot),/requires the existing read and write transports/);
+  assert.throws(()=>outboundManagement({...write,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'false'},true,pilot),/requires the existing read and write transports/);
 });

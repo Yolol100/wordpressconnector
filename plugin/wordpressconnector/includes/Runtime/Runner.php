@@ -444,18 +444,18 @@ final class Runner {
 					$descriptor = $this->public_descriptor( $action, $operation['payload'], $descriptor, ! empty( $context['dry_run'] ), $operation['expected_fingerprint'] );
 				}
 				Policy::assertActionAllowed( $descriptor, ! empty( $context['dry_run'] ), ! empty( $context['confirm'] ) );
-				$result = $this->execute_with_state_guards(
+				$result              = $this->execute_with_state_guards(
 					$action,
 					$operation['payload'],
 					$context,
 					$operation['expected_fingerprint'],
 					$operation['expected_state_token']
 				);
-				$recovery_supported = isset( $result['_rollback'] ) && is_array( $result['_rollback'] );
+				$recovery_supported  = isset( $result['_rollback'] ) && is_array( $result['_rollback'] );
 				$current_fingerprint = isset( $result['_current_fingerprint'] ) && is_string( $result['_current_fingerprint'] ) &&
 					preg_match( '/^[a-f0-9]{64}\\z/', $result['_current_fingerprint'] )
 					? $result['_current_fingerprint'] : null;
-				$readback_verified = true === ( $result['readback_verified'] ?? false );
+				$readback_verified   = true === ( $result['readback_verified'] ?? false );
 				if ( $recovery_supported ) {
 					array_unshift( $rollbacks, $result['_rollback'] );
 				}

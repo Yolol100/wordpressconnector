@@ -25,7 +25,8 @@ export const MANAGEMENT_EXECUTION_DOMAINS=Object.freeze([
   Object.freeze({key:'files',label:'Files',prefixes:['filesystem.'],
     readScope:'sites:management:files:read',writeScope:'sites:management:files:write'}),
   Object.freeze({key:'settings',label:'WordPress settings and maintenance',prefixes:[
-    'site.identity.','option.','network_option.','optimizer.','maintenance.','cache.','rewrite.','cron.','system.','core.','wordpress.'
+    'connector.actions','connector.rest_catalog','connector.setup.inspect','connector.mutation_status','connector.discover',
+    'site.identity.','option.','network_option.','optimizer.','maintenance.','cache.','rewrite.','cron.','system.','core.','wordpress.abilities','wordpress.ability.read'
   ],readScope:'sites:management:settings:read',writeScope:'sites:management:settings:write'}),
   Object.freeze({key:'users',label:'Users and multisite',prefixes:['user.','role.','multisite.'],
     readScope:'sites:management:users:read',writeScope:'sites:management:users:write'}),
@@ -45,18 +46,20 @@ export const MANAGEMENT_EXECUTION_ALL_SCOPES=Object.freeze([...new Set([
 ])]);
 
 export const MANAGEMENT_EXECUTION_CONTROL_ACTIONS=Object.freeze([
-  'connector.batch','connector.read_batch','connector.cleanup',
+  'connector.batch','connector.read_batch','connector.rollback','connector.cleanup',
   'wordpress.ability.execute','wordpress.ability.execute_approved',
 ]);
 const CONTROL_ACTIONS=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
-const SENSITIVE_PREFIXES=[
-  'comment.','user.','role.','multisite.','network_option.','option.',
-  'woocommerce.customer.','woocommerce.order.','woocommerce.fulfillment.'
-];
+const SENSITIVE_ACTIONS=new Set([
+  'comment.get','comment.list','comment.trash','comment.update',
+  'multisite.site.create','multisite.site.delete','multisite.site.list','multisite.site.update',
+  'user.create','user.delete','user.get','user.list','user.update','user.force_password_reset',
+  'woocommerce.customer.get','woocommerce.order.get','woocommerce.order.list','wordpress.ability.read',
+]);
 const SYSTEM_ACTIONS=new Set([
-  'connector.update.apply','core.update','plugin.install','plugin.install_package',
-  'plugin.delete','plugin.update','theme.install','theme.install_package',
-  'theme.delete','theme.update',
+  'connector.update.apply','core.update','multisite.site.delete',
+  'plugin.delete','plugin.install','plugin.install_package','plugin.update',
+  'theme.delete','theme.install','theme.install_package','theme.update',
 ]);
 const ACTION=/^[a-z0-9][a-z0-9._-]{1,159}$/;
 const HEX=/^[a-f0-9]{64}$/;
@@ -64,12 +67,11 @@ const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&
   (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 
 export function managementDomainForAction(action){
-  if(typeof action!=='string'||!ACTION.test(action)||CONTROL_ACTIONS.has(action)||
-    action.startsWith('wordpress.ability.'))return null;
+  if(typeof action!=='string'||!ACTION.test(action)||CONTROL_ACTIONS.has(action))return null;
   return MANAGEMENT_EXECUTION_DOMAINS.find(domain=>domain.prefixes.some(prefix=>action.startsWith(prefix)))??null;
 }
 export function isSensitiveManagementAction(action){
-  return typeof action==='string'&&SENSITIVE_PREFIXES.some(prefix=>action.startsWith(prefix));
+  return typeof action==='string'&&SENSITIVE_ACTIONS.has(action);
 }
 export function isSystemManagementAction(action){
   return SYSTEM_ACTIONS.has(action)||/^(?:core|plugin|theme)\.(?:update|install|delete)(?:_|$)/.test(action);
@@ -120,6 +122,12 @@ export function validateManagementPreviewResult(domainKey,operations,data){
       typeof item.recovery_supported!=='boolean'||typeof item.readback_verified!=='boolean'||
       !Object.hasOwn(item,'expected_fingerprint')||
       (item.expected_fingerprint!==null&&(typeof item.expected_fingerprint!=='string'||!HEX.test(item.expected_fingerprint))))return false;
-    return !item.mutation||(!!item.expected_fingerprint&&item.recovery_supported===true);
+    return true;
   });
+}
+export function managementPreviewApplicable(domainKey,operations,data){
+  if(!validateManagementPreviewResult(domainKey,operations,data))return false;
+  return data.operations.every(item=>!item.mutation||
+    (typeof item.expected_fingerprint==='string'&&HEX.test(item.expected_fingerprint)&&
+      item.recovery_supported===true));
 }
