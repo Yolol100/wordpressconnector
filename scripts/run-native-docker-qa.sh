@@ -8,7 +8,7 @@ if [ -n "${GITHUB_SHA:-}" ] && [ "$sha" != "$GITHUB_SHA" ]; then
   echo "Checkout SHA mismatch" >&2; exit 1
 fi
 qa_profile="${WA_QA_PROFILE:-native}"
-case "$qa_profile" in native|browser|matrix) ;; *) exit 2;; esac
+case "$qa_profile" in native|browser|matrix|provider-reads) ;; *) exit 2;; esac
 printf 'NATIVE_QA_SHA=%s profile=%s\n' "$sha" "$qa_profile"
 command -v docker >/dev/null
 command -v curl >/dev/null
@@ -91,7 +91,7 @@ with zipfile.ZipFile(archive) as z:
     z.extractall(destination)
 PY
 }
-if [ "$qa_profile" != matrix ]; then
+if [ "$qa_profile" = native ] || [ "$qa_profile" = browser ]; then
   download elementor 4.4.3 f4132615ab68a50dcda3f00cbb0bde8b14e4fa70928710765b98bc1a5b0443fb
 fi
 if [ "$qa_profile" = native ]; then
@@ -151,6 +151,16 @@ if [ "$qa_profile" = native ]; then
   download_published updraftplus 1.26.17
   download_published redirection 5.10.1
   download_published w3-total-cache 2.11.1
+elif [ "$qa_profile" = provider-reads ]; then
+  case "${WA_PROVIDER_CASE:-}" in
+    yoast) provider_slug=wordpress-seo; provider_version=29.0;;
+    gtranslate) provider_slug=gtranslate; provider_version=5.0.2;;
+    image-attributes) provider_slug=auto-image-attributes-from-filename-with-bulk-updater; provider_version=4.9.1;;
+    ewww) provider_slug=ewww-image-optimizer; provider_version=8.9.4;;
+    asset-cleanup) provider_slug=wp-asset-clean-up; provider_version=1.4.1.0;;
+    *) exit 2;;
+  esac
+  download_published "$provider_slug" "$provider_version"
 fi
 git archive --output="$tmp/source.tar" "$sha"
 tar -xf "$tmp/source.tar" -C "$tmp/source"
@@ -250,7 +260,7 @@ require '/var/www/html/wp-load.php';
 if(!is_multisite()||get_current_blog_id()!==1||!is_super_admin(1)||DB_NAME!=='waqa')exit(3);
 wp_set_current_user(1);add_filter('pre_wp_mail','__return_true');
 $id=wp_insert_site(['domain'=>'qa.invalid','path'=>'/qa-child/','network_id'=>1,'user_id'=>1,'title'=>'Webactueel Docker QA child','public'=>0]);
-if(is_wp_error($id)||!$id||!is_site_initialized($id))throw new RuntimeException('Child site creation failed');
+if(is_wp_error($id)||!$id||!wp_is_site_initialized($id))throw new RuntimeException('Child site creation failed');
 echo 'MATRIX_MULTISITE_CREATED '.(int)$id.PHP_EOL;
 PHP
 fi
@@ -333,6 +343,27 @@ echo 'ACTIVATION_PASS '.$plugin.PHP_EOL;
 PHP
 }
 activate webactueel-mcp/cowboy-mcp.php
+if [ "$qa_profile" = provider-reads ]; then
+  docker cp "$tmp/providers/$provider_slug" "$wp:/var/www/html/wp-content/plugins/"
+  docker exec "$wp" chown -R www-data:www-data "/var/www/html/wp-content/plugins/$provider_slug"
+  plugin="$(docker exec -i -u www-data -e "QA_PROVIDER_SLUG=$provider_slug" -e "QA_PROVIDER_VERSION=$provider_version" "$wp" php <<'PHP'
+<?php
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
+require '/var/www/html/wp-load.php';
+require_once ABSPATH.'wp-admin/includes/plugin.php';
+if(get_bloginfo('name')!=='Webactueel Docker QA'||DB_NAME!=='waqa'||is_multisite())exit(3);
+$slug=getenv('QA_PROVIDER_SLUG');$version=getenv('QA_PROVIDER_VERSION');$matches=[];
+foreach(get_plugins() as $file=>$data)if(str_starts_with($file,$slug.'/')&&($data['Version']??'')===$version)$matches[]=$file;
+if(count($matches)!==1)exit(4);
+echo $matches[0];
+PHP
+)"
+  test -n "$plugin"
+  activate "$plugin"
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -e "WA_PROVIDER_CASE=$WA_PROVIDER_CASE" -e "QA_PROVIDER_VERSION=$provider_version" -u www-data "$wp" php /tmp/wa-native-qa-tests/provider-settings-contract.php
+  echo NATIVE_PROVIDER_SETTINGS_QA_PASS
+  exit 0
+fi
 if [ "$qa_profile" = matrix ]; then
   if [ "$network_mode" = multi ]; then
     docker exec -i -u www-data "$wp" php <<'PHP'
