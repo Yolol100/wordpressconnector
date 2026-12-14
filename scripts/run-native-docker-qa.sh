@@ -360,7 +360,7 @@ PHP
 )"
   test -n "$plugin"
   activate "$plugin"
-  docker exec -e WEBACTUEEL_DOCKER_QA=1 -e "WA_PROVIDER_CASE=$WA_PROVIDER_CASE" -e "WA_PROVIDER_WRITES=${WA_PROVIDER_WRITES:-0}" -e "QA_PROVIDER_VERSION=$provider_version" -u www-data "$wp" php /tmp/wa-native-qa-tests/provider-settings-contract.php
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -e "WA_PROVIDER_CASE=$WA_PROVIDER_CASE" -e "WA_PROVIDER_WRITES=${WA_PROVIDER_WRITES:-0}" -e "WA_YOAST_GUARD_ONLY=${WA_YOAST_GUARD_ONLY:-0}" -e "QA_PROVIDER_VERSION=$provider_version" -u www-data "$wp" php /tmp/wa-native-qa-tests/provider-settings-contract.php
   echo NATIVE_PROVIDER_SETTINGS_QA_PASS
   exit 0
 fi

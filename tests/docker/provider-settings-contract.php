@@ -70,7 +70,7 @@ try{
    verify('yoast_site_representation','stored_option_only','company_name','WA QA organization');
    check(!read_profile('gtranslate')['ok'],'inactive_provider_refused');
    check(!read_profile('yoast_features',['option'=>'cowboy_mcp_api_keys'])['ok'],'arbitrary_option_parameter_refused');
-   if(getenv('WA_PROVIDER_WRITES')==='1'){
+   if(getenv('WA_PROVIDER_WRITES')==='1'||getenv('WA_YOAST_GUARD_ONLY')==='1'){
      // Independently read the complete existing raw provider option row.
      // A native save of the baseline first allows provider normalization
      // BEFORE the measured operation, not during the guarded mutation.
@@ -80,6 +80,55 @@ try{
      };
      $opts=fresh_option('wpseo');$opts['keyword_analysis_active']=true;update_option('wpseo',$opts);
      $titles=fresh_option('wpseo_titles');$titles['title-page']='WA QA %%title%%';$titles['company_or_person']='company';$titles['company_name']='WA QA organization';update_option('wpseo_titles',$titles);
+     if(getenv('WA_YOAST_GUARD_ONLY')==='1'){
+       // A real second HTTP request loads this test-only MU plugin. Emulate a
+       // sanitizer/filter attempting to normalize an unrelated stored field.
+       // The connector must refuse before placement, not undo it afterwards.
+       $original=$rawRead('wpseo_titles');
+       $args=['profile'=>'yoast_titles','field'=>'title-page','value'=>'WA guard probe %%title%%'];
+       $preview=provider_tool($writer,'wp_provider_setting_update',$args+['dry_run'=>true]);
+       $finger=$preview['data']['plan']['before_fingerprint']??'';
+       check($preview['ok']&&strlen($finger)===64&&$rawRead('wpseo_titles')===$original,'yoast_guard_control_preview');
+       $dir=WPMU_PLUGIN_DIR;
+       $made=!is_dir($dir);
+       if($made&&!mkdir($dir,0755,true))throw new RuntimeException('Guard fixture directory unavailable');
+       $fixture=$dir.'/wa-qa-yoast-guard-'.bin2hex(random_bytes(8)).'.php';
+       $marker=$fixture.'.marker';
+       $fixtureCode= <<<'FIXTURE'
+<?php
+add_filter('pre_update_option', static function($candidate,$option,$previous){
+    if($option==='wpseo_titles'&&is_array($candidate)&&($candidate['title-page']??null)==='WA guard probe %%title%%'){
+        file_put_contents(__FILE__.'.marker','executed',LOCK_EX);
+        $candidate['company_name']='WA unrelated normalization probe';
+    }
+    return $candidate;
+},10,3);
+FIXTURE;
+       try{
+         $h=fopen($fixture,'xb');
+         if($h===false)throw new RuntimeException('Guard fixture create failed');
+         try{if(fwrite($h,$fixtureCode)!==strlen($fixtureCode))throw new RuntimeException('Guard fixture incomplete');}finally{fclose($h);}
+         // Prove the fixture hook ran in the actual MCP HTTP request.
+         $r=provider_tool($writer,'wp_provider_setting_update',$args+['expected_fingerprint'=>$finger,'confirm'=>true]);
+         check(is_file($marker)&&file_get_contents($marker)==='executed','yoast_adversarial_filter_executed');
+         check(!$r['ok']&&$rawRead('wpseo_titles')===$original,'yoast_unrelated_normalization_refused_before_placement');
+         Cowboy_MCP_Tools::boot_domains();
+         check(Cowboy_MCP_Rollback::pending_guarded_text_id('provider:yoast_titles')===null,'yoast_guard_refusal_settled_without_pending');
+       }finally{
+         if(is_file($marker)&&!unlink($marker))throw new RuntimeException('Guard marker cleanup failed');
+         if(is_file($fixture)&&!unlink($fixture))throw new RuntimeException('Guard fixture cleanup failed');
+         if($made&&!rmdir($dir))throw new RuntimeException('Guard fixture directory cleanup failed');
+       }
+       // Positive control with the temporary filter removed: same exact
+       // operation and original fingerprint now work, then undo verifies.
+       $r=provider_tool($writer,'wp_provider_setting_update',$args+['expected_fingerprint'=>$finger,'confirm'=>true]);
+       $cid=(int)($r['data']['change_id']??0);$changed=$original;$changed['title-page']=$args['value'];
+       check($r['ok']&&$cid>0&&$rawRead('wpseo_titles')===$changed,'yoast_guard_positive_control');
+       if($cid){
+         $u=provider_tool($writer,'wp_undo_change',['change_id'=>$cid,'confirm'=>true]);
+         check($u['ok']&&($u['data']['verified']??false)&&$rawRead('wpseo_titles')===$original,'yoast_guard_control_restored');
+       }
+     }else{
      $original=$rawRead('wpseo');$changed=$original;$changed['keyword_analysis_active']=false;
      verify_write('yoast_features','keyword_analysis_active',false,static fn()=>$rawRead('wpseo'),$original,$changed);
      $original=$rawRead('wpseo_titles');$changed=$original;$changed['title-page']='WA QA changed %%title%%';
@@ -89,6 +138,7 @@ try{
      check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>'yoast_titles','field'=>'title-page','value'=>'No page variable','dry_run'=>true])['ok'],'yoast_required_content_variable');
      check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>'yoast_titles','field'=>'noindex-page','value'=>true,'dry_run'=>true])['ok'],'yoast_index_policy_not_writable');
      check(!provider_tool($writer,'wp_provider_setting_update',['profile'=>'yoast_titles','field'=>'company_or_person','value'=>'person','dry_run'=>true])['ok'],'yoast_representation_type_not_writable');
+     }
    }
  }elseif($case==='gtranslate'){
    $raw=get_option('GTranslate',[]);if(!is_array($raw))$raw=[];
