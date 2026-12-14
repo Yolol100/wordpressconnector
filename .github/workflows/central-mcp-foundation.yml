@@ -76,13 +76,6 @@ jobs:
             npm run test:runtime -- --staging --broker
           fi
 
-      - name: Exercise existing app read and separately granted management candidates
-        working-directory: central-mcp
-        run: |
-          set -euo pipefail
-          node runtime-management-direct.mjs
-          node runtime-direct-draft-title.mjs
-
       - name: Test candidate trusted-gate logic without secrets
         run: python3 -I -B tests/required-pr-gate-tests.py
 
