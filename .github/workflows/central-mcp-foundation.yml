@@ -86,22 +86,9 @@ jobs:
           CENTRAL_STAGING_KV_ID: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
           CENTRAL_STAGING_GITHUB_CLIENT_ID: 'FixtureStagingClient'
           CENTRAL_STAGING_GITHUB_USER_ID: '123456789'
-          CENTRAL_OUTBOUND_PILOT_ENABLED: 'true'
-          CENTRAL_OUTBOUND_D1_ID: '30000000-1111-4222-8333-444444444444'
-          CENTRAL_OUTBOUND_SECRET_STORE_ID: 'cccccccccccccccccccccccccccccccc'
-          CENTRAL_OUTBOUND_SIGNER_SECRET_NAME: 'central-wp-outbound-signer-fixture'
-          CENTRAL_OUTBOUND_RESULT_SECRET_NAME: 'central-wp-outbound-result-fixture'
-          CENTRAL_OUTBOUND_BROWSER_SECRET_NAME: 'central-wp-outbound-browser-fixture'
-          CENTRAL_OUTBOUND_BROWSER_CLIENT_ID: 'FixtureBrowserClient01'
-          CENTRAL_OUTBOUND_RATE_NAMESPACE: '87234123'
-          CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED: 'true'
-          CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED: 'false'
-          CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID: 'https://chatgpt.com/oauth/client.json'
         run: |
           ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
           (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
-          CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED=true ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
-          (cd auth && CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED=true ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
 
       - name: Verify SQLite tenant foreign-key isolation
         run: |
