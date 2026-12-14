@@ -52,10 +52,13 @@ try{
    verify('auto_image_attributes','native_provider_accessor','image_title',true);
  }elseif($case==='ewww'){
    if(!function_exists('ewww_image_optimizer_set_option')||!function_exists('ewww_image_optimizer_get_option'))throw new RuntimeException('Native EWWW accessors missing');
-   ewww_image_optimizer_set_option('ewww_image_optimizer_lazy_load',true);
+   // WordPress preserves a just-saved scalar's PHP type in the current request,
+   // but reads database-backed scalar options as strings in a fresh request.
+   // Use a canonical persisted string and require the exact HTTP value.
+   ewww_image_optimizer_set_option('ewww_image_optimizer_lazy_load','1');
    $v=ewww_image_optimizer_get_option('ewww_image_optimizer_lazy_load',null);
-   check($v!==null,'ewww_native_fixture_value');
-   verify('ewww','native_provider_accessor','ewww_image_optimizer_lazy_load',$v);
+   check($v==='1','ewww_native_fixture_value');
+   verify('ewww','native_provider_accessor','ewww_image_optimizer_lazy_load','1');
  }elseif($case==='asset-cleanup'){
    $raw=['minify_loaded_css'=>'1','combine_loaded_js'=>'0','api_key'=>'WA_QA_PRIVATE_FIXTURE'];
    update_option('wpassetcleanup_settings',wp_json_encode($raw));
