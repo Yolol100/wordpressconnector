@@ -8,7 +8,7 @@ if [ -n "${GITHUB_SHA:-}" ] && [ "$sha" != "$GITHUB_SHA" ]; then
   echo "Checkout SHA mismatch" >&2; exit 1
 fi
 qa_profile="${WA_QA_PROFILE:-native}"
-case "$qa_profile" in native|browser) ;; *) exit 2;; esac
+case "$qa_profile" in native|browser|matrix) ;; *) exit 2;; esac
 printf 'NATIVE_QA_SHA=%s profile=%s\n' "$sha" "$qa_profile"
 command -v docker >/dev/null
 command -v curl >/dev/null
@@ -48,8 +48,21 @@ trap 'exit 143' TERM
 # WordPress and provider checksums from the historical native test; MariaDB exact patch tag (digest recorded by pull, version asserted below).
 wpimage='wordpress@sha256:5514072bf6fadd563e98959724880fbc0afb99455a8644e878d373aabf7706d5'
 dbimage='mariadb:11.4.14'
+expected_wp='7.1.5'; expected_php='8.3.37'; network_mode=single
+if [ "$qa_profile" = matrix ]; then
+  case "${WA_MATRIX_CASE:-}" in
+    wp62-php80) wpimage='wordpress:6.2.2-php8.0-apache'; expected_wp='6.2.2'; expected_php='8.0';;
+    wp69-php82) wpimage='wordpress:6.9.4-php8.2-apache'; expected_wp='6.9.4'; expected_php='8.2';;
+    wp71-php84) wpimage='wordpress:7.1.5-php8.4-apache'; expected_php='8.4';;
+    wp71-php85) wpimage='wordpress:7.1.5-php8.5-apache'; expected_php='8.5';;
+    wp72-php86) wpimage='wordpress:7.2.0-php8.6-apache'; expected_wp='7.2.0'; expected_php='8.6';;
+    multisite) network_mode=multi;;
+    *) exit 2;;
+  esac
+fi
 docker pull "$wpimage"
 docker pull "$dbimage"
+docker image inspect --format '{{json .RepoDigests}}' "$wpimage" "$dbimage"
 mkdir "$tmp/providers" "$tmp/source"
 download() {
   slug="$1"; version="$2"; expected="$3"; archive="$tmp/$slug.zip"
@@ -78,11 +91,13 @@ with zipfile.ZipFile(archive) as z:
     z.extractall(destination)
 PY
 }
-download elementor 4.4.3 f4132615ab68a50dcda3f00cbb0bde8b14e4fa70928710765b98bc1a5b0443fb
+if [ "$qa_profile" != matrix ]; then
+  download elementor 4.4.3 f4132615ab68a50dcda3f00cbb0bde8b14e4fa70928710765b98bc1a5b0443fb
+fi
 if [ "$qa_profile" = native ]; then
   download woocommerce 11.3.2 fc14c4f29b37ce23074bddd243784dcffdd4f991cfe87c24c2a5ff3278881455
   download advanced-custom-fields 6.8.13 81a98b039075068324a794350c4272334526e0c2972a6892e89941c13f24bdae
-else
+elif [ "$qa_profile" = browser ]; then
   # Exact matching public Playwright browser image/package, test-only.
   browserimage='mcr.microsoft.com/playwright:v1.66.0-noble'
   docker pull "$browserimage"
@@ -161,7 +176,7 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 test "$ready" = 1
-docker exec -i -u www-data "$wp" php <<'PHP'
+docker exec -i -u www-data -e "QA_EXPECTED_WP=$expected_wp" -e "QA_EXPECTED_PHP=$expected_php" "$wp" php <<'PHP'
 <?php
 define('WP_INSTALLING',true);
 $_SERVER['HTTP_HOST']='qa.invalid';
@@ -177,8 +192,53 @@ update_option('siteurl','http://qa.invalid');
 global $wpdb;
 $actual=[get_bloginfo('version'),PHP_VERSION,$wpdb->db_version()];
 echo 'NATIVE_RUNTIME='.json_encode($actual,JSON_THROW_ON_ERROR).PHP_EOL;
-if($actual!==['7.1.5','8.3.37','11.4.14']||!get_user_by('id',1))exit(1);
+$php=getenv('QA_EXPECTED_PHP');
+if($actual[0]!==getenv('QA_EXPECTED_WP')||!(PHP_VERSION===$php||str_starts_with(PHP_VERSION,$php.'.'))||$actual[2]!=='11.4.14'||!get_user_by('id',1))exit(1);
 PHP
+if [ "$network_mode" = multi ]; then
+  docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
+require '/var/www/html/wp-load.php';
+require_once ABSPATH.'wp-admin/includes/upgrade.php';
+if(is_multisite()||get_bloginfo('name')!=='Webactueel Docker QA'||DB_NAME!=='waqa'||home_url()!=='http://qa.invalid')exit(3);
+wp_set_current_user(1);
+install_network();
+$r=populate_network(1,'qa.invalid','qa@example.invalid','Webactueel Docker QA Network','/',false);
+if(is_wp_error($r)||$r!==true)throw new RuntimeException('Network population failed');
+echo 'MATRIX_NETWORK_POPULATED'.PHP_EOL;
+PHP
+  docker exec -i -u 0 "$wp" php <<'PHP'
+<?php
+$file='/var/www/html/wp-config.php';
+$old=file_get_contents($file);$marker="require_once ABSPATH . 'wp-settings.php';";
+if(!is_string($old)||substr_count($old,$marker)!==1)exit(3);
+$extra="define('WP_ALLOW_MULTISITE',true);\ndefine('MULTISITE',true);\ndefine('SUBDOMAIN_INSTALL',false);\ndefine('DOMAIN_CURRENT_SITE','qa.invalid');\ndefine('PATH_CURRENT_SITE','/');\ndefine('SITE_ID_CURRENT_SITE',1);\ndefine('BLOG_ID_CURRENT_SITE',1);\ndefine('DISABLE_WP_CRON',true);\n";
+$new=str_replace($marker,$extra.$marker,$old);
+if(file_put_contents($file,$new)!==strlen($new))exit(4);
+PHP
+  docker exec -i -u www-data "$wp" sh -c 'cat > /var/www/html/.htaccess' <<'HT'
+RewriteEngine On
+RewriteRule ^index\.php$ - [L]
+RewriteRule ^([_0-9a-zA-Z-]+/)?wp-admin$ $1wp-admin/ [R=301,L]
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+RewriteRule ^([_0-9a-zA-Z-]+/)?(wp-(content|admin|includes).*) $2 [L]
+RewriteRule ^([_0-9a-zA-Z-]+/)?(.*\.php)$ $2 [L]
+RewriteRule . index.php [L]
+HT
+  docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
+require '/var/www/html/wp-load.php';
+if(!is_multisite()||get_current_blog_id()!==1||!is_super_admin(1)||DB_NAME!=='waqa')exit(3);
+wp_set_current_user(1);add_filter('pre_wp_mail','__return_true');
+$id=wp_insert_site(['domain'=>'qa.invalid','path'=>'/qa-child/','network_id'=>1,'user_id'=>1,'title'=>'Webactueel Docker QA child','public'=>0]);
+if(is_wp_error($id)||!$id||!is_site_initialized($id))throw new RuntimeException('Child site creation failed');
+echo 'MATRIX_MULTISITE_CREATED '.(int)$id.PHP_EOL;
+PHP
+fi
 # Build twice from the exact Git commit; byte-identical archive and manifest.
 python3 scripts/build-candidate.py --ref "$sha" --output-dir "$tmp/package-a"
 python3 scripts/build-candidate.py --ref "$sha" --output-dir "$tmp/package-b"
@@ -258,6 +318,29 @@ echo 'ACTIVATION_PASS '.$plugin.PHP_EOL;
 PHP
 }
 activate webactueel-mcp/cowboy-mcp.php
+if [ "$qa_profile" = matrix ]; then
+  if [ "$network_mode" = multi ]; then
+    docker exec -i -u www-data "$wp" php <<'PHP'
+<?php
+$_SERVER['HTTP_HOST']='qa.invalid';$_SERVER['REQUEST_URI']='/';$_SERVER['REMOTE_ADDR']='127.0.0.1';
+require '/var/www/html/wp-load.php';
+require_once ABSPATH.'wp-admin/includes/plugin.php';
+if(!is_multisite()||get_bloginfo('name')!=='Webactueel Docker QA'||DB_NAME!=='waqa'||!is_super_admin(1))exit(3);
+$child=get_site_by_path('qa.invalid','/qa-child/');
+if(!$child||(string)$child->path!=='/qa-child/')exit(4);
+switch_to_blog((int)$child->blog_id);
+try{
+ wp_set_current_user(1);
+ $r=activate_plugin('webactueel-mcp/cowboy-mcp.php');
+ if(is_wp_error($r)||!is_plugin_active('webactueel-mcp/cowboy-mcp.php'))exit(5);
+ echo 'MATRIX_CHILD_ACTIVATION_PASS'.PHP_EOL;
+}finally{restore_current_blog();}
+PHP
+  fi
+  docker exec -e WEBACTUEEL_DOCKER_QA=1 -e "WA_MATRIX_CASE=$WA_MATRIX_CASE" -u www-data "$wp" php /tmp/wa-native-qa-tests/runtime-matrix-contract.php
+  echo NATIVE_MATRIX_QA_PASS
+  exit 0
+fi
 if [ "$qa_profile" = browser ]; then
   docker cp "$tmp/providers/elementor" "$wp:/var/www/html/wp-content/plugins/"
   docker exec "$wp" chown -R www-data:www-data /var/www/html/wp-content/plugins/elementor
