@@ -544,3 +544,14 @@ single file canary remains a transport proof, not the product authorization
 model or a prerequisite repeated for every website or action. Retire
 proven-unused compatibility routes after migration. No production changes,
 public release or widened site permission are implied by the candidate.
+
+
+## Staging deployment switches
+
+The Cloudflare configuration keeps outbound management disabled by default.
+For the isolated staging pilot, set `CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED=true` and pin
+`CENTRAL_OUTBOUND_MANAGEMENT_CLIENT_ID=https://chatgpt.com/oauth/client.json` to expose the
+bounded inventory scope to the existing ChatGPT app. The write switch remains
+false unless the separate central site write grant is independently approved;
+when enabled, read must also be enabled. These deployment switches never
+create a local WordPress action grant or a central site grant.
