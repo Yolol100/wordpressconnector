@@ -579,8 +579,7 @@ nested as leaf operations: `connector.batch` is the signed queue envelope;
 `wordpress.ability.execute` and `wordpress.ability.execute_approved`
 remain on their dedicated Ability path because they do not inherit the
 Connector batch rollback contract. `connector.rollback` remains a dedicated Runner control and is not exposed
-as a leaf in the domain-scoped batch tools. A domain-aware rollback tool must
-recheck the original action scopes and local grants before exposing it.
+as a leaf in the domain-scoped batch tools. The separate settings rollback tool rechecks the original action scopes and local grants; other actions remain excluded until their native recovery contract is verified.
 
 Every ordinary leaf action must be present in the current exact local owner
 grant. The local poll signs the current action list and grant epoch. The
@@ -611,11 +610,19 @@ The request flow is:
    returns only a verified receipt after adapter readback succeeds.
 5. A completed multi-action batch exposes its rollback request ID.
    Manual `connector.rollback` remains a separate Runner control and is not
-   nested in a domain batch; a dedicated domain-aware rollback tool is required
-   before exposing it through ChatGPT. Batch failures attempt reverse-order
+   nested in a domain batch. `wordpress_management_settings_rollback` restores
+   a single verified `site.identity.update` within 24 hours, using the exact
+   source job, current grant epoch, original action scopes and explicit confirmation.
+   It accepts no restore payload, requires native snapshot provenance, enforces
+   the stored after-state fingerprint and verifies restore readback. The source
+   job can be used once; uncertain results are never replayed. Other native
+   recovery adapters are not yet exposed via the central manual rollback route. Batch failures attempt reverse-order
    compensation for snapshots already returned by adapters.
    Expired or ambiguous dispatches become `unknown`; they are never
-   automatically replayed. Both dispatched and unknown jobs report
+   automatically replayed. Both write queues share an atomic origin-level
+   unresolved-write guard. Native ciphertext is scrubbed after result expiry
+   on subsequent authenticated polls or requests, while request tombstones and
+   minimal verified recovery receipts remain. Both dispatched and unknown jobs report
    `executed:null`, never definite non-execution.
 
 Sensitive and system-update previews require explicit per-request confirmation
@@ -632,6 +639,9 @@ or production deployment.
 
 ### Migration and default-off staging configuration
 
+For the existing outbound pilot, preserve the independently bound
+`webactueel-wordpress-live-read` registry configured by `CENTRAL_OUTBOUND_D1_ID`.
+Do not replace it with the generic empty staging registry or production registry.
 Apply `schema-outbound-management-execution.sql` only after
 `schema-outbound-management-read.sql` and
 `schema-outbound-management-write.sql` on the independently approved

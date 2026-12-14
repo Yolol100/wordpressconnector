@@ -161,7 +161,7 @@ namespace {
 		if ( 'wrong_nonce' === $GLOBALS['fixture_mode'] ) { $job['nonce'] = str_repeat( '1', 32 ); }
 		if ( 'wrong_epoch' === $GLOBALS['fixture_mode'] ) { $job['epoch'] = str_repeat( '2', 64 ); }
 		if ( 'revoked' === $GLOBALS['fixture_mode'] ) { unset( $GLOBALS['options'][ Grant::OPTION ] ); }
-		$body = wp_json_encode( $job );
+		$body = wp_json_encode( $job, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 		$signature = sodium_bin2base64( sodium_crypto_sign_detached( $domain . "\njob\n" . $body, $GLOBALS['fixture_server_secret'] ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 		return array( 'code' => 200, 'headers' => array( 'content-type' => 'application/json', 'x-wp-read-signature' => $signature ), 'body' => $body );
 	}
@@ -214,7 +214,7 @@ namespace {
 	$allowed = array( 'site.identity.update' => array( 'epoch' => $epoch, 'owner' => 42, 'expires_at' => time() + 60 ) );
 	$job = $scope + array( 'nonce' => $nonce, 'epoch' => $epoch, 'job' => str_repeat( 'c', 32 ), 'lease' => str_repeat( 'd', 32 ), 'exp' => time() + 25, 'action' => 'site.identity.update', 'payload' => array( 'fields' => array( 'blogname' => 'New fixture title' ), 'expected_fingerprint' => str_repeat( 'e', 64 ) ) );
 	$verify = static function ( array $job, array $grants ) use ( $scope, $nonce ) {
-		$body = wp_json_encode( $job );
+		$body = wp_json_encode( $job, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 		$sig = sodium_bin2base64( sodium_crypto_sign_detached( "webactueel/wordpress-outbound-management-read/v1\njob\n" . $body, $GLOBALS['fixture_server_secret'] ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 		return ManagementRead::verify_job( $scope, $grants, $nonce, $body, $sig, $GLOBALS['fixture_keys'][1] );
 	};
@@ -236,6 +236,10 @@ namespace {
 	$batch['payload'] = array( 'operations' => array( array( 'action' => 'post.update', 'payload' => array( 'content' => str_repeat( 'x', 3000 ) ) ) ) );
 	$batch_grants = array( 'connector.batch' => $allowed['site.identity.update'], 'post.update' => $allowed['site.identity.update'] );
 	check_grant( $batch === $verify( $batch, $batch_grants ), 'Signed preview over 2 KiB with explicit false confirmation accepted' );
+	$unicode = $batch;
+	$unicode['payload']['operations'][0]['payload']['content'] = str_repeat( "\xc3\xa9", 50000 );
+	check_grant( $unicode === $verify( $unicode, $batch_grants ), 'UTF-8 transport size allows Unicode-heavy native payload' );
+
 	$nested = array( 'value' => 'text' );
 	for ( $i = 1; $i < 59; ++$i ) {
 		$nested = array( 'child' => $nested );
@@ -255,6 +259,21 @@ namespace {
 	$bad['confirm'] = true;
 	check_grant( $bad === $verify( $bad, $batch_grants ), 'Explicitly confirmed signed apply accepted at envelope boundary' );
 	check_grant( null === $verify( $batch, array( 'connector.batch' => $batch_grants['connector.batch'] ) ), 'Batch transport permission alone cannot authorize a leaf' );
+	$recovery = $batch;
+	$recovery['mode'] = 'apply';
+	$recovery['confirm'] = true;
+	$recovery['rollback_of'] = str_repeat( 'a', 32 );
+	$recovery['payload'] = array( 'operations' => array( array( 'action' => 'site.identity.update', 'payload' => array() ) ) );
+	$recovery_grants = $allowed + array( 'connector.batch' => $allowed['site.identity.update'] );
+	check_grant( $recovery === $verify( $recovery, $recovery_grants ), 'Exact signed recovery reference accepted' );
+	check_grant( null === $verify( $recovery, $batch_grants ), 'Recovery requires original action grant' );
+	$bad = $recovery;
+	$bad['payload']['operations'][0]['payload'] = array( 'fields' => array( 'blogname' => 'arbitrary' ) );
+	check_grant( null === $verify( $bad, $recovery_grants ), 'Recovery never accepts arbitrary restore payload' );
+	$bad = $recovery;
+	$bad['confirm'] = false;
+	check_grant( null === $verify( $bad, $recovery_grants ), 'Recovery requires per-request confirmation' );
+
 	echo "PASS: native signed management inventory, actual catalog, bounded projection, wrong lease and revoked grant denial; bounded signed write envelope\n";
 
 	// Independent inventory extension: signed reads only, fixed queries and

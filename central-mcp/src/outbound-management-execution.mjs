@@ -109,11 +109,16 @@ function confirmationRequired(operations,mode){
  return mode==='apply'||operations.some(op=>isSensitiveManagementAction(op.action)||isSystemManagementAction(op.action));
 }
 async function retireExpired(db,binding,epoch,origin,t){
+ // Scrub expired native data across every epoch of the approved origin, while
+ // keeping immutable request IDs, verified recovery receipts and unknown-write
+ // tombstones. A ready preview must transition before its ciphertext is removed.
+ await db.prepare("UPDATE outbound_management_execution_jobs SET state=CASE WHEN state='ready' THEN 'cancelled' ELSE state END,payload_ciphertext=NULL,result_ciphertext=NULL WHERE origin=? AND expires_at<=? AND state IN ('ready','complete','unknown','denied','cancelled') AND (payload_ciphertext IS NOT NULL OR result_ciphertext IS NOT NULL)").bind(origin,t).run();
+
  await db.prepare("UPDATE outbound_management_execution_jobs SET state='cancelled',payload_ciphertext=NULL WHERE binding_id=? AND epoch=? AND origin=? AND state='queued' AND expires_at<=?").bind(binding,epoch,origin,t).run();
  await db.prepare("UPDATE outbound_management_execution_jobs SET state='unknown',lease=NULL,deadline=NULL,payload_ciphertext=NULL,receipt=COALESCE(receipt,?) WHERE binding_id=? AND epoch=? AND origin=? AND state='dispatched' AND deadline<=?")
   .bind(JSON.stringify({status:'unknown',executed:null,reason:'Dispatch deadline expired; reconcile before retry'}),binding,epoch,origin,t).run();
 }
-async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId,confirm){
+async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId,confirm,rollbackOf=null){
  if(typeof confirm!=='boolean'||(confirmationRequired(operations,mode)&&!confirm))throw deny();
  const selectedSite=await selected(env,actor,siteUrl,domainKey,mode,operations);
  const challenge=validateScopes(actor,domainKey,operations,mode);
@@ -129,7 +134,7 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
  }
  const row={id:job,binding_id:selectedSite.binding_id,epoch:selectedSite.epoch,mode};
  await retireExpired(db,selectedSite.binding_id,selectedSite.epoch,siteUrl,t);
- const ciphertext=await encrypt(resultKey,row,{operations,confirm});
+ const ciphertext=await encrypt(resultKey,row,{operations,confirm,...(rollbackOf?{rollback_of:rollbackOf}:{})});
  const inserted=await db.prepare(
   "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id"
  ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(operations.map(x=>x.action)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
@@ -163,10 +168,36 @@ async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
  await selected(env,actor,siteUrl,domainKey,mode,operations);
  return validateScopes(actor,domainKey,operations,mode);
 }
+// Separate recovery command. The only initially eligible adapter has a native
+// after-state guard and verified restore readback. Never accept caller-supplied
+// restore payloads, and never retry a rollback whose execution is uncertain.
+export async function managementRollbackTool(env,actor,input){
+ assertReadPrincipal(actor);
+ if(!record(input)||typeof input.site_url!=='string'||!hex(input.source_job_id))throw deny();
+ const requestId='rollback-'+input.source_job_id,domainKey='settings';
+ if(input.job_id!==undefined){
+  if(Object.keys(input).some(k=>!['site_url','source_job_id','job_id'].includes(k)))throw deny();
+  return managementExecutionTool(env,actor,domainKey,{site_url:input.site_url,request_id:requestId,job_id:input.job_id},'apply');
+ }
+ if(Object.keys(input).some(k=>!['site_url','source_job_id','confirm'].includes(k))||input.confirm!==true)throw deny();
+ const ops=[{action:'site.identity.update',payload:{}}];
+ const site=await selected(env,actor,input.site_url,domainKey,'apply',ops);
+ const challenge=validateScopes(actor,domainKey,ops,'apply');
+ if(challenge)return challenge;
+ const source=await env.REGISTRY.prepare(
+  "SELECT receipt FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain='settings' AND mode='apply' AND state='complete' AND created_at>=?"
+ ).bind(input.source_job_id,site.binding_id,site.epoch,input.site_url,actor.tenantId,actor.subject,site.site_id,now()-86400).first();
+ if(!source?.receipt)throw deny();
+ const receipt=JSON.parse(source.receipt);
+ if(receipt.status!=='verified'||receipt.executed!==true||receipt.rollback_request_id!=='management-exec-'+input.source_job_id||
+  !Array.isArray(receipt.actions)||receipt.actions.length!==1||receipt.actions[0]!=='site.identity.update'||receipt.rollback_of)throw deny();
+ return enqueue(env,actor,input.site_url,domainKey,requestId,'apply',ops,null,true,input.source_job_id);
+}
 export async function managementExecutionTool(env,actor,domainKey,input,mode){
  assertReadPrincipal(actor);
  if(!record(input)||typeof input.site_url!=='string'||typeof input.request_id!=='string'||
-  !/^[A-Za-z0-9_-]{12,80}$/.test(input.request_id))throw deny();
+  !/^[A-Za-z0-9_-]{12,80}$/.test(input.request_id)||
+  (input.job_id===undefined&&input.request_id.startsWith('rollback-')))throw deny();
  if(mode==='preview'){
   if(input.job_id!==undefined){
    if(Object.keys(input).some(k=>!['site_url','request_id','job_id'].includes(k)))throw deny();
@@ -223,6 +254,9 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||
   payload.operations.some(op=>!v.actions.includes(op.action)))return null;
  const normalized=validateManagementOperations(row.domain,payload.operations,row.mode);
+ if(payload.rollback_of!==undefined&&(!hex(payload.rollback_of)||row.mode!=='apply'||row.domain!=='settings'||
+  row.request_id!=='rollback-'+payload.rollback_of||normalized.length!==1||normalized[0].action!=='site.identity.update'||
+  Object.keys(normalized[0].payload).length!==0||Object.keys(normalized[0]).length!==2))return null;
  if(typeof payload.confirm!=='boolean'||(confirmationRequired(normalized,row.mode)&&!payload.confirm))return null;
  const actionNames=normalized.map(op=>op.action);
  const currentGrant=await db.prepare("SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))")
@@ -235,7 +269,7 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  ).bind(lease,deadline,row.id,stamp,row.binding_id,row.origin,row.epoch,stamp,stamp-FRESH,attempt,JSON.stringify(actionNames)).first();
  if(claimed?.id!==row.id)return null;
  return {aud:v.aud,site:v.site,grant:v.grant,nonce:v.nonce,epoch:v.epoch,job:row.id,lease,exp:deadline,
-  action:'connector.batch',mode:row.mode,confirm:payload.confirm,payload:{operations:normalized}};
+  action:'connector.batch',mode:row.mode,confirm:payload.confirm,payload:{operations:normalized},...(payload.rollback_of?{rollback_of:payload.rollback_of}:{})};
 }
 export async function submitManagementExecution(env,v){
  if(!managementExecutionReady(env)||v.site!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!hex(v.job)||!hex(v.lease)||v.action!=='connector.batch'||!record(v.data))return false;
@@ -245,11 +279,20 @@ export async function submitManagementExecution(env,v){
  ).bind(v.job,v.grant,v.epoch,v.site,v.lease,t,t,t,t-FRESH).first();
  if(!row)return false;
  const result=v.data,requestId='management-exec-'+row.id;
- if(result.request_id!==requestId||result.action!=='connector.batch'||result.dry_run!==(row.mode==='preview')||
-  typeof result.ok!=='boolean'||!record(result.data)||!Array.isArray(result.data.operations))return false;
- const resultKey=await keys(env),stamp=now();
+ const resultKey=await keys(env),stamp=now(),intent=await decryptPayload(resultKey,row);
+ const rollbackOf=intent.rollback_of;
+ if(result.request_id!==requestId||result.action!==(rollbackOf?'connector.rollback':'connector.batch')||result.dry_run!==(row.mode==='preview')||
+  typeof result.ok!=='boolean'||!record(result.data)||(!rollbackOf&&!Array.isArray(result.data.operations)))return false;
  let state='unknown',receipt={status:'unknown',executed:null},actionNames=[];
- if(result.ok===true&&row.mode==='preview'){
+ if(rollbackOf){
+  if(!hex(rollbackOf)||row.mode!=='apply'||row.domain!=='settings'||row.request_id!=='rollback-'+rollbackOf||
+   intent.operations?.length!==1||intent.operations[0]?.action!=='site.identity.update')return false;
+  actionNames=['site.identity.update'];
+  if(result.ok===true&&result.data.stored_request_id==='management-exec-'+rollbackOf&&
+   result.data.stored_with==='connector.batch'&&result.data.result?.restored===true){
+   state='complete';receipt={status:'verified',executed:true,rollback_of:rollbackOf,rollback_request_id:null,actions:actionNames};
+  }else receipt={status:'unknown',executed:null,rollback_of:rollbackOf,actions:actionNames};
+ }else if(result.ok===true&&row.mode==='preview'){
   const original=await decryptPayload(resultKey,row);
   if(!record(original)||!Array.isArray(original.operations)||!validateManagementPreviewResult(row.domain,original.operations,result.data))return false;
   actionNames=original.operations.map(x=>x.action);
@@ -265,10 +308,8 @@ export async function submitManagementExecution(env,v){
   });
   if(!operationsValid)return false;
   const writes=result.data.operations.filter(x=>x.mutation===true);
-  const rollbackOnly=writes.length>0&&writes.every(x=>x.action==='connector.rollback');
   const verified=!writes.length||
-    (rollbackOnly&&writes.every(x=>x.recovery_supported===true&&x.readback_verified===true))||
-    (typeof result.data.rollback_request_id==='string'&&writes.every(x=>x.recovery_supported===true&&x.readback_verified===true));
+    (result.data.rollback_request_id===requestId&&writes.every(x=>x.recovery_supported===true&&x.readback_verified===true));
   if(verified){state='complete';receipt={status:'verified',executed:true,rollback_request_id:result.data.rollback_request_id??null,actions:original.operations.map(x=>x.action)};}
   else receipt={status:'unknown',executed:null,reason:'Native readback or recovery verification was not returned',actions:original.operations.map(x=>x.action)};
  }

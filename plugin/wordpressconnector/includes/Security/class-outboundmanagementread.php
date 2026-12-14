@@ -113,6 +113,21 @@ final class OutboundManagementRead {
 				$keys[] = 'mode';
 				$keys[] = 'confirm';
 				$keys[] = 'payload';
+				if ( array_key_exists( 'rollback_of', $job ) ) {
+					$keys[] = 'rollback_of';
+					if ( ! self::hex( $job['rollback_of'] ) || 'apply' !== ( $job['mode'] ?? null ) ||
+						true !== ( $job['confirm'] ?? null ) ||
+						array(
+							'operations' => array(
+								array(
+									'action'  => 'site.identity.update',
+									'payload' => array(),
+								),
+							),
+						) !== ( $job['payload'] ?? null ) ) {
+						return null;
+					}
+				}
 				if ( ! in_array( $job['mode'] ?? null, array( 'preview', 'apply' ), true ) ||
 					! is_bool( $job['confirm'] ?? null ) || ( 'apply' === $job['mode'] && ! $job['confirm'] ) ||
 					! self::valid_execution_payload( $job['payload'] ?? null, $job['mode'], $grants ) ) {
@@ -147,7 +162,7 @@ final class OutboundManagementRead {
 		if ( ! is_array( $payload ) || 1 !== count( $payload ) || ! isset( $payload['operations'] ) ||
 			! is_array( $payload['operations'] ) || ! $payload['operations'] ||
 			count( $payload['operations'] ) > 25 || array_values( $payload['operations'] ) !== $payload['operations'] ||
-			strlen( (string) wp_json_encode( $payload ) ) > 262144 ) {
+			strlen( (string) wp_json_encode( $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ) > 262144 ) {
 			return false;
 		}
 		foreach ( $payload['operations'] as $operation ) {
@@ -489,22 +504,38 @@ final class OutboundManagementRead {
 							return;
 						}
 					}
-					$id   = 'management-exec-' . $job['job'];
-					$data = $runner->run(
-						Request::fromArray(
-							array(
-								'version'    => 1,
-								'request_id' => $id,
-								'action'     => 'connector.batch',
-								'payload'    => $job['payload'],
-								'dry_run'    => 'preview' === $job['mode'],
-								'confirm'    => $job['confirm'],
-							)
-						),
-						array( 'management_execution' => true )
-					);
+					$id = 'management-exec-' . $job['job'];
+					if ( isset( $job['rollback_of'] ) ) {
+						$data = $runner->run(
+							Request::fromArray(
+								array(
+									'version'    => 1,
+									'request_id' => $id,
+									'action'     => 'connector.rollback',
+									'payload'    => array( 'request_id' => 'management-exec-' . $job['rollback_of'] ),
+									'dry_run'    => false,
+									'confirm'    => true,
+								)
+							),
+							array( 'management_rollback' => true )
+						);
+					} else {
+						$data = $runner->run(
+							Request::fromArray(
+								array(
+									'version'    => 1,
+									'request_id' => $id,
+									'action'     => 'connector.batch',
+									'payload'    => $job['payload'],
+									'dry_run'    => 'preview' === $job['mode'],
+									'confirm'    => $job['confirm'],
+								)
+							),
+							array( 'management_execution' => true )
+						);
+					}
 					if ( true !== ( $data['ok'] ?? false ) || ( $data['request_id'] ?? null ) !== $id ||
-						( $data['action'] ?? null ) !== 'connector.batch' ||
+						( $data['action'] ?? null ) !== ( isset( $job['rollback_of'] ) ? 'connector.rollback' : 'connector.batch' ) ||
 						( $data['dry_run'] ?? null ) !== ( 'preview' === $job['mode'] ) ||
 						! is_array( $data['data'] ?? null ) ) {
 						return;

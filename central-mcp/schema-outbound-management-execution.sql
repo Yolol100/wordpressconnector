@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS outbound_management_execution_jobs (
   (state='queued' AND lease IS NULL AND deadline IS NULL AND payload_ciphertext IS NOT NULL AND result_ciphertext IS NULL AND receipt IS NULL)
   OR (state='dispatched' AND lease IS NOT NULL AND deadline IS NOT NULL AND payload_ciphertext IS NOT NULL AND result_ciphertext IS NULL AND receipt IS NULL)
   OR (state='ready' AND mode='preview' AND lease IS NULL AND deadline IS NULL AND payload_ciphertext IS NOT NULL AND result_ciphertext IS NOT NULL AND receipt IS NULL)
-  OR (state='complete' AND mode='apply' AND lease IS NULL AND deadline IS NULL AND payload_ciphertext IS NULL AND result_ciphertext IS NOT NULL AND receipt IS NOT NULL)
+  OR (state='complete' AND mode='apply' AND lease IS NULL AND deadline IS NULL AND payload_ciphertext IS NULL AND receipt IS NOT NULL)
   OR (state IN ('unknown','denied','cancelled') AND payload_ciphertext IS NULL)
  )
 );
@@ -84,4 +84,38 @@ CREATE TRIGGER IF NOT EXISTS outbound_management_execution_read_retire
        lease=NULL,deadline=NULL,payload_ciphertext=NULL,result_ciphertext=NULL,receipt=NULL
    WHERE tenant_id=OLD.tenant_id AND subject=OLD.subject AND site_id=OLD.site_id
      AND state IN ('queued','dispatched','ready','unknown');
+ END;
+
+-- @statement
+CREATE INDEX IF NOT EXISTS outbound_management_execution_expiry
+ ON outbound_management_execution_jobs(origin,expires_at) WHERE result_ciphertext IS NOT NULL;
+-- @statement
+-- SQLite serializes the two inserts. Enforce one unresolved write per origin
+-- across both native queues, even for an older deployed legacy worker.
+CREATE TRIGGER IF NOT EXISTS outbound_management_execution_cross_write_guard
+ BEFORE INSERT ON outbound_management_execution_jobs
+ WHEN NEW.mode='apply' AND NEW.state IN ('queued','dispatched','unknown')
+ BEGIN
+  UPDATE outbound_management_write_jobs SET state='cancelled',ciphertext=NULL
+   WHERE origin=NEW.origin AND state='queued' AND expires_at<=unixepoch();
+  UPDATE outbound_management_write_jobs SET state='unknown',ciphertext=NULL
+   WHERE origin=NEW.origin AND state='dispatched' AND deadline<=unixepoch();
+  SELECT RAISE(IGNORE) WHERE EXISTS(
+   SELECT 1 FROM outbound_management_write_jobs
+   WHERE origin=NEW.origin AND state IN ('queued','dispatched','unknown'));
+ END;
+-- @statement
+CREATE TRIGGER IF NOT EXISTS outbound_management_write_cross_execution_guard
+ BEFORE INSERT ON outbound_management_write_jobs
+ WHEN NEW.state IN ('queued','dispatched','unknown')
+ BEGIN
+  UPDATE outbound_management_execution_jobs SET state='cancelled',payload_ciphertext=NULL
+   WHERE origin=NEW.origin AND mode='apply' AND state='queued' AND expires_at<=unixepoch();
+  UPDATE outbound_management_execution_jobs
+   SET state='unknown',lease=NULL,deadline=NULL,payload_ciphertext=NULL,
+       receipt=COALESCE(receipt,'{"status":"unknown","executed":null,"reason":"Dispatch deadline expired; reconcile before retry"}')
+   WHERE origin=NEW.origin AND mode='apply' AND state='dispatched' AND deadline<=unixepoch();
+  SELECT RAISE(IGNORE) WHERE EXISTS(
+   SELECT 1 FROM outbound_management_execution_jobs
+   WHERE origin=NEW.origin AND mode='apply' AND state IN ('queued','dispatched','unknown'));
  END;

@@ -18,7 +18,7 @@ import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-dr
 import {DIRECT_DRAFT_TITLE_SCOPE} from './direct-draft-title-broker.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES} from './management-policy.mjs';
 import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
-import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool} from './outbound-management-execution.mjs';
+import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool,managementRollbackTool} from './outbound-management-execution.mjs';
 import {MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
 
 const READ_SCOPE = 'sites:read';
@@ -165,6 +165,20 @@ function createServer() {
         }catch{return {isError:true,content:[{type:'text',text:'Management apply was not verified. Inspect the existing request and site state; do not retry automatically.'}]};}
       });
     }
+  }
+
+  if(managementExecutionWriteReady(bindings)){
+    server.registerTool('wordpress_management_settings_rollback',{
+      description:'Restore a single verified site.identity.update from this central staging connection, within 24 hours, only after explicit user approval of that exact source job. The native restore checks that the current state still equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.',
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,'sites:management:settings:write']),
+      inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async(input,context)=>{
+      try{
+        const result=await managementRollbackTool(bindings,requestActor(context),input);
+        return result?.isError?result:toolResponse(result);
+      }catch{return toolFailure();}
+    });
   }
 
   if(managementWriteReady(bindings)){

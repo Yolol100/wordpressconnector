@@ -6,7 +6,7 @@ import {STAGING} from '../staging-config.mjs';
 import {OUTBOUND_AUDIENCE} from '../src/outbound-read-protocol.mjs';
 import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp} from '../src/outbound-management-read.mjs';
 import {MANAGEMENT_WRITE_SCOPE,MANAGEMENT_WRITE_ACTION,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from '../src/outbound-management-write.mjs';
-import {managementExecutionTool} from '../src/outbound-management-execution.mjs';
+import {managementExecutionTool,managementRollbackTool} from '../src/outbound-management-execution.mjs';
 import {managementScopesForOperations} from '../src/management-execution-policy.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
 
@@ -247,7 +247,7 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
  const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
- const actions=['connector.actions','connector.batch','post.update','user.list'];
+ const actions=['connector.actions','connector.batch','post.update','user.list','site.identity.update'];
  const pollNow=()=>sendPromise(poll(epoch,actions));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
@@ -291,7 +291,16 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  const collected=await call('content',ops,'preview',{request_id:'fixture-preview-001',job_id:preview.job_id});
  assert.equal(collected.status,'preview_ready');
  const applyInput={request_id:'fixture-preview-001',preview_id:preview.job_id,confirm:true};
+ // Legacy queue and general queue share the same atomic origin write gate.
+ const legacyId='9'.repeat(32);
+ run("INSERT INTO outbound_management_write_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,request_id,expires_at,state) VALUES(?,?,?,?,?,?,?,?,?,'unknown')",legacyId,binding,epoch,origin,STAGING.tenant,subject,siteId,'legacy-unresolved-fixture',stamp()+3600);
+ await assert.rejects(call('content',ops,'apply',applyInput));
+ // Reconcile only the isolated fixture; live unknown writes are never cleared automatically.
+ run("UPDATE outbound_management_write_jobs SET state='verified' WHERE id=?",legacyId);
  const apply=await call('content',ops,'apply',applyInput);
+ run("INSERT INTO outbound_management_write_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,request_id,expires_at,state,ciphertext) VALUES(?,?,?,?,?,?,?,?,?,'queued','fixture-ciphertext')", '8'.repeat(32),binding,epoch,origin,STAGING.tenant,subject,siteId,'legacy-blocked-fixture',stamp()+3600);
+ assert.equal(get("SELECT count(*) AS n FROM outbound_management_write_jobs WHERE request_id='legacy-blocked-fixture'").n,0);
+
  const pendingApplyScope=await call('content',ops,'apply',{request_id:applyInput.request_id,job_id:apply.job_id},baseActor);
  assert.equal(pendingApplyScope.isError,true);
  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='0';
@@ -300,8 +309,12 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  const previewExpiry=row(preview.job_id).expires_at;
  clock+=900; // WordPress's actual scheduled poll interval.
  assert.ok(clock>previewExpiry);
+ assert.ok(row(preview.job_id).payload_ciphertext);
+
  assert.ok(row(apply.job_id).expires_at>clock);
  const dispatch=await pollNow();assert.equal(dispatch.status,200);
+ assert.equal(row(preview.job_id).state,'cancelled');
+ assert.equal(row(preview.job_id).payload_ciphertext,null);assert.equal(row(preview.job_id).result_ciphertext,null);
  const aj=await dispatch.json();assert.equal(aj.job,apply.job_id);assert.equal(aj.confirm,true);assert.equal(aj.payload.operations[0].expected_fingerprint,fingerprint);
  const applied={...previewItem,readback_verified:true};
  assert.equal((await receipt(aj,native(aj,[applied],{rollback_request_id:'management-exec-'+aj.job}))).status,204);
@@ -310,6 +323,39 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  assert.equal(noScope.isError,true);
  const appliedResult=await call('content',ops,'apply',{request_id:applyInput.request_id,job_id:apply.job_id});
  assert.equal(appliedResult.receipt.status,'verified');
+ // A rollback is a separate, once-only signed control referencing a verified
+ // source receipt, never an arbitrary restore payload or a nested control.
+ const identity=[{action:'site.identity.update',payload:{fields:{blogname:'Temporary title'}}}];
+ const identityId='fixture-identity-001';
+ const ip=await call('settings',identity,'preview',{request_id:identityId,operations:identity});
+ const ij=await (await pollNow()).json();
+ const identityItem={action:'site.identity.update',mutation:true,expected_fingerprint:fingerprint,recovery_supported:true,readback_verified:false,result:{}};
+ assert.equal((await receipt(ij,native(ij,[identityItem]))).status,204);
+ const ia=await call('settings',identity,'apply',{request_id:identityId,preview_id:ip.job_id,confirm:true});
+ const iaj=await (await pollNow()).json();
+ assert.equal((await receipt(iaj,native(iaj,[{...identityItem,readback_verified:true}],{rollback_request_id:'management-exec-'+iaj.job}))).status,204);
+ const identityActor=scoped('settings',identity,'apply');
+ const rollback=(input,principal=identityActor)=>managementRollbackTool(env,principal,{site_url:origin,source_job_id:ia.job_id,...input});
+ await assert.rejects(rollback({}));
+ await assert.rejects(rollback({confirm:true,payload:{fields:{blogname:'arbitrary'}}}));
+ assert.equal((await rollback({confirm:true},baseActor)).isError,true);
+ await assert.rejects(rollback({source_job_id:apply.job_id,confirm:true}));
+ clock+=301; // Keep source recovery receipt after native result retention expires.
+ const rb=await rollback({confirm:true});
+ assert.equal(row(ia.job_id).result_ciphertext,null);assert.equal(JSON.parse(row(ia.job_id).receipt).status,'verified');
+ assert.equal(rb.status,'queued');
+ await assert.rejects(rollback({confirm:true}));
+ const rbj=await (await pollNow()).json();
+ assert.equal(rbj.rollback_of,ia.job_id);
+ assert.deepEqual(rbj.payload,{operations:[{action:'site.identity.update',payload:{}}]});
+ const restored={request_id:'management-exec-'+rbj.job,action:'connector.rollback',dry_run:false,ok:true,data:{stored_request_id:'management-exec-'+ia.job_id,stored_with:'connector.batch',result:{restored:true}}};
+ assert.equal((await receipt(rbj,restored)).status,204);
+ const rbResult=await rollback({job_id:rb.job_id});
+ assert.equal(rbResult.receipt.rollback_of,ia.job_id);
+ assert.equal(rbResult.receipt.status,'verified');
+ assert.equal(rbResult.executed,true);
+ assert.equal((await rollback({job_id:rb.job_id},baseActor)).isError,true);
+ await assert.rejects(rollback({confirm:true}));
  const nextPreview=await read('fixture-preview-002');
  const nextDispatch=await pollNow();assert.equal(nextDispatch.status,200);
  const nj=await nextDispatch.json();

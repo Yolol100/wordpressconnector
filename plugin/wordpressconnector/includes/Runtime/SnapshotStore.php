@@ -32,6 +32,9 @@ final class SnapshotStore {
 			'source_action'          => isset( $metadata['source_action'] ) ? (string) $metadata['source_action'] : '',
 			'public_repository_mode' => ! empty( $metadata['public_repository_mode'] ),
 		);
+		if ( isset( $metadata['management_actions'] ) && is_array( $metadata['management_actions'] ) ) {
+			$record['management_actions'] = $metadata['management_actions'];
+		}
 		update_option( $key, $record, false );
 		if ( get_option( $key, null ) !== $record ) {
 			throw new \RuntimeException( 'Rollback snapshot did not persist; the mutation outcome requires manual reconciliation.' );
@@ -62,12 +65,16 @@ final class SnapshotStore {
 		if ( ! is_array( $value ) || ! isset( $value['rollback'] ) || ! is_array( $value['rollback'] ) ) {
 			return null;
 		}
-		return array(
+		$record = array(
 			'created_at'             => isset( $value['created_at'] ) ? (int) $value['created_at'] : 0,
 			'rollback'               => $value['rollback'],
 			'source_action'          => isset( $value['source_action'] ) ? (string) $value['source_action'] : '',
 			'public_repository_mode' => ! empty( $value['public_repository_mode'] ),
 		);
+		if ( isset( $value['management_actions'] ) && is_array( $value['management_actions'] ) ) {
+			$record['management_actions'] = $value['management_actions'];
+		}
+		return $record;
 	}
 
 	/**

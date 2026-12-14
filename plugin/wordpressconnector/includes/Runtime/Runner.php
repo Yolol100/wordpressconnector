@@ -239,9 +239,14 @@ final class Runner {
 				$this->snapshots->put(
 					$request->id(),
 					$rollback,
-					array(
-						'source_action'          => $request->action(),
-						'public_repository_mode' => Policy::publicRepositoryContext(),
+					array_merge(
+						array(
+							'source_action'          => $request->action(),
+							'public_repository_mode' => Policy::publicRepositoryContext(),
+						),
+						! empty( $context['management_execution'] ) && 'connector.batch' === $request->action()
+							? array( 'management_actions' => array_column( $request->payload()['operations'], 'action' ) )
+							: array()
 					)
 				);
 				$data['rollback_request_id'] = $request->id();
@@ -572,6 +577,33 @@ final class Runner {
 			throw new RuntimeException( 'Rollback snapshot was not found.' );
 		}
 		$rollback = $record['rollback'];
+		if ( ! empty( $context['management_rollback'] ) ) {
+			// The native site-identity restore adapter has an explicit after-state
+			// guard and verifies every restored value. No generic snapshot replay.
+			$operations = $rollback['payload']['operations'] ?? null;
+			if ( ! preg_match( '/^management-exec-[a-f0-9]{32}\z/', $request_id ) ||
+				array( 'site.identity.update' ) !== ( $record['management_actions'] ?? null ) ||
+				'connector.batch' !== ( $record['source_action'] ?? null ) ||
+				'connector.batch' !== ( $rollback['action'] ?? null ) ||
+				! is_array( $operations ) || 1 !== count( $operations ) ||
+				'site.identity.restore' !== ( $operations[0]['action'] ?? null ) ||
+				! is_array( $operations[0]['payload'] ?? null ) ||
+				! empty( $context['dry_run'] ) || empty( $context['confirm'] ) ||
+				( $record['created_at'] ?? 0 ) < time() - DAY_IN_SECONDS ) {
+				throw new RuntimeException( 'Central recovery requires a recent verified site-identity snapshot.' );
+			}
+			Policy::assertActionAllowed( $this->registry->descriptor( 'site.identity.update' ), false, true );
+			Policy::assertActionAllowed( $this->registry->descriptor( 'site.identity.restore' ), false, true );
+			$restored = $this->registry->execute( 'site.identity.restore', $operations[0]['payload'], array_merge( $context, array( 'rollback_mode' => true ) ) );
+			if ( true !== ( $restored['restored'] ?? false ) ) {
+				throw new RuntimeException( 'Central recovery did not verify native readback.' );
+			}
+			return array(
+				'stored_request_id' => $request_id,
+				'stored_with'       => 'connector.batch',
+				'result'            => array( 'restored' => true ),
+			);
+		}
 		if ( empty( $rollback['action'] ) || ! isset( $rollback['payload'] ) || ! is_array( $rollback['payload'] ) ) {
 			throw new RuntimeException( 'Rollback snapshot was not found.' );
 		}
