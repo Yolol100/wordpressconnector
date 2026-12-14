@@ -251,6 +251,13 @@ try {
   $stylesheet=get_stylesheet();$originalCss=wp_get_custom_css_post($stylesheet);
   $originalRaw=$originalCss instanceof WP_Post?(string)$originalCss->post_content:'';
   $originalPre=$originalCss instanceof WP_Post?(string)$originalCss->post_content_filtered:'';
+  if($originalCss===null){
+    remove_theme_mod('custom_css_post_id');
+    $beforeMods=get_theme_mods();
+    $r=calltool($read,'wp_custom_css_inspect',['stylesheet'=>$stylesheet]);
+    clean_post_cache(0);
+    expect($r['ok']&&array_key_exists('post_id',$r['data'])&&$r['data']['post_id']===null&&get_theme_mods()===$beforeMods,'custom_css_missing_read_has_no_theme_mod_write');
+  }
   $cssFixture='/* WA native Additional CSS */ .wa-qa-native { color: #123456; }';
   $cssPost=wp_update_custom_css_post($cssFixture,['stylesheet'=>$stylesheet]);
   $cssId=$cssPost instanceof WP_Post?(int)$cssPost->ID:0;
@@ -300,6 +307,8 @@ try {
     if(!expect($r['ok']&&$cid>0&&($r['data']['readback_verified']??false)&&$liveCss()===$cssB,'custom_css_exact_native_write'))throw new RuntimeException('CSS write not verified');
     $row=Cowboy_MCP_Rollback::get_row($cid);
     expect(($row['status']??null)==='active'&&($row['object_type']??null)==='custom_css'&&($row['before_state']['css']??null)===$cssA,'custom_css_durable_journal');
+    $audit= Cowboy_MCP_Audit_Log::redact_sensitive(['css'=>$cssB,'calls'=>[['arguments'=>['css'=>$cssA]]]]);
+    expect(!str_contains(wp_json_encode($audit),'preserve alpha')&&!str_contains(wp_json_encode($audit),'preserve beta'),'custom_css_audit_body_not_exposed');
     $r=$cssCall('wp_undo_change',['change_id'=>$cid,'confirm'=>true]);$redo=(int)($r['data']['redo_change_id']??0);
     expect($r['ok']&&($r['data']['verified']??false)&&$redo>0&&$liveCss()===$cssA,'custom_css_exact_undo');
     $r=$cssCall('wp_undo_change',['change_id'=>$redo,'confirm'=>true]);$latest=(int)($r['data']['redo_change_id']??0);

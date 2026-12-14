@@ -164,7 +164,7 @@ function cowboy_mcp_custom_css_check_patch( array $a ): array|WP_Error {
     $p = cowboy_mcp_custom_css_plan( $a, true ); return is_wp_error( $p ) ? $p : $a;
 }
 /** Exact existing post only. Native APIs retain the normal WordPress hooks. */
-function cowboy_mcp_custom_css_apply( string $stylesheet, array $before, array $after, string $lock ): true|WP_Error {
+function cowboy_mcp_custom_css_apply( string $stylesheet, array $before, array $after, string $lock ): bool|WP_Error {
     if ( $denied = cowboy_mcp_custom_css_policy() ) return $denied;
     if ( ! cowboy_mcp_custom_css_lock_owned( $stylesheet, $lock ) || has_filter( 'update_custom_css_data' ) !== false ||
          ($before['stylesheet'] ?? null) !== $stylesheet || ($after['stylesheet'] ?? null) !== $stylesheet ||
@@ -289,7 +289,7 @@ return [
 
         'wp_custom_css_inspect' => static function ( array $a ): array|WP_Error {
             if ( $denied = cowboy_mcp_custom_css_policy() ) return $denied;
-            $stylesheet = $a['stylesheet'] ?? get_stylesheet();
+            $stylesheet = array_key_exists( 'stylesheet', $a ) ? $a['stylesheet'] : get_stylesheet();
             if ( ! is_string( $stylesheet ) ) return new WP_Error( 'invalid_target', 'Specify an exact stylesheet.' );
             $state = cowboy_mcp_custom_css_state( $stylesheet );
             if ( is_wp_error( $state ) ) return $state;

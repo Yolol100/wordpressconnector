@@ -267,6 +267,10 @@ class Cowboy_MCP_Audit_Log {
 			if ( self::key_is_sensitive( (string) $key )
 				|| ( $named_secret && in_array( $key, self::VALUE_FIELDS, true ) ) ) {
 				$value = '[REDACTED]';
+			} elseif ( 'css' === $key ) {
+				// CSS can include private URLs or unrelated project content. Keep
+				// a bounded description, including for nested batch arguments.
+				$value = is_string( $value ) ? '(Additional CSS, ' . strlen( $value ) . ' bytes)' : '[REDACTED]';
 			} elseif ( is_array( $value ) ) {
 				$value = self::redact_sensitive( $value );
 			} elseif ( 'download_url' === $key && is_string( $value ) ) {
