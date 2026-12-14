@@ -248,3 +248,14 @@ Legacy source: `991cf64024eb75c9bc0a9760869424a7055a2d49`, [219-action catalog](
 ## CSS write/patch delta — 2026-12-14
 
 `custom_css.update` and `custom_css.patch`: P, routes `wp_custom_css_update` and `wp_custom_css_patch`. Native 100/100 [49199731239](https://github.com/Yolol100/wordpressconnector/actions/runs/49199731239) proves exact existing plain post reads/writes, named patch, durable pre-write recovery, scoped undo/redo, refusals and simulated pending reconciliation. Legacy can create a CSS post and has a different fingerprint protocol; candidate deliberately refuses creation, preprocessed CSS and ambiguous theme identity. Do not equate these contracts or claim full parity. Incremental R=65/P=59/G=76/I=19, total 219.
+
+## Parallel read-route delta — 2026-12-14
+
+Verified by native HTTP [49207920456](https://github.com/Yolol100/wordpressconnector/actions/runs/49207920456), provider settings [49208653046](https://github.com/Yolol100/wordpressconnector/actions/runs/49208653046) and EWWW [49208931573](https://github.com/Yolol100/wordpressconnector/actions/runs/49208931573).
+
+- G→R: role.list, woocommerce.attribute.list, woocommerce.tax_class.list. Site role read, global attribute enumeration and native tax class enumeration. Not full CRUD parity.
+- G→P: option.get, theme_mod.get, cron.list. Core allowlisted scalar reads, restricted active-theme mod read and bounded cron enumeration without raw args.
+- P→P, exact direct routes now exist: term.get, comment.get, media.get, menu.get, site.identity.inspect, woocommerce.shipping_zone.get, woocommerce.variation.get. Preserve P for full legacy projection, authorization, fingerprints, or schema differences.
+- G→P: yoast.features.inspect, yoast.templates.inspect, yoast.site_representation.inspect, gtranslate.settings.inspect, auto_image_attributes.inspect, optimizer.settings.inspect. Shared wp_provider_settings_inspect uses fixed named profiles, installed active provider version checks and limited safe projection. All five actual providers pass their targeted read tests. No writes or legacy recovery equivalence; no effective frontend-state claim.
+
+Cumulative R=68, P=68, G=64, I=19, total 219. Historical audited rows remain pinned. This is incremental source/route evidence only; never count R as complete verified behavioral equivalence.
