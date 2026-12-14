@@ -269,6 +269,87 @@ try {
     if($originalCss instanceof WP_Post){wp_update_custom_css_post($originalRaw,['stylesheet'=>$stylesheet,'preprocessed'=>$originalPre]);}
     elseif($cssId>0){wp_delete_post($cssId,true);remove_theme_mod('custom_css_post_id');}
   }
+  // Additional CSS writes reuse the existing native undo journal, with exact
+  // target identity and before-state reserved before Core save.
+  $stylesheet=get_stylesheet();$origCss=wp_get_custom_css_post($stylesheet);
+  $origRaw=$origCss instanceof WP_Post?(string)$origCss->post_content:'';
+  $origPre=$origCss instanceof WP_Post?(string)$origCss->post_content_filtered:'';
+  $cssA="/* preserve alpha */\n.wa-a { color: #123456; }\n";
+  $cssB="/* preserve beta */\n.wa-b { color: #abcdef; }\n";
+  $seed=wp_update_custom_css_post($cssA,['stylesheet'=>$stylesheet]);$cssId=$seed instanceof WP_Post?(int)$seed->ID:0;
+  $cssargs=static fn(string $css)=>['stylesheet'=>$stylesheet,'expected_post_id'=>$cssId,'expected_sha256'=>hash('sha256',$css),'confirm'=>true,'dry_run'=>false];
+  $liveCss=static function()use($cssId){clean_post_cache($cssId);return get_post($cssId)->post_content;};
+  $cssCall=static fn(string $name,array $a)=>calltool($key,$name,$a);
+  try{
+    if(!expect($cssId>0,'custom_css_write_fixture'))throw new RuntimeException('CSS fixture missing');
+    $r=$cssCall('wp_custom_css_update',array_merge($cssargs($cssA),['css'=>$cssB,'dry_run'=>true]));
+    expect($r['ok']&&($r['data']['plan']['after_sha256']??null)===hash('sha256',$cssB)&&$liveCss()===$cssA,'custom_css_exact_dry_run');
+    $r=calltool($read,'wp_custom_css_update',$cssargs($cssA)+['css'=>$cssB]);
+    expect(!$r['ok']&&$liveCss()===$cssA,'custom_css_readonly_denied');
+    foreach([
+      'stale_hash'=>array_merge($cssargs($cssA),['expected_sha256'=>str_repeat('0',64),'css'=>$cssB]),
+      'wrong_id'=>array_merge($cssargs($cssA),['expected_post_id'=>$cssId+1,'css'=>$cssB]),
+      'closing_tag'=>$cssargs($cssA)+['css'=>'</style><script>bad</script>'],
+      'closing_prefix'=>$cssargs($cssA)+['css'=>'a{color:red} </sty'],
+      'unsafe_control'=>$cssargs($cssA)+['css'=>"a\0b"],
+      'confirmation'=>array_merge($cssargs($cssA),['confirm'=>false,'css'=>$cssB]),
+    ] as $label=>$args){
+      $r=$cssCall('wp_custom_css_update',$args);expect(!$r['ok']&&$liveCss()===$cssA,'custom_css_refuses_'.$label);
+    }
+    $r=$cssCall('wp_custom_css_update',$cssargs($cssA)+['css'=>$cssB]);$cid=(int)($r['data']['change_id']??0);
+    if(!expect($r['ok']&&$cid>0&&($r['data']['readback_verified']??false)&&$liveCss()===$cssB,'custom_css_exact_native_write'))throw new RuntimeException('CSS write not verified');
+    $row=Cowboy_MCP_Rollback::get_row($cid);
+    expect(($row['status']??null)==='active'&&($row['object_type']??null)==='custom_css'&&($row['before_state']['css']??null)===$cssA,'custom_css_durable_journal');
+    $r=$cssCall('wp_undo_change',['change_id'=>$cid,'confirm'=>true]);$redo=(int)($r['data']['redo_change_id']??0);
+    expect($r['ok']&&($r['data']['verified']??false)&&$redo>0&&$liveCss()===$cssA,'custom_css_exact_undo');
+    $r=$cssCall('wp_undo_change',['change_id'=>$redo,'confirm'=>true]);$latest=(int)($r['data']['redo_change_id']??0);
+    expect($r['ok']&&($r['data']['verified']??false)&&$liveCss()===$cssB,'custom_css_exact_redo');
+    wp_update_custom_css_post($cssA,['stylesheet'=>$stylesheet]);
+    $r=$cssCall('wp_undo_change',['change_id'=>$latest,'confirm'=>true,'force'=>true]);
+    expect(!$r['ok']&&$liveCss()===$cssA,'custom_css_force_cannot_clobber');
+    $r=$cssCall('wp_custom_css_patch',$cssargs($cssA)+['patch_id'=>'wa-test','operation'=>'upsert','css'=>'.wa-p {color: red;}']);
+    $withPatch=$liveCss();$patchId=(int)($r['data']['change_id']??0);
+    expect($r['ok']&&$patchId>0&&str_starts_with($withPatch,$cssA)&&str_contains($withPatch,'/* wpconnector:wa-test */')&&str_contains($withPatch,'.wa-p {color: red;}'),'custom_css_managed_patch_preserves_original');
+    $r=$cssCall('wp_custom_css_patch',$cssargs($withPatch)+['patch_id'=>'wa-test','operation'=>'upsert','css'=>'.wa-p {color: blue;}']);
+    $replaced=$liveCss();expect($r['ok']&&substr_count($replaced,'/* wpconnector:wa-test */')===1&&str_starts_with($replaced,$cssA)&&!str_contains($replaced,'color: red;')&&str_contains($replaced,'color: blue;'),'custom_css_managed_patch_replaces_one_block');
+    $r=$cssCall('wp_custom_css_patch',$cssargs($replaced)+['patch_id'=>'wa-test','operation'=>'remove']);$removed=$liveCss();$removeId=(int)($r['data']['change_id']??0);
+    expect($r['ok']&&$removeId>0&&!str_contains($removed,'wpconnector:')&&str_starts_with($removed,$cssA),'custom_css_managed_remove');
+    $r=$cssCall('wp_undo_change',['change_id'=>$removeId,'confirm'=>true]);expect($r['ok']&&($r['data']['verified']??false)&&$liveCss()===$replaced,'custom_css_managed_undo');
+    $r=$cssCall('wp_custom_css_patch',$cssargs($replaced)+['patch_id'=>'wa-test','operation'=>'upsert','css'=>'.wa-p {color: blue;}']);
+    expect($r['ok']&&($r['data']['changed']??null)===false&&!isset($r['data']['change_id'])&&$liveCss()===$replaced,'custom_css_noop_no_journal');
+    $bad=$cssA."/* wpconnector:wa-test */\n";
+    wp_update_custom_css_post($bad,['stylesheet'=>$stylesheet]);
+    $r=$cssCall('wp_custom_css_patch',$cssargs($bad)+['patch_id'=>'wa-test','operation'=>'remove']);
+    expect(!$r['ok']&&$liveCss()===$bad,'custom_css_incomplete_marker_denied');
+    wp_update_custom_css_post($cssA,['stylesheet'=>$stylesheet,'preprocessed'=>'$color: red;']);
+    $r=$cssCall('wp_custom_css_update',$cssargs($cssA)+['css'=>$cssB]);
+    expect(!$r['ok']&&$liveCss()===$cssA,'custom_css_preprocessor_refused');
+    wp_update_custom_css_post($cssA,['stylesheet'=>$stylesheet,'preprocessed'=>'']);
+    // Simulate a worker interruption by reserving state but not settling it.
+    Cowboy_MCP_Tools::boot_domains();
+    $before=cowboy_mcp_custom_css_state($stylesheet);$after=$before;$after['css']=$cssB;
+    $lock=cowboy_mcp_custom_css_lock($stylesheet);
+    if(is_wp_error($lock))throw new RuntimeException('CSS lock not available');
+    try{$pending=Cowboy_MCP_Rollback::reserve_css('wp_custom_css_update',$before,$after,$lock);}finally{cowboy_mcp_webactueel_release_file_lock($lock);}
+    if(is_wp_error($pending))throw new RuntimeException('CSS reserve failed');
+    $r=$cssCall('wp_custom_css_update',$cssargs($cssA)+['css'=>$cssB]);
+    expect(!$r['ok']&&$liveCss()===$cssA,'custom_css_pending_blocks_write');
+    $r=$cssCall('wp_undo_change',['change_id'=>$pending,'confirm'=>true]);
+    expect($r['ok']&&($r['data']['reconciled']??false)&&$liveCss()===$cssA,'custom_css_reconcile_before_write');
+    $lock=cowboy_mcp_custom_css_lock($stylesheet);
+    if(is_wp_error($lock))throw new RuntimeException('CSS lock not available');
+    try{
+      $pending=Cowboy_MCP_Rollback::reserve_css('wp_custom_css_update',$before,$after,$lock);
+      if(is_wp_error($pending))throw new RuntimeException('CSS reserve failed');
+      $ok=cowboy_mcp_custom_css_apply($stylesheet,$before,$after,$lock);
+      if(is_wp_error($ok))throw new RuntimeException('CSS interrupted save failed');
+    }finally{cowboy_mcp_webactueel_release_file_lock($lock);}
+    $r=$cssCall('wp_undo_change',['change_id'=>$pending,'confirm'=>true]);
+    expect($r['ok']&&($r['data']['verified']??false)&&$liveCss()===$cssA,'custom_css_reconcile_after_write');
+  }finally{
+    if($origCss instanceof WP_Post){wp_update_custom_css_post($origRaw,['stylesheet'=>$stylesheet,'preprocessed'=>$origPre]);}
+    elseif($cssId>0){wp_delete_post($cssId,true);remove_theme_mod('custom_css_post_id');}
+  }
   // Native recovery policy: a new write is blocked by current policy; undo must obey it too.
   if(!is_file($path))file_put_contents($path,'/* original */');
   $sha=hash_file('sha256',$path);

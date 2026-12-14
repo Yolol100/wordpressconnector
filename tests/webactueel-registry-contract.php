@@ -37,7 +37,7 @@ $map=$r->getProperty('tool_map')->getValue();
 $names=array_column($defs,'name');
 if(count($names)!==count(array_unique($names))||count($names)!==count($map)||array_diff($names,array_keys($handlers))||array_diff(array_keys($handlers),$names))throw new RuntimeException('Registry definition/handler mismatch');
 foreach($handlers as $handler)if(!is_callable($handler))throw new RuntimeException('Non-callable handler');
-foreach(['wp_read_file','wp_write_file','wp_delete_file','wp_cache_get_inventory','wp_read_batch','wp_custom_css_inspect'] as $name)if(!isset($map[$name]))throw new RuntimeException('Missing expected tool '.$name);
+foreach(['wp_read_file','wp_write_file','wp_delete_file','wp_cache_get_inventory','wp_read_batch','wp_custom_css_inspect','wp_custom_css_update','wp_custom_css_patch'] as $name)if(!isset($map[$name]))throw new RuntimeException('Missing expected tool '.$name);
 foreach(['wp_elementor_audit_atomic_readiness','wp_elementor_check_contrast'] as $name)if(isset($map[$name])!==$all)throw new RuntimeException('Conditional registration '.$name);
 if(($map['wp_read_batch']['annotations']['readOnlyHint']??null)!==true||($map['wp_read_batch']['inputSchema']['properties']['calls']['maxItems']??null)!==25)throw new RuntimeException('Read batch security/bound contract');
 $schema=$map['wp_delete_file']['inputSchema'];

@@ -88,6 +88,8 @@ class Cowboy_MCP_Tools {
     private const PRE_DISPATCH = [
         'wp_write_file' => 'cowboy_mcp_webactueel_write_args',
         'wp_delete_file' => 'cowboy_mcp_webactueel_delete_args',
+        'wp_custom_css_update' => 'cowboy_mcp_custom_css_check_update',
+        'wp_custom_css_patch' => 'cowboy_mcp_custom_css_check_patch',
         'wp_search_replace'   => 'cowboy_mcp_search_replace_normalize_args',
         'wp_upload_media'     => 'cowboy_mcp_media_check_args',
         'wp_acf_update_field' => 'cowboy_mcp_acf_check_args',
@@ -781,6 +783,18 @@ class Cowboy_MCP_Tools {
         ];
         if ( $by_default ) {
             $preview['dry_run_default'] = 'This site previews changes by default. Nothing ran. Resend with dry_run: false to run it.';
+        }
+        if ( in_array( $name, [ 'wp_custom_css_update', 'wp_custom_css_patch' ], true ) ) {
+            $css_plan = cowboy_mcp_custom_css_plan( $args, $name === 'wp_custom_css_patch' );
+            // Do not echo the CSS text into the preview; return exact target and hashes.
+            unset( $preview['parameters']['css'] );
+            $preview['plan'] = is_wp_error( $css_plan ) ? [ 'error' => $css_plan->get_error_code() ] : [
+                'stylesheet' => $css_plan['before']['stylesheet'], 'post_id' => $css_plan['before']['post_id'],
+                'before_sha256' => hash( 'sha256', $css_plan['before']['css'] ),
+                'after_sha256' => hash( 'sha256', $css_plan['after']['css'] ),
+                'changed' => $css_plan['before'] !== $css_plan['after'],
+                'after_bytes' => strlen( $css_plan['after']['css'] ),
+            ];
         }
         // wp_update_mcp_settings: what would change. The arguments passed their check before this.
         if ( $name === 'wp_update_mcp_settings' ) {
