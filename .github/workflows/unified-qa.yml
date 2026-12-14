@@ -30,7 +30,7 @@ jobs:
           echo CANDIDATE_REPRODUCIBLE_PASS
 
   native-docker:
-    if: contains(github.event.head_commit.message, '[native-qa]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[native-qa]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -48,7 +48,7 @@ jobs:
         run: sh scripts/run-native-docker-qa.sh
 
   comparison:
-    if: contains(github.event.head_commit.message, '[compare-qa]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[compare-qa]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -66,7 +66,7 @@ jobs:
         run: sh scripts/run-connector-comparison.sh
 
   browser-docker:
-    if: contains(github.event.head_commit.message, '[browser-qa]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[browser-qa]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -80,7 +80,7 @@ jobs:
         run: sh scripts/run-native-docker-qa.sh
 
   litespeed-docker:
-    if: contains(github.event.head_commit.message, '[litespeed-qa]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[litespeed-qa]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -92,7 +92,7 @@ jobs:
         run: sh scripts/run-litespeed-docker-qa.sh
 
   php-compatibility:
-    if: contains(github.event.head_commit.message, '[php-matrix]') || contains(github.event.head_commit.message, '[php80-qa]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[php-matrix]') || contains(github.event.head_commit.message, '[php80-qa]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -105,7 +105,7 @@ jobs:
         run: sh scripts/run-php-compatibility.sh
 
   runtime-matrix:
-    if: contains(github.event.head_commit.message, '[runtime-matrix]') || contains(github.event.head_commit.message, '[matrix-retry]') || contains(github.event.head_commit.message, '[multisite-retry]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[runtime-matrix]') || contains(github.event.head_commit.message, '[matrix-retry]') || contains(github.event.head_commit.message, '[multisite-retry]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -125,7 +125,7 @@ jobs:
         run: sh scripts/run-native-docker-qa.sh
 
   provider-settings-native:
-    if: contains(github.event.head_commit.message, '[provider-reads]') || contains(github.event.head_commit.message, '[ewww-retry]') || contains(github.event.head_commit.message, '[provider-writes]') || contains(github.event.head_commit.message, '[yoast-writes]') || contains(github.event.head_commit.message, '[yoast-guard-qa]')
+    if: contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[provider-reads]') || contains(github.event.head_commit.message, '[ewww-retry]') || contains(github.event.head_commit.message, '[provider-writes]') || contains(github.event.head_commit.message, '[yoast-writes]') || contains(github.event.head_commit.message, '[yoast-guard-qa]')
     needs: controlled-runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -133,12 +133,12 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        provider: ${{ fromJSON((contains(github.event.head_commit.message, '[yoast-writes]') || contains(github.event.head_commit.message, '[yoast-guard-qa]')) && '["yoast"]' || contains(github.event.head_commit.message, '[provider-writes]') && '["gtranslate","image-attributes","ewww"]' || contains(github.event.head_commit.message, '[ewww-retry]') && '["ewww"]' || '["yoast","gtranslate","image-attributes","ewww","asset-cleanup"]') }}
+        provider: ${{ fromJSON(contains(github.event.head_commit.message, '[all-qa]') && '["yoast","gtranslate","image-attributes","ewww","asset-cleanup","yoast-guard"]' || (contains(github.event.head_commit.message, '[yoast-writes]') || contains(github.event.head_commit.message, '[yoast-guard-qa]')) && '["yoast"]' || contains(github.event.head_commit.message, '[provider-writes]') && '["gtranslate","image-attributes","ewww"]' || contains(github.event.head_commit.message, '[ewww-retry]') && '["ewww"]' || '["yoast","gtranslate","image-attributes","ewww","asset-cleanup"]') }}
     env:
       WA_QA_PROFILE: provider-reads
-      WA_PROVIDER_CASE: ${{ matrix.provider }}
-      WA_PROVIDER_WRITES: ${{ (contains(github.event.head_commit.message, '[provider-writes]') || contains(github.event.head_commit.message, '[yoast-writes]')) && '1' || '0' }}
-      WA_YOAST_GUARD_ONLY: ${{ contains(github.event.head_commit.message, '[yoast-guard-qa]') && '1' || '0' }}
+      WA_PROVIDER_CASE: ${{ matrix.provider == 'yoast-guard' && 'yoast' || matrix.provider }}
+      WA_PROVIDER_WRITES: ${{ (contains(github.event.head_commit.message, '[all-qa]') || contains(github.event.head_commit.message, '[provider-writes]') || contains(github.event.head_commit.message, '[yoast-writes]')) && '1' || '0' }}
+      WA_YOAST_GUARD_ONLY: ${{ (matrix.provider == 'yoast-guard' || contains(github.event.head_commit.message, '[yoast-guard-qa]')) && '1' || '0' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
