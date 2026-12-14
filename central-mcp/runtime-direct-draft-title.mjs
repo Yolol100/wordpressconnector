@@ -173,6 +173,7 @@ try{
  assert.deepEqual(tools.map(t=>t.name).sort(),['wordpress_draft_title_direct','wordpress_site_read_plan','wordpress_sites_list']);
  assert.equal(tools.find(t=>t.name==='wordpress_draft_title_direct').annotations.readOnlyHint,false);
  assert.equal(tools.find(t=>t.name==='wordpress_draft_title_direct').annotations.destructiveHint,true);
+ assert.deepEqual(tools.find(t=>t.name==='wordpress_draft_title_direct')._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read',SCOPE]}]);
  const timings=[];
  for(const s of ['alpha-site','bravo-site']){
   for(const [request,title] of [['direct-'+s,'Edited '+s],['restore-'+s,'Original '+s]]){

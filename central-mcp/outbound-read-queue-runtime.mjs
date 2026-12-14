@@ -140,7 +140,16 @@ try {
   assert.equal((await handleOutboundReadHttp(req('poll',pollRequest),{...env,OUTBOUND_READ_LIMIT:{limit:async()=>({success:false})}})).status,429);
   assert.equal((await handleOutboundReadHttp(req('poll',{...pollRequest,headers:{...pollRequest.headers,authorization:'Bearer not-valid-here'}}),env)).status,403);
   await assert.rejects(queueTool(env,actor,site)); // pilot must not act on any other site
-  const pending=await queueTool(env,actor,pilot);
+  await assert.rejects(queueTool(env,actor,undefined));
+  await assert.rejects(queueTool(env,actor,pilot,undefined,pilotOrigin));
+  await assert.rejects(queueTool(env,actor,undefined,undefined,origin)); // suspended site
+  await assert.rejects(queueTool(env,actor,undefined,undefined,'https://unknown.example.org'));
+  await assert.rejects(queueTool(env,actor,undefined,undefined,pilotOrigin+'/invalid'));
+  await assert.rejects(queueTool(env,{...actor,subject:'67890'},undefined,undefined,pilotOrigin));
+  await assert.rejects(queueTool(env,{...actor,tenantId:'tenant-two'},undefined,undefined,pilotOrigin));
+  await assert.rejects(queueTool(env,{...actor,scopes:[]},undefined,undefined,pilotOrigin));
+  const pending=await queueTool(env,actor,undefined,undefined,pilotOrigin+'/');
+  assert.equal(pending.site_id,pilot);
   assert.equal(pending.executed,false);
   assert.equal(pending.expires_in_seconds,OUTBOUND_JOB_TTL);
   assert.equal((await queueTool(env,actor,pilot,pending.job_id)).status,'pending_or_unavailable');
@@ -151,7 +160,7 @@ try {
   const httpResult=await msg('result',{job:httpJob.job,lease:httpJob.lease,identity:draft});
   assert.equal((await handleOutboundReadHttp(req('result',httpResult),env)).status,204);
   assert.equal((await handleOutboundReadHttp(req('result',httpResult),env)).status,403);
-  const collect=await queueTool(env,actor,pilot,pending.job_id);
+  const collect=await queueTool(env,actor,undefined,pending.job_id,pilotOrigin);
   assert.equal(collect.executed,true);
   assert.deepEqual(collect.result,draft);
   assert.equal((await queueTool(env,actor,pilot,pending.job_id)).executed,false);
@@ -358,7 +367,8 @@ try {
   assert.equal((await handleOutboundReadHttp(revCase,cloud)).status,403);
   assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs').first()).n,1);
   await assert.rejects(queueTool(cloud,browserActor,brSite));
-  assert.deepEqual((await queueTool(cloud,browserActor,secondSite,secondPending.job_id)).result,draft);
+  await assert.rejects(queueTool(cloud,browserActor,undefined,undefined,pilotOrigin));
+  assert.deepEqual((await queueTool(cloud,browserActor,undefined,secondPending.job_id,secondOrigin)).result,draft);
   assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_read_jobs').first()).n,0);
   console.log('PASS: two independently enrolled sites, isolated signatures, jobs, results, allowlist and revocation.');
   // Renewal uses the same authenticated controller; it never restores

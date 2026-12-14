@@ -64,6 +64,8 @@ namespace {
 	function esc_url( $value ): string { return esc_html( $value ); }
 	function wp_die( $message ): void { throw new RuntimeException( $message ); }
 	function esc_html( $value ): string { return htmlspecialchars( $value, ENT_QUOTES, 'UTF-8' ); }
+	function __( $value, $domain = '' ): string { return (string) $value; }
+	function esc_html__( $value, $domain = '' ): string { return esc_html( $value ); }
 	function esc_textarea( $value ): string { return esc_html( $value ); }
 	function sanitize_key( $value ): string { return preg_replace( '/[^a-z0-9_-]/', '', strtolower( $value ) ); }
 	function sanitize_text_field( $value ): string { return trim( strip_tags( $value ) ); }
@@ -140,14 +142,9 @@ namespace {
 		$key = sodium_bin2base64( sodium_crypto_sign_publickey( sodium_crypto_sign_keypair() ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
 		check_enrollment( ! Client::setup_available() && ! Client::prepare_keys( $key ), 'Explicit server opt-out denies setup' );
 		check_enrollment( array( '', '' ) === Client::configured_keys() && false === get_option( Client::KEY_OPTION, false ), 'Opt-out stores no keys' );
-		Admin::add_page();
-		check_enrollment( ! isset( $GLOBALS['fixture_page'] ), 'Opt-out hides admin menu' );
-		try {
-			admin_page();
-			check_enrollment( false, 'Opt-out must deny render' );
-		} catch ( RuntimeException $error ) {
-			check_enrollment( 'Geen toegang.' === $error->getMessage(), 'Direct admin page denied by opt-out' );
-		}
+		Admin::register();
+		check_enrollment( ! isset( $GLOBALS['fixture_actions']['admin_menu'] ) && ! Admin::available(), 'Opt-out hides the central connection controls, not the canonical management page' );
+		check_enrollment( '' === admin_page() && array() === Admin::plugin_link( array() ), 'Opt-out renders no authorization or link' );
 		echo "PASS: explicit server opt-out blocks preparation and admin UI\n";
 		exit;
 	}
@@ -182,9 +179,8 @@ namespace {
 	check_enrollment( ! Client::prepare_keys( str_repeat( 'A', 42 ) . 'B' ), 'Reject noncanonical app verification key' );
 	check_enrollment( false === get_option( Client::KEY_OPTION, false ), 'Rejected provisioning is read-only' );
 	Admin::register();
-	check_enrollment( isset( $GLOBALS['fixture_actions']['admin_menu'] ), 'Private admin menu registered' );
-	Admin::add_page();
-	check_enrollment( 'wpconnector-outbound-read' === $GLOBALS['fixture_page'], 'Owner-only settings screen available' );
+	check_enrollment( ! isset( $GLOBALS['fixture_actions']['admin_menu'] ) && isset( $GLOBALS['fixture_actions']['admin_init'], $GLOBALS['fixture_actions']['load-settings_page_wordpressconnector'] ), 'Canonical settings integration without second menu' );
+	check_enrollment( Admin::available(), 'Owner-only connection panel available' );
 	$screen = admin_page();
 	check_enrollment( false !== strpos( $screen, 'Verbinden met Webactueel' ) && false === strpos( $screen, '<textarea' ) && false === get_option( Client::KEY_OPTION, false ), 'Single connection action, view performs no writes' );
 	check_enrollment( Client::prepare_keys( $public_key ), 'Prepare and read back independent encrypted local keys' );

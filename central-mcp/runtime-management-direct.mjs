@@ -9,6 +9,12 @@ import {createHash,randomBytes} from 'node:crypto';
 import {STAGING} from './staging-config.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES,operation} from './src/management-policy.mjs';
 const SCOPES=Object.values(DIRECT_MANAGEMENT_SCOPES),SCOPE=SCOPES.join(' ');
+// Only synthetic keys and sites. This combines the live reader contract with the
+// disabled-by-default management candidate, not an approved deployment profile.
+const signer=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',signer.privateKey);
+const resultKey=randomBytes(32).toString('base64url');
+const readTools=['wordpress_site_configuration','wordpress_site_identity_read_queued','wordpress_site_read_plan','wordpress_sites_list'];
 
 const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUB='123456789';
 const callback='https://client.example/callback',FAKE='fixture-secret-not-real-0123456789',UPSTREAM='fixture-upstream-token-not-real-0123456789';
@@ -61,7 +67,9 @@ const makeOptions=async(client)=>{
   {...common,name:'driver',script:`export default {async fetch(req,env){const u=${JSON.stringify(MCP)};const h=new Headers(req.headers);h.set('host',new URL(u).host);return env.RESOURCE.fetch(new Request(u,{method:req.method,headers:h,body:req.body}));}}`,
     routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
   {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
-    bindings:{AUTH_SERVER_URL:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',...(direct?{SITE_DIRECT_MANAGEMENT_ENABLED:'1'}:{})},
+    bindings:{AUTH_SERVER_URL:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:TENANT,OUTBOUND_FIRST_OWNER:SUB,OUTBOUND_FIRST_BROWSER_CLIENT_ID:'FixtureOutboundClient01',...(direct?{SITE_DIRECT_MANAGEMENT_ENABLED:'1'}:{})},
+    ratelimits:{OUTBOUND_READ_LIMIT:{namespace_id:'1001',simple:{limit:20,period:60}}},
+    secretsStoreSecrets:{OUTBOUND_READ_JOB_SIGNER:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-signer'},OUTBOUND_READ_RESULT_KEY:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-result'}},
     serviceBindings:{AUTH_SERVER:'auth',...(direct?{SITE_DIRECT_MANAGEMENT_BROKER:'broker'}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:deny},
   {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
     bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUB,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
@@ -98,6 +106,8 @@ async function browser(url,init={}){
 async function setup(client){
  mf=new Miniflare(await makeOptions(client));
  const factory=await mf.getSecretsStoreSecretAPI('GITHUB_CLIENT_SECRET','auth');await factory().create(FAKE);
+ await (await mf.getSecretsStoreSecretAPI('OUTBOUND_READ_JOB_SIGNER','resource'))().create(JSON.stringify({kty,crv,x,d}));
+ await (await mf.getSecretsStoreSecretAPI('OUTBOUND_READ_RESULT_KEY','resource'))().create(resultKey);
 }
 async function register(name){
  const r=await local(AUTH+'/oauth/register',{method:'POST',headers:{'content-type':'application/json'},
@@ -141,7 +151,7 @@ try{
  const kv=await mf.getKVNamespace('OAUTH_KV','auth'),registrations=[];
  for(const client of [app,other]){const k='client:'+client,v=await kv.get(k);assert.ok(v);registrations.push([k,v]);}
  const old=await token(app,'sites:read offline_access');
- assert.deepEqual((await rpc(old.access_token,'tools/list')).tools.map(t=>t.name).sort(),['wordpress_site_read_plan','wordpress_sites_list']);
+ assert.deepEqual((await rpc(old.access_token,'tools/list')).tools.map(t=>t.name).sort(),readTools);
  assert.notEqual((await browser(authURL(app,'sites:read '+SCOPE,nonce(),nonce()))).status,200);
  pass('default catalog stays read-only and direct scopes are unavailable');
  await mf.dispose();mf=null;await setup(app);
@@ -150,6 +160,8 @@ try{
  for(const filename of ['schema.sql','schema-management.sql','schema-management-direct.sql']){
   const sql=await readFile(filename,'utf8');await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  }
+ for(const filename of ['schema-outbound-read.sql','schema-outbound-read-pins.sql'])for(const statement of (await readFile(filename,'utf8')).split('-- @statement'))await db.prepare(statement.trim()).run();
+ const signedSites=new Map();
  await db.batch([
   db.prepare('CREATE TABLE fixture_native_objects(id TEXT PRIMARY KEY,value TEXT,revision INTEGER,status TEXT)'),
   db.prepare('CREATE TABLE fixture_native_recovery(id TEXT PRIMARY KEY,object_id TEXT,value TEXT,revision INTEGER,status TEXT)'),
@@ -162,6 +174,14 @@ try{
    db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES (?,?,?,'active',1)").bind(s,TENANT,origin),
    db.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted) VALUES (?,?,?,1,1)').bind(s,TENANT,SUB),
   ]);
+  const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const publicKey=(await crypto.subtle.exportKey('jwk',keys.publicKey)).x;
+  const binding=randomBytes(16).toString('hex');
+  await db.batch([
+   db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind(randomBytes(16).toString('hex'),TENANT,origin,publicKey),
+   db.prepare('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)').bind(binding,TENANT,s,SUB,origin,publicKey),
+  ]);
+  signedSites.set(s,{origin,binding,keys});
   for(const c of Object.keys(fixtures)){
    const op=operation(raw(s,c,'fixture-setup-'+s+'-'+c,fixtures[c].after),origin),epoch=hash(s+c);
    await db.batch([
@@ -177,15 +197,53 @@ try{
  const read=await token(app,'sites:read offline_access');
  assert.equal((await action(read.access_token,'alpha-site','file_text','read-only-req01','Blocked')).isError,true);
  assert.equal((await db.prepare('SELECT count(*) n FROM fixture_native_recovery').first()).n,0);
+ // The same OAuth client and resource still execute the proven outbound read
+ // contract without any management scope. Native WordPress results are synthetic.
+ const readQueue=(t,args)=>rpc(t,'tools/call',{name:'wordpress_site_identity_read_queued',arguments:args});
+ const unpack=r=>{assert.notEqual(r.isError,true,JSON.stringify(r));return JSON.parse(r.content[0].text);};
+ const send=async(s,kind,fields)=>{
+  const {origin,binding,keys}=signedSites.get(s);
+  const body=JSON.stringify({aud:new URL(MCP).origin,site:origin,grant:binding,nonce:randomBytes(16).toString('hex'),ts:Math.floor(Date.now()/1000),...fields});
+  const signature=Buffer.from(await crypto.subtle.sign('Ed25519',keys.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body))).toString('base64url');
+  return local(new URL(MCP).origin+'/wordpress/outbound/read/'+kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':signature},body});
+ };
+ for(const site of signedSites.keys()){
+  const queued=unpack(await readQueue(read.access_token,{site_url:signedSites.get(site).origin}));
+  assert.equal(queued.status,'queued');assert.equal(queued.executed,false);
+  const p=await send(site,'poll',{});
+  assert.equal(p.status,200);
+  const body=await p.text();
+  const sig=Buffer.from(p.headers.get('x-wp-read-signature'),'base64url');
+  assert.equal(await crypto.subtle.verify('Ed25519',signer.publicKey,sig,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\njob\n'+body)),true);
+  const j=JSON.parse(body);assert.equal(j.job,queued.job_id);assert.equal(j.action,'site.identity.inspect');
+  const identity={fields:{blogname:site,blogdescription:'Synthetic',WPLANG:'nl_NL',timezone_string:'UTC'},fingerprint:'a'.repeat(64)};
+  assert.equal((await send(site,'result',{job:j.job,lease:j.lease,identity})).status,204);
+  const otherSite=[...signedSites.keys()].find(s=>s!==site);
+  assert.equal(unpack(await readQueue(read.access_token,{site_id:otherSite,job_id:j.job})).executed,false);
+  assert.deepEqual(unpack(await readQueue(read.access_token,{site_id:site,job_id:j.job})),{site_id:site,job_id:j.job,status:'complete',executed:true,result:identity});
+  assert.equal(unpack(await readQueue(read.access_token,{site_id:site,job_id:j.job})).executed,false);
+ }
+ assert.equal((await db.prepare('SELECT count(*) n FROM fixture_native_recovery').first()).n,0);
+ pass('same existing app: signed outbound read completion, cross-site result denial, one-use collection; no native write');
  const narrow=await token(app,'sites:read '+DIRECT_MANAGEMENT_SCOPES.file_text+' offline_access');
  assert.equal((await action(narrow.access_token,'alpha-site','elementor_heading','wrong-scope-req01','Blocked')).isError,true);
  assert.equal((await db.prepare('SELECT count(*) n FROM fixture_native_recovery').first()).n,0);
  pass('actual OAuth read-only and another capability scope do not reach native I/O');
  const direct=await token(app,'sites:read '+SCOPE+' offline_access');assert.ok(SCOPES.every(s=>direct.scope.split(' ').includes(s)));
  const tools=(await rpc(direct.access_token,'tools/list')).tools;
- assert.deepEqual(tools.map(t=>t.name).sort(),['wordpress_management_direct','wordpress_site_read_plan','wordpress_sites_list']);
+ assert.deepEqual(tools.map(t=>t.name).sort(),['wordpress_management_direct',...readTools].sort());
+ assert.deepEqual(tools.find(t=>t.name==='wordpress_management_direct')._meta?.securitySchemes,SCOPES.map(scope=>({type:'oauth2',scopes:['sites:read',scope]})));
+ assert.deepEqual(tools.find(t=>t.name==='wordpress_site_identity_read_queued')._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read']}]);
  assert.equal(tools.find(t=>t.name==='wordpress_management_direct').annotations.readOnlyHint,false);
  assert.equal(tools.find(t=>t.name==='wordpress_management_direct').annotations.destructiveHint,true);
+ // Even a correctly scoped management token and target grant do not override
+ // the distinct central write grant. The existing read stays available.
+ await db.prepare("UPDATE central_site_grants SET write_granted=0 WHERE site_id='bravo-site'").run();
+ assert.equal((await action(direct.access_token,'bravo-site','file_text','no-site-write01','Blocked')).isError,true);
+ assert.equal((await db.prepare('SELECT count(*) n FROM fixture_native_recovery').first()).n,0);
+ assert.equal((await db.prepare("SELECT count(*) n FROM outbound_current_bindings WHERE site_id='bravo-site'").first()).n,1);
+ await db.prepare("UPDATE central_site_grants SET write_granted=1 WHERE site_id='bravo-site'").run(); // Synthetic owner-approved fixture only.
+ pass('independent central write grant required; outbound read remains enrolled');
  const timings=[];
  for(const s of ['alpha-site','bravo-site'])for(const c of Object.keys(fixtures)){
   for(const [suffix,value] of [['change',fixtures[c].after],['restore',fixtures[c].before]]){

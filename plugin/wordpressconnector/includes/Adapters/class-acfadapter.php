@@ -205,6 +205,8 @@ final class AcfAdapter {
 			return $result;
 		}
 
+		Fingerprint::assert_prewrite_state( $before, $context );
+
 		foreach ( $fields as $field => $value ) {
 			if ( false === update_field( (string) $field, $value, $target ) ) {
 				$current = get_field( (string) $field, $target, false );
@@ -218,7 +220,9 @@ final class AcfAdapter {
 		foreach ( $fields as $field => $value ) {
 			$result['after'][ (string) $field ] = get_field( (string) $field, $target, false );
 		}
-		$result['_rollback'] = array(
+		$result['fingerprint']       = Fingerprint::make( $result['after'] );
+		$result['readback_verified'] = hash_equals( Fingerprint::make( $fields ), $result['fingerprint'] );
+		$result['_rollback']         = array(
 			'action'  => 'acf.update',
 			'payload' => array(
 				'target' => $target,

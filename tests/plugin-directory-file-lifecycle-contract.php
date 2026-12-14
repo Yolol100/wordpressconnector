@@ -556,13 +556,17 @@ $GLOBALS['wpconn_file_edits_allowed'] = true;
 $written = $fs->writeText(array('path'=>$path,'content'=>$replacement,
     'expected_sha256'=>hash('sha256',$content),'acknowledge_active_content'=>true),
     array('dry_run'=>false));
-if (file_get_contents($root.$path) !== $replacement ||
+if (true !== ($written['readback_verified'] ?? null) || isset($writePlan['readback_verified']) ||
+    ($written['fingerprint'] ?? null) !== $fs->readText(array('path'=>$path))['fingerprint'] ||
+    file_get_contents($root.$path) !== $replacement ||
     ($written['after']['sha256'] ?? '') !== hash('sha256',$replacement) ||
     ($written['_rollback']['payload']['acknowledge_active_content'] ?? null) !== true) {
     throw new RuntimeException('Confirmed active-content replacement did not persist or preserve rollback acknowledgement.');
 }
 $restoredWrite = $fs->writeText($written['_rollback']['payload'],array('dry_run'=>false));
-if (file_get_contents($root.$path) !== $content ||
+if (true !== ($restoredWrite['readback_verified'] ?? null) ||
+    ($restoredWrite['fingerprint'] ?? null) !== $fs->readText(array('path'=>$path))['fingerprint'] ||
+    file_get_contents($root.$path) !== $content ||
     ($restoredWrite['after']['sha256'] ?? '') !== hash('sha256',$content)) {
     throw new RuntimeException('Browser-active replacement rollback did not restore original bytes.');
 }

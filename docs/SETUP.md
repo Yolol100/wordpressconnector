@@ -35,7 +35,7 @@ coordinate verified DNS, OAuth callbacks, package trust and existing grants;
 never substitute an unverified address or remove the pinned service identity.
 
 Install and activate the same verified Connector on an independently approved
-staging site. In the WordPress Plugins row or Settings → Webactueel leestoegang,
+staging site. In the WordPress Plugins row or Settings → WordPress Connector → Verbinding,
 choose **Verbinden met Webactueel**. The explicit action approves only the local
 site-identity read and bounded automatic processing. The native administrator
 browser is redirected to the existing central GitHub owner sign-in, which shows

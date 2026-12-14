@@ -1,5 +1,144 @@
 # Central management: bounded capability candidate
 
+## Target architecture: unified owner-authorized management
+
+The product goal is one existing ChatGPT app and one installed Connector per
+website, with access to the existing native action registry rather than a
+collection of special-purpose live test tools. An administrator explicitly
+authorizes the exact website and the desired registered management actions
+through the existing Connection screen. Standing grants can cover selected
+action families and target classes for routine work; ordinary requests do not
+require a new connection or a new owner approval when an existing standing
+grant expressly covers the operation. Consent is revocable and never implies
+access to another origin, tenant, owner or newly registered action.
+
+The effective permission is the intersection of the current central OAuth
+scope, verified identity and site grant, the distinct local owner grant,
+the installed registry descriptor, native WordPress capabilities, existing
+server policy and adapter-level target/payload checks. Installation, identity
+read consent, or permissive server flags alone cannot create a management
+grant. Registry discovery must report actual availability, not promise that
+a registered action can execute. No automatic privilege escalation, security
+policy override, wildcard authorization of future actions or use of an
+environment label as a substitute for consent. The central service still
+requires the approved deployment profile and real staging acceptance before
+any write enablement.
+
+Reuse the existing signed outbound connection, Registry, Runner, native
+adapters and durable management intent/recovery machinery. Keep the existing
+read-only protocol and scope unchanged; management needs a separately
+authorized, versioned signed contract and verified current owner grant.
+Do not create an unrestricted remote execute bridge or forward a central
+bearer to WordPress. Resolve the exact canonical origin through the current
+registry; validate the selected registered action and its native payload;
+require preview, confirmation, state preconditions and recovery wherever
+the existing action contract requires them. Preserve separate safeguards
+for publishing, sensitive data, destructive operations, executable assets,
+system updates and payments. Deny unapproved, unavailable, stale or revoked
+actions and reconcile uncertain results before retrying.
+
+The first native implementation is OutboundManagementAuthorization, which
+projects the installed Registry, persists exact independently approved action
+descriptor fingerprints under a fresh owner grant epoch and checks current
+connection, site, plugin version, owner and policy on every authorization
+lookup. Sensitive and system-update descriptors are excluded from routine
+standing grants. The class is a local authorization component, not a public
+route or unrestricted remote execution bridge. The existing Connection screen
+calls approve/revoke only after native authenticated nonce-protected consent.
+The same form can save an explicitly changed selection; unchanged valid
+selections keep the existing epoch, expiry and queued jobs. A changed
+selection retires the previous epoch through the existing signed revoke
+route before creating a new local approval. If central retirement cannot be
+confirmed, it must not create a new grant. No additional owner login or
+re-enrollment is introduced. The existing identity-read enrollment and
+management grant expiration/version checks remain unchanged.
+The management port must also enforce the distinct central and target grants,
+adapter-specific checks and recovery. The existing identity-read and
+canary protocols do not consume these grants. No deployment is authorized.
+
+The next candidate adds one optional signed management inventory profile on
+the existing site binding, app, keys, rate limiter, encrypted result key and
+15-minute native cron. It executes the existing connector.actions, plugin.list
+and theme.list through Runner under the approving WordPress identity. The
+same read-only queue also supports connector.discover (builder availability
+and versions), filesystem.inspect (native permissions and text-read limit),
+post.list (first 50 published post/page identifiers), acf.field_groups (group
+keys, titles and field counts), and woocommerce.product.list (first 50
+published catalogue product identifiers). Each action needs its own standing
+local approval. Queries are fixed; output is allowlisted. Password-protected,
+hidden or unpublished objects, raw content, file bytes, field values, orders,
+customers and secrets are not returned. The
+catalog exposes registered metadata separately from transport support and
+current local approval. The existing Connection tab offers these eight
+inventory actions and the independently selected bounded mutation below.
+Inventory grants never confer write permission. Local approvals are
+bound to the current read enrollment, exact descriptors, owner, expiry and
+epoch; signed poll synchronizes that grant, and central OAuth additionally
+requires sites:management-read. Central grant retirement discards pending
+and ready jobs; read-only results are encrypted and consumed once. A missing
+central revocation acknowledgement is explicitly distinguished from local
+revocation. No implicit migration of old grants or client permissions.
+
+The optional schema-outbound-management-read.sql migration must be applied
+only to a separately approved staging registry. Both resource and auth
+Workers require OUTBOUND_MANAGEMENT_READ_ENABLED=1; auth additionally
+requires the existing approved app client pin OUTBOUND_MANAGEMENT_READ_CLIENT_ID.
+No deployment configuration is enabled here. Verify real native execution,
+scope negotiation, signed cross-site isolation and revoke/expiry before
+advertising the tool as usable. General content, filesystem and all other
+mutations remain outside this profile; the bounded identity mutation below
+uses the same signed transport. No production change is authorized.
+
+The existing signed management poll now also supports a bounded mutation
+profile, initially site.identity.update for blogname and blogdescription
+only. This is not a generic write bridge. It requires a separately selected
+native action grant, current central site write grant, separate pinned OAuth
+scope sites:management-write, a stable request ID, explicit confirmation and
+the prior identity fingerprint. The native Runner performs its existing
+policy, mutation reservation and stale-state checks, with a durable verified
+before-image prepared first and independent readback afterwards. One open
+write per exact origin is enforced even across re-enrollment. A dispatched
+write is never re-leased. Unknown outcomes survive revocation and require
+independent reconciliation. Values are encrypted until terminal receipt;
+terminal central receipts retain hashes and recovery references, not text.
+No write grant or feature flag is created automatically.
+
+Apply schema-outbound-management-write.sql after the management-read
+migration only in an independently approved staging registry. Both Workers
+require OUTBOUND_MANAGEMENT_WRITE_ENABLED=1 and the existing inventory flag;
+the auth Worker additionally requires the same approved app client pin in
+OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID. Neither flag is enabled by this change.
+A read-only enrollment, a file canary consent or the native action catalog
+never authorizes a write. Other registered mutations are not exposed by this
+profile. Native post.update, elementor.patch_element, acf.update and
+woocommerce.product.update now independently compare their observed before
+image with Runner's confirmed prewrite fingerprint before provider mutation.
+This hardening closes a stale-state check gap in the existing native actions;
+it does not authorize or expose them through the central app. Filesystem
+replacement retains its existing mandatory byte-checksum and readback guard.
+The existing filesystem.write_text, post.update, elementor.patch_element,
+acf.update and woocommerce.product.update adapters now also report a
+readback_verified flag and the ordinary fingerprint of their actual native
+readback. No extra provider read or new action is introduced. File and
+Elementor writes already enforce matching readback; post, ACF and product
+updates report false when the expected values cannot be verified exactly,
+without changing existing mutation/rollback semantics. A dry run is not a
+verified write. These native fields are subject to the existing Result
+redaction policy and do not themselves authorize or expose remote writes.
+The general result redaction, grant model, and deployed transport remain
+unchanged. The remaining central integration and recovery proofs are still
+required.
+
+The currently deployed central app has only the limited identity-read and
+single approved staging-file-test surfaces; the native management port and
+owner-grant lifecycle for full registry coverage are not deployed.
+The existing manual/direct management contracts below are candidate
+foundations, not evidence of full remote management. Extend them in place,
+prove native execution and recovery on approved disposable staging targets,
+and retire superseded experimental test routes only after verified migration.
+A real identity read on andrewbaeten.nl completed via the existing app;
+this is evidence of connectivity, not authorization for file or other writes.
+
 This extends the existing central gateway candidate; do not deploy it or
 advertise live WordPress write access. GitHub is used for source development
 and verification, not the daily management transport. All checked-in
@@ -195,3 +334,213 @@ record failure. This is not real WordPress, Elementor or WooCommerce
 provider integration, external ChatGPT approval, or deployed app evidence.
 The native connection, independent full recovery, owner enrollment and
 scope rollout must pass separate acceptance before live enablement.
+
+## Same-app integration regression (staging fixture)
+
+The existing signed outbound identity reader and conditional management tools now have a combined isolated MCP/OAuth/D1 regression. The same registered app first obtains only `sites:read`, completes signed identity jobs for two synthetic origins, and cannot retrieve another site's result or reuse a consumed result. A write attempt remains denied before any native preparation. The conditional management tools explicitly advertise their existing OAuth scopes as alternatives paired with `sites:read`; the selected capability and its independent exact site/target grant are still checked at dispatch. A write scope without the separate central write grant is denied while the read binding remains active. The direct fixture then reads, prepares, changes, independently verifies and restores each approved synthetic target; grant revocation and replay remain denied. The existing direct draft-title runtime also checks its exact scope metadata. Both scripts are included in the existing Central MCP CI workflow.
+
+This is a fixture composition only, using the existing outbound read contract and the existing private management broker with synthetic native objects. It does not attach a native write port to the live signed outbound reader, and it must not be deployed as a combined profile. The current outbound local consent and v1 envelope authorize only `site.identity.inspect`; do not widen that grant, reuse a read lease for mutation, or substitute a different live transport. The next real integration must separately authorize a single exact staging draft or disposable asset at WordPress and the central registry, adapt the existing broker's durable recovery and verified transaction to an explicitly versioned signed job (including terminal/unknown-outcome reconciliation), and prove the native write and restoration before enabling it in the existing app. Existing read-only sites and old clients remain unchanged.
+
+## First signed outbound file canary (candidate, default off)
+
+The single existing app conditionally exposes `wordpress_file_canary_queued`.
+It accepts only the exact pinned HTTPS staging origin and optional existing job
+identifier. A distinct OAuth scope `sites:file-canary` is pinned to the same
+approved MCP OAuth client. The central resource additionally requires its
+own explicit staging flag and a comma-separated list of exact, canonical,
+operator-approved staging origins (maximum ten; no wildcards). Each origin
+must still resolve to its own active site, tenant, read grant and outbound
+binding; the list does not grant WordPress writes. Existing
+read-only grants do not enable this tool; general site write grants remain
+unchanged. WordPress's `WP_ENVIRONMENT_TYPE` is descriptive, not an access grant
+or a prerequisite for local consent. The authenticated administrator must
+separately approve this exact website as a test target and the generated TXT
+path in the existing nonce-protected connection screen. The gateway's exact
+operator-approved test origin, signed dispatch, binding and independent owner
+approval remain mandatory; no actual production test is authorized. No client
+domain is hardcoded in the repository. The connection screen always displays
+local eligibility or a concrete denial reason. The canary checks the same
+native WordPress capabilities, file-modification policy and existing connector
+write/privileged gates before approval, before polling under the consented owner
+identity, and before mutation. Denials are not changed by consent. The normal
+Runner and filesystem adapter remain authoritative and revalidate at execution.
+No capability grants, policy overrides or alternate filesystem transport are added.
+
+The poll and job are signed in a separate protocol domain using the existing
+site and pinned service keys. The signed approval identifies exactly one
+binding, current local read enrollment, inert path and bounded deadline.
+The server never issues a second dispatch for the same origin, even after
+re-enrollment. A durable local insert-only claim precedes native operations.
+All file operations use the existing Runner, FilesystemAdapter, policy,
+per-operation mutation lock, checksum guards and rollback snapshots. The
+only possible sequence is exclusive creation of fixed synthetic bytes in the
+approved theme directory, independent readback, replacement with fixed
+synthetic bytes, independent readback, restoration, independent readback
+and checksum-guarded removal of that temporary file. An existing path is
+refused. No arbitrary path, contents, published content or executable file
+is accepted. A missing receipt or interrupted operation is unknown, not proof
+of no change. The original durable claim and native recovery records remain
+for reconciliation; there is no automatic retry or reset. The cleanup is
+only for the newly created fixture file, not any existing site asset.
+
+The new SQL schema is opt-in, not a deployment migration. Do not enable the
+feature until both gateway and auth deployment pins, the exact independently
+approved test origin, local consent and real native file
+roundtrip are verified. The Node test covers signed dispatch, replay,
+revocation and exact scope. The PHP contract uses synthetic core functions
+and Runner state, but real Sodium and the actual canary implementation.
+It does not establish real WordPress, live MCP OAuth consent, or filesystem
+integration. Before a live test verify both Worker versions and the installed
+signed plugin release; preserve existing bindings and read functionality.
+
+### Native runtime verification
+
+The isolated fixture `tests/central-file-canary-native-runtime.php` now
+executes the actual installed WordPress plugin, native owner capability checks,
+encrypted key preparation, cron hook, Runner, ProcessedStore, SnapshotStore
+and FilesystemAdapter against WordPress 7.1.5, PHP 8.3 and MariaDB 11.4.
+Use fresh disposable containers, read-only source checkout at `/src`, copy
+WordPress from `/usr/src/wordpress` to `/tmp/wp` and the plugin under its
+plugins directory. Start the disposable MariaDB with database/user
+`fixture`, password `fixture-only`, no published ports and no network.
+Run the WordPress container in the database container's network namespace
+(loopback only). Set `WPCONNECTOR_FILE_CANARY_FIXTURE=1` and invoke
+`php /src/tests/central-file-canary-native-runtime.php install` followed by
+`php /src/tests/central-file-canary-native-runtime.php test`. Require the
+exact `REAL_WORDPRESS_FILE_CANARY_PASS` marker, not merely PHP exit status.
+Remove only the temporary fixture containers/volumes afterward.
+
+The native run on revision `d03eced37c944761fdf38407e698586c86c78b62`
+passed all assertions, including exact content and restored SHA-256,
+verified file absence, unchanged active stylesheet, four persisted native
+mutation outcomes and rollback records, wrong signed path denial,
+no write polling under read-only consent, and no replay. The first
+disposable database setup failed to resolve its isolated network alias;
+the successful rerun used a private shared loopback namespace. All test
+containers and temporary network were removed. This uses simulated gateway
+HTTP responses with real signatures; live application OAuth, installed
+release, staging owner consent and deployed gateway composition remain
+separate acceptance requirements.
+
+## Unified WordPress administration and completion checklist (1.20.28 candidate)
+
+### Design research and decisions
+
+- WordPress Design System and core [components](https://developer.wordpress.org/block-editor/reference-guides/components/) / [package guidance](https://developer.wordpress.org/block-editor/contributors/design/design-system-packages/):
+  use WordPress-provided `wp-element` and `wp-components`, existing admin colors,
+  focus states and native forms. No second React runtime or independent theme.
+- [WordPress DataViews](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-dataviews/):
+  adopt search, filtering, grouping and data-driven lists. Use core SearchControl,
+  SelectControl and a server-rendered table instead of bundling a new DataViews
+  dependency across the supported WordPress versions.
+- [WooCommerce React settings](https://developer.woocommerce.com/2026/07/08/settings-ui/)
+  (Brian Coords): presentation above established settings contracts, rather than
+  replacement of every settings storage and validation layer.
+- [MainWP](https://wordpress.org/plugins/mainwp/): independent site enrollment,
+  central management and update/recovery boundaries. Reuse our existing plugin and
+  central gateway; do not install MainWP or introduce a second client.
+- [Core administration menus](https://developer.wordpress.org/plugins/administration-menus/)
+  and [REST API resources](https://developer.wordpress.org/rest-api/reference/):
+  one canonical settings entry and links to existing core admin functionality.
+- [Abilities API](https://developer.wordpress.org/apis/abilities-api/) and
+  [WordPress MCP Adapter](https://developer.wordpress.org/news/2026/02/from-abilities-to-ai-agents-introducing-the-wordpress-mcp-adapter/):
+  discover typed abilities, validate provider permissions and keep execution
+  separate from presentation. Existing native ability actions remain canonical.
+- [Elementor editor](https://developers.elementor.com/docs/editor/) and
+  [controls](https://developers.elementor.com/docs/editor-controls/using-controls.html),
+  [ACF REST integration](https://www.advancedcustomfields.com/resources/wp-rest-api-integration/):
+  preserve provider-specific document, control, dynamic-data and field schemas;
+  do not equate one successful heading change with editor-wide parity.
+- Khalid Majrashi, International Journal of Human-Computer Studies (2019),
+  [menu ordering consistency study](https://doi.org/10.1016/j.ijhcs.2019.06.001):
+  consistent ordering can improve navigation across interfaces. Raluca Budiu,
+  [Recognition Rather Than Recall](https://www.nngroup.com/articles/recognition-and-recall/):
+  make choices and status visible. These inform the layout, not a measured
+  usability claim for this plugin.
+
+### Capability inventory and evidence score
+
+Static source catalog at the start of this revision: 219 registered actions
+(88 non-mutations, 131 mutations). Actual provider availability depends on
+installed plugins, version, object, capabilities and policy. The new screen
+uses the actual runtime Registry rather than maintaining a separate list.
+Counts are not a percentage of every conceivable WordPress action.
+
+| Domain | Registered actions | Native implementation | Central app evidence |
+| --- | ---: | --- | --- |
+| Site identity | 3 | Registered | Live identity read, not updates |
+| Posts/pages/revisions | 12 | Registered | Draft title candidate only; no live write |
+| Plugins | 12 | Registered install/update/activate/deactivate/delete | Not enabled |
+| Themes | 6 | Registered install/update/switch/delete | Not enabled |
+| Files | 6 | Registered | Native isolated TXT roundtrip; live canary pending |
+| Elementor | 12 | Registered | Simulated bounded draft heading only |
+| WooCommerce | 37 | Registered | Simulated bounded draft product name only |
+| ACF | 11 | Registered | Not enabled |
+| Yoast | 19 | Registered | Not enabled |
+| Gutenberg / Site Editor | 8 | Registered | Not enabled |
+| Media | 7 | Registered | Not enabled |
+| Menus / terms | 13 | Registered | Not enabled |
+| Options / theme modifications / network options | 9 | Registered | Not enabled |
+| Users / roles / comments | 14 | Registered | Not enabled; sensitive data |
+| Connector / abilities | 15 | Registered | Identity/discovery only within current grant |
+| Other groups | 35 | Registered | Not enabled |
+
+Evidence scale, independent of action count:
+0 = unavailable through central app; 1 = implemented or isolated/simulated
+candidate, not live end-to-end; 2 = live, authorized, independently read back.
+Only site identity reads on the two enrolled sites qualify as 2. The file
+canary and bounded draft-heading/product-name/title work are 1. The new UI
+does not promote those candidates to 2.
+
+### Executed consolidation
+
+- [x] Keep one Settings -> WordPress Connector menu and canonical page.
+- [x] Remove duplicate outbound menu registration and independent page markup.
+- [x] Replace decorative dashboard styles with scoped core-like admin layout;
+  keep one three-tab React navigator and visible server-rendered fallback.
+- [x] Integrate existing owner connection, revocation and separately approved
+  file canary into Connection. Preserve independently existing native/GitHub
+  authorizations and recovery without advertising new alternate connections
+  in the managed profile.
+- [x] Add capability-checked links to the actual WordPress administration
+  screens and a searchable/type/group-filterable native Registry inventory.
+  This screen does not execute remote mutations or expand grants.
+- [x] Keep old page and section links as compatibility redirects/aliases,
+  not duplicate renderers. Preserve nonce, session, origin, signature,
+  schedule, state, revocation, and recovery contracts.
+- [x] Bump unpublished candidate version to 1.20.28, retain public 1.20.26
+  and the existing staging authorization deployments.
+- [x] Local React navigation/filter contracts, PHP admin/enrollment,
+  explicit server opt-out, one-click handoff, MCP diagnostics, direct admin
+  credential and file-canary contracts; changed PHP passed WPCS.
+- [ ] Actual installed 1.20.28 staging page, visual browser acceptance and
+  live owner consent/file canary. The extra local real-WordPress fixture
+  launch was blocked by the execution tool; do not claim this test passed.
+- [ ] Full authorized central management: extend existing signed queue,
+  never reuse identity-only consent as general permission. Establish
+  scoped read requests, provider/target validation, bounded results,
+  independently authorized mutation intents, one-use claim/lease,
+  stale-state checks, durable outcomes, readback, and recovery.
+- [ ] Test each management domain on an explicitly authorized disposable
+  staging object (read/create/update/delete as applicable); keep destructive
+  and system-update operations distinct, with tested recovery and approvals.
+- [ ] Complete provider/version parity including Elementor document schema,
+  responsive states, Atomic/V4, templates, dynamic tags and third-party
+  widgets; ACF fields and options; WooCommerce products, stock, tax/shipping,
+  orders and settings; provider-specific abilities and integration settings.
+- [ ] Cover asset transfers, missing lifecycle operations and host-level
+  backup/restore where available. Do not expose arbitrary shell, SQL,
+  credential options, secret exports or unrestricted executable-file writes.
+- [ ] Retire older authorization/transport routes only after dependency
+  inventory and verified migration of actual clients. Do not delete
+  live grants or needed revocation/recovery paths simply because their
+  menu entry was removed.
+
+Acceptance order: preserve the verified identity-read connection; implement
+the independent standing management grant and actual native signed execution
+contract using the existing registry and recovery machinery. Validate scoped
+inventory and CRUD in each domain on exact approved staging targets; the
+single file canary remains a transport proof, not the product authorization
+model or a prerequisite repeated for every website or action. Retire
+proven-unused compatibility routes after migration. No production changes,
+public release or widened site permission are implied by the candidate.

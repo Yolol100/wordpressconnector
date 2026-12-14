@@ -1,0 +1,206 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {STAGING} from '../staging-config.mjs';
+import {OUTBOUND_AUDIENCE} from '../src/outbound-read-protocol.mjs';
+import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp} from '../src/outbound-management-read.mjs';
+import {MANAGEMENT_WRITE_SCOPE,MANAGEMENT_WRITE_ACTION,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from '../src/outbound-management-write.mjs';
+import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
+
+const domain='webactueel/wordpress-outbound-management-read/v1';
+const origin='https://inventory-fixture.example.org',siteId='site-fixture',binding='a'.repeat(32),subject='123456789';
+const baseActor={verified:true,tenantId:STAGING.tenant,subject,scopes:['sites:read']};
+const actor={...baseActor,scopes:['sites:read',MANAGEMENT_READ_SCOPE]};
+const epoch='b'.repeat(64),epoch2='c'.repeat(64);
+const stamp=()=>Math.floor(Date.now()/1000);
+
+test('existing signed connection: separate inventory grant, native action selection, encrypted one-use receipt, isolation and retirement',async t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql'])
+  db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
+ const registry={
+  prepare(sql){return {bind(...args){return {
+   async first(){return db.prepare(sql).get(...args)??null;},
+   async all(){return {success:true,results:db.prepare(sql).all(...args)};}
+  };}};},
+  async batch(stmts){db.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of stmts)out.push(await s.all());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}
+ };
+ const siteKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const sitePublic=(await crypto.subtle.exportKey('jwk',siteKeys.publicKey)).x;
+ const signer=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',signer.privateKey);
+ const cipher=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+ const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+  REGISTRY:registry,OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
+  OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
+  OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},OUTBOUND_READ_RESULT_KEY:{get:async()=>cipher}};
+ run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",siteId,STAGING.tenant,origin);
+ run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",siteId,STAGING.tenant,subject);
+ run("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active',CURRENT_TIMESTAMP)",subject,STAGING.tenant,subject);
+ run("INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)",'f'.repeat(32),STAGING.tenant,origin,sitePublic);
+ run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',binding,STAGING.tenant,siteId,subject,origin,sitePublic);
+ let clock=stamp(),next=0;
+ t.mock.method(Date,'now',()=>clock*1000);
+ const signed=async(kind,fields,override={})=>{
+  const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:binding,nonce:(++next).toString(16).padStart(32,'0'),ts:++clock,...fields,...override});
+  const sig=Buffer.from(await crypto.subtle.sign('Ed25519',siteKeys.privateKey,new TextEncoder().encode(domain+'\n'+kind+'\n'+body))).toString('base64url');
+  return {body,sig,kind};
+ };
+ const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
+ const exp=stamp()+3600;
+ const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
+ const queue=(a,j)=>managementReadTool(env,actor,origin,a,j);
+ const data={items:[{name:'connector.actions',mutation:false,privileged:false,sensitive:false,system_update:false,capability:null,transport_supported:true,approved:true},{name:'post.update',mutation:true,privileged:false,sensitive:false,system_update:false,capability:'edit_posts',transport_supported:false,approved:false}]};
+ assert.equal(managementReadReady({...env,OUTBOUND_MANAGEMENT_READ_ENABLED:'0'}),false);
+ assert.equal(managementReadReady({...env,DEPLOYMENT_MODE:'production'}),false);
+ await assert.rejects(queue('connector.actions')); // Identity grant alone is not consent.
+ await assert.rejects(managementReadScopeChallenge(env,baseActor,origin,'connector.actions'));
+ const initial=await poll();
+ assert.equal((await send({...initial,sig:'x'.repeat(86)})).status,403);
+ assert.equal((await send(initial)).status,204);
+ await assert.rejects(managementReadTool(env,baseActor,origin,'connector.actions'));
+ assert.match((await managementReadScopeChallenge(env,baseActor,origin,'connector.actions'))._meta['mcp/www_authenticate'][0],/sites:management-read/);
+ await assert.rejects(managementReadTool(env,{...actor,subject:'987654321'},origin,'connector.actions'));
+ await assert.rejects(managementReadTool(env,actor,'https://other.example.org','connector.actions'));
+ await assert.rejects(queue('filesystem.write_text'));
+ const first=await queue('connector.actions');
+ assert.equal(first.executed,false);
+ await assert.rejects(queue('plugin.list'));
+ assert.equal((await send(initial)).status,403);
+ const resp=await send(await poll());
+ assert.equal(resp.status,200);
+ const body=await resp.text(),j=JSON.parse(body);
+ assert.equal(j.job,first.job_id);assert.equal(j.action,'connector.actions');assert.equal(j.epoch,epoch);
+ assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(resp.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+body)));
+ const result={epoch,job:j.job,lease:j.lease,action:j.action,data};
+ assert.equal((await send(await signed('result',{...result,lease:'0'.repeat(32)}))).status,403);
+ assert.equal((await send(await signed('result',{...result,data:{items:[{...data.items[0],secret:'must not leave site'}]}}))).status,403);
+ const receipt=await signed('result',result);
+ assert.equal((await send(receipt)).status,204);
+ assert.equal((await send(receipt)).status,403);
+ assert.ok(!get('SELECT ciphertext FROM outbound_management_read_jobs WHERE id=?',j.job).ciphertext.includes('post.update'));
+ assert.deepEqual((await queue('connector.actions',j.job)).result,data);
+ assert.equal((await queue('connector.actions',j.job)).executed,false);
+
+ const second=await queue('plugin.list');
+ assert.equal((await send(await poll(epoch,['connector.actions','theme.list']))).status,204);
+ assert.equal(get('SELECT count(*) AS n FROM outbound_management_read_jobs WHERE id=?',second.job_id).n,0);
+ await assert.rejects(queue('plugin.list'));
+ const third=await queue('theme.list');
+ const r=await send(await poll(epoch,['connector.actions','theme.list']));
+ assert.equal(r.status,200);const k=await r.json();
+ assert.equal(k.job,third.job_id);
+ const themes={items:[{id:'fixture-theme',name:'Fixture theme',version:'1.0',active:true,update_available:null,available_version:null}]};
+ assert.equal((await send(await signed('result',{epoch,job:k.job,lease:k.lease,action:k.action,data:themes}))).status,204);
+ const revoked=await signed('revoke',{epoch});
+ assert.equal((await send(revoked)).status,204);
+ await assert.rejects(queue('theme.list',k.job));
+ assert.equal(get('SELECT count(*) AS n FROM outbound_management_read_jobs').n,0);
+ assert.equal((await send(await poll(epoch))).status,403);
+ // Old identity read grant remains current.
+ assert.equal(get('SELECT count(*) AS n FROM outbound_current_bindings WHERE id=?',binding).n,1);
+ assert.equal((await send(await poll(epoch2))).status,204);
+ // Each extended read uses the same queue and separate exact local approval.
+ const extra=[
+  ['connector.discover',{items:['gutenberg','elementor','elementor_pro','acf','woocommerce'].map(name=>({name,available:true,version:null}))}],
+  ['filesystem.inspect',{items:[{write_gate:true,text_max_bytes:131072,edit_themes:false,edit_plugins:false,file_mod_allowed:false,disallow_file_edit:true}]}],
+  ['post.list',{items:[{id:11,type:'page',title:'Public page',slug:'public-page'}]}],
+  ['acf.field_groups',{items:[{key:'group_fixture',title:'Example fields',field_count:1}]}],
+  ['woocommerce.product.list',{items:[{id:13,type:'simple',title:'Public product',slug:'public-product'}]}]
+ ];
+ for(const [action] of extra)await assert.rejects(queue(action));
+ const extendedActions=['connector.actions','plugin.list','theme.list',...extra.map(([action])=>action)];
+ assert.equal((await send(await poll(epoch2,extendedActions))).status,204);
+ for(const [action,data] of extra){
+  const job=await queue(action);
+  const response=await send(await poll(epoch2,extendedActions));
+  assert.equal(response.status,200);
+  const j=await response.json();
+  assert.equal(j.job,job.job_id);
+  assert.equal(j.action,action);
+  assert.equal(Object.hasOwn(j,'payload'),false);
+  const receipt={epoch:epoch2,job:j.job,lease:j.lease,action,data};
+  assert.equal((await send(await signed('result',{...receipt,data:{items:[{...data.items[0],unexpected:'not approved'}]}}))).status,403);
+  assert.equal((await send(await signed('result',receipt))).status,204);
+  assert.deepEqual((await queue(action,j.job)).result,data);
+  assert.equal((await queue(action,j.job)).executed,false);
+ }
+ await assert.rejects(queue('acf.update'));
+ await assert.rejects(queue('elementor.patch_element'));
+ await assert.rejects(queue('woocommerce.product.update'));
+ // Same signed connection, separate local action and central write consent.
+ const writer={...baseActor,scopes:['sites:read',MANAGEMENT_WRITE_SCOPE]};
+ const update={site_url:origin,request_id:'fixture-write-0001',fields:{blogname:'Fixture updated title',blogdescription:'Fixture tagline'},expected_fingerprint:'d'.repeat(64),confirm:true};
+ const write=input=>managementWriteTool(env,writer,input);
+ const inspect=request_id=>write({site_url:origin,request_id});
+ const writeActions=['connector.actions','plugin.list','theme.list',MANAGEMENT_WRITE_ACTION];
+ assert.equal(managementWriteReady(env),false);
+ await assert.rejects(write(update));
+ env.OUTBOUND_MANAGEMENT_WRITE_ENABLED='1';
+ assert.equal(managementWriteReady(env),true);
+ assert.equal((await send(await poll(epoch2,writeActions))).status,204);
+ await assert.rejects(write(update)); // Local consent is not central write permission.
+ run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+ await assert.rejects(managementWriteTool(env,actor,update)); // Read scope is not write scope.
+ assert.match((await managementWriteScopeChallenge(env,actor,origin))._meta['mcp/www_authenticate'][0],/sites:management-write/);
+ await assert.rejects(write({...update,fields:{siteurl:'https://different.example.org'}}));
+ await assert.rejects(write({...update,confirm:false}));
+ await assert.rejects(write({...update,expected_fingerprint:'bad'}));
+ const w=await write(update);
+ assert.equal(w.executed,false);
+ assert.equal((await inspect(update.request_id)).status,'queued');
+ await assert.rejects(write(update));
+ await assert.rejects(write({...update,request_id:'fixture-write-0002'}));
+ assert.ok(!get('SELECT ciphertext FROM outbound_management_write_jobs WHERE id=?',w.job_id).ciphertext.includes(update.fields.blogname));
+ const dispatch=await send(await poll(epoch2,writeActions));
+ assert.equal(dispatch.status,200);
+ const wbody=await dispatch.text(),wj=JSON.parse(wbody);
+ assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(dispatch.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+wbody)));
+ assert.equal(wj.job,w.job_id);assert.equal(wj.action,MANAGEMENT_WRITE_ACTION);
+ assert.deepEqual(wj.payload,{fields:update.fields,expected_fingerprint:update.expected_fingerprint});
+ assert.equal((await send(await poll(epoch2,writeActions))).status,204); // Never re-lease a dispatched mutation.
+ assert.equal((await inspect(update.request_id)).executed,null);
+ const wdata={status:'verified',before_fingerprint:update.expected_fingerprint,after_fingerprint:'e'.repeat(64),recovery_id:'management-write-'+wj.job,fields:update.fields};
+ const wreceipt={epoch:epoch2,job:wj.job,lease:wj.lease,action:wj.action,data:wdata};
+ assert.equal((await send(await signed('result',{...wreceipt,data:{...wdata,fields:{...update.fields,blogname:'Wrong title'}}}))).status,403);
+ const completed=await signed('result',wreceipt);
+ assert.equal((await send(completed)).status,204);
+ assert.equal((await send(completed)).status,403);
+ assert.equal((await inspect(update.request_id)).status,'verified');
+ const terminal=get('SELECT ciphertext,receipt FROM outbound_management_write_jobs WHERE id=?',w.job_id);
+ assert.equal(terminal.ciphertext,null);assert.ok(!terminal.receipt.includes(update.fields.blogname));
+ assert.equal((await inspect(update.request_id)).receipt.readback_verified,true);
+ const uncertain=await write({...update,request_id:'fixture-write-0002'});
+ assert.equal((await send(await poll(epoch2,writeActions))).status,200);
+ run('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?',siteId);
+ assert.equal(get('SELECT state FROM outbound_management_write_jobs WHERE id=?',uncertain.job_id).state,'unknown');
+ await assert.rejects(inspect('fixture-write-0002'));
+ run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+ assert.equal((await inspect('fixture-write-0002')).status,'unknown');
+ await assert.rejects(write({...update,request_id:'fixture-write-0003'}));
+ const fresh=await queue('plugin.list');
+ assert.equal(fresh.executed,false);
+ run('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?',siteId);
+ assert.equal(get('SELECT count(*) AS n FROM outbound_management_read_jobs').n,0);
+ await assert.rejects(queue('plugin.list',fresh.job_id));
+});
+
+test('optional inventory OAuth scope is default-off, exact existing app client only',()=>{
+ const base={options:{scopesSupported:['sites:read']},accept:r=>r.scope.every(s=>s==='sites:read')};
+ const env={DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,MCP_SERVER_URL:STAGING.resource,TENANT_ID:STAGING.tenant};
+ const request={resource:STAGING.resource,scope:['sites:read',MANAGEMENT_READ_SCOPE],clientId:'approved-fixture-client'};
+ assert.equal(directTitleOAuthPolicy(env,base).accept(request),false);
+ const p=directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_READ_CLIENT_ID:request.clientId},base);
+ assert.equal(p.accept(request),true);assert.ok(p.options.scopesSupported.includes(MANAGEMENT_READ_SCOPE));
+ assert.equal(p.accept({...request,clientId:'another-fixture-client'}),false);
+ assert.equal(p.accept({...request,scope:[MANAGEMENT_READ_SCOPE]}),false);
+ assert.equal(p.exchange({clientId:request.clientId,subjectClientId:request.clientId,grantType:'refresh_token',scope:['sites:read'],requestedScope:request.scope,resource:STAGING.resource}),false);
+ const writeRequest={...request,scope:['sites:read',MANAGEMENT_WRITE_SCOPE]};
+ assert.equal(p.accept(writeRequest),false);
+ const both=directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_READ_CLIENT_ID:request.clientId,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base);
+ assert.equal(both.accept(writeRequest),true);
+ assert.equal(both.accept({...writeRequest,clientId:'another-fixture-client'}),false);
+ assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base));
+});

@@ -148,8 +148,9 @@ trait CoreAdapterActions {
 		$fields       = $this->sanitize_post_fields( $payload, true );
 		$fields['ID'] = (int) $post->ID;
 
-		$after  = array_merge( $before, $this->snapshot_from_update_fields( $fields ) );
-		$result = array(
+		$requested = $this->snapshot_from_update_fields( $fields );
+		$after     = array_merge( $before, $requested );
+		$result    = array(
 			'before'               => $before,
 			'after'                => $after,
 			'_current_fingerprint' => Fingerprint::make( $before ),
@@ -159,13 +160,18 @@ trait CoreAdapterActions {
 			return $result;
 		}
 
+		Fingerprint::assert_prewrite_state( $before, $context );
+
 		$updated = wp_update_post( wp_slash( $fields ), true );
 		if ( is_wp_error( $updated ) || $fields['ID'] !== $updated ) {
 			throw new RuntimeException( 'WordPress post update failed.' );
 		}
 
-		$result['after']     = $this->post_snapshot( get_post( (int) $updated ) );
-		$result['_rollback'] = array(
+		$result['after']             = $this->post_snapshot( get_post( (int) $updated ) );
+		$result['fingerprint']       = Fingerprint::make( $result['after'] );
+		$result['readback_verified'] = ! empty( $requested ) && count( $requested ) + 1 === count( $fields ) &&
+			hash_equals( Fingerprint::make( $requested ), Fingerprint::make( array_intersect_key( $result['after'], $requested ) ) );
+		$result['_rollback']         = array(
 			'action'  => 'post.update',
 			'payload' => $this->post_rollback_payload( $before ),
 		);

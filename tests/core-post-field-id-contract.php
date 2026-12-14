@@ -57,6 +57,7 @@ function wp_update_post($fields, $wp_error = false) {
     $GLOBALS['post_update_fields'] = $fields;
     $post = get_post($fields['ID']);
     if (! $post) { throw new RuntimeException('Update target missing.'); }
+    if (!empty($GLOBALS['post_provider_ignore_update'])) { return $post->ID; }
     $map = array(
         'post_author' => 'post_author',
         'post_parent' => 'post_parent',
@@ -163,8 +164,24 @@ if (($preview['before']['author'] ?? null) !== 7
     || $GLOBALS['post_updates'] !== 0) {
     throw new RuntimeException('Valid post update dry-run changed.');
 }
-$updated = $adapter->postUpdate($updatePayload, array('dry_run' => false));
-if (($updated['after']['author'] ?? null) !== 44
+// Simulate a change between Runner's preview and the native adapter call.
+$originalTitle = $GLOBALS['posts'][202]->post_title;
+$GLOBALS['posts'][202]->post_title = 'Concurrent title';
+try {
+    $adapter->postUpdate($updatePayload, array('dry_run' => false, 'expected_prewrite_fingerprint' => $preview['_current_fingerprint']));
+    throw new LogicException('Post provider accepted a stale guarded request.');
+} catch (RuntimeException $error) {
+    if ('Native target changed after the confirmed state check.' !== $error->getMessage()) { throw $error; }
+}
+if (0 !== $GLOBALS['post_updates'] || 'Concurrent title' !== $GLOBALS['posts'][202]->post_title) {
+    throw new RuntimeException('A stale post request reached the provider or overwrote concurrent content.');
+}
+$GLOBALS['posts'][202]->post_title = $originalTitle;
+$updated = $adapter->postUpdate($updatePayload, array('dry_run' => false, 'expected_prewrite_fingerprint' => $preview['_current_fingerprint']));
+if (true !== ($updated['readback_verified'] ?? null)
+    || ($updated['fingerprint'] ?? null) !== $adapter->postGet(array('id'=>202))['fingerprint']
+    || isset($preview['readback_verified']) || isset($preview['fingerprint'])
+    || ($updated['after']['author'] ?? null) !== 44
     || ($updated['after']['parent'] ?? null) !== 303
     || ($updated['_rollback']['action'] ?? null) !== 'post.update'
     || ($updated['_rollback']['payload']['author'] ?? null) !== 7
@@ -179,6 +196,15 @@ if (($restored['after']['author'] ?? null) !== 7
     || ($restored['after']['parent'] ?? null) !== 0
     || $GLOBALS['post_updates'] !== 2) {
     throw new RuntimeException('Post update rollback no longer restores valid IDs.');
+}
+// A provider can return the correct identity without saving the requested value.
+$GLOBALS['post_provider_ignore_update'] = true;
+$ignored = $adapter->postUpdate(array('id'=>202, 'title'=>'Not persisted'), array('dry_run'=>false));
+unset($GLOBALS['post_provider_ignore_update']);
+if (false !== ($ignored['readback_verified'] ?? null)
+    || ($ignored['fingerprint'] ?? null) !== $adapter->postGet(array('id'=>202))['fingerprint']
+    || 'Not persisted' === $GLOBALS['posts'][202]->post_title) {
+    throw new RuntimeException('Ignored post update produced a false verified receipt.');
 }
 // Provider failure text can contain data from third-party hooks or a database.
 $beforeState = serialize($GLOBALS['posts']);

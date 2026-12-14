@@ -3,6 +3,8 @@ import { OUTBOUND_ACTION, OUTBOUND_AUDIENCE, OUTBOUND_CONFIGURE_PATH } from './o
 import { createOutboundReadQueue, OUTBOUND_JOB_TTL } from './outbound-read-queue.mjs';
 import { STAGING } from '../staging-config.mjs';
 import {outboundPublicKey} from './outbound-sites.mjs';
+import {AccessDenied} from './site-policy.mjs';
+import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 
 const routes=new Map([['/wordpress/outbound/read/poll','poll'],['/wordpress/outbound/read/result','result'],['/wordpress/outbound/read/revoke','revoke']]);
 const noStore={'cache-control':'no-store','x-content-type-options':'nosniff'};
@@ -30,7 +32,7 @@ export function outboundConfigurationUrl(env,actor){
   return STAGING.issuer+OUTBOUND_CONFIGURE_PATH;
 }
 
-export async function outwardQueue(env,verifySigner=false) {
+export async function loadOutboundKeys(env,verifySigner=false) {
   if(!outboundReady(env))throw new Error('Outbound read disabled');
   const [signer,storage]=await Promise.all([env.OUTBOUND_READ_JOB_SIGNER.get(),env.OUTBOUND_READ_RESULT_KEY.get()]);
   const raw=JSON.parse(signer);
@@ -46,6 +48,11 @@ export async function outwardQueue(env,verifySigner=false) {
     const probe=new TextEncoder().encode('webactueel/outbound-key-verification/v1');
     if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',jobKey,probe),probe))throw new Error('Outbound signing proof failed');
   }
+  return {jobKey,resultKey};
+}
+
+export async function outwardQueue(env,verifySigner=false) {
+  const {jobKey,resultKey}=await loadOutboundKeys(env,verifySigner);
   return createOutboundReadQueue({db:env.REGISTRY,jobKey,resultKey,now:()=>Math.floor(Date.now()/1000),
     serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY});
 }
@@ -54,7 +61,7 @@ export function isOutboundReadRoute(request) {
   return routes.has(new URL(request.url).pathname);
 }
 
-async function limitedBody(request,limit) {
+export async function limitedBody(request,limit) {
   const reader=request.body?.getReader();
   if(!reader)throw new Error('Missing body');
   const chunks=[];let length=0,finished=false;
@@ -100,8 +107,16 @@ export async function handleOutboundReadHttp(request,env) {
   }catch{return response(403);}
 }
 
-export async function queueTool(env,actor,site,trackingId) {
+export async function queueTool(env,actor,site,trackingId,siteUrl) {
+  if ((site===undefined)===(siteUrl===undefined)) throw new AccessDenied('Select exactly one site identifier or HTTPS origin');
   const q=await outwardQueue(env);
+  if(siteUrl!==undefined) {
+    const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,siteUrl);
+    if(sites.length!==1) throw new AccessDenied('Site unavailable');
+    site=sites[0].site_id;
+  }
+  // Both selectors still require the current signed outbound binding and grant.
+
   if(trackingId===undefined) {
     const id=await q.enqueue(actor,site,OUTBOUND_ACTION);
     return {site_id:site,job_id:id,status:'queued',executed:false,expires_in_seconds:OUTBOUND_JOB_TTL};

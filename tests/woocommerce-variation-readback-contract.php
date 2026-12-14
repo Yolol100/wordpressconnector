@@ -27,6 +27,9 @@ class WC_Product_Simple extends WC_Product
         if (0 === $this->id) { $this->id = 101; }
         if ('changed-object-id' === $GLOBALS['product_save_mode']) { $this->id = 102; }
         $GLOBALS['product_saved'] = clone $this;
+        if ('ignore-name' === $GLOBALS['product_save_mode']) {
+            $GLOBALS['product_saved']->set_name('Original product');
+        }
         if ('zero' === $GLOBALS['product_save_mode']) { return 0; }
         if ('string' === $GLOBALS['product_save_mode']) { return (string) $this->id; }
         if ('different-id' === $GLOBALS['product_save_mode']) { return 103; }
@@ -262,14 +265,46 @@ foreach (array('create', 'update') as $action) {
     if ($beforeCalls !== $GLOBALS['product_save_calls'] || isset($preview['_rollback'])) {
         throw new RuntimeException('Product preview caused a write.');
     }
-    $result = $adapter->$method($payload, array('dry_run' => false));
+    $context = array('dry_run' => false);
+    if ('update' === $action) {
+        $concurrent = new WC_Product_Simple(101);
+        $concurrent->set_name('Concurrent product name');
+        $GLOBALS['product_saved'] = $concurrent;
+        try {
+            $adapter->$method($payload, $context + array('expected_prewrite_fingerprint' => $preview['_current_fingerprint']));
+            throw new LogicException('WooCommerce accepted a stale guarded product request.');
+        } catch (RuntimeException $error) {
+            if ('Native target changed after the confirmed state check.' !== $error->getMessage()) { throw $error; }
+        }
+        if ($beforeCalls !== $GLOBALS['product_save_calls'] || 'Concurrent product name' !== $GLOBALS['product_saved']->get_name()) {
+            throw new RuntimeException('A stale WooCommerce request reached save or overwrote concurrent product data.');
+        }
+        $GLOBALS['product_saved'] = null;
+        $context['expected_prewrite_fingerprint'] = $preview['_current_fingerprint'];
+    }
+    $result = $adapter->$method($payload, $context);
     $after = 'create' === $action ? $result['product'] : $result['after'];
+    if ('update' === $action && (true !== ($result['readback_verified'] ?? null)
+        || ($result['fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make($after)
+        || isset($preview['readback_verified']))) {
+        throw new RuntimeException('Product update did not return the actual readback receipt.');
+    }
     if (101 !== $after['id'] || 'simple' !== $after['type'] || 'New product' !== $after['name']
         || !isset($result['_rollback']['action']) || $beforeCalls + 1 !== $GLOBALS['product_save_calls']) {
         throw new RuntimeException('Valid product mutation or rollback changed.');
     }
 }
 $GLOBALS['product_saved'] = null;
+$GLOBALS['product_save_mode'] = 'ignore-name';
+$GLOBALS['product_readback_mode'] = 'success';
+$ignored = $adapter->productUpdate(array('id'=>101, 'name'=>'Not persisted'),array('dry_run'=>false));
+if (false !== ($ignored['readback_verified'] ?? null)
+    || ($ignored['fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make($ignored['after'])
+    || 'Original product' !== $ignored['after']['name']) {
+    throw new RuntimeException('Ignored product update produced a false verified receipt.');
+}
+$GLOBALS['product_saved'] = null;
+$GLOBALS['product_save_mode'] = 'success';
 $GLOBALS['product_readback_mode'] = 'wrong-initial-id';
 foreach (array(true, false) as $dryRun) {
     $beforeCalls = $GLOBALS['product_save_calls'];

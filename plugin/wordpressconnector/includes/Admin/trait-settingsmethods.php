@@ -253,15 +253,10 @@ trait SettingsMethods {
 			return;
 		}
 
-		if ( self::single_connection_profile() ) {
-			$this->render_single_connection();
-			return;
-		}
-
-		$paired = (bool) SitePairing::pairedAdministratorId();
-		$oauth  = NativeOAuthServer::is_enabled();
-		$legacy = $this->legacy_bridge_active();
-		$checks = array(
+		$paired  = (bool) SitePairing::pairedAdministratorId();
+		$managed = class_exists( OutboundReadAdmin::class ) && OutboundReadAdmin::available();
+		$legacy  = $this->legacy_bridge_active();
+		$checks  = array(
 			__( 'WordPress 6.4 or newer', 'wordpressconnector' ) => version_compare( get_bloginfo( 'version' ), '6.4', '>=' ),
 			__( 'PHP 7.4 or newer', 'wordpressconnector' ) => version_compare( PHP_VERSION, '7.4', '>=' ),
 			__( 'PHP OpenSSL extension', 'wordpressconnector' ) => extension_loaded( 'openssl' ),
@@ -270,11 +265,9 @@ trait SettingsMethods {
 		);
 
 		echo '<div class="wrap wpconnector-admin">';
-		echo '<header class="wpconnector-header"><div class="wpconnector-brand"><span class="wpconnector-brand-mark" aria-hidden="true"><span class="dashicons dashicons-admin-links"></span></span><div>';
-		echo '<p class="wpconnector-eyebrow">' . esc_html__( 'Connections and site access', 'wordpressconnector' ) . '</p>';
-		echo '<div class="wpconnector-title-row"><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1><span class="wpconnector-version">' . esc_html( WPCONNECTOR_VERSION ) . '</span></div>';
-		echo '<p>' . esc_html__( 'Manage ChatGPT and GitHub access without leaving your WordPress dashboard.', 'wordpressconnector' ) . '</p>';
-		echo '</div></div><a class="button button-primary" href="#wpconnector-chatgpt">' . esc_html__( 'Manage ChatGPT', 'wordpressconnector' ) . '</a></header>';
+		echo '<h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
+		/* translators: %s: plugin version. */
+		echo '<p class="description">' . esc_html( sprintf( __( 'Versie %s', 'wordpressconnector' ), WPCONNECTOR_VERSION ) ) . '</p>';
 
 		if ( $legacy ) {
 			echo '<div class="notice notice-warning inline"><p><strong>' . esc_html__( 'Legacy Elementor JSON Bridge detected.', 'wordpressconnector' ) . '</strong> ';
@@ -290,19 +283,22 @@ trait SettingsMethods {
 		echo '</nav></div>';
 
 		echo '<div class="wpconnector-panels">';
-		echo '<section id="wpconnector-overview" class="wpconnector-panel" aria-labelledby="wpconnector-heading-overview">';
-		$this->render_overview( $paired, $oauth, $checks );
-		echo '</section>';
 		echo '<section id="wpconnector-chatgpt" class="wpconnector-panel" aria-labelledby="wpconnector-heading-chatgpt">';
-		echo '<h2 id="wpconnector-heading-chatgpt">' . esc_html__( 'ChatGPT connection', 'wordpressconnector' ) . '</h2>';
-		echo '<p class="description">' . esc_html__( 'Use WordPress-hosted OAuth to connect ChatGPT. Read-only access is the default; staging file edits require separate OAuth consent and server approval.', 'wordpressconnector' ) . '</p>';
-		$this->render_connection_recovery_guide();
+		echo '<h2 id="wpconnector-heading-chatgpt">' . esc_html__( 'Verbinding en toegang', 'wordpressconnector' ) . '</h2>';
+		$this->render_connections();
 		echo '</section>';
-		echo '<section id="wpconnector-github" class="wpconnector-panel" aria-labelledby="wpconnector-heading-github">';
-		$this->render_github_panel( $paired );
+		echo '<section id="wpconnector-management" class="wpconnector-panel" aria-labelledby="wpconnector-heading-management">';
+		$this->render_management_panel();
 		echo '</section>';
 		echo '<section id="wpconnector-advanced" class="wpconnector-panel" aria-labelledby="wpconnector-heading-advanced">';
-		$this->render_advanced_panel( $checks, $legacy );
+		$this->render_advanced_panel( $checks, $legacy, $managed || self::single_connection_profile() );
+		if ( self::single_connection_profile() || $managed ) {
+			$this->render_retained_github_approval();
+		} else {
+			echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'GitHub Actions', 'wordpressconnector' ) . '</summary>';
+			$this->render_github_panel( $paired );
+			echo '</details>';
+		}
 		echo '</section>';
 		echo '</div></div>';
 	}
