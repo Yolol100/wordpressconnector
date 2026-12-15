@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "site_url": "https://test.vroomrijscholen.nl",
+  "request_id": "wa-vroom-staging-12037-apply-20261215",
+  "action": "connector.update.apply",
+  "payload": {},
+  "dry_run": false,
+  "confirm": true,
+  "expected_fingerprint": "95bda46f90641a48512a2c7bb9ee0d919de0f6b2fe7fe540f3c14ae5b01f8519"
+}
