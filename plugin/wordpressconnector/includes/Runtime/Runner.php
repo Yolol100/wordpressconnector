@@ -11,7 +11,6 @@ namespace Webactueel\WordPressConnector\Runtime;
 
 use RuntimeException;
 use Throwable;
-use Webactueel\WordPressConnector\Security\OutboundManagementWrite;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Security\ReleaseApproval;
 use Webactueel\WordPressConnector\Support\Fingerprint;
@@ -581,7 +580,7 @@ final class Runner {
 		if ( ! empty( $context['management_rollback'] ) ) {
 			// Restore only the recorded action named in the signed job.
 			$source_action   = $context['management_rollback_action'] ?? 'site.identity.update';
-			$restore_action  = is_string( $source_action ) ? ( OutboundManagementWrite::MANAGEMENT_RESTORE_ACTIONS[ $source_action ] ?? null ) : null;
+			$restore_action  = is_string( $source_action ) ? ( Policy::MANAGEMENT_RESTORE_ACTIONS[ $source_action ] ?? null ) : null;
 			$operations      = $rollback['payload']['operations'] ?? null;
 			$recorded_action = $operations[0]['action'] ?? null;
 			if ( ! preg_match( '/^management-exec-[a-f0-9]{32}\z/', $request_id ) ||

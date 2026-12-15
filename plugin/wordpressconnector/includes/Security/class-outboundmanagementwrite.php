@@ -22,12 +22,6 @@ use Webactueel\WordPressConnector\Support\Fingerprint;
 final class OutboundManagementWrite {
 	public const ACTION = 'site.identity.update';
 
-	/** Exact write-to-restore bindings supported by the signed central queue. */
-	public const MANAGEMENT_RESTORE_ACTIONS = array(
-		'site.identity.update' => 'site.identity.restore',
-		'yoast.snippet.update' => 'yoast.snippet.restore',
-	);
-
 	/**
 	 * Check a fingerprint without accepting an alternate format.
 	 *

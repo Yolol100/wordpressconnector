@@ -170,7 +170,7 @@ final class OutboundManagementRead {
 					);
 					if ( ! self::hex( $job['rollback_of'] ) || 'apply' !== ( $job['mode'] ?? null ) ||
 						true !== ( $job['confirm'] ?? null ) || ! is_string( $action ) ||
-						! isset( OutboundManagementWrite::MANAGEMENT_RESTORE_ACTIONS[ $action ] ) ||
+						! isset( Policy::MANAGEMENT_RESTORE_ACTIONS[ $action ] ) ||
 						$expected !== $payload ) {
 						return null;
 					}
@@ -554,6 +554,7 @@ final class OutboundManagementRead {
 					$id = 'management-exec-' . $job['job'];
 					if ( isset( $job['rollback_of'] ) ) {
 						$rollback_context = array( 'management_rollback' => true );
+
 						$rollback_context['management_rollback_action'] = $job['payload']['operations'][0]['action'];
 
 						$data = $runner->run(
