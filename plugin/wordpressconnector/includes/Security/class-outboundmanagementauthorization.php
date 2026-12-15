@@ -136,10 +136,45 @@ final class OutboundManagementAuthorization {
 		if ( null === $context || ! is_admin() || ! current_user_can( 'manage_options' ) ) {
 			return array();
 		}
+		return self::selection_snapshot( $registry, $context );
+	}
+
+	/**
+	 * Describe the complete eligible profile before a new connection is established.
+	 * This is an owner-form snapshot only; it cannot create any authorization.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @return array Exact action names and form fingerprint.
+	 */
+	public static function connection_selection( Registry $registry ): array {
+		$origin = OutboundLocalAuthorization::origin();
+		if ( '' === $origin || ! OutboundReadClient::setup_available() || ! is_admin() ||
+			! current_user_can( 'manage_options' ) || ! defined( 'WPCONNECTOR_VERSION' ) ||
+			( defined( 'WPCONNECTOR_OUTBOUND_MANAGEMENT_ENABLED' ) && true !== WPCONNECTOR_OUTBOUND_MANAGEMENT_ENABLED ) ) {
+			return array();
+		}
+		return self::selection_snapshot(
+			$registry,
+			array(
+				'purpose' => 'connect_management',
+				'site'    => $origin,
+				'version' => WPCONNECTOR_VERSION,
+			)
+		);
+	}
+
+	/**
+	 * Build a nonce-bound owner snapshot using the exact installed descriptors.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @param array    $context Form-specific scope.
+	 * @return array
+	 */
+	private static function selection_snapshot( Registry $registry, array $context ): array {
 		$eligible = array();
-		foreach ( self::catalog( $registry ) as $name => $descriptor ) {
-			if ( ! empty( $descriptor['eligible'] ) ) {
-				unset( $descriptor['eligible'] );
+		$owner    = get_current_user_id();
+		foreach ( $registry->catalog() as $name => $descriptor ) {
+			if ( self::eligible( $descriptor, $owner, (string) $name ) ) {
 				$fingerprint = self::fingerprint( $descriptor );
 				if ( '' === $fingerprint ) {
 					return array();
@@ -215,6 +250,23 @@ final class OutboundManagementAuthorization {
 	}
 
 	/**
+	 * Preserve an existing, unexpired exact grant across reviewed compatible releases.
+	 * Releases 1.20.36 and 1.20.37 to 1.20.38 change the connection UI and
+	 * grant synchronization, not the registered native action implementations.
+	 * Unknown releases remain version-bound and every action fingerprint, owner,
+	 * capability, policy, site binding and original expiry is still checked below.
+	 * This neither rewrites nor renews the stored grant.
+	 *
+	 * @param mixed  $approved_version Version in the original owner grant.
+	 * @param string $current_version Installed connector version.
+	 * @return bool Whether this exact version transition is reviewed.
+	 */
+	private static function compatible_grant_version( $approved_version, string $current_version ): bool {
+		return $approved_version === $current_version ||
+			( '1.20.38' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37' ), true ) );
+	}
+
+	/**
 	 * Validate the current exact local grant and return its epoch and owner.
 	 * This is only one input to a trusted native port, never an execution
 	 * decision. The port still needs independently authenticated central and
@@ -236,6 +288,9 @@ final class OutboundManagementAuthorization {
 			return null;
 		}
 		foreach ( $context as $key => $value ) {
+			if ( 'version' === $key && self::compatible_grant_version( $record['version'] ?? null, $value ) ) {
+				continue;
+			}
 			if ( ( $record[ $key ] ?? null ) !== $value ) {
 				return null;
 			}

@@ -41,7 +41,7 @@ namespace {
 	use Webactueel\WordPressConnector\Security\OutboundManagementRead as ManagementRead;
 	use Webactueel\WordPressConnector\Runtime\Runner;
 	use Webactueel\WordPressConnector\Runtime\Registry;
-	define( 'WPCONNECTOR_VERSION', 'fixture' );
+	define( 'WPCONNECTOR_VERSION', '1.20.38' );
 	$root = dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/';
 	require $root . 'Security/Policy.php';
 	require $root . 'Runtime/class-registry.php';
@@ -96,6 +96,16 @@ namespace {
 	try { Policy::assertOptionKeyAllowed( Grant::OPTION ); } catch ( RuntimeException $e ) { $blocked = true; }
 	check_grant( $blocked, 'Generic option access cannot modify owner authorization' );
 	check_grant( null === Grant::authorization( $r, 'post.list' ), 'Existing read grant never implies management' );
+	$initialProfile = Grant::connection_selection( $r );
+	check_grant( array( 'post.list', 'post.update' ) === $initialProfile['actions'] && ! Grant::has_consent(), 'Initial connection displays a complete eligible profile without creating a grant' );
+	$originalBinding = $GLOBALS['binding'];
+	$GLOBALS['binding'] = '';
+	check_grant( $initialProfile === Grant::connection_selection( $r ) && array() === Grant::bulk_selection( $r ), 'Profile snapshot may be shown before binding but no standing authorization can be saved' );
+	$GLOBALS['binding'] = $originalBinding;
+	check_grant( $initialProfile['fingerprint'] !== Grant::connection_selection( fixture_registry( true ) )['fingerprint'], 'Initial owner form detects descriptor changes before callback' );
+	$GLOBALS['admin'] = false;
+	check_grant( array() === Grant::connection_selection( $r ), 'No unattended consent snapshot' );
+	$GLOBALS['admin'] = true;
 	$catalog = Grant::catalog( $r );
 	check_grant( count( $catalog ) === 5 && $catalog['post.update']['eligible'] && ! $catalog['secret.read']['eligible'] && ! $catalog['system.update']['eligible'] && ! isset( $catalog['post.update']['handler'] ), 'Actual registry projection, no handler export, separate high risk' );
 	$bulk = Grant::bulk_selection( $r );
@@ -148,6 +158,17 @@ namespace {
 	$GLOBALS['options'][ Grant::OPTION ]['expires_at'] = time() - 1;
 	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Expired grant denied' );
 	$GLOBALS['options'][ Grant::OPTION ] = $record;
+	foreach ( array( '1.20.36', '1.20.37' ) as $compatible_version ) {
+		$GLOBALS['options'][ Grant::OPTION ]['version'] = $compatible_version;
+		$original_grant = $GLOBALS['options'][ Grant::OPTION ];
+		check_grant( is_array( Grant::authorization( $r, 'post.list' ) ) && is_array( Grant::authorization( $r, 'post.update' ) ), 'Reviewed upgrade preserves the exact original grant' );
+		check_grant( $original_grant === $GLOBALS['options'][ Grant::OPTION ], 'Compatible version does not rotate or extend stored consent' );
+		check_grant( null === Grant::authorization( fixture_registry( true ), 'post.update' ), 'Descriptor drift still denied across reviewed upgrade' );
+		check_grant( null === Grant::authorization( $r, 'filesystem.write_text' ), 'Compatible upgrade cannot add an action' );
+		$GLOBALS['options'][ Grant::OPTION ]['expires_at'] = time() - 1;
+		check_grant( null === Grant::authorization( $r, 'post.update' ), 'Compatible upgrade cannot revive expired approval' );
+		$GLOBALS['options'][ Grant::OPTION ] = $record;
+	}
 	$GLOBALS['options'][ Grant::OPTION ]['version'] = 'old';
 	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Changed plugin version denied until explicit renewal' );
 	check_grant( Grant::revoke() && null === Grant::authorization( $r, 'post.update' ), 'Revocation denies immediately' );
@@ -376,12 +397,37 @@ namespace {
 	$last = end( $GLOBALS['fixture_messages'] );
 	check_grant( $messages + 1 === count( $GLOBALS['fixture_messages'] ) && 'revoke' === $last['kind'] && $previous['epoch'] === $last['epoch'], 'Previous epoch retired through existing signed route' );
 	$next = $GLOBALS['options'][ Grant::OPTION ];
+	$beforeSync = count( $GLOBALS['fixture_messages'] );
+	$callsBeforeSync = $GLOBALS['fixture_calls'];
+	check_grant( ManagementRead::synchronize( $extended_registry ), 'Existing explicit profile is immediately synchronized' );
+	$notice = end( $GLOBALS['fixture_messages'] );
+	check_grant( $beforeSync + 1 === count( $GLOBALS['fixture_messages'] ) && 'announce' === $notice['kind'] && $next['epoch'] === $notice['epoch'] && array( 'filesystem.inspect', 'post.list' ) === $notice['actions'], 'Announcement contains only exact current actions and epoch' );
+	check_grant( $callsBeforeSync === $GLOBALS['fixture_calls'] && $next === $GLOBALS['options'][ Grant::OPTION ], 'Synchronization executes nothing and does not replace consent' );
+	$GLOBALS['admin'] = false;
+	check_grant( ! ManagementRead::synchronize( $extended_registry ), 'Manual synchronization is owner-only' );
+	$GLOBALS['admin'] = true;
 	check_grant( $previous['epoch'] !== $next['epoch'] && null !== Grant::authorization( $extended_registry, 'post.list' ) && null === Grant::authorization( $extended_registry, 'acf.field_groups' ), 'Only explicitly selected current actions retained' );
 	check_grant( $previous['binding'] === $next['binding'] && $previous['read'] === $next['read'], 'No new connection or read authorization required' );
 	$GLOBALS['fixture_revoke_code'] = 403;
 	check_grant( 'local_revoked' === ManagementRead::save_selection( $extended_registry, array( 'acf.field_groups' ) ), 'No fresh grant when central retirement is unconfirmed' );
 	check_grant( ! Grant::has_consent() && null === Grant::authorization( $extended_registry, 'acf.field_groups' ), 'Failed retirement cannot widen grant' );
 	unset( $GLOBALS['fixture_revoke_code'] );
+	// The callback helper receives only the exact nonce/session-bound profile
+	// snapshot, not a remote-supplied action list. Exercise the real save path.
+	require $root . 'Admin/class-outboundreadadmin.php';
+	$adminClass = \Webactueel\WordPressConnector\Admin\OutboundReadAdmin::class;
+	$property = new ReflectionProperty( $adminClass, 'registry' );
+	$property->setAccessible( true );
+	$property->setValue( null, $extended_registry );
+	$finish = new ReflectionMethod( $adminClass, 'finish_management' );
+	$finish->setAccessible( true );
+	check_grant( 'connected' === $finish->invoke( null, '' ) && ! Grant::has_consent(), 'Legacy read-only callback never creates management permission' );
+	$intent = Grant::connection_selection( $extended_registry );
+	check_grant( 'management_unavailable' === $finish->invoke( null, str_repeat( '0', 64 ) ) && ! Grant::has_consent(), 'Changed or invalid profile snapshot cannot authorize' );
+	$before = $GLOBALS['fixture_calls'];
+	check_grant( 'management_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit first connection saves and announces the exact profile' );
+	check_grant( $before === $GLOBALS['fixture_calls'] && array_keys( Grant::approved_actions( $extended_registry ) ) === $intent['actions'], 'Combined connection does not run native actions or add unapproved rights' );
+	check_grant( Grant::revoke(), 'Retire isolated fixture grant' );
 	echo "PASS: extended signed read-only inventory for builders, filesystem, posts, ACF and WooCommerce; exact fixed queries, restricted output, protected objects excluded\n";
 	echo "PASS: one-form explicit management selection, unchanged no-op, old epoch retirement, failed retirement denial\n";
 }

@@ -52,11 +52,11 @@ final class OutboundManagementRead {
 	 * @return mixed
 	 */
 	private static function send( string $kind, array $scope, array $fields, string $site_key ) {
-		if ( ! in_array( $kind, array( 'poll', 'result', 'revoke' ), true ) || 64 !== strlen( $site_key ) ) {
+		if ( ! in_array( $kind, array( 'poll', 'announce', 'result', 'revoke' ), true ) || 64 !== strlen( $site_key ) ) {
 			return null;
 		}
 		$body = wp_json_encode( $scope + $fields + array( 'ts' => time() ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 264192 : ( 'poll' === $kind ? 32768 : 2048 ) ) ) {
+		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 264192 : ( in_array( $kind, array( 'poll', 'announce' ), true ) ? 32768 : 2048 ) ) ) {
 			return null;
 		}
 		$proof = sodium_bin2base64( sodium_crypto_sign_detached( self::DOMAIN . "\n" . $kind . "\n" . $body, $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
@@ -75,6 +75,48 @@ final class OutboundManagementRead {
 				'limit_response_size' => 'poll' === $kind ? 264192 : 2048,
 			)
 		);
+	}
+
+	/**
+	 * Immediately synchronize an existing owner-approved profile.
+	 * This signed announcement can never claim a job or invoke Runner.
+	 * Normal cron remains responsible for subsequent work and retry.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @return bool Whether the central service acknowledged the current grant.
+	 */
+	public static function synchronize( Registry $registry ): bool {
+		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || ! OutboundReadClient::setup_available() ) {
+			return false;
+		}
+		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
+		$grants                        = self::active( $registry );
+		if ( ! $grants || ! self::hex( $binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
+			return false;
+		}
+		$first = reset( $grants );
+		try {
+			$reply = self::send(
+				'announce',
+				array(
+					'aud'   => OutboundReadProtocol::audience(),
+					'site'  => OutboundLocalAuthorization::origin(),
+					'grant' => $binding,
+				),
+				array(
+					'nonce'       => bin2hex( random_bytes( 16 ) ),
+					'epoch'       => $first['epoch'],
+					'consent_exp' => $first['expires_at'],
+					'actions'     => array_keys( $grants ),
+				),
+				$site_key
+			);
+			return is_array( $reply ) && 204 === wp_remote_retrieve_response_code( $reply ) &&
+				self::active( $registry ) === $grants;
+		} catch ( Throwable $error ) {
+			return false;
+		}
 	}
 
 	/**

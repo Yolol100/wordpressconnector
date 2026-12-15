@@ -373,13 +373,22 @@ try {
   assert.equal((await managementLogin()).handle,undefined);assert.equal(await centralWrite(secondSite),0);
   await assert.rejects(setup.managementGrantPreview(temporary,pilotOrigin));
   const epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;
-  const localPoll=async actions=>{
-    const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),epoch,consent_exp:expiry,actions});
-    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\npoll\n'+data));
-    const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/poll',{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
-    assert.equal(response.status,204);
+  const localPoll=async (actions,kind='poll',ts=Math.floor(Date.now()/1000),expected=204)=>{
+    const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts,epoch,consent_exp:expiry,actions});
+    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\n'+kind+'\n'+data));
+    const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
+    assert.equal(response.status,expected);
   };
-  await localPoll(['connector.batch','site.identity.update']);
+  const profile=['connector.batch','site.identity.update','acf.field_groups'],announcedAt=Math.floor(Date.now()/1000);
+  await localPoll(profile,'announce',announcedAt);
+  assert.equal(await centralWrite(secondSite),0);
+  const pendingManagement=nonce();
+  await bd.prepare("INSERT INTO outbound_management_read_jobs(id,binding_id,epoch,action,expires_at,state) VALUES(?,?,?,'acf.field_groups',?,'queued')").bind(pendingManagement,secondBinding.id,epoch,expiry).run();
+  await localPoll(profile,'announce',announcedAt+1);
+  assert.deepEqual(await bd.prepare('SELECT state,lease,lease_until FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).first(),{state:'queued',lease:null,lease_until:null});
+  await localPoll(profile,'announce',announcedAt+1,403);
+  assert.equal(await centralWrite(secondSite),0);
+  await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();
   const consent=await managementLogin();assert.ok(consent.handle);assert.match(consent.content,/Verleen centrale productieschrijfrechten/);
   assert.equal((await submitOwner(consent,'approve',pilotOrigin)).status,403);assert.equal(await centralWrite(secondSite),0);
   assert.equal((await submitOwner(consent)).status,200);assert.equal(await centralWrite(secondSite),1);assert.equal(await centralWrite(brSite),0);
