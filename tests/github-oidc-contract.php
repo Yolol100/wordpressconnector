@@ -314,7 +314,8 @@ try {
         'repository'=>'Yolol100/webactueel-wordpress-control-plane',
         'repository_id'=>'1496408450',
         'repository_visibility'=>'private',
-        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+        'ref'=>'refs/heads/oidc-runtime-v1',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
         'workflow_sha'=>str_repeat('0', 40),
     )))));
     fwrite(STDERR,"Private control-plane accepted an unpinned workflow SHA.\n");exit(1);
@@ -347,8 +348,9 @@ try{
         'repository'=>'Yolol100/webactueel-wordpress-control-plane',
         'repository_id'=>'1496408450',
         'repository_visibility'=>'public',
-        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+        'ref'=>'refs/heads/oidc-runtime-v1',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
+    'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
     )))));
     fwrite(STDERR,"Private control-plane accepted public visibility.\n");exit(1);
 }catch(RuntimeException $e){if(false===strpos($e->getMessage(),'visibility'))throw $e;}
