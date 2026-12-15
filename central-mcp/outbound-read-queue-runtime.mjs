@@ -233,7 +233,8 @@ try {
   const sessions=(await readFile(new URL('./schema-enrollment.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(Boolean);
   const managementMigration=[];
   for(const name of ['schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
-    managementMigration.push(...(await readFile(new URL('./'+name,import.meta.url),'utf8')).split('-- @statement'));
+    managementMigration.push(...(await readFile(new URL('./'+name,import.meta.url),'utf8')).split('-- @statement')
+      .map(sql=>sql.split(/\r?\n/).filter(line=>!line.trimStart().startsWith('--')).join('\n').trim()).filter(Boolean));
   for(const sql of [...base,...migration,...pinMigration,...originMigration,...sessions,...managementMigration])await bd.prepare(sql.trim()).run();
   await pin(bd,STAGING.tenant,pilotOrigin,pilotPk);
   await bd.prepare('INSERT INTO outbound_origin_approvals(origin,tenant_id,active) VALUES(?,?,1)').bind(secondOrigin,STAGING.tenant).run();

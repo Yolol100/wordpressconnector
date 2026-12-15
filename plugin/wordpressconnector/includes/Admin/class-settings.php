@@ -246,6 +246,12 @@ final class Settings {
 		$status   = 'unavailable';
 		if ( 'revoke' === $decision ) {
 			$status = OutboundManagementRead::revoke();
+		} elseif ( 'approve_all' === $decision ) {
+			$bulk = OutboundManagementAuthorization::bulk_selection( $this->registry );
+			if ( $bulk ) {
+				check_admin_referer( 'wpconnector_management_all:' . $bulk['fingerprint'], 'wpconnector_management_all_nonce' );
+				$status = OutboundManagementRead::save_selection( $this->registry, $bulk['actions'] );
+			}
 		} elseif ( 'approve' === $decision && isset( $_POST['wpconnector_management_actions'] ) && is_array( $_POST['wpconnector_management_actions'] ) ) {
 			$actions = array_map( 'sanitize_text_field', wp_unslash( $_POST['wpconnector_management_actions'] ) );
 			$status  = OutboundManagementRead::save_selection( $this->registry, $actions );
@@ -267,7 +273,7 @@ final class Settings {
 			return;
 		}
 		echo '<div class="wpconnector-card"><h3>' . esc_html__( 'Centrale beheerrechten', 'wordpressconnector' ) . '</h3>';
-		echo '<p>' . esc_html__( 'Kies de gewenste beheeracties en sla ze in één keer op. Ongewijzigde geldige rechten blijven behouden. Bij een gewijzigde selectie worden de oude rechten eerst ingetrokken en de nieuwe opgeslagen. Toestemming geldt maximaal 30 dagen en blijft afhankelijk van de centrale verbinding en WordPress-rechten.', 'wordpressconnector' ) . '</p>';
+		echo '<p>' . esc_html__( 'Sta alle beschikbare beheeracties in één keer toe, of kies hieronder afzonderlijke acties. De bestaande WordPress-rechten en expliciete instellingen voor gevoelige acties en systeemupdates blijven gelden. Ongewijzigde geldige rechten blijven behouden. Bij een gewijzigde selectie worden de oude rechten eerst ingetrokken en de nieuwe opgeslagen. Toestemming geldt maximaal 30 dagen en blijft afhankelijk van de centrale verbinding en WordPress-rechten.', 'wordpressconnector' ) . '</p>';
 		$status = isset( $_GET['wpconnector_management_status'] ) && is_string( $_GET['wpconnector_management_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_management_status'] ) ) : '';
 		if ( isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'wpconnector_management_status:' . $status ) ) {
 			$messages = array(
@@ -286,6 +292,15 @@ final class Settings {
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( 'wpconnector_management_read:' . OutboundManagementAuthorization::revocation_epoch() );
 		echo '<input type="hidden" name="action" value="wpconnector_management_read">';
+		$bulk = OutboundManagementAuthorization::bulk_selection( $this->registry );
+		if ( $bulk ) {
+			wp_nonce_field( 'wpconnector_management_all:' . $bulk['fingerprint'], 'wpconnector_management_all_nonce', false );
+			printf(
+				'<p><strong>%s</strong></p>',
+				esc_html( sprintf( /* translators: %d: number of eligible management actions. */ __( '%d beschikbare beheeracties kunnen in één keer worden toegestaan. De lijst hieronder toont de exacte acties.', 'wordpressconnector' ), count( $bulk['actions'] ) ) )
+			);
+			echo '<p><button name="wpconnector_management_decision" value="approve_all" class="button button-primary">' . esc_html__( 'Alle beschikbare beheerrechten toestaan', 'wordpressconnector' ) . '</button></p>';
+		}
 		$read_labels = array(
 			'connector.discover'       => __( 'Beschikbaarheid en versies van Gutenberg, Elementor, ACF en WooCommerce.', 'wordpressconnector' ),
 			'filesystem.inspect'       => __( 'Bestandsrechten en leeslimiet; geen bestandsinhoud.', 'wordpressconnector' ),

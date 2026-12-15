@@ -694,3 +694,9 @@ The same page explicitly revokes central writes. No OAuth scope, local action gr
 write feature flag, WordPress mutation or other site permission is created by
 this browser route. Existing recovery, per-request confirmation and native action
 eligibility remain mandatory.
+
+The WordPress settings screen also offers `Alle beschikbare beheerrechten toestaan`.
+This explicit owner form computes the entire currently eligible catalog on the server,
+binds the nonce to the owner, site binding and exact descriptors, and delegates to
+existing local consent storage. The action does not enable disabled high-risk flags,
+add future actions automatically or grant permissions on plugin activation or update.
