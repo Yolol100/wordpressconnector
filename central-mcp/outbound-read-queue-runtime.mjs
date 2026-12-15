@@ -380,7 +380,7 @@ try {
   };
   const localRevoke=async()=>{
     const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),epoch});
-    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\\nrevoke\\n'+data));
+    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\nrevoke\n'+data));
     const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/revoke',{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
     assert.equal(response.status,204);
   };
