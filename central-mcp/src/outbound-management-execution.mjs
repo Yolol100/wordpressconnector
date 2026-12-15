@@ -2,7 +2,7 @@
 // ChatGPT never sends a native action directly to WordPress: the resource validates
 // domain scopes and grants, encrypts a bounded intent, then signs a one-use job for
 // the WordPress cron Runner. Unknown writes are never re-leased or retried.
-import {STAGING,STAGING_MANAGEMENT_EXECUTION_ORIGINS} from '../staging-config.mjs';
+import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
@@ -29,7 +29,7 @@ const MAX_REQUEST=262144,FRESH=1800,TTL=1800;
 export function managementExecutionReady(env){
  return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&
   env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
-  STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN);
+  managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN);
 }
 export function managementExecutionWriteReady(env){
  return managementExecutionReady(env)&&env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&
@@ -68,7 +68,7 @@ function scopeChallenge(scopes){
 }
 async function selected(env,actor,siteUrl,domainKey,mode,operations){
  if(!managementExecutionReady(env)||siteUrl!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||
-  !STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(siteUrl)||!record(actor)||actor.tenantId!==STAGING.tenant)throw deny();
+  !managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)||!record(actor)||actor.tenantId!==STAGING.tenant)throw deny();
  assertReadPrincipal(actor);
  const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
  if(!domain)throw deny();

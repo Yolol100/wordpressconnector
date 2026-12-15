@@ -207,8 +207,8 @@ test('optional inventory OAuth scope is default-off, exact existing app client o
  assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base));
 });
 
-test('signed generic execution binds confirmation, real preview receipt, kill switch and unknown-write guard',async t=>{
- const origin='https://test.vroomrijscholen.nl';
+for(const production of [false,true])test('signed generic execution binds confirmation, real preview receipt, kill switch and unknown-write guard ('+(production?'production opt-in':'staging')+')',async t=>{
+ const origin=production?'https://owner-production.example.org':'https://test.vroomrijscholen.nl';
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
  for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
   db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
@@ -229,6 +229,7 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
   REGISTRY:registry,OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
   OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
+  ...(production?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin}:{}),
   OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin,OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
   OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},OUTBOUND_READ_RESULT_KEY:{get:async()=>cipher}};
  run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",siteId,STAGING.tenant,origin);
@@ -291,6 +292,15 @@ test('signed generic execution binds confirmation, real preview receipt, kill sw
  const collected=await call('content',ops,'preview',{request_id:'fixture-preview-001',job_id:preview.job_id});
  assert.equal(collected.status,'preview_ready');
  const applyInput={request_id:'fixture-preview-001',preview_id:preview.job_id,confirm:true};
+ if(production){
+  delete env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
+  await assert.rejects(call('content',ops,'apply',applyInput));
+  env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN=origin;
+  run('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?',siteId);
+  await assert.rejects(call('content',ops,'apply',applyInput));
+  run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+  await assert.rejects(managementExecutionTool(env,scoped('content',ops,'preview'),'content',{site_url:'https://other.example.org',request_id:'wrong-origin-001',operations:ops},'preview'));
+ }
  // Legacy queue and general queue share the same atomic origin write gate.
  const legacyId='9'.repeat(32);
  run("INSERT INTO outbound_management_write_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,request_id,expires_at,state) VALUES(?,?,?,?,?,?,?,?,?,'unknown')",legacyId,binding,epoch,origin,STAGING.tenant,subject,siteId,'legacy-unresolved-fixture',stamp()+3600);

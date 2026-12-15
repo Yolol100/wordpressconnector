@@ -1,7 +1,7 @@
 // First bounded native mutation, sharing the existing signed management poll.
 // The current registry write grant, local standing action grant, dedicated
 // OAuth scope and explicit confirmed fingerprint are all independently needed.
-import {STAGING} from '../staging-config.mjs';
+import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
@@ -22,6 +22,10 @@ const aad=(r)=>enc.encode(JSON.stringify([domain,r.binding_id,r.epoch,r.id,r.ori
 const permission="EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=w.binding_id AND b.origin=w.origin AND b.tenant_id=w.tenant_id AND b.subject=w.subject AND b.site_id=w.site_id AND g.epoch=w.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.write_granted=1 AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='site.identity.update'))";
 const pollAttempt="EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=w.binding_id AND g.epoch=w.epoch AND g.attempt=?)";
 
+function writeOriginAllowed(env,origin){
+ return env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===undefined||
+  (env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&origin===env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN&&managementExecutionOriginAllowed(origin,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN));
+}
 export function managementWriteReady(env){
  return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1';
 }
@@ -37,7 +41,7 @@ function fieldsOk(fields){
 export const validManagementWritePayload=p=>exact(p,['fields','expected_fingerprint'])&&fieldsOk(p.fields)&&hex(p.expected_fingerprint);
 
 async function selected(env,actor,origin){
- if(!managementWriteReady(env))throw deny();
+ if(!managementWriteReady(env)||!writeOriginAllowed(env,origin))throw deny();
  assertReadPrincipal(actor);
  if(actor.tenantId!==STAGING.tenant)throw deny();
  const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,origin);
@@ -99,7 +103,7 @@ export async function managementWriteTool(env,actor,input){
 // Called only after the shared sender boundary has authenticated a fresh,
 // exact site poll and durably claimed its timestamp. Never re-lease a write.
 export async function dispatchManagementWrite(env,v,attempt,lease,resultKey){
- if(!managementWriteReady(env)||!v.actions.includes(MANAGEMENT_WRITE_ACTION))return null;
+ if(!managementWriteReady(env)||!writeOriginAllowed(env,v.site)||!v.actions.includes(MANAGEMENT_WRITE_ACTION))return null;
  const db=env.REGISTRY,t=now();
  const r=await db.prepare("SELECT w.* FROM outbound_management_write_jobs w WHERE w.binding_id=? AND w.epoch=? AND w.origin=? AND w.state='queued' AND w.expires_at>? AND "+permission+" AND "+pollAttempt)
   .bind(v.grant,v.epoch,v.site,t,t,t-FRESH,attempt).first();
@@ -112,7 +116,7 @@ export async function dispatchManagementWrite(env,v,attempt,lease,resultKey){
  return {aud:v.aud,site:v.site,grant:v.grant,nonce:v.nonce,epoch:v.epoch,job:r.id,lease,exp:deadline,action:MANAGEMENT_WRITE_ACTION,payload};
 }
 export async function submitManagementWrite(env,v){
- if(!managementWriteReady(env)||v.action!==MANAGEMENT_WRITE_ACTION||!hex(v.job,32)||!hex(v.lease,32))return false;
+ if(!managementWriteReady(env)||!writeOriginAllowed(env,v.site)||v.action!==MANAGEMENT_WRITE_ACTION||!hex(v.job,32)||!hex(v.lease,32))return false;
  const db=env.REGISTRY,t=now();
  const r=await db.prepare("SELECT w.* FROM outbound_management_write_jobs w WHERE w.id=? AND w.binding_id=? AND w.epoch=? AND w.origin=? AND w.state='dispatched' AND w.lease=? AND w.expires_at>? AND "+permission)
   .bind(v.job,v.grant,v.epoch,v.site,v.lease,t,t,t-FRESH).first();

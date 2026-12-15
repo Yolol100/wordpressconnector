@@ -650,9 +650,13 @@ Grant revocation, loss of read permission, loss of write permission, and
 removal of an approved action cancel queued work or mark in-flight work
 unknown.
 
-All new execution switches default off. The isolated candidate origin is
-pinned in code to `https://test.vroomrijscholen.nl`; production origins are
-not accepted by the execution resource or auth policy. To expose preview
+All new execution switches default off. Without a separate production pin the
+isolated candidate origin remains `https://test.vroomrijscholen.nl`. An operator
+may configure one exact independently approved production origin on the existing
+isolated app with `CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN` equal to
+`CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN`. Both Workers must have the same
+pin; mismatches, alternate sites and wildcard origins are rejected. This is a
+configuration boundary, not a site grant or local administrator consent. To expose preview
 tools in staging, the operator must set
 `CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED=true`,
 `CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED=true`,
@@ -669,5 +673,8 @@ staging write transport, central `write_granted=1`, and a current local
 WordPress action grant. None of these flags or grants is created by this
 candidate. Do not enable the write flags until the preview-only staging
 suite passes and the staging owner explicitly approves the exact actions.
-Production deployment, production grants and production WordPress data
-remain outside this change.
+The production opt-in must start with preview-only execution, verified owner
+consent for the exact local actions and independently approved central write
+permission before enabling apply. Refresh the existing ChatGPT OAuth consent;
+never mint or edit grants as a substitute for the authenticated approval.
+No deployment or production grant is created by this source change.
