@@ -286,36 +286,36 @@ $privateJwt=$token(array(
     'repository'=>'Yolol100/webactueel-wordpress-control-plane',
     'repository_id'=>'1496408450',
     'repository_visibility'=>'private',
-    'ref'=>'refs/heads/oidc-runtime-v1',
-    'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
+    'ref'=>'refs/heads/main',
+    'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
     'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
 ));
 $privateUserId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$privateJwt)));
 if(1!==$privateUserId||Policy::publicRepositoryContext()){fwrite(STDERR,"Trusted private control-plane token was not accepted as private runtime.\n");exit(1);}
 
-// The private runtime must reject the default main ref even when the workflow SHA is valid.
-try {
-    $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
-        'repository'=>'Yolol100/webactueel-wordpress-control-plane',
-        'repository_id'=>'1496408450',
-        'repository_visibility'=>'private',
-        'ref'=>'refs/heads/main',
-        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
-        'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
-    )))));
-    throw new RuntimeException('Private control-plane accepted an unpinned ref.');
-} catch (RuntimeException $error) {
-    if (false === strpos($error->getMessage(), 'claim is not trusted: ref')) throw $error;
-}
-
-// The trusted private executor is pinned to one dedicated branch and exact commit.
+// The private runtime must reject an alternate ref even when the workflow SHA is valid.
 try {
     $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
         'repository'=>'Yolol100/webactueel-wordpress-control-plane',
         'repository_id'=>'1496408450',
         'repository_visibility'=>'private',
         'ref'=>'refs/heads/oidc-runtime-v1',
-        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
+        'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
+    )))));
+    throw new RuntimeException('Private control-plane accepted an alternate ref.');
+} catch (RuntimeException $error) {
+    if (false === strpos($error->getMessage(), 'claim is not trusted: ref')) throw $error;
+}
+
+// The trusted private executor is pinned to the required main ref and exact commit.
+try {
+    $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
+        'repository'=>'Yolol100/webactueel-wordpress-control-plane',
+        'repository_id'=>'1496408450',
+        'repository_visibility'=>'private',
+        'ref'=>'refs/heads/main',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
         'workflow_sha'=>str_repeat('0', 40),
     )))));
     fwrite(STDERR,"Private control-plane accepted an unpinned workflow SHA.\n");exit(1);
@@ -348,8 +348,8 @@ try{
         'repository'=>'Yolol100/webactueel-wordpress-control-plane',
         'repository_id'=>'1496408450',
         'repository_visibility'=>'public',
-        'ref'=>'refs/heads/oidc-runtime-v1',
-        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
+        'ref'=>'refs/heads/main',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
     'workflow_sha'=>'be22e4a14d3ac0a03483819e43e592fb754d24a0',
     )))));
     fwrite(STDERR,"Private control-plane accepted public visibility.\n");exit(1);
