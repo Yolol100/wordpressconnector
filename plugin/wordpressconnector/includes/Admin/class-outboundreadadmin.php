@@ -32,6 +32,7 @@ final class OutboundReadAdmin {
 
 	public const PENDING_OPTION = 'wpconnector_outbound_connect_pending';
 
+	/** @var Registry|null The installed action registry for the owner form. */
 	private static ?Registry $registry = null;
 
 	/**

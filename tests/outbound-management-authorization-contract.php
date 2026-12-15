@@ -401,6 +401,22 @@ namespace {
 	check_grant( 'local_revoked' === ManagementRead::save_selection( $extended_registry, array( 'acf.field_groups' ) ), 'No fresh grant when central retirement is unconfirmed' );
 	check_grant( ! Grant::has_consent() && null === Grant::authorization( $extended_registry, 'acf.field_groups' ), 'Failed retirement cannot widen grant' );
 	unset( $GLOBALS['fixture_revoke_code'] );
+	// The callback helper receives only the exact nonce/session-bound profile
+	// snapshot, not a remote-supplied action list. Exercise the real save path.
+	require $root . 'Admin/class-outboundreadadmin.php';
+	$adminClass = \Webactueel\WordPressConnector\Admin\OutboundReadAdmin::class;
+	$property = new ReflectionProperty( $adminClass, 'registry' );
+	$property->setAccessible( true );
+	$property->setValue( null, $extended_registry );
+	$finish = new ReflectionMethod( $adminClass, 'finish_management' );
+	$finish->setAccessible( true );
+	check_grant( 'connected' === $finish->invoke( null, '' ) && ! Grant::has_consent(), 'Legacy read-only callback never creates management permission' );
+	$intent = Grant::connection_selection( $extended_registry );
+	check_grant( 'management_unavailable' === $finish->invoke( null, str_repeat( '0', 64 ) ) && ! Grant::has_consent(), 'Changed or invalid profile snapshot cannot authorize' );
+	$before = $GLOBALS['fixture_calls'];
+	check_grant( 'management_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit first connection saves and announces the exact profile' );
+	check_grant( $before === $GLOBALS['fixture_calls'] && array_keys( Grant::approved_actions( $extended_registry ) ) === $intent['actions'], 'Combined connection does not run native actions or add unapproved rights' );
+	check_grant( Grant::revoke(), 'Retire isolated fixture grant' );
 	echo "PASS: extended signed read-only inventory for builders, filesystem, posts, ACF and WooCommerce; exact fixed queries, restricted output, protected objects excluded\n";
 	echo "PASS: one-form explicit management selection, unchanged no-op, old epoch retirement, failed retirement denial\n";
 }
