@@ -129,7 +129,9 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     const h=hdr();h.set('location',next.href);set(h,sid,300);return new Response(null,{status:303,headers:h});
   }
   async function managementHome(r,u){
-    if(!managementBrowserReady(env)||r.method!=='GET'||(u.search&&u.search!=='?utm_source=chatgpt.com'))no();
+    if(!managementBrowserReady(env)||r.method!=='GET')no();
+    if(u.search&&u.search!=='?utm_source=chatgpt.com'&&
+       ([...u.searchParams.keys()].join(',')!=='site'||u.searchParams.get('site')!==env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN))no();
     await limit();
     const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
     await (await store()).put(state,sid,'central',now()+300000,{purpose:'management',origin,verifier});
@@ -146,14 +148,14 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     const eligible=snapshot.local!==null&&snapshot.local.expires_at*1000>now()&&snapshot.local.actions.includes('connector.batch')&&snapshot.local.actions.includes('site.identity.update');
     const intro='<p>Website: <strong>'+origin+'</strong></p><p>Centrale schrijfrechten: '+(snapshot.write_granted?'actief':'niet actief')+'</p>';
     if(!snapshot.write_granted&&!eligible){
-      const page=html(200,intro+'<p>Geen actuele, ondertekende WordPress-beheertoestemming met de vereiste acties. Open <a href="'+wp+'">WordPress Connector</a>, selecteer connector.batch, site.identity.update en de gewenste beheeracties en sla de rechten op. Start daarna deze pagina opnieuw.</p>',title);
+      const page=html(200,intro+'<p>Geen actuele, ondertekende WordPress-beheertoestemming met de vereiste acties. Open <a href="'+wp+'">WordPress Connector</a>, activeer daar het standaard beheerprofiel voor deze website. Start daarna deze pagina opnieuw.</p>',title);
       set(page.headers,'',0);return page;
     }
     if(expiry<=now())no();
     const handle=randomHex(),sid=randomHex();
     await session.put(handle,sid,'central',expiry,{purpose:'management-confirm',origin:temp.origin,credential,snapshot});
     const actionList=snapshot.local===null?'':('<details><summary>Actueel lokaal goedgekeurde acties ('+snapshot.local.actions.length+')</summary><ul>'+snapshot.local.actions.map(a=>'<li>'+escapeHtml(a)+'</li>').join('')+'</ul></details>');
-    const description=snapshot.write_granted?'<p>Intrekken blokkeert centrale schrijfacties voor deze site; lopende onzekere mutaties worden niet herhaald.</p>':'<p>Geef uitsluitend deze website centrale schrijfmachtiging. Iedere huidige en toekomstige lokale actie vereist afzonderlijke geldige WordPress-toestemming. OAuth, serverbeleid, preview, bevestiging, fingerprint en herstelvoorwaarden blijven verplicht. Deze toestemming voert geen wijziging uit en zet de uitvoerschakelaars niet aan.</p>';
+    const description=snapshot.write_granted?'<p>Intrekken blokkeert centrale schrijfacties voor deze site; lopende onzekere mutaties worden niet herhaald.</p>':'<p>Geef uitsluitend deze website centrale schrijfmachtiging. Het standaard beheerprofiel bevat alle lokaal geautoriseerde beschikbare acties. Nieuwe of gewijzigde acties vereisen een actueel eigenaarprofiel. OAuth, serverbeleid, preview, bevestiging, fingerprint en herstelvoorwaarden blijven verplicht. Deze toestemming voert geen wijziging uit en zet de uitvoerschakelaars niet aan.</p>';
     const label=snapshot.write_granted?'Trek centrale schrijfrechten in':'Verleen centrale productieschrijfrechten';
     const page=html(200,intro+description+actionList+'<form method="post" action="'+firstBrowserPaths.managementConfirm+'"><input type="hidden" name="handle" value="'+handle+'"><button name="decision" value="approve">'+label+'</button><button name="decision" value="deny">Annuleren</button></form>',title);
     set(page.headers,sid,Math.min(300,Math.max(1,Math.floor((expiry-now())/1000))));return page;

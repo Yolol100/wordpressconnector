@@ -368,6 +368,8 @@ try {
   const submitOwner=(page,decision='approve',origin=STAGING.issuer)=>ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
     headers:{cookie:page.cookie,origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({handle:page.handle,decision})}));
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(pilotOrigin)))).status,403);
+  assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)+'&site='+encodeURIComponent(pilotOrigin)))).status,403);
+  assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)))).status,303);
   assert.equal((await managementLogin()).handle,undefined);assert.equal(await centralWrite(secondSite),0);
   await assert.rejects(setup.managementGrantPreview(temporary,pilotOrigin));
   const epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;

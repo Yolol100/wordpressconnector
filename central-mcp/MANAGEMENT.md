@@ -695,8 +695,12 @@ write feature flag, WordPress mutation or other site permission is created by
 this browser route. Existing recovery, per-request confirmation and native action
 eligibility remain mandatory.
 
-The WordPress settings screen also offers `Alle beschikbare beheerrechten toestaan`.
-This explicit owner form computes the entire currently eligible catalog on the server,
-binds the nonce to the owner, site binding and exact descriptors, and delegates to
-existing local consent storage. The action does not enable disabled high-risk flags,
-add future actions automatically or grant permissions on plugin activation or update.
+The WordPress settings screen exposes one default full management profile, without
+individual permission checkboxes. Its explicit connection approval computes the
+entire currently eligible catalog on the server, binds the nonce to the owner,
+site binding and exact descriptors, and delegates to existing local consent storage.
+The status distinguishes registered, eligible and locally approved actions from
+central OAuth and write permission. The profile does not enable disabled high-risk
+flags, silently add future actions or grant permissions on plugin activation or update.
+The central confirmation link may contain only the exact configured site as a query
+parameter; a different origin or duplicate parameter is rejected.

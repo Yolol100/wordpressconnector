@@ -32,7 +32,7 @@ Background updates are optional. In Plugins, the site administrator can enable *
 == Changelog ==
 
 = 1.20.36 =
-* Add a single explicit administrator form action to authorize every currently eligible central management action, without selecting individual checkboxes. Exact site, owner, registry descriptor, capability, policy, nonce, revocation and expiry guards remain mandatory. No automatic grant on installation or upgrade.
+* Make the full eligible management profile the default: remove individual permission checkboxes, show authorization status and counts, and retain one explicit connection approval and revocation. Refresh the responsive admin interface using native WordPress React controls and accessible status feedback. Exact site, owner, registry descriptor, capability, policy, nonce and expiry guards remain mandatory. No automatic grant on installation or upgrade.
 
 = 1.20.35 =
 * Refresh the private GitHub Actions OIDC workflow SHA pin to the current exact `main` commit and preserve the required `refs/heads/main` boundary. The public runtime policy is unchanged. No WordPress content or management grants are changed by this release.

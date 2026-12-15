@@ -56,6 +56,15 @@ if (0 !== $status || true !== ($receipt['update_plan_verified'] ?? null) || ! pr
     fwrite(STDERR, 'Self-contained update dry-run receipt failed: ' . $output . "\n"); exit(1);
 }
 
+$currentApply = $applyResult;
+$currentApply['data']['would_update_connector']['from_version'] = '1.20.35';
+$currentApply['data']['would_update_connector']['to_version'] = '1.20.36';
+$currentApply['data']['would_update_connector']['tag'] = 'v1.20.36';
+list($status, $output, $receipt) = $run($write('current-apply-request', $applyRequest), $write('current-apply-result', $currentApply), 'current-apply-receipt');
+if (0 !== $status || isset($receipt['before_fingerprint']) || false !== ($receipt['update_plan_verified'] ?? null)) {
+    throw new RuntimeException('Incomplete current preview must not fall back to a legacy fingerprint.');
+}
+
 $fields = array(
     'field_portfolio_stat_1_value'=>'3','field_portfolio_stat_1_label'=>'Practice Areas',
     'field_portfolio_stat_2_value'=>'Direct','field_portfolio_stat_2_label'=>'Fixed Contact',
