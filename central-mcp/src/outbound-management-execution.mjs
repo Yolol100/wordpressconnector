@@ -24,7 +24,7 @@ const b64=a=>{const bytes=new Uint8Array(a);let s='';for(let i=0;i<bytes.length;
 const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const aad=row=>enc.encode(JSON.stringify([DOMAIN,row.binding_id,row.epoch,row.id,row.mode]));
 const deny=()=>new AccessDenied('Central management execution unavailable; inspect the existing request before attempting another change');
-const MAX_REQUEST=262144,FRESH=1800,TTL=1800;
+const MAX_REQUEST=262144,FRESH=1800,TTL=1800,RESULT_TTL=300,PREVIEW_RESULT_TTL=900,RECOVERY_TTL=86400;
 
 export function managementExecutionReady(env){
  return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&
@@ -147,8 +147,8 @@ async function loadJob(env,actor,siteUrl,domainKey,jobId,requestId,mode){
  const t=now();
  await retireExpired(env.REGISTRY,site.binding_id,site.epoch,siteUrl,t);
  const row=await env.REGISTRY.prepare(
-  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.request_id=? AND (j.expires_at>? OR j.state IN ('unknown','cancelled')) AND j.state IN ('queued','ready','complete','unknown','dispatched','cancelled')"
- ).bind(jobId,site.binding_id,site.epoch,siteUrl,actor.tenantId,actor.subject,site.site_id,domainKey,mode,requestId,t).first();
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode=? AND j.request_id=? AND (j.expires_at>? OR j.state IN ('unknown','cancelled') OR (j.state='complete' AND j.created_at>=?)) AND j.state IN ('queued','ready','complete','unknown','dispatched','cancelled')"
+ ).bind(jobId,site.binding_id,site.epoch,siteUrl,actor.tenantId,actor.subject,site.site_id,domainKey,mode,requestId,t,t-RECOVERY_TTL).first();
  if(!row)throw deny();
  return {site,row};
 }
@@ -186,7 +186,7 @@ export async function managementRollbackTool(env,actor,input){
  if(challenge)return challenge;
  const source=await env.REGISTRY.prepare(
   "SELECT receipt FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain='settings' AND mode='apply' AND state='complete' AND created_at>=?"
- ).bind(input.source_job_id,site.binding_id,site.epoch,input.site_url,actor.tenantId,actor.subject,site.site_id,now()-86400).first();
+ ).bind(input.source_job_id,site.binding_id,site.epoch,input.site_url,actor.tenantId,actor.subject,site.site_id,now()-RECOVERY_TTL).first();
  if(!source?.receipt)throw deny();
  const receipt=JSON.parse(source.receipt);
  if(receipt.status!=='verified'||receipt.executed!==true||receipt.rollback_request_id!=='management-exec-'+input.source_job_id||
@@ -221,7 +221,12 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
    if(challenge)return challenge;
    const receipt=row.receipt?JSON.parse(row.receipt):null;
    if(row.state!=='complete')return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:row.state,executed:['dispatched','unknown'].includes(row.state)?null:false,result:null,receipt};
-   const payload=await decryptResult(await keys(env),row);
+   // Native result data is short-lived; the minimal verified receipt remains
+   // inspectable in the existing recovery window after ciphertext scrubbing.
+   let payload=null;
+   if(row.result_ciphertext===null){
+    if(row.expires_at>now()||receipt?.status!=='verified'||receipt.executed!==true)throw deny();
+   }else payload=await decryptResult(await keys(env),row);
    return {site_id:site.site_id,domain:domainKey,request_id:row.request_id,job_id:row.id,status:'complete',executed:true,result:payload,receipt};
   }
   if(Object.keys(input).some(k=>!['site_url','request_id','preview_id','confirm'].includes(k))||
@@ -318,9 +323,15 @@ export async function submitManagementExecution(env,v){
    .bind(row.binding_id,row.origin,row.epoch,stamp,stamp-FRESH,row.mode,JSON.stringify(actionNames)).first();
   if(!currentGrant)return false;
  }
+ // Extend only applicable ordinary mutation-only previews, still capped by
+ // the original job lifetime and grant. Sensitive/system/read results retain
+ // the existing short data-retention window.
+ const approvalWindow=state==='ready'&&result.data.operations.every(item=>item.mutation===true)&&
+  intent.operations.every(op=>!isSensitiveManagementAction(op.action)&&!isSystemManagementAction(op.action))&&
+  managementPreviewApplicable(row.domain,intent.operations,result.data)?PREVIEW_RESULT_TTL:RESULT_TTL;
  const cipher=await encrypt(resultKey,row,result);
  const update=await db.prepare(
   "UPDATE outbound_management_execution_jobs SET state=?,lease=NULL,deadline=NULL,payload_ciphertext=CASE WHEN ?='ready' THEN payload_ciphertext ELSE NULL END,result_ciphertext=?,receipt=?,expires_at=MIN(expires_at,?) WHERE id=? AND state='dispatched' AND lease=? RETURNING id"
- ).bind(state,state,cipher,receipt===null?null:JSON.stringify(receipt),stamp+300,row.id,v.lease).first();
+ ).bind(state,state,cipher,receipt===null?null:JSON.stringify(receipt),stamp+approvalWindow,row.id,v.lease).first();
  return update?.id===row.id;
 }
