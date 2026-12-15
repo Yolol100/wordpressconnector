@@ -23,8 +23,8 @@ final class OutboundReadClient {
 	private const RESULT_PATH = '/wordpress/outbound/read/result';
 	private const REVOKE_PATH = '/wordpress/outbound/read/revoke';
 
-	public const CRON_HOOK = 'wpconnector_outbound_read_tick';
-	public const OPTION    = 'wpconnector_outbound_schedule';
+	public const CRON_HOOK     = 'wpconnector_outbound_read_tick';
+	public const OPTION        = 'wpconnector_outbound_schedule';
 	private const INTERVAL     = 900;
 	private const MIN_INTERVAL = 120;
 
@@ -240,7 +240,12 @@ final class OutboundReadClient {
 		$interval   = filter_var(
 			$configured,
 			FILTER_VALIDATE_INT,
-			array( 'options' => array( 'min_range' => self::MIN_INTERVAL, 'max_range' => self::INTERVAL ) )
+			array(
+				'options' => array(
+					'min_range' => self::MIN_INTERVAL,
+					'max_range' => self::INTERVAL,
+				),
+			)
 		);
 		$interval   = false === $interval ? self::INTERVAL : $interval;
 		$phase      = hexdec( substr( hash( 'sha256', $site ), 0, 6 ) ) % $interval;
