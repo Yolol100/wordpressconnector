@@ -266,7 +266,7 @@ trait SettingsMethods {
 
 		echo '<div class="wrap wpconnector-admin">';
 		echo '<header class="wpconnector-header"><div><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
-		echo '<p class="description">' . esc_html__( 'Eén verbinding voor het beheer van je WordPress-website.', 'wordpressconnector' ) . '</p></div>';
+		echo '<p class="description">' . esc_html__( 'Beheer je WordPress-verbinding met ChatGPT.', 'wordpressconnector' ) . '</p></div>';
 		/* translators: %s: plugin version. */
 		echo '<span class="wpconnector-version">' . esc_html( sprintf( __( 'Versie %s', 'wordpressconnector' ), WPCONNECTOR_VERSION ) ) . '</span></header>';
 

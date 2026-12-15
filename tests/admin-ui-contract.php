@@ -114,6 +114,9 @@ $check(substr_count($settings, 'add_options_page(') === 1 && strpos($outbound, '
 $check(strpos($outbound, 'redirect_legacy_page') !== false && strpos($outbound, 'wpconnector-outbound-read') !== false, 'Legacy links redirected, not a second screen.');
 $check(strpos($settings, '$this->registry->catalog()') !== false, 'Management catalog uses actual runtime registry.');
 $check(strpos($js, 'SearchControl') !== false && strpos($js, 'SelectControl') !== false, 'Native WordPress filter components.');
+$check(strpos($outbound, 'public static function render_diagnostics()') !== false && strpos($settings, 'OutboundReadAdmin::render_diagnostics();') !== false, 'Rare file test stays in advanced diagnostics.');
+$check(strpos($settings, 'Rechten en technische details') !== false && strpos($settings, 'Snelkoppelingen naar WordPress') !== false, 'Secondary information uses native disclosure.');
+$check(strpos($settings, 'Centrale schrijftoegang beheren') !== false && strpos($settings, 'Centrale verbinding controleren') === false, 'A write authorization link is not mislabeled as a read check.');
 $check(strpos($outbound, 'OutboundFileCanary::approval_status()') !== false && strpos($outbound, "'theme_capability_denied'") !== false && strpos($outbound, "'file_modifications_denied'") !== false, 'Existing connection screen renders explicit local policy denial without granting permission.');
 $check(strpos($outbound, 'wpconnector_canary_job') !== false && strpos($outbound, 'FILTER_VALIDATE_REGEXP') !== false && strpos($outbound, 'OutboundFileCanary::approve( $path, $job )') !== false, 'Successor consent input is validated and bound to the exact job.');
 $jobPattern = array('options' => array('regexp' => '/^(?:[a-f0-9]{32})?\\z/'));

@@ -188,7 +188,7 @@
     color: var(--wpconnector-muted);
 }
 .wpconnector-admin .wpconnector-profile {
-    padding: clamp(16px, 3vw, 28px);
+    padding: clamp(16px, 2vw, 24px);
 }
 .wpconnector-admin .wpconnector-card-heading {
     display: flex;
@@ -251,9 +251,9 @@
     color: var(--wpconnector-muted);
 }
 .wpconnector-admin .wpconnector-profile-details {
-    padding-block: 12px;
+    margin-block-start: 20px;
+    padding-block: 10px 0;
     border-block-start: 1px solid var(--wpconnector-border);
-    border-block-end: 1px solid var(--wpconnector-border);
 }
 .wpconnector-admin .wpconnector-profile-details > summary {
     cursor: pointer;
