@@ -715,6 +715,9 @@ consent path. An existing read-only connection, page load or upgrade never widen
 The signed `announce` endpoint publishes the existing exact grant epoch, expiry and
 action set using the same signature and replay checks as poll. It cannot lease, dispatch
 or execute a job and does not set central site-write permission. Local and central
-revocation, 30-day expiry, version-bound legacy grants and OAuth scope restrictions
-remain authoritative. Failed announcement does not undo the local grant; ordinary cron
+revocation, 30-day expiry, and OAuth scope restrictions remain authoritative.
+Only the reviewed 1.20.36/1.20.37 to 1.20.38 transition retains existing exact,
+unexpired local grants without changing their records, epochs or expiry. Native
+action implementations remain unchanged and descriptor, owner, capability and
+policy checks still apply. Unreviewed version transitions fail closed. Failed announcement does not undo the local grant; ordinary cron
 continues under the existing approved profile.

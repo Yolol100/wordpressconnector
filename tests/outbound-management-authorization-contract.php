@@ -41,7 +41,7 @@ namespace {
 	use Webactueel\WordPressConnector\Security\OutboundManagementRead as ManagementRead;
 	use Webactueel\WordPressConnector\Runtime\Runner;
 	use Webactueel\WordPressConnector\Runtime\Registry;
-	define( 'WPCONNECTOR_VERSION', 'fixture' );
+	define( 'WPCONNECTOR_VERSION', '1.20.38' );
 	$root = dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/';
 	require $root . 'Security/Policy.php';
 	require $root . 'Runtime/class-registry.php';
@@ -158,6 +158,17 @@ namespace {
 	$GLOBALS['options'][ Grant::OPTION ]['expires_at'] = time() - 1;
 	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Expired grant denied' );
 	$GLOBALS['options'][ Grant::OPTION ] = $record;
+	foreach ( array( '1.20.36', '1.20.37' ) as $compatible_version ) {
+		$GLOBALS['options'][ Grant::OPTION ]['version'] = $compatible_version;
+		$original_grant = $GLOBALS['options'][ Grant::OPTION ];
+		check_grant( is_array( Grant::authorization( $r, 'post.list' ) ) && is_array( Grant::authorization( $r, 'post.update' ) ), 'Reviewed upgrade preserves the exact original grant' );
+		check_grant( $original_grant === $GLOBALS['options'][ Grant::OPTION ], 'Compatible version does not rotate or extend stored consent' );
+		check_grant( null === Grant::authorization( fixture_registry( true ), 'post.update' ), 'Descriptor drift still denied across reviewed upgrade' );
+		check_grant( null === Grant::authorization( $r, 'filesystem.write_text' ), 'Compatible upgrade cannot add an action' );
+		$GLOBALS['options'][ Grant::OPTION ]['expires_at'] = time() - 1;
+		check_grant( null === Grant::authorization( $r, 'post.update' ), 'Compatible upgrade cannot revive expired approval' );
+		$GLOBALS['options'][ Grant::OPTION ] = $record;
+	}
 	$GLOBALS['options'][ Grant::OPTION ]['version'] = 'old';
 	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Changed plugin version denied until explicit renewal' );
 	check_grant( Grant::revoke() && null === Grant::authorization( $r, 'post.update' ), 'Revocation denies immediately' );

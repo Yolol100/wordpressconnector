@@ -250,6 +250,23 @@ final class OutboundManagementAuthorization {
 	}
 
 	/**
+	 * Preserve an existing, unexpired exact grant across reviewed compatible releases.
+	 * Releases 1.20.36 and 1.20.37 to 1.20.38 change the connection UI and
+	 * grant synchronization, not the registered native action implementations.
+	 * Unknown releases remain version-bound and every action fingerprint, owner,
+	 * capability, policy, site binding and original expiry is still checked below.
+	 * This neither rewrites nor renews the stored grant.
+	 *
+	 * @param mixed  $approved_version Version in the original owner grant.
+	 * @param string $current_version Installed connector version.
+	 * @return bool Whether this exact version transition is reviewed.
+	 */
+	private static function compatible_grant_version( $approved_version, string $current_version ): bool {
+		return $approved_version === $current_version ||
+			( '1.20.38' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37' ), true ) );
+	}
+
+	/**
 	 * Validate the current exact local grant and return its epoch and owner.
 	 * This is only one input to a trusted native port, never an execution
 	 * decision. The port still needs independently authenticated central and
@@ -271,6 +288,9 @@ final class OutboundManagementAuthorization {
 			return null;
 		}
 		foreach ( $context as $key => $value ) {
+			if ( 'version' === $key && self::compatible_grant_version( $record['version'] ?? null, $value ) ) {
+				continue;
+			}
 			if ( ( $record[ $key ] ?? null ) !== $value ) {
 				return null;
 			}

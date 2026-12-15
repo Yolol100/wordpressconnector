@@ -32,7 +32,7 @@ Background updates are optional. In Plugins, the site administrator can enable *
 == Changelog ==
 
 = 1.20.38 =
-* Combine initial owner connection and the full eligible local management profile in one explicit WordPress action. Bind the profile snapshot to the native nonce, session and callback. Immediately synchronize existing or newly approved profiles using a signed announcement that cannot lease or execute jobs. Keep read-only recovery, independent central write/OAuth approval, expiry and revocation unchanged.
+* Combine initial owner connection and the full eligible local management profile in one explicit WordPress action. Bind the profile snapshot to the native nonce, session and callback. Immediately synchronize existing or newly approved profiles using a signed announcement that cannot lease or execute jobs. Keep read-only recovery, independent central write/OAuth approval, expiry and revocation unchanged. Retain only exact, unexpired approvals across the reviewed 1.20.36/1.20.37 upgrade; no new rights or renewed expiry.
 
 = 1.20.37 =
 * Simplify the admin overview: show connection and management status with the relevant actions; move inventory counts, detailed rights, duplicate WordPress navigation and diagnostic tools into native disclosures or the existing advanced panel. Preserve visible revocation and active test notices. No change to authorization, action scope, runtime or site settings.
