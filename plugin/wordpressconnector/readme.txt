@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.39
+Stable tag: 1.20.40
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,9 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.20.40 =
+* Add a bounded recovery route for one previously verified Yoast snippet update. The original site and action grant, recent verified receipt, exact saved state, and per-request confirmation still apply. Existing exact unexpired owner grants are retained without new rights or extended validity.
 
 = 1.20.39 =
 * Improve the existing signed management queue: retain verified minimal receipts after native result expiry and allow a bounded server-side polling interval from 120 to 900 seconds while keeping the 900-second default. Preserve exact unexpired owner grants from reviewed 1.20.36 through 1.20.38 without expanding their actions, renewing expiry or changing credentials. No new management endpoint or action.

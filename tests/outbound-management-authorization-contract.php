@@ -41,7 +41,7 @@ namespace {
 	use Webactueel\WordPressConnector\Security\OutboundManagementRead as ManagementRead;
 	use Webactueel\WordPressConnector\Runtime\Runner;
 	use Webactueel\WordPressConnector\Runtime\Registry;
-	define( 'WPCONNECTOR_VERSION', '1.20.39' );
+	define( 'WPCONNECTOR_VERSION', '1.20.40' );
 	$root = dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/';
 	require $root . 'Security/Policy.php';
 	require $root . 'Runtime/class-registry.php';
@@ -158,7 +158,7 @@ namespace {
 	$GLOBALS['options'][ Grant::OPTION ]['expires_at'] = time() - 1;
 	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Expired grant denied' );
 	$GLOBALS['options'][ Grant::OPTION ] = $record;
-	foreach ( array( '1.20.36', '1.20.37', '1.20.38' ) as $compatible_version ) {
+	foreach ( array( '1.20.36', '1.20.37', '1.20.38', '1.20.39' ) as $compatible_version ) {
 		$GLOBALS['options'][ Grant::OPTION ]['version'] = $compatible_version;
 		$original_grant = $GLOBALS['options'][ Grant::OPTION ];
 		check_grant( is_array( Grant::authorization( $r, 'post.list' ) ) && is_array( Grant::authorization( $r, 'post.update' ) ), 'Reviewed upgrade preserves the exact original grant' );
@@ -169,7 +169,7 @@ namespace {
 		check_grant( null === Grant::authorization( $r, 'post.update' ), 'Compatible upgrade cannot revive expired approval' );
 		$GLOBALS['options'][ Grant::OPTION ] = $record;
 	}
-	foreach ( array( 'old', '1.20.35', '1.20.40' ) as $unreviewed_version ) {
+	foreach ( array( 'old', '1.20.35', '1.20.41' ) as $unreviewed_version ) {
 		$GLOBALS['options'][ Grant::OPTION ]['version'] = $unreviewed_version;
 		check_grant( null === Grant::authorization( $r, 'post.update' ), 'Unreviewed plugin version denied until explicit renewal' );
 	}
@@ -299,6 +299,11 @@ namespace {
 	$recovery_grants = $allowed + array( 'connector.batch' => $allowed['site.identity.update'] );
 	check_grant( $recovery === $verify( $recovery, $recovery_grants ), 'Exact signed recovery reference accepted' );
 	check_grant( null === $verify( $recovery, $batch_grants ), 'Recovery requires original action grant' );
+	$seo_recovery = $recovery;
+	$seo_recovery['payload']['operations'][0]['action'] = 'yoast.snippet.update';
+	$seo_grants = $recovery_grants + array( 'yoast.snippet.update' => $allowed['site.identity.update'] );
+	check_grant( $seo_recovery === $verify( $seo_recovery, $seo_grants ), 'Exact signed Yoast recovery reference accepted with original action grant' );
+	check_grant( null === $verify( $seo_recovery, $recovery_grants ), 'Settings grant does not authorize Yoast recovery' );
 	$bad = $recovery;
 	$bad['payload']['operations'][0]['payload'] = array( 'fields' => array( 'blogname' => 'arbitrary' ) );
 	check_grant( null === $verify( $bad, $recovery_grants ), 'Recovery never accepts arbitrary restore payload' );
