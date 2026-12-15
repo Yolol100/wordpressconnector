@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "ok": true,
+    "request_id": "wa-andrew-12037-apply-20261215",
+    "action": "connector.update.apply",
+    "dry_run": false,
+    "completed_at_gmt": "2026-12-15T11:17:50+00:00",
+    "public_repository_mode": true,
+    "full_result_persisted": false,
+    "readback_verified": true,
+    "from_version": "1.20.36",
+    "to_version": "1.20.37",
+    "package_sha256": "c6472279e3d76fbcd83f8d21af7011bebaa9e4e86f4d7b18929638a7362ce717"
+}
