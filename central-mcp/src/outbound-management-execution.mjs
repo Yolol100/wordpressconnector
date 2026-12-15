@@ -12,6 +12,7 @@ import {
   managementScopesForOperations,validateManagementOperations,validateManagementPreviewResult,managementPreviewApplicable,isSensitiveManagementAction,isSystemManagementAction,
 } from './management-execution-policy.mjs';
 
+const RESTORABLE_ACTIONS=new Map([['settings','site.identity.update'],['seo','yoast.snippet.update']]);
 const MANAGEMENT_READ_SCOPE='sites:management-read';
 const MANAGEMENT_WRITE_SCOPE='sites:management-write';
 const DOMAIN='webactueel/wordpress-outbound-management-execution/v1';
@@ -171,26 +172,28 @@ async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
 // Separate recovery command. The only initially eligible adapter has a native
 // after-state guard and verified restore readback. Never accept caller-supplied
 // restore payloads, and never retry a rollback whose execution is uncertain.
-export async function managementRollbackTool(env,actor,input){
+export async function managementRollbackTool(env,actor,input,domainKey='settings'){
+ const action=RESTORABLE_ACTIONS.get(domainKey);
+ if(!action)throw deny();
  assertReadPrincipal(actor);
  if(!record(input)||typeof input.site_url!=='string'||!hex(input.source_job_id))throw deny();
- const requestId='rollback-'+input.source_job_id,domainKey='settings';
+ const requestId='rollback-'+input.source_job_id;
  if(input.job_id!==undefined){
   if(Object.keys(input).some(k=>!['site_url','source_job_id','job_id'].includes(k)))throw deny();
   return managementExecutionTool(env,actor,domainKey,{site_url:input.site_url,request_id:requestId,job_id:input.job_id},'apply');
  }
  if(Object.keys(input).some(k=>!['site_url','source_job_id','confirm'].includes(k))||input.confirm!==true)throw deny();
- const ops=[{action:'site.identity.update',payload:{}}];
+ const ops=[{action,payload:{}}];
  const site=await selected(env,actor,input.site_url,domainKey,'apply',ops);
  const challenge=validateScopes(actor,domainKey,ops,'apply');
  if(challenge)return challenge;
  const source=await env.REGISTRY.prepare(
-  "SELECT receipt FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain='settings' AND mode='apply' AND state='complete' AND created_at>=?"
- ).bind(input.source_job_id,site.binding_id,site.epoch,input.site_url,actor.tenantId,actor.subject,site.site_id,now()-RECOVERY_TTL).first();
+  "SELECT receipt FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain=? AND mode='apply' AND state='complete' AND created_at>=?"
+ ).bind(input.source_job_id,site.binding_id,site.epoch,input.site_url,actor.tenantId,actor.subject,site.site_id,domainKey,now()-RECOVERY_TTL).first();
  if(!source?.receipt)throw deny();
  const receipt=JSON.parse(source.receipt);
  if(receipt.status!=='verified'||receipt.executed!==true||receipt.rollback_request_id!=='management-exec-'+input.source_job_id||
-  !Array.isArray(receipt.actions)||receipt.actions.length!==1||receipt.actions[0]!=='site.identity.update'||receipt.rollback_of)throw deny();
+  !Array.isArray(receipt.actions)||receipt.actions.length!==1||receipt.actions[0]!==action||receipt.rollback_of)throw deny();
  return enqueue(env,actor,input.site_url,domainKey,requestId,'apply',ops,null,true,input.source_job_id);
 }
 export async function managementExecutionTool(env,actor,domainKey,input,mode){
@@ -259,8 +262,8 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||
   payload.operations.some(op=>!v.actions.includes(op.action)))return null;
  const normalized=validateManagementOperations(row.domain,payload.operations,row.mode);
- if(payload.rollback_of!==undefined&&(!hex(payload.rollback_of)||row.mode!=='apply'||row.domain!=='settings'||
-  row.request_id!=='rollback-'+payload.rollback_of||normalized.length!==1||normalized[0].action!=='site.identity.update'||
+ if(payload.rollback_of!==undefined&&(!hex(payload.rollback_of)||row.mode!=='apply'||!RESTORABLE_ACTIONS.has(row.domain)||
+  row.request_id!=='rollback-'+payload.rollback_of||normalized.length!==1||normalized[0].action!==RESTORABLE_ACTIONS.get(row.domain)||
   Object.keys(normalized[0].payload).length!==0||Object.keys(normalized[0]).length!==2))return null;
  if(typeof payload.confirm!=='boolean'||(confirmationRequired(normalized,row.mode)&&!payload.confirm))return null;
  const actionNames=normalized.map(op=>op.action);
@@ -290,9 +293,10 @@ export async function submitManagementExecution(env,v){
   typeof result.ok!=='boolean'||!record(result.data)||(!rollbackOf&&!Array.isArray(result.data.operations)))return false;
  let state='unknown',receipt={status:'unknown',executed:null},actionNames=[];
  if(rollbackOf){
-  if(!hex(rollbackOf)||row.mode!=='apply'||row.domain!=='settings'||row.request_id!=='rollback-'+rollbackOf||
-   intent.operations?.length!==1||intent.operations[0]?.action!=='site.identity.update')return false;
-  actionNames=['site.identity.update'];
+  const action=RESTORABLE_ACTIONS.get(row.domain);
+  if(!action||!hex(rollbackOf)||row.mode!=='apply'||row.request_id!=='rollback-'+rollbackOf||
+   intent.operations?.length!==1||intent.operations[0]?.action!==action)return false;
+  actionNames=[action];
   if(result.ok===true&&result.data.stored_request_id==='management-exec-'+rollbackOf&&
    result.data.stored_with==='connector.batch'&&result.data.result?.restored===true){
    state='complete';receipt={status:'verified',executed:true,rollback_of:rollbackOf,rollback_request_id:null,actions:actionNames};
