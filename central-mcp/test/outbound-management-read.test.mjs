@@ -272,6 +272,7 @@ for(const production of [false,true])test('signed generic execution binds confir
  const native=(j,operations,extra={})=>({request_id:'management-exec-'+j.job,action:'connector.batch',dry_run:j.mode==='preview',ok:true,data:{operations,...extra}});
  assert.equal((await receipt(sj,native(sj,[{action:'user.list',mutation:false,expected_fingerprint:null,recovery_supported:false,readback_verified:false,result:{items:[]}}]))).status,204);
  assert.equal(row(sp.job_id).receipt,null);
+ assert.ok(row(sp.job_id).expires_at<=clock+300);
  const sResult=await call('users',sensitive,'preview',{request_id:sensitiveInput.request_id,job_id:sp.job_id},baseActor);
  assert.equal(sResult.isError,true);
  const read=(id,operations=ops)=>call('content',operations,'preview',{request_id:id,operations});
@@ -289,8 +290,13 @@ for(const production of [false,true])test('signed generic execution binds confir
  const previewItem={action:'post.update',mutation:true,expected_fingerprint:fingerprint,recovery_supported:true,readback_verified:false,result:{}};
  assert.equal((await receipt(pj,native(pj,[previewItem]))).status,204);
  assert.equal(row(preview.job_id).state,'ready');assert.equal(row(preview.job_id).receipt,null);
+ assert.ok(row(preview.job_id).expires_at>clock+300);
+ assert.ok(row(preview.job_id).expires_at<=clock+900);
+ clock+=301; // Approval remains possible after the former five-minute result window.
  const collected=await call('content',ops,'preview',{request_id:'fixture-preview-001',job_id:preview.job_id});
  assert.equal(collected.status,'preview_ready');
+ assert.equal(row(sp.job_id).state,'cancelled');
+ assert.equal(row(sp.job_id).result_ciphertext,null);
  const applyInput={request_id:'fixture-preview-001',preview_id:preview.job_id,confirm:true};
  if(production){
   delete env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
@@ -351,6 +357,12 @@ for(const production of [false,true])test('signed generic execution binds confir
  assert.equal((await rollback({confirm:true},baseActor)).isError,true);
  await assert.rejects(rollback({source_job_id:apply.job_id,confirm:true}));
  clock+=301; // Keep source recovery receipt after native result retention expires.
+ const reconciled=await call('settings',identity,'apply',{request_id:identityId,job_id:ia.job_id});
+ assert.equal(reconciled.status,'complete');
+ assert.equal(reconciled.executed,true);
+ assert.equal(reconciled.result,null);
+ assert.equal(reconciled.receipt.status,'verified');
+ assert.equal((await call('settings',identity,'apply',{request_id:identityId,job_id:ia.job_id},baseActor)).isError,true);
  const rb=await rollback({confirm:true});
  assert.equal(row(ia.job_id).result_ciphertext,null);assert.equal(JSON.parse(row(ia.job_id).receipt).status,'verified');
  assert.equal(rb.status,'queued');

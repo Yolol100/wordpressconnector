@@ -253,6 +253,7 @@ final class OutboundManagementAuthorization {
 	 * Preserve an existing, unexpired exact grant across reviewed compatible releases.
 	 * Releases 1.20.36 and 1.20.37 to 1.20.38 change the connection UI and
 	 * grant synchronization, not the registered native action implementations.
+	 * Release 1.20.39 changes scheduling and receipt retention, not action implementations.
 	 * Unknown releases remain version-bound and every action fingerprint, owner,
 	 * capability, policy, site binding and original expiry is still checked below.
 	 * This neither rewrites nor renews the stored grant.
@@ -263,7 +264,8 @@ final class OutboundManagementAuthorization {
 	 */
 	private static function compatible_grant_version( $approved_version, string $current_version ): bool {
 		return $approved_version === $current_version ||
-			( '1.20.38' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37' ), true ) );
+			( '1.20.38' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37' ), true ) ) ||
+			( '1.20.39' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37', '1.20.38' ), true ) );
 	}
 
 	/**

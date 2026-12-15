@@ -288,15 +288,18 @@ namespace {
 	check_enrollment( ! Client::start( $second_local, $binding, $second_secret, $server ), 'Scheduling failure is not success' );
 	check_enrollment( false === get_option( Client::OPTION, false ), 'Failed schedule rolled back' );
 	$GLOBALS['fixture_schedule_fail'] = false;
+	putenv( 'WPCONNECTOR_OUTBOUND_POLL_INTERVAL=30' ); // Invalid acceleration falls back to the fleet default.
 	check_enrollment( Client::start( $second_local, $binding, $second_secret, $server ), 'Explicit consent and verified binding schedule one native event' );
 	$scheduled = wp_next_scheduled( Client::CRON_HOOK );
 	check_enrollment( $scheduled > time() && $scheduled <= time() + 960, 'Spread first tick within bounded interval' );
+	check_enrollment( $scheduled % 900 === hexdec( substr( hash( 'sha256', $GLOBALS['fixture_site'] ), 0, 6 ) ) % 900, 'Invalid interval keeps the default phase' );
 	$requests = $GLOBALS['fixture_requests'];
 	check_enrollment( Client::start( $second_local, $binding, $second_secret, $server ), 'Idempotent schedule' );
 	check_enrollment( ! Client::start( $second_local, str_repeat( 'f', 32 ), $second_secret, $server ), 'Cannot overwrite scheduled binding' );
 	check_enrollment( $requests === $GLOBALS['fixture_requests'] && $scheduled === wp_next_scheduled( Client::CRON_HOOK ), 'No duplicate HTTP or cron event' );
 	$GLOBALS['fixture_cron'] = true;
 	$GLOBALS['fixture_admin'] = false;
+	putenv( 'WPCONNECTOR_OUTBOUND_POLL_INTERVAL=120' );
 	wp_clear_scheduled_hook( Client::CRON_HOOK ); // Core consumed the due single event.
 	$GLOBALS['fixture_ssl'] = false;
 	Client::tick();
@@ -305,6 +308,9 @@ namespace {
 	Client::tick();
 	check_enrollment( $requests + 1 === $GLOBALS['fixture_requests'], 'Cron uses same signed client without administrator session' );
 	check_enrollment( false !== wp_next_scheduled( Client::CRON_HOOK ), 'Cron schedules exactly one successor before polling' );
+	$fast = wp_next_scheduled( Client::CRON_HOOK );
+	check_enrollment( $fast > time() && $fast <= time() + 180 && $fast % 120 === hexdec( substr( hash( 'sha256', $GLOBALS['fixture_site'] ), 0, 6 ) ) % 120, 'Server opt-in accelerates the same bounded phased event' );
+	putenv( 'WPCONNECTOR_OUTBOUND_POLL_INTERVAL' );
 	$GLOBALS['fixture_owner'] = false;
 	Client::tick();
 	check_enrollment( $requests + 1 === $GLOBALS['fixture_requests'], 'Removed administrator blocks future poll' );
