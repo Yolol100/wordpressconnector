@@ -139,3 +139,15 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
 // staging site. Production origins are deliberately excluded.
 export const STAGING_MANAGEMENT_EXECUTION_ORIGINS = Object.freeze(['https://test.vroomrijscholen.nl']);
 export const STAGING_MANAGEMENT_EXECUTION_DEFAULTS = Object.freeze({enabled:'0',writeEnabled:'0',origin:''});
+
+// A separately configured production target is never inferred from a site grant,
+// the WordPress environment label, or a request argument. One exact origin only.
+export function managementExecutionOriginAllowed(origin, productionOrigin) {
+  if(productionOrigin===undefined)return STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(origin);
+  try {
+    return typeof productionOrigin==='string' && origin===productionOrigin &&
+      canonicalSiteOrigin(productionOrigin)===productionOrigin &&
+      !STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(productionOrigin) &&
+      ![STAGING.issuer,PRODUCTION.issuer,new URL(STAGING.resource).origin,new URL(PRODUCTION.resource).origin].includes(productionOrigin);
+  } catch {return false;}
+}

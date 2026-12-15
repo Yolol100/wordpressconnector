@@ -1,6 +1,6 @@
 // Default-off, exact staging audience and explicitly pinned OAuth clients.
 // Existing read/hosting policy is unchanged when the direct flags are off.
-import {STAGING,STAGING_MANAGEMENT_EXECUTION_ORIGINS} from '../../staging-config.mjs';
+import {STAGING,managementExecutionOriginAllowed} from '../../staging-config.mjs';
 import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 import {DIRECT_DRAFT_TITLE_SCOPE} from '../../src/direct-draft-title-broker.mjs';
 import {DIRECT_MANAGEMENT_SCOPES} from '../../src/management-policy.mjs';
@@ -35,11 +35,12 @@ export function directTitleOAuthPolicy(env,base){
   enable(env.OUTBOUND_MANAGEMENT_READ_ENABLED,env.OUTBOUND_MANAGEMENT_READ_CLIENT_ID,[MANAGEMENT_READ_SCOPE]);
   if(env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_READ_ENABLED!=='1')throw Error('Management write requires the existing inventory transport');
   enable(env.OUTBOUND_MANAGEMENT_WRITE_ENABLED,env.OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID,[MANAGEMENT_WRITE_SCOPE]);
-  if(env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&!STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN))
-    throw Error('General management execution is pinned to the disposable staging WordPress origin');
+  if(env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN!==undefined&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='1')throw Error('Production origin requires general execution');
+  if(env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&!managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN))
+    throw Error('General management execution requires a pinned staging or explicitly configured production origin');
   enable(env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED,env.OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID,executionReadScopes);
   if(env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED==='1'&&
-    (env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='1'||!STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN)||env.OUTBOUND_MANAGEMENT_READ_ENABLED!=='1'||env.OUTBOUND_MANAGEMENT_WRITE_ENABLED!=='1'))
+    (env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='1'||!managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)||env.OUTBOUND_MANAGEMENT_READ_ENABLED!=='1'||env.OUTBOUND_MANAGEMENT_WRITE_ENABLED!=='1'))
     throw Error('General management execution writes require the existing read and write transports');
   enable(env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED,env.OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID,executionWriteScopes);
   // One existing app, not another OAuth identity with overlapping privileges.

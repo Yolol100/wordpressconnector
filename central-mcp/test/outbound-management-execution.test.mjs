@@ -163,6 +163,14 @@ test('OAuth policy pins the exact existing ChatGPT client and keeps execution de
   assert.equal(enabled.accept({resource:STAGING.resource,scope:readScopes,clientId:client}),true);
   assert.equal(enabled.accept({resource:STAGING.resource,scope:[...readScopes,'sites:management:content:write'],clientId:client}),false);
   assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://andrewbaeten.nl'},base),/pinned/);
+  const liveOrigin='https://owner-production.example.org';
+  const live={...env,OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:liveOrigin,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:liveOrigin};
+  assert.equal(directTitleOAuthPolicy(live,base).accept({resource:STAGING.resource,scope:readScopes,clientId:client}),true);
+  assert.throws(()=>directTitleOAuthPolicy({...live,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:'https://other.example.org'},base),/pinned/);
+  assert.throws(()=>directTitleOAuthPolicy({...live,OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'0'},base));
+  const liveWrite=directTitleOAuthPolicy({...live,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1'},base);
+  assert.equal(liveWrite.accept({resource:STAGING.resource,scope:[...readScopes,'sites:management-write','sites:management:content:write'],clientId:client}),true);
+  assert.equal(liveWrite.accept({resource:STAGING.resource,scope:readScopes,clientId:'unapproved-client'},),false);
   const write=directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',
     OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1'},base);
   assert.equal(write.accept({resource:STAGING.resource,scope:[

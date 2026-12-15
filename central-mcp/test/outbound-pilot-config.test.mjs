@@ -132,3 +132,19 @@ test('general management execution is default-off and pinned to one disposable s
   assert.throws(()=>outboundManagement({...write,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'},true,pilot),/requires the existing read and write transports/);
   assert.throws(()=>outboundManagement({...write,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'false'},true,pilot),/requires the existing read and write transports/);
 });
+
+test('production management requires a separate exact origin pin and preserves default denial',()=>{
+  const pilot=outboundPilot(env,true,primary,null);
+  const origin='https://owner-production.example.org';
+  const base={...env,CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:'https://chatgpt.com/oauth/client.json',
+    CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'true',
+    CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin};
+  assert.throws(()=>outboundManagement(base,true,pilot));
+  const opted={...base,CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin};
+  assert.equal(outboundManagement(opted,true,pilot).productionOrigin,origin);
+  assert.equal(outboundManagement(opted,true,pilot).executionWrite,false);
+  for(const value of ['https://other.example.org',origin+'/', 'https://*.example.org','https://test.vroomrijscholen.nl'])
+    assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:value},true,pilot));
+  assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'},true,pilot));
+  assert.throws(()=>outboundManagement(opted,false,pilot));
+});

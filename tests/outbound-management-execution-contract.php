@@ -51,12 +51,12 @@ $contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner co
 $contains($policy, 'MANAGEMENT_EXECUTION_DOMAINS', 'Domain-scoped action policy is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SENSITIVE_SCOPE', 'Sensitive action scope is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SYSTEM_SCOPE', 'System-update scope is missing.');
-$contains($execution, 'STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(siteUrl)', 'Execution queue is not pinned to the approved staging origin.');
+$contains($execution, 'managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)', 'Execution queue is not pinned to the approved staging origin.');
 $contains($execution, "state='dispatched'", 'Durable execution lease state is missing.');
 $contains($execution, "Dispatch deadline expired; reconcile before retry", 'Ambiguous jobs are not marked unknown before retry.');
 $contains($resource, "wordpress_management_'+domain.key+'_preview", 'Domain preview MCP tools are missing.');
 $contains($resource, "wordpress_management_'+domain.key+'_apply", 'Domain apply MCP tools are missing.');
-$contains($oauth, 'STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN)', 'OAuth execution policy is not pinned to staging.');
+$contains($oauth, 'managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)', 'OAuth execution policy is not pinned to staging.');
 $contains($schema, 'outbound_management_execution_read_retire', 'Read-grant revocation does not retire queued execution jobs.');
 $contains($schema, 'outbound_management_execution_write_retire', 'Write-grant revocation does not retire queued execution jobs.');
 
