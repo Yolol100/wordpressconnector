@@ -128,7 +128,7 @@
         function onKeyDown(event, name) {
             const index = names.indexOf(name);
             let next = index;
-            const direction = win.getComputedStyle(mount).direction === 'rtl' ? -1 : 1;
+            const direction = typeof win.getComputedStyle === 'function' && win.getComputedStyle(mount).direction === 'rtl' ? -1 : 1;
             if (event.key === 'ArrowRight') {
                 next = (index + names.length + direction) % names.length;
             } else if (event.key === 'ArrowLeft') {

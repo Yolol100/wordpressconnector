@@ -29,8 +29,10 @@ let focusLast = '';
 let nav;
 let refIndex = 0;
 const refs = [];
+let textDirection = 'ltr';
 const win = {
     document: doc,
+    getComputedStyle(node) { assert.equal(node, mount); return { direction: textDirection }; },
     location: { hash: '#wpconnector-chatgpt' },
     history: {
         replaceState(_state, _title, newHash) { win.location.hash = newHash; },
@@ -100,6 +102,12 @@ lastTab.props.onKeyDown({ key: 'ArrowRight', preventDefault() { prevented = true
 assert.equal(prevented, true);
 assert.equal(active, 'chatgpt');
 assert.equal(focusLast, 'wpconnector-tab-chatgpt');
+textDirection = 'rtl';
+const firstTab = tree.children.flat(Infinity).find((node) => node.props.id === 'wpconnector-tab-chatgpt');
+firstTab.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} });
+assert.equal(active, 'advanced');
+assert.equal(focusLast, 'wpconnector-tab-advanced');
+textDirection = 'ltr';
 
 win.location.hash = '#wpconnector-github';
 assert.equal(typeof listeners.hashchange, 'function');
@@ -187,7 +195,7 @@ function renderRoot(root) {
 const filterWindow = {
     ...win,
     location: { hash: '#wpconnector-management' },
-    WPConnectorAdminUI: { ...win.WPConnectorAdminUI, search: 'Search', all: 'All groups', kind: 'Type', allKinds: 'All actions', read: 'Read', write: 'Write', visible: 'Visible' },
+    WPConnectorAdminUI: { ...win.WPConnectorAdminUI, search: 'Search', all: 'All groups', kind: 'Type', allKinds: 'All actions', read: 'Read', write: 'Write', visible: 'Visible', clear: 'Clear filters', empty: 'No actions found' },
     wp: { element: filterElement, components: { Button, SearchControl: nativeSearch, SelectControl: nativeSelect } }
 };
 vm.runInNewContext(source, {
@@ -203,5 +211,13 @@ controls().filter(n => n.type === nativeSelect)[0].props.onChange('plugin');
 assert.deepEqual(catalogRows.map(r => r.hidden), [false, false, true]);
 controls().filter(n => n.type === nativeSelect)[1].props.onChange('read');
 assert.deepEqual(catalogRows.map(r => r.hidden), [false, true, true]);
-assert.equal(rootTrees[filterMount.id].children[1].props.role, 'status');
-console.log('WordPress React action catalog PASS: search, group, type and accessible result count.');
+function summary() { return rootTrees[filterMount.id].children[1]; }
+assert.equal(summary().children[0].props.role, 'status');
+controls().find(n => n.type === nativeSearch).props.onChange('not-an-action');
+assert.equal(catalogRows.filter(r => !r.hidden).length, 0);
+assert.equal(summary().children[0].children[0], 'No actions found');
+assert.equal(summary().children[1].type, Button);
+summary().children[1].props.onClick();
+assert.equal(catalogRows.filter(r => !r.hidden).length, 3);
+assert.equal(summary().children[1], null);
+console.log('WordPress React action catalog PASS: search, group, type, empty state, reset and accessible result count.');
