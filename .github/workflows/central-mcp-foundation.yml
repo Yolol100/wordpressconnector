@@ -41,7 +41,6 @@ jobs:
             central-mcp/auth/package.json central-mcp/auth/package-lock.json \
             central-mcp/src/worker.mjs central-mcp/auth/src/worker.mjs \
             central-mcp/auth/src/consent-form.mjs central-mcp/schema.sql \
-            central-mcp/schema-outbound-management-execution.sql \
             central-mcp/runtime-integration.mjs; do
             if ! test -s "$file"; then
               echo "::error::Required central MCP source missing: $file"
