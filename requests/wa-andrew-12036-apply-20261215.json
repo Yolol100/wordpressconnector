@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "site_url": "https://andrewbaeten.nl",
+  "request_id": "wa-andrew-12036-apply-20261215",
+  "action": "connector.update.apply",
+  "payload": {},
+  "dry_run": false,
+  "confirm": true,
+  "expected_fingerprint": "93b05a4a86a05b64c457c5614a2a7c414603bbd01f76e4f81527f0434ab37d8b"
+}
