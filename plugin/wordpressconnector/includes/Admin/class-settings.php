@@ -226,11 +226,6 @@ final class Settings {
 		if ( $outbound ) {
 			OutboundReadAdmin::render();
 			$this->render_management_read();
-			if ( NativeOAuthServer::has_prior_approval() || NativeOAuthServer::is_enabled() ) {
-				echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Bestaande lokale OAuth-toegang', 'wordpressconnector' ) . '</summary>';
-				$this->render_native_connection( false );
-				echo '</details>';
-			}
 		} elseif ( self::single_connection_profile() ) {
 			$this->render_native_connection();
 		} else {
@@ -279,20 +274,10 @@ final class Settings {
 		$local_count    = count( $approved );
 		$profile_state  = $complete ? __( 'Lokaal actief', 'wordpressconnector' ) : __( 'Autorisatie nodig', 'wordpressconnector' );
 		echo '<section class="wpconnector-card wpconnector-profile" aria-labelledby="wpconnector-profile-title">';
-		echo '<div class="wpconnector-card-heading"><div><p class="wpconnector-eyebrow">' . esc_html__( 'Standaard beheerprofiel', 'wordpressconnector' ) . '</p>';
-		echo '<h3 id="wpconnector-profile-title">' . esc_html__( 'Website beheren met ChatGPT', 'wordpressconnector' ) . '</h3></div>';
+		echo '<div class="wpconnector-card-heading"><div>';
+		echo '<h3 id="wpconnector-profile-title">' . esc_html__( 'Beheer met ChatGPT', 'wordpressconnector' ) . '</h3></div>';
 		echo '<span class="wpconnector-status ' . ( $complete ? 'is-ready' : 'is-pending' ) . '">' . esc_html( $profile_state ) . '</span></div>';
-		echo '<p>' . esc_html__( 'Het beheerprofiel bevat standaard alle acties die jouw WordPress-account en het serverbeleid toestaan. Je hoeft geen afzonderlijke rechten te kiezen.', 'wordpressconnector' ) . '</p>';
-		echo '<dl class="wpconnector-metrics">';
-		$metrics = array(
-			array( __( 'Geregistreerd', 'wordpressconnector' ), count( $catalog ) ),
-			array( __( 'Beschikbaar', 'wordpressconnector' ), $eligible_count ),
-			array( __( 'Lokaal toegestaan', 'wordpressconnector' ), $local_count ),
-		);
-		foreach ( $metrics as $metric ) {
-			echo '<div><dt>' . esc_html( $metric[0] ) . '</dt><dd>' . esc_html( number_format_i18n( $metric[1] ) ) . '</dd></div>';
-		}
-		echo '</dl>';
+		echo '<p>' . esc_html__( 'Alle beschikbare beheeracties vormen één profiel. Je hoeft geen rechten afzonderlijk te selecteren.', 'wordpressconnector' ) . '</p>';
 		$status = isset( $_GET['wpconnector_management_status'] ) && is_string( $_GET['wpconnector_management_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_management_status'] ) ) : '';
 		if ( isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'wpconnector_management_status:' . $status ) ) {
 			$messages = array(
@@ -309,18 +294,12 @@ final class Settings {
 				echo '<div class="notice notice-' . esc_attr( $notice_type ) . ' inline"><p role="status">' . esc_html( $messages[ $status ] ) . '</p></div>';
 			}
 		}
-		echo '<p class="wpconnector-profile-note">' . esc_html__( 'Toegang blijft gebonden aan deze website en de goedkeurende beheerder, met een maximale geldigheid van 30 dagen. Gevoelige acties, systeemupdates en centrale schrijfacties behouden hun afzonderlijke beveiligingsvoorwaarden. Lokale toestemming is geen bewijs van werkende centrale schrijftoegang.', 'wordpressconnector' ) . '</p>';
-		if ( $bulk && ! $complete ) {
-			echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Bekijk het beheerprofiel en de vereiste rechten', 'wordpressconnector' ) . '</summary>';
-			echo '<p>' . esc_html__( 'Bij autorisatie worden alle hieronder beschikbare acties in één keer opgeslagen. Niet-beschikbare acties worden niet geautoriseerd.', 'wordpressconnector' ) . '</p>';
-			echo '<ul class="wpconnector-action-summary">';
-			foreach ( $catalog as $action => $descriptor ) {
-				if ( ! empty( $descriptor['eligible'] ) ) {
-					echo '<li><code>' . esc_html( $action ) . '</code></li>';
-				}
-			}
-			echo '</ul></details>';
+		if ( ! $complete ) {
+			echo '<p>' . esc_html__( 'Activeer het beheerprofiel alleen als je deze website via ChatGPT wilt laten beheren.', 'wordpressconnector' ) . '</p>';
+		} else {
+			echo '<p>' . esc_html__( 'Lokale beheerrechten zijn geldig. Centrale toegang wordt afzonderlijk gecontroleerd.', 'wordpressconnector' ) . '</p>';
 		}
+		echo '<p class="description">' . esc_html__( 'Toegang is gebonden aan deze website en vervalt uiterlijk na 30 dagen. Je kunt de toegang altijd intrekken.', 'wordpressconnector' ) . '</p>';
 		if ( ( $bulk && ! $complete ) || $stored ) {
 			echo '<form class="wpconnector-profile-actions" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 			wp_nonce_field( 'wpconnector_management_read:' . OutboundManagementAuthorization::revocation_epoch() );
@@ -330,15 +309,37 @@ final class Settings {
 				echo '<button name="wpconnector_management_decision" value="approve_all" class="button button-primary">' . esc_html__( 'Beheerverbinding activeren', 'wordpressconnector' ) . '</button>';
 			} elseif ( $complete ) {
 				$url = add_query_arg( 'site', OutboundLocalAuthorization::origin(), CentralService::staging_issuer() . '/wordpress/outbound-configure/management' );
-				echo '<a class="button button-primary" href="' . esc_url( $url ) . '" rel="noreferrer">' . esc_html__( 'Centrale verbinding controleren', 'wordpressconnector' ) . '</a>';
+				echo '<a class="button button-primary" href="' . esc_url( $url ) . '" rel="noreferrer">' . esc_html__( 'Centrale schrijftoegang beheren', 'wordpressconnector' ) . '</a>';
 			}
 			if ( $stored ) {
-				echo '<button name="wpconnector_management_decision" value="revoke" class="button button-secondary">' . esc_html__( 'Toegang intrekken', 'wordpressconnector' ) . '</button>';
+				echo '<button name="wpconnector_management_decision" value="revoke" class="button button-secondary">' . esc_html__( 'Beheerrechten intrekken', 'wordpressconnector' ) . '</button>';
 			}
 			echo '</form>';
 		}
+		echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Rechten en technische details', 'wordpressconnector' ) . '</summary>';
+		echo '<dl class="wpconnector-metrics">';
+		$metrics = array(
+			array( __( 'Geregistreerd', 'wordpressconnector' ), count( $catalog ) ),
+			array( __( 'Beschikbaar', 'wordpressconnector' ), $eligible_count ),
+			array( __( 'Lokaal toegestaan', 'wordpressconnector' ), $local_count ),
+		);
+		foreach ( $metrics as $metric ) {
+			echo '<div><dt>' . esc_html( $metric[0] ) . '</dt><dd>' . esc_html( number_format_i18n( $metric[1] ) ) . '</dd></div>';
+		}
+		echo '</dl>';
+		echo '<p class="wpconnector-profile-note">' . esc_html__( 'Gevoelige acties, systeemupdates en centrale schrijfacties behouden hun afzonderlijke beveiligingsvoorwaarden. Lokale toestemming is geen bewijs van centrale schrijftoegang.', 'wordpressconnector' ) . '</p>';
+		if ( $bulk && ! $complete ) {
+			echo '<p>' . esc_html__( 'Bij autorisatie worden alle onderstaande beschikbare acties opgeslagen.', 'wordpressconnector' ) . '</p>';
+			echo '<ul class="wpconnector-action-summary">';
+			foreach ( $catalog as $action => $descriptor ) {
+				if ( ! empty( $descriptor['eligible'] ) ) {
+					echo '<li><code>' . esc_html( $action ) . '</code></li>';
+				}
+			}
+			echo '</ul>';
+		}
 		echo '<p><a href="#wpconnector-management">' . esc_html__( 'Bekijk de volledige actiecatalogus', 'wordpressconnector' ) . '</a></p>';
-		echo '</section>';
+		echo '</details></section>';
 	}
 
 	/**
@@ -347,7 +348,7 @@ final class Settings {
 	 */
 	private function render_management_panel(): void {
 		echo '<h2 id="wpconnector-heading-management">' . esc_html__( 'Websitebeheer', 'wordpressconnector' ) . '</h2>';
-		echo '<p>' . esc_html__( 'Gebruik de bestaande WordPress-schermen voor lokaal beheer. De actiecatalogus toont de beschikbare Connector-implementaties; centrale toegang via ChatGPT is afzonderlijk begrensd.', 'wordpressconnector' ) . '</p>';
+		echo '<p>' . esc_html__( 'Bekijk welke beheeracties de connector ondersteunt. Centrale toegang hangt af van de verbinding en autorisatie.', 'wordpressconnector' ) . '</p>';
 		$links = array(
 			array( __( 'Berichten', 'wordpressconnector' ), 'edit.php', 'edit_posts' ),
 			array( __( 'Pagina’s', 'wordpressconnector' ), 'edit.php?post_type=page', 'edit_pages' ),
@@ -380,13 +381,14 @@ final class Settings {
 		if ( defined( 'WPSEO_VERSION' ) ) {
 			$links[] = array( 'Yoast SEO', 'admin.php?page=wpseo_dashboard', 'manage_options' );
 		}
+		echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Snelkoppelingen naar WordPress', 'wordpressconnector' ) . '</summary>';
 		echo '<ul class="wpconnector-management-links">';
 		foreach ( $links as $link ) {
 			if ( current_user_can( $link[2] ) ) {
 				echo '<li><a class="button" href="' . esc_url( admin_url( $link[1] ) ) . '">' . esc_html( $link[0] ) . '</a></li>';
 			}
 		}
-		echo '</ul>';
+		echo '</ul></details>';
 		echo '<h3>' . esc_html__( 'Actiecatalogus', 'wordpressconnector' ) . '</h3>';
 		if ( null === $this->registry ) {
 			echo '<p>' . esc_html__( 'Actiecatalogus niet beschikbaar.', 'wordpressconnector' ) . '</p>';
@@ -462,7 +464,15 @@ final class Settings {
 	 */
 	private function render_advanced_panel( array $checks, bool $legacy, bool $managed ): void {
 		echo '<h2 id="wpconnector-heading-advanced">' . esc_html__( 'Advanced settings', 'wordpressconnector' ) . '</h2>';
-		echo '<p class="description">' . esc_html__( 'Technical checks and sensitive alternatives. Most sites do not need to change anything here.', 'wordpressconnector' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'Diagnostiek en instellingen die alleen nodig zijn bij problemen of bijzondere toegang.', 'wordpressconnector' ) . '</p>';
+		if ( $managed && class_exists( OutboundReadAdmin::class ) && OutboundReadAdmin::available() ) {
+			OutboundReadAdmin::render_diagnostics();
+			if ( NativeOAuthServer::has_prior_approval() || NativeOAuthServer::is_enabled() ) {
+				echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Bestaande lokale OAuth-toegang', 'wordpressconnector' ) . '</summary>';
+				$this->render_native_connection( false );
+				echo '</details>';
+			}
+		}
 
 		echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'Direct MCP Application Password (advanced)', 'wordpressconnector' ) . '</summary>';
 		echo '<p>' . esc_html__( 'A trusted direct REST/MCP client may use an Application Password. This is not needed for WordPress-hosted ChatGPT OAuth or GitHub OIDC. A password grants the same permissions as your WordPress account.', 'wordpressconnector' ) . '</p>';
