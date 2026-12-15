@@ -1,0 +1,63 @@
+<?php
+/**
+ * Contract for the signed general management execution path.
+ *
+ * @package WordPressConnector
+ */
+declare(strict_types=1);
+
+$root = dirname(__DIR__);
+$read = static function (string $path) use ($root): string {
+    $content = file_get_contents($root . '/' . $path);
+    if (!is_string($content)) {
+        throw new RuntimeException('Unable to read execution contract source: ' . $path);
+    }
+    return $content;
+};
+$contains = static function (string $source, string $needle, string $message): void {
+    if (strpos($source, $needle) === false) {
+        throw new RuntimeException($message);
+    }
+};
+
+$authorization = $read('plugin/wordpressconnector/includes/Security/class-outboundmanagementauthorization.php');
+$managementRead = $read('plugin/wordpressconnector/includes/Security/class-outboundmanagementread.php');
+$runner = $read('plugin/wordpressconnector/includes/Runtime/Runner.php');
+$identity = $read('plugin/wordpressconnector/includes/Adapters/class-siteidentityadapter.php');
+$settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
+$execution = $read('central-mcp/src/outbound-management-execution.mjs');
+$policy = $read('central-mcp/src/management-execution-policy.mjs');
+$resource = $read('central-mcp/src/worker.mjs');
+$oauth = $read('central-mcp/auth/src/direct-title-oauth-policy.mjs');
+$schema = $read('central-mcp/schema-outbound-management-execution.sql');
+
+$contains($authorization, 'public static function approved_actions(', 'Current owner-approved action projection is missing.');
+$contains($authorization, 'self::eligible( $action, $owner, (string) $name )', 'Local action eligibility is not evaluated per registered action.');
+$contains($managementRead, 'OutboundManagementAuthorization::approved_actions( $registry )', 'Signed poll does not use the exact local action grant.');
+$contains($managementRead, 'private static function valid_execution_payload(', 'Signed execution payload validator is missing.');
+$contains($managementRead, "'connector.rollback', 'connector.cleanup'", 'Manual rollback must remain outside the generic leaf-action envelope.');
+$contains($managementRead, "'result' === \$kind ? 264192", 'Signed result request body limit is not aligned with the central queue.');
+$contains($managementRead, 'strlen( $body ) > 264192', 'Signed job response size limit is not aligned with the central queue.');
+$contains($managementRead, '\'connector.batch\' === ( $job[\'action\'] ?? null )', 'Signed lease does not recognize the batch envelope.');
+$contains($managementRead, '\'action\'     => \'connector.batch\'', 'Native Runner is not called through connector.batch.');
+$contains($managementRead, "array( 'management_execution' => true )", 'Native Runner is missing the central execution guard context.');
+$contains($runner, 'Central management writes require the exact fingerprint returned by their approved preview.', 'Runner does not enforce the preview fingerprint.');
+$contains($runner, '\'recovery_supported\'   => $recovery_supported', 'Runner does not report the recovery contract.');
+$contains($runner, '\'readback_verified\'    => $readback_verified', 'Runner does not report adapter readback verification.');
+$contains($runner, 'Nested batch, rollback or cleanup operations are not allowed.', 'Nested Runner controls must remain outside the generic management batch.');
+$contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
+$contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
+$contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
+$contains($policy, 'MANAGEMENT_EXECUTION_DOMAINS', 'Domain-scoped action policy is missing.');
+$contains($policy, 'MANAGEMENT_EXECUTION_SENSITIVE_SCOPE', 'Sensitive action scope is missing.');
+$contains($policy, 'MANAGEMENT_EXECUTION_SYSTEM_SCOPE', 'System-update scope is missing.');
+$contains($execution, 'STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(siteUrl)', 'Execution queue is not pinned to the approved staging origin.');
+$contains($execution, "state='dispatched'", 'Durable execution lease state is missing.');
+$contains($execution, "Dispatch deadline expired; reconcile before retry", 'Ambiguous jobs are not marked unknown before retry.');
+$contains($resource, "wordpress_management_'+domain.key+'_preview", 'Domain preview MCP tools are missing.');
+$contains($resource, "wordpress_management_'+domain.key+'_apply", 'Domain apply MCP tools are missing.');
+$contains($oauth, 'STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN)', 'OAuth execution policy is not pinned to staging.');
+$contains($schema, 'outbound_management_execution_read_retire', 'Read-grant revocation does not retire queued execution jobs.');
+$contains($schema, 'outbound_management_execution_write_retire', 'Write-grant revocation does not retire queued execution jobs.');
+
+echo "PASS: domain-scoped signed management execution, exact owner grants, preview fingerprints, guarded rollback, readback and staging-only defaults\n";

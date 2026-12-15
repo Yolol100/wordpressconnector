@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {STAGING,STAGING_MANAGEMENT_EXECUTION_ORIGINS,STAGING_MANAGEMENT_EXECUTION_DEFAULTS} from '../staging-config.mjs';
+import {
+  MANAGEMENT_EXECUTION_CONTROL_ACTIONS,MANAGEMENT_EXECUTION_DOMAINS,
+  MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,
+  MANAGEMENT_EXECUTION_SYSTEM_SCOPE,managementDomainForAction,
+  managementScopesForOperations,isSensitiveManagementAction,isSystemManagementAction,managementPreviewApplicable,validateManagementOperations,
+  validateManagementPreviewResult,
+} from '../src/management-execution-policy.mjs';
+import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
+
+const actionCatalog=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),'utf8');
+// The table includes two summary rows with multiple already-listed names.
+// Only one-action rows are canonical registrations.
+const catalogRows=actionCatalog.split('\n').flatMap(line=>{
+  const columns=line.split('|');
+  const match=columns[1]?.trim().match(/^`([a-z0-9._-]+)`$/);
+  return match?[{action:match[1],flags:columns[2].trim()}]:[];
+});
+const actions=catalogRows.map(row=>row.action);
+const HEX='a'.repeat(64);
+const op=(action,payload={})=>({action,payload});
+
+test('all 219 registered action names map to one domain or an explicit transport/control contract',()=>{
+  assert.equal(actions.length,219);
+  assert.equal(new Set(actions).size,219);
+  assert.equal(MANAGEMENT_EXECUTION_DOMAINS.length,11);
+  const controls=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
+  assert.deepEqual([...controls].sort(),[
+    'connector.batch','connector.cleanup','connector.read_batch','connector.rollback',
+    'wordpress.ability.execute','wordpress.ability.execute_approved',
+  ]);
+  for(const action of actions){
+    const matches=MANAGEMENT_EXECUTION_DOMAINS.filter(domain=>domain.prefixes.some(prefix=>action.startsWith(prefix)));
+    if(controls.has(action)){assert.equal(matches.length,0,action);assert.equal(managementDomainForAction(action),null,action);}
+    else {assert.equal(matches.length,1,'Ambiguous domain mapping: '+action);assert.ok(managementDomainForAction(action),'Unmapped native action: '+action);}
+  }
+  assert.equal(managementDomainForAction('connector.mutation_status').key,'settings');
+  assert.equal(managementDomainForAction('connector.rollback'),null);
+  const leaves=catalogRows.filter(row=>!controls.has(row.action));
+  assert.equal(leaves.length,213);
+  assert.deepEqual(leaves.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort(),
+    leaves.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort());
+  assert.deepEqual(leaves.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
+    leaves.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
+  assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
+  assert.equal(managementDomainForAction('meta.update').key,'content');
+  assert.equal(managementDomainForAction('portfolio.case_text_update').key,'content');
+  assert.equal(managementDomainForAction('wordpress.abilities').key,'settings');
+  assert.equal(managementDomainForAction('wordpress.ability.read').key,'settings');
+  assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
+  assert.equal(managementDomainForAction('connector.update.apply').key,'plugins');
+});
+
+test('domain validation rejects cross-domain, nested control and malformed operations before queueing',()=>{
+  assert.deepEqual(validateManagementOperations('content',[op('post.update',{id:10})],'preview'),
+    [{action:'post.update',payload:{id:10}}]);
+  assert.throws(()=>validateManagementOperations('media',[op('post.update',{id:10})],'preview'),/index 0/);
+  assert.throws(()=>validateManagementOperations('settings',[op('connector.batch',{operations:[]})],'preview'),/index 0/);
+  assert.throws(()=>validateManagementOperations('settings',[op('connector.rollback',{request_id:'rollback-12345678'})],'preview'),/index 0/);
+  assert.throws(()=>validateManagementOperations('content',[op('wordpress.ability.execute',{})],'preview'),/index 0/);
+  assert.throws(()=>validateManagementOperations('content',[{action:'post.update',payload:[]}],'preview'),/index 0/);
+  assert.throws(()=>validateManagementOperations('content',[{action:'post.update',payload:{},expected_fingerprint:'bad'}],'apply'),/fingerprint/);
+  assert.throws(()=>validateManagementOperations('content',Array.from({length:26},()=>op('post.get')),'preview'),/1-25/);
+  assert.throws(()=>validateManagementOperations('content',[op('post.update'),op('media.get')],'preview'),/index 1/);
+  assert.deepEqual(validateManagementOperations('content',[{...op('post.update'),expected_fingerprint:HEX}],'apply'),
+    [{action:'post.update',payload:{},expected_fingerprint:HEX}]);
+});
+
+test('nested Elementor data stays within the signed PHP decoder contract',()=>{
+  const nested=depth=>{let payload={value:'text'};for(let i=1;i<depth;i++)payload={child:payload};return payload;};
+  for(const depth of [13,20,59]){
+    const operations=[op('elementor.replace_document',nested(depth))];
+    assert.deepEqual(validateManagementOperations('elementor',operations,'preview'),operations);
+  }
+  assert.throws(()=>validateManagementOperations('elementor',[op('elementor.replace_document',nested(60))],'preview'),/nesting depth/);
+});
+test('OAuth scopes are domain-specific and add separate sensitive/system permissions',()=>{
+  const content=managementScopesForOperations('content',[op('post.update')],'preview');
+  assert.ok(content.includes(MANAGEMENT_EXECUTION_SCOPE));
+  assert.ok(content.includes('sites:management-read'));
+  assert.ok(content.includes('sites:management:content:read'));
+  assert.ok(!content.includes('sites:management:content:write'));
+  const sensitive=managementScopesForOperations('woocommerce',[op('woocommerce.order.get')],'preview');
+  assert.ok(sensitive.includes(MANAGEMENT_EXECUTION_SENSITIVE_SCOPE));
+  assert.ok(isSensitiveManagementAction('wordpress.ability.read'));
+  assert.ok(!isSensitiveManagementAction('role.list'));
+  assert.ok(!isSensitiveManagementAction('woocommerce.fulfillment.create'));
+  assert.ok(isSystemManagementAction('multisite.site.delete'));
+  assert.ok(isSystemManagementAction('connector.update.apply'));
+  const system=managementScopesForOperations('plugins',[op('plugin.install')],'apply');
+  assert.ok(system.includes('sites:management-write'));
+  assert.ok(system.includes('sites:management:plugins:write'));
+  assert.ok(system.includes(MANAGEMENT_EXECUTION_SYSTEM_SCOPE));
+});
+
+test('preview receipt must bind action order, fingerprints and recovery capability',()=>{
+  const operations=[op('post.update',{id:1}),op('post.get',{id:1})];
+  const valid={operations:[
+    {action:'post.update',mutation:true,expected_fingerprint:HEX,recovery_supported:true,readback_verified:false,result:{}},
+    {action:'post.get',mutation:false,expected_fingerprint:null,recovery_supported:false,readback_verified:false,result:{}},
+  ]};
+  assert.equal(validateManagementPreviewResult('content',operations,valid),true);
+  assert.equal(validateManagementPreviewResult('content',operations,{operations:[...valid.operations].reverse()}),false);
+  const noRecovery={operations:[{...valid.operations[0],recovery_supported:false},valid.operations[1]]};
+  assert.equal(validateManagementPreviewResult('content',operations,noRecovery),true);
+  assert.equal(managementPreviewApplicable('content',operations,noRecovery),false);
+  const missingFingerprint={operations:[{...valid.operations[0],expected_fingerprint:null},valid.operations[1]]};
+  assert.equal(validateManagementPreviewResult('content',operations,missingFingerprint),true);
+  assert.equal(managementPreviewApplicable('content',operations,missingFingerprint),false);
+  const verifiedPreview={operations:[{...valid.operations[0],recovery_supported:true}]};
+  assert.equal(managementPreviewApplicable('content',[operations[0]],{operations:[verifiedPreview.operations[0]]}),true);
+});
+
+test('execution schema applies after the existing signed outbound management migrations with no implicit grants',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec('PRAGMA foreign_keys=ON');
+    for(const file of [
+      'schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql',
+      'schema-outbound-management-read.sql','schema-outbound-management-write.sql',
+      'schema-outbound-management-execution.sql',
+    ])db.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+    const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row=>row.name);
+    assert.ok(tables.includes('outbound_management_execution_jobs'));
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+    const columns=db.prepare('PRAGMA table_info(outbound_management_execution_jobs)').all().map(row=>row.name);
+    for(const name of ['binding_id','epoch','origin','tenant_id','subject','site_id','domain','mode','preview_id','lease','deadline','payload_ciphertext','result_ciphertext','receipt'])
+      assert.ok(columns.includes(name),name);
+    const triggers=db.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all().map(row=>row.name);
+    for(const name of ['outbound_management_execution_retire','outbound_management_execution_write_retire','outbound_management_execution_read_retire'])
+      assert.ok(triggers.includes(name),name);
+    const openIndex=db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='outbound_management_execution_open'").get().sql;
+    const writeGuard=db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='outbound_management_execution_write_guard'").get().sql;
+    assert.ok(openIndex.includes("state IN ('queued','dispatched')"));
+    assert.ok(!openIndex.includes("'complete'"));
+    assert.ok(writeGuard.includes("mode='apply' AND state IN ('queued','dispatched','unknown')"));
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbound_management_execution_jobs').get().n,0);
+    assert.deepEqual(STAGING_MANAGEMENT_EXECUTION_ORIGINS,['https://test.vroomrijscholen.nl']);
+    assert.deepEqual(STAGING_MANAGEMENT_EXECUTION_DEFAULTS,{enabled:'0',writeEnabled:'0',origin:''});
+    assert.equal(STAGING.tenant,'team-webactueel-staging');
+  }finally{db.close();}
+});
+
+test('OAuth policy pins the exact existing ChatGPT client and keeps execution default-off',()=>{
+  const base={accept:()=>true,options:{scopesSupported:['sites:read']}};
+  const off=directTitleOAuthPolicy({
+    DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,MCP_SERVER_URL:STAGING.resource,TENANT_ID:STAGING.tenant,
+  },base);
+  assert.equal(off.accept({resource:STAGING.resource,scope:['sites:read',MANAGEMENT_EXECUTION_SCOPE],clientId:'https://chatgpt.com/oauth/client.json'}),false);
+  assert.deepEqual(off.options.scopesSupported,['sites:read']);
+  const client='https://chatgpt.com/oauth/client.json';
+  const env={DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,MCP_SERVER_URL:STAGING.resource,TENANT_ID:STAGING.tenant,
+    OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_READ_CLIENT_ID:client,
+    OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:client,OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
+    OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl',
+    OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID:client};
+  const enabled=directTitleOAuthPolicy(env,base);
+  const readScopes=['sites:read',MANAGEMENT_EXECUTION_SCOPE,'sites:management-read','sites:management:content:read'];
+  assert.equal(enabled.accept({resource:STAGING.resource,scope:readScopes,clientId:client}),true);
+  assert.equal(enabled.accept({resource:STAGING.resource,scope:[...readScopes,'sites:management:content:write'],clientId:client}),false);
+  assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://andrewbaeten.nl'},base),/pinned/);
+  const write=directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',
+    OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1'},base);
+  assert.equal(write.accept({resource:STAGING.resource,scope:[
+    'sites:read',MANAGEMENT_EXECUTION_SCOPE,'sites:management-read','sites:management-write',
+    'sites:management:content:write',
+  ],clientId:client}),true);
+});

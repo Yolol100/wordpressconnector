@@ -37,19 +37,9 @@ final class OutboundManagementRead {
 	 * @return array
 	 */
 	private static function active( Registry $registry ): array {
-		$grants  = array();
-		$catalog = $registry->catalog();
-		foreach ( self::ACTIONS as $action ) {
-			$descriptor = $catalog[ $action ] ?? null;
-			if ( ! is_array( $descriptor ) || ( OutboundManagementWrite::ACTION === $action ) !== $descriptor['mutation'] || $descriptor['sensitive'] || $descriptor['system_update'] ) {
-				continue;
-			}
-			$grant = OutboundManagementAuthorization::authorization( $registry, $action );
-			if ( null !== $grant ) {
-				$grants[ $action ] = $grant;
-			}
-		}
-		return $grants;
+		// The owner grant is the source of truth. Inventory actions and all
+		// explicitly selected native actions share the same signed poll.
+		return OutboundManagementAuthorization::approved_actions( $registry );
 	}
 
 	/**
@@ -66,7 +56,7 @@ final class OutboundManagementRead {
 			return null;
 		}
 		$body = wp_json_encode( $scope + $fields + array( 'ts' => time() ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 67584 : 2048 ) ) {
+		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 264192 : ( 'poll' === $kind ? 32768 : 2048 ) ) ) {
 			return null;
 		}
 		$proof = sodium_bin2base64( sodium_crypto_sign_detached( self::DOMAIN . "\n" . $kind . "\n" . $body, $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
@@ -82,7 +72,7 @@ final class OutboundManagementRead {
 				'redirection'         => 0,
 				'sslverify'           => true,
 				'timeout'             => 5,
-				'limit_response_size' => 2048,
+				'limit_response_size' => 'poll' === $kind ? 264192 : 2048,
 			)
 		);
 	}
@@ -99,7 +89,7 @@ final class OutboundManagementRead {
 	 * @return array|null
 	 */
 	public static function verify_job( array $scope, array $grants, string $nonce, string $body, string $proof, string $server_key ): ?array {
-		if ( strlen( $body ) > 2048 || 32 !== strlen( $server_key ) || ! self::hex( $nonce ) ||
+		if ( strlen( $body ) > 264192 || 32 !== strlen( $server_key ) || ! self::hex( $nonce ) ||
 			1 !== preg_match( '/^[A-Za-z0-9_-]{86}\z/', $proof ) ) {
 			return null;
 		}
@@ -109,11 +99,38 @@ final class OutboundManagementRead {
 				! sodium_crypto_sign_verify_detached( $signature, self::DOMAIN . "\njob\n" . $body, $server_key ) ) {
 				return null;
 			}
-			$job  = json_decode( $body, true, 12, JSON_THROW_ON_ERROR );
+			$job = json_decode( $body, true, 64, JSON_THROW_ON_ERROR );
+			if ( ! is_array( $job ) || ( 'connector.batch' !== ( $job['action'] ?? null ) && strlen( $body ) > 2048 ) ) {
+				return null;
+			}
 			$keys = array( 'aud', 'site', 'grant', 'nonce', 'epoch', 'job', 'lease', 'exp', 'action' );
 			if ( is_array( $job ) && OutboundManagementWrite::ACTION === ( $job['action'] ?? null ) ) {
 				$keys[] = 'payload';
 				if ( ! OutboundManagementWrite::valid_payload( $job['payload'] ?? null ) ) {
+					return null;
+				}
+			} elseif ( is_array( $job ) && 'connector.batch' === ( $job['action'] ?? null ) ) {
+				$keys[] = 'mode';
+				$keys[] = 'confirm';
+				$keys[] = 'payload';
+				if ( array_key_exists( 'rollback_of', $job ) ) {
+					$keys[] = 'rollback_of';
+					if ( ! self::hex( $job['rollback_of'] ) || 'apply' !== ( $job['mode'] ?? null ) ||
+						true !== ( $job['confirm'] ?? null ) ||
+						array(
+							'operations' => array(
+								array(
+									'action'  => 'site.identity.update',
+									'payload' => array(),
+								),
+							),
+						) !== ( $job['payload'] ?? null ) ) {
+						return null;
+					}
+				}
+				if ( ! in_array( $job['mode'] ?? null, array( 'preview', 'apply' ), true ) ||
+					! is_bool( $job['confirm'] ?? null ) || ( 'apply' === $job['mode'] && ! $job['confirm'] ) ||
+					! self::valid_execution_payload( $job['payload'] ?? null, $job['mode'], $grants ) ) {
 					return null;
 				}
 			}
@@ -121,7 +138,7 @@ final class OutboundManagementRead {
 				$job['aud'] !== $scope['aud'] || $job['site'] !== $scope['site'] || $job['grant'] !== $scope['grant'] ||
 				$job['nonce'] !== $nonce || ! self::hex( $job['epoch'], 64 ) || ! self::hex( $job['job'] ) || ! self::hex( $job['lease'] ) ||
 				! is_int( $job['exp'] ) || $job['exp'] <= time() || $job['exp'] > time() + 30 ||
-				! is_string( $job['action'] ) || ! in_array( $job['action'], self::ACTIONS, true ) ||
+				! is_string( $job['action'] ) || ( ! in_array( $job['action'], self::ACTIONS, true ) && 'connector.batch' !== $job['action'] ) ||
 				! isset( $grants[ $job['action'] ] ) || $grants[ $job['action'] ]['epoch'] !== $job['epoch'] ||
 				$job['exp'] > $grants[ $job['action'] ]['expires_at'] ) {
 				return null;
@@ -130,6 +147,39 @@ final class OutboundManagementRead {
 		} catch ( Throwable $error ) {
 			return null;
 		}
+	}
+
+	/**
+	 * Validate the bounded generic batch envelope before it reaches Runner.
+	 * Every leaf must be independently selected in the same local owner epoch.
+	 *
+	 * @param mixed  $payload Signed batch payload.
+	 * @param string $mode Preview or apply.
+	 * @param array  $grants Current owner grants.
+	 * @return bool
+	 */
+	private static function valid_execution_payload( $payload, string $mode, array $grants ): bool {
+		if ( ! is_array( $payload ) || 1 !== count( $payload ) || ! isset( $payload['operations'] ) ||
+			! is_array( $payload['operations'] ) || ! $payload['operations'] ||
+			count( $payload['operations'] ) > 25 || array_values( $payload['operations'] ) !== $payload['operations'] ||
+			strlen( (string) wp_json_encode( $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ) > 262144 ) {
+			return false;
+		}
+		foreach ( $payload['operations'] as $operation ) {
+			if ( ! is_array( $operation ) || ! isset( $operation['action'], $operation['payload'] ) ||
+				! is_string( $operation['action'] ) || ! is_array( $operation['payload'] ) ||
+				array_diff( array_keys( $operation ), array( 'action', 'payload', 'expected_fingerprint', 'expected_state_token' ) ) ||
+				in_array( $operation['action'], array( 'connector.batch', 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ) ||
+				! isset( $grants[ $operation['action'] ] ) ) {
+				return false;
+			}
+			foreach ( array( 'expected_fingerprint', 'expected_state_token' ) as $key ) {
+				if ( isset( $operation[ $key ] ) && ! self::hex( $operation[ $key ], 64 ) ) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -314,7 +364,7 @@ final class OutboundManagementRead {
 					'sensitive'           => $descriptor['sensitive'],
 					'system_update'       => $descriptor['system_update'],
 					'capability'          => $descriptor['capability'],
-					'transport_supported' => in_array( $name, self::ACTIONS, true ),
+					'transport_supported' => ! in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ),
 					'approved'            => isset( $active[ $name ] ),
 				);
 			}
@@ -441,6 +491,55 @@ final class OutboundManagementRead {
 				}
 				if ( OutboundManagementWrite::ACTION === $job['action'] ) {
 					$data = OutboundManagementWrite::execute( $registry, $runner, $job, $grant );
+				} elseif ( 'connector.batch' === $job['action'] ) {
+					if ( ! self::valid_execution_payload( $job['payload'], $job['mode'], $active ) ) {
+						return;
+					}
+					foreach ( $job['payload']['operations'] as $operation ) {
+						if ( OutboundManagementAuthorization::authorization( $registry, $operation['action'] ) !== $active[ $operation['action'] ] ) {
+							return;
+						}
+						$descriptor = $registry->descriptor( $operation['action'] );
+						if ( ( ! empty( $descriptor['sensitive'] ) || ! empty( $descriptor['system_update'] ) ) && ! $job['confirm'] ) {
+							return;
+						}
+					}
+					$id = 'management-exec-' . $job['job'];
+					if ( isset( $job['rollback_of'] ) ) {
+						$data = $runner->run(
+							Request::fromArray(
+								array(
+									'version'    => 1,
+									'request_id' => $id,
+									'action'     => 'connector.rollback',
+									'payload'    => array( 'request_id' => 'management-exec-' . $job['rollback_of'] ),
+									'dry_run'    => false,
+									'confirm'    => true,
+								)
+							),
+							array( 'management_rollback' => true )
+						);
+					} else {
+						$data = $runner->run(
+							Request::fromArray(
+								array(
+									'version'    => 1,
+									'request_id' => $id,
+									'action'     => 'connector.batch',
+									'payload'    => $job['payload'],
+									'dry_run'    => 'preview' === $job['mode'],
+									'confirm'    => $job['confirm'],
+								)
+							),
+							array( 'management_execution' => true )
+						);
+					}
+					if ( true !== ( $data['ok'] ?? false ) || ( $data['request_id'] ?? null ) !== $id ||
+						( $data['action'] ?? null ) !== ( isset( $job['rollback_of'] ) ? 'connector.rollback' : 'connector.batch' ) ||
+						( $data['dry_run'] ?? null ) !== ( 'preview' === $job['mode'] ) ||
+						! is_array( $data['data'] ?? null ) ) {
+						return;
+					}
 				} else {
 					$id     = 'management-read-' . $job['job'];
 					$result = $runner->run(
@@ -500,14 +599,12 @@ final class OutboundManagementRead {
 	public static function save_selection( Registry $registry, array $actions ): string {
 		$catalog = OutboundManagementAuthorization::catalog( $registry );
 		$seen    = array();
-		if ( ! $actions || count( $actions ) > count( self::ACTIONS ) || array_values( $actions ) !== $actions ) {
+		if ( ! $actions || count( $actions ) > 2048 || array_values( $actions ) !== $actions ) {
 			return 'unavailable';
 		}
 		foreach ( $actions as $action ) {
-			if ( ! is_string( $action ) || isset( $seen[ $action ] ) || ! in_array( $action, self::ACTIONS, true ) ||
-				empty( $catalog[ $action ]['eligible'] ) ||
-				( OutboundManagementWrite::ACTION === $action ) !== $catalog[ $action ]['mutation'] ||
-				! empty( $catalog[ $action ]['sensitive'] ) || ! empty( $catalog[ $action ]['system_update'] ) ) {
+			if ( ! is_string( $action ) || isset( $seen[ $action ] ) || ! isset( $catalog[ $action ] ) ||
+				empty( $catalog[ $action ]['eligible'] ) ) {
 				return 'unavailable';
 			}
 			$seen[ $action ] = true;

@@ -1,5 +1,5 @@
 // Opt-in configuration rendering only. No secrets or cloud resources created.
-import { stagingRegistry,STAGING } from './staging-config.mjs';
+import { stagingRegistry,STAGING,STAGING_MANAGEMENT_EXECUTION_ORIGINS } from './staging-config.mjs';
 import {parseRetiredEnrollmentClients} from './auth/src/enrollment-client-retirement.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const ref=(env,n,p)=>{
@@ -78,14 +78,30 @@ export function outboundFileCanary(env,staging,pilot) {
 export function outboundManagement(env,staging,pilot) {
   const read=env.CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED??'false';
   const write=env.CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED??'false';
-  if(!['true','false'].includes(read)||!['true','false'].includes(write))
+  const execution=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED??'false';
+  const executionWrite=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED??'false';
+  if(![read,write,execution,executionWrite].every(x=>['true','false'].includes(x)))
     throw new Error('Invalid outbound management feature switch');
   const readEnabled=read==='true',writeEnabled=write==='true';
+  const executionReadEnabled=execution==='true',executionWriteEnabled=executionWrite==='true';
   if(writeEnabled&&!readEnabled)throw new Error('Outbound management write requires read inventory');
-  if(!readEnabled&&!writeEnabled)return {read:false,write:false,client:null};
+  if(executionReadEnabled&&!readEnabled)throw new Error('General management execution requires the signed management-read transport');
+  if(executionWriteEnabled&&(!executionReadEnabled||!writeEnabled))
+    throw new Error('General management execution write requires the existing read and write transports');
+  if(!readEnabled&&!writeEnabled&&!executionReadEnabled&&!executionWriteEnabled)
+    return {read:false,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:null};
   if(!staging||!pilot)throw new Error('Outbound management is restricted to the isolated staging pilot');
   const client=ref(env,'CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID',/^https:\/\/chatgpt\.com\/oauth\/client\.json$/);
   if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)
     throw new Error('Management scopes require the existing ChatGPT app client, not an enrollment client');
-  return {read:readEnabled,write:writeEnabled,client};
+  let executionOrigin=null;
+  if(executionReadEnabled){
+    executionOrigin=ref(env,'CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN',/^https:\/\/[A-Za-z0-9.-]+$/);
+    if(!STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(executionOrigin))
+      throw new Error('General management execution is pinned to the disposable staging WordPress origin');
+  }else if(env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN!==undefined){
+    throw new Error('Remove the unused management execution origin while the feature is disabled');
+  }
+  return {read:readEnabled,write:writeEnabled,executionRead:executionReadEnabled,
+    executionWrite:executionWriteEnabled,executionOrigin,client};
 }

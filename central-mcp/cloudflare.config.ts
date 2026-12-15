@@ -34,7 +34,7 @@ export default defineConfig(({ mode, isPreview }) => {
         persist: false,
       },
     },
-    ...(vpc?{exports:{PrivateSiteReadVault:workerExports.durableObject({storage:'sqlite'})}}:{}),
+    ...(staging||vpc?{exports:{PrivateSiteReadVault:workerExports.durableObject({storage:'sqlite'})}}:{}),
     env: {
       ...(pilot?{
         OUTBOUND_READ_ENABLED:bindings.text('1'),
@@ -49,6 +49,8 @@ export default defineConfig(({ mode, isPreview }) => {
       }:{}),
       ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1')}:{}),
       ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1')}:{}),
+      ...(management.executionRead?{OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:bindings.text(management.executionOrigin)}:{}),
+      ...(management.executionWrite?{OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:bindings.text('1')}:{}),
       ...(fileCanary.enabled?{OUTBOUND_FILE_CANARY_ENABLED:bindings.text('1'),OUTBOUND_FILE_CANARY_ORIGIN:bindings.text(fileCanary.origins),OUTBOUND_FILE_CANARY_SUCCESSOR_ENABLED:bindings.text(fileCanary.successor?'1':'0')}:{}),
       ...(vpc?{
         SITE_ENROLLMENT_ENABLED:bindings.text('1'),
@@ -61,6 +63,7 @@ export default defineConfig(({ mode, isPreview }) => {
         SITE_PRIVATE_VAULT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.vault}),
         SITE_PRIVATE_EGRESS_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.egress}),
       }:{}),
+      DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
       AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),

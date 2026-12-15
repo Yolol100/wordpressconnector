@@ -89,6 +89,37 @@ $expectFail(static function()use($registry,$rollback) {
     $registry->execute('site.identity.restore',$rollback['payload'],array('dry_run'=>false,'rollback_mode'=>true));
 },'replayed stale rollback');
 
+// Central recovery uses only a recent native snapshot from the original signed batch.
+if (!defined('ABSPATH')) define('ABSPATH', __DIR__.'/');
+if (!defined('DAY_IN_SECONDS')) define('DAY_IN_SECONDS', 86400);
+foreach (array('Runtime/SnapshotStore.php','Runtime/ProcessedStore.php','Runtime/Runner.php') as $path) require_once $root.'/plugin/wordpressconnector/includes/'.$path;
+Policy::setPublicRepositoryContext(false);
+$snapshots=new Webactueel\WordPressConnector\Runtime\SnapshotStore();
+$runner=new Webactueel\WordPressConnector\Runtime\Runner($registry,$snapshots,new Webactueel\WordPressConnector\Runtime\ProcessedStore());
+$source='management-exec-'.str_repeat('a',32);
+$batchRollback=array('action'=>'connector.batch','payload'=>array('operations'=>array($rollback)));
+$restoreContext=array('management_rollback'=>true,'dry_run'=>false,'confirm'=>true);
+$snapshots->put($source,$batchRollback,array('source_action'=>'connector.batch'));
+$expectFail(static function()use($runner,$source,$restoreContext){
+    $runner->rollback(array('request_id'=>$source),$restoreContext);
+},'snapshot without signed management provenance');
+$snapshots->put($source,$batchRollback,array('source_action'=>'connector.batch','management_actions'=>array('site.identity.update')));
+$expectFail(static function()use($runner,$source,$restoreContext){
+    $runner->rollback(array('request_id'=>$source),$restoreContext);
+},'stale after-state');
+$registry->execute('site.identity.update',array('fields'=>$fields),array('dry_run'=>false,'confirm'=>true,'expected_prewrite_fingerprint'=>$guard));
+$expectFail(static function()use($runner,$source,$restoreContext){
+    $runner->rollback(array('request_id'=>$source),array_merge($restoreContext,array('confirm'=>false)));
+},'no confirmation');
+$verifiedRestore=$runner->rollback(array('request_id'=>$source),$restoreContext);
+if (($verifiedRestore['result']['restored']??null)!==true || $GLOBALS['site_identity_options']['blogname']!=='Tape Solutions') {
+    throw new RuntimeException('Central native restore did not verify original state.');
+}
+$expectFail(static function()use($runner,$source,$restoreContext){
+    $runner->rollback(array('request_id'=>$source),$restoreContext);
+},'replayed central restore');
+Policy::setPublicRepositoryContext(true);
+
 $tmp = sys_get_temp_dir().'/wpconn-identity-'.bin2hex(random_bytes(5));
 mkdir($tmp,0700);
 register_shutdown_function(static function()use($tmp){foreach(glob($tmp.'/*')?:array() as $p)@unlink($p);@rmdir($tmp);});

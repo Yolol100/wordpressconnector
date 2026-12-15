@@ -110,6 +110,15 @@ final class SiteIdentityAdapter {
 			'before'               => $before,
 			'after'                => $next,
 			'_current_fingerprint' => $fingerprint,
+			// The same exact before-image can be used for rollback after the
+			// Runner has rechecked the preview fingerprint under its mutation lock.
+			'_rollback'            => array(
+				'action'  => 'site.identity.restore',
+				'payload' => array(
+					'fields'                     => $before,
+					'expected_after_fingerprint' => Fingerprint::make( $next ),
+				),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;

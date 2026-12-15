@@ -18,10 +18,13 @@ import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-dr
 import {DIRECT_DRAFT_TITLE_SCOPE} from './direct-draft-title-broker.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES} from './management-policy.mjs';
 import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
+import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool,managementRollbackTool} from './outbound-management-execution.mjs';
+import {MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
 
 const READ_SCOPE = 'sites:read';
 // Each alternative still needs the exact capability scope and independent site consent.
 const scopedSchemes=(scopes)=>({securitySchemes:scopes.map(scope=>({type:'oauth2',scopes:[READ_SCOPE,scope]}))});
+const combinedScopedScheme=(scopes)=>({securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE,...scopes]}]});
 const selected=readProfile(bindings.SITE_ENROLLMENT_PROFILE);
 
 function requestActor(context) {
@@ -118,6 +121,62 @@ function createServer() {
         const actor=requestActor(context);
         if(!actor.scopes.includes(MANAGEMENT_READ_SCOPE))return await managementReadScopeChallenge(bindings,actor,site_url,action);
         return toolResponse(await managementReadTool(bindings,actor,site_url,action,job_id));
+      }catch{return toolFailure();}
+    });
+  }
+
+  if(managementExecutionReady(bindings)){
+    const operationSchema=z.object({
+      action:z.string().min(2).max(160),
+      payload:z.record(z.string(),z.any()),
+      expected_fingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      expected_state_token:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    }).strict();
+    for(const domain of MANAGEMENT_EXECUTION_DOMAINS){
+      server.registerTool('wordpress_management_'+domain.key+'_preview',{
+        description:'Prepare a bounded 1-25 action preview for the exact approved WordPress site and domain. No mutation occurs. Every leaf must have an active local owner grant. Sensitive or system-update previews require explicit confirmation of this request (confirm=true). A mutation can be applied only if its native preview supplies a stale-state fingerprint and a verified rollback contract. Use job_id to collect the preview result.',
+        annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,domain.readScope]),
+        inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
+          operations:z.array(operationSchema).min(1).max(25).optional(),confirm:z.boolean().optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+      },async(input,context)=>{
+        try{
+          const actor=requestActor(context);
+          const result=await managementExecutionTool(bindings,actor,domain.key,input,'preview');
+          return result?.isError?result:toolResponse(result);
+        }catch{return toolFailure();}
+      });
+    }
+  }
+  if(managementExecutionWriteReady(bindings)){
+    for(const domain of MANAGEMENT_EXECUTION_DOMAINS){
+      server.registerTool('wordpress_management_'+domain.key+'_apply',{
+        description:'Apply the exact previously collected preview for this WordPress site and domain. Call only after the user explicitly approves this exact preview; a general request for an outcome is not approval for destructive, sensitive, system-update, ecommerce or file-deletion actions. Requires confirm=true and the preview_id returned by the preview tool. All mutation leaves need the original fingerprint, a native rollback snapshot and verified readback. Unknown outcomes are never retried automatically. No publishing or deployment occurs outside the site-side action policy.',
+        annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,domain.writeScope]),
+        inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
+          preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional(),
+          job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+      },async(input,context)=>{
+        try{
+          const actor=requestActor(context);
+          const result=await managementExecutionTool(bindings,actor,domain.key,input,'apply');
+          return result?.isError?result:toolResponse(result);
+        }catch{return {isError:true,content:[{type:'text',text:'Management apply was not verified. Inspect the existing request and site state; do not retry automatically.'}]};}
+      });
+    }
+  }
+
+  if(managementExecutionWriteReady(bindings)){
+    server.registerTool('wordpress_management_settings_rollback',{
+      description:'Restore a single verified site.identity.update from this central staging connection, within 24 hours, only after explicit user approval of that exact source job. The native restore checks that the current state still equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.',
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,'sites:management:settings:write']),
+      inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async(input,context)=>{
+      try{
+        const result=await managementRollbackTool(bindings,requestActor(context),input);
+        return result?.isError?result:toolResponse(result);
       }catch{return toolFailure();}
     });
   }
@@ -307,7 +366,7 @@ export default {
     // Preserve the SDK's exact URL/method checks and baseline read challenge;
     // only augment its successful public discovery response for the optional
     // staging capability. Never make the file scope a global read requirement.
-    const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[]),...(managementWriteReady(env)?[MANAGEMENT_WRITE_SCOPE]:[])];
+    const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[]),...(managementWriteReady(env)?[MANAGEMENT_WRITE_SCOPE]:[]),...(managementExecutionReady(env)?[...MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]:[]),...(managementExecutionWriteReady(env)?MANAGEMENT_EXECUTION_WRITE_SCOPES:[])];
     if(optionalScopes.length&&request.method==='GET'&&response.status===200&&
       request.url===new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href){
       const metadata=await response.json();

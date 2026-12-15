@@ -559,3 +559,115 @@ configuration with `CENTRAL_OUTBOUND_FILE_CANARY_ENABLED=true` and an exact
 false unless the separate central site write grant is independently approved;
 when enabled, read must also be enabled. These deployment switches never
 create a local WordPress action grant or a central site grant.
+
+
+## General signed native management execution
+
+The general execution candidate adds a domain-scoped MCP surface over the
+existing signed outbound management poll, encryption key, rate limiter,
+WordPress cron and native Runner. It does not add a bearer-token forwarding
+route, a second site connection or a generic WordPress REST proxy.
+
+The 219 registered action names in `docs/ACTION-CATALOG.md` are accounted for:
+213 leaf actions map exactly once across 11 domains, and six transport,
+rollback or Ability-control actions remain on their dedicated routes. The domains are
+content, media, Elementor/editor, ACF, SEO,
+plugins/snippets, themes/CSS, WooCommerce, files, settings/maintenance, and
+users/multisite. The six control/delegation actions are deliberately not
+nested as leaf operations: `connector.batch` is the signed queue envelope;
+`connector.read_batch`, `connector.rollback` and `connector.cleanup` remain Runner controls;
+`wordpress.ability.execute` and `wordpress.ability.execute_approved`
+remain on their dedicated Ability path because they do not inherit the
+Connector batch rollback contract. `connector.rollback` remains a dedicated Runner control and is not exposed
+as a leaf in the domain-scoped batch tools. The separate settings rollback tool rechecks the original action scopes and local grants; other actions remain excluded until their native recovery contract is verified.
+
+Every ordinary leaf action must be present in the current exact local owner
+grant. The local poll signs the current action list and grant epoch. The
+central resource checks the same active binding and epoch, the exact
+staging origin, the central site read/write grant, the OAuth scope for the
+domain and action class, and the currently approved leaf actions before it
+encrypts an intent. The native Worker verifies the one-use signed lease and
+rechecks the local owner grant for every leaf before calling Runner.
+
+The request flow is:
+
+1. `wordpress_management_<domain>_preview` creates a short-lived,
+   encrypted preview intent. It does not write WordPress data.
+2. The existing cron poll claims one queued intent with a signed, one-use
+   lease and calls `connector.batch` through Runner under the approved
+   WordPress owner.
+3. The preview returns each action's mutation classification, current
+   fingerprint, and whether the native action supplied a recovery contract.
+   A preview remains inspectable when recovery is unavailable, but apply is
+   refused unless every mutation has a valid preview fingerprint and verified
+   recovery support. Manual rollback remains on its separate control path.
+4. `wordpress_management_<domain>_apply` requires the matching preview ID
+   and `confirm=true` before the preview expires. The approved intent has a
+   separate dispatch window of at most 30 minutes, bounded by the current
+   local grant; it survives the normal 15-minute cron interval. The central site grant must also have
+   `write_granted=1`. Runner rechecks the fingerprint immediately before
+   each write, serializes mutations, records the rollback snapshot, and
+   returns only a verified receipt after adapter readback succeeds.
+5. A completed multi-action batch exposes its rollback request ID.
+   Manual `connector.rollback` remains a separate Runner control and is not
+   nested in a domain batch. `wordpress_management_settings_rollback` restores
+   a single verified `site.identity.update` within 24 hours, using the exact
+   source job, current grant epoch, original action scopes and explicit confirmation.
+   It accepts no restore payload, requires native snapshot provenance, enforces
+   the stored after-state fingerprint and verifies restore readback. The source
+   job can be used once; uncertain results are never replayed. Other native
+   recovery adapters are not yet exposed via the central manual rollback route. Batch failures attempt reverse-order
+   compensation for snapshots already returned by adapters.
+   Expired or ambiguous dispatches become `unknown`; they are never
+   automatically replayed. Both write queues share an atomic origin-level
+   unresolved-write guard. Native ciphertext is scrubbed after result expiry
+   on subsequent authenticated polls or requests, while request tombstones and
+   minimal verified recovery receipts remain. Both dispatched and unknown jobs report
+   `executed:null`, never definite non-execution.
+
+Sensitive and system-update previews require explicit per-request confirmation
+(`confirm=true`), bound into the encrypted intent and signed lease.
+Sensitive actions add `sites:management-sensitive`; system-update actions
+add `sites:management-system-updates`. The local WordPress owner must also
+explicitly select each action and the native site policy must allow the
+corresponding sensitive/system flag through explicit site configuration (the general native zero-config defaults do not grant eligibility for these central high-risk actions). Privileged capabilities, payload
+allowlists, target checks and adapter-specific confirmation remain in force.
+Signed payloads are bounded to 256 KiB and 59 nested leaf containers
+(the PHP decoder also counts the four enclosing containers).
+The queue itself never grants publishing, executable-file access, payments,
+or production deployment.
+
+### Migration and default-off staging configuration
+
+For the existing outbound pilot, preserve the independently bound
+`webactueel-wordpress-live-read` registry configured by `CENTRAL_OUTBOUND_D1_ID`.
+Do not replace it with the generic empty staging registry or production registry.
+Apply `schema-outbound-management-execution.sql` only after
+`schema-outbound-management-read.sql` and
+`schema-outbound-management-write.sql` on the independently approved
+staging registry. The migration creates no grants and no queued jobs.
+Grant revocation, loss of read permission, loss of write permission, and
+removal of an approved action cancel queued work or mark in-flight work
+unknown.
+
+All new execution switches default off. The isolated candidate origin is
+pinned in code to `https://test.vroomrijscholen.nl`; production origins are
+not accepted by the execution resource or auth policy. To expose preview
+tools in staging, the operator must set
+`CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED=true`,
+`CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED=true`,
+`CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN=https://test.vroomrijscholen.nl`,
+and retain the exact existing
+`CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID=https://chatgpt.com/oauth/client.json`.
+The auth Worker receives the matching
+`OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID` pin.
+
+Apply tools additionally require
+`CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED=true` and
+`CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED=true`, the existing
+staging write transport, central `write_granted=1`, and a current local
+WordPress action grant. None of these flags or grants is created by this
+candidate. Do not enable the write flags until the preview-only staging
+suite passes and the staging owner explicitly approves the exact actions.
+Production deployment, production grants and production WordPress data
+remain outside this change.

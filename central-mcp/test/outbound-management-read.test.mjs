@@ -6,6 +6,8 @@ import {STAGING} from '../staging-config.mjs';
 import {OUTBOUND_AUDIENCE} from '../src/outbound-read-protocol.mjs';
 import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp} from '../src/outbound-management-read.mjs';
 import {MANAGEMENT_WRITE_SCOPE,MANAGEMENT_WRITE_ACTION,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from '../src/outbound-management-write.mjs';
+import {managementExecutionTool,managementRollbackTool} from '../src/outbound-management-execution.mjs';
+import {managementScopesForOperations} from '../src/management-execution-policy.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
 
 const domain='webactueel/wordpress-outbound-management-read/v1';
@@ -17,7 +19,7 @@ const stamp=()=>Math.floor(Date.now()/1000);
 
 test('existing signed connection: separate inventory grant, native action selection, encrypted one-use receipt, isolation and retirement',async t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
- for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql'])
+ for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
   db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
  const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
  const registry={
@@ -203,4 +205,171 @@ test('optional inventory OAuth scope is default-off, exact existing app client o
  assert.equal(both.accept(writeRequest),true);
  assert.equal(both.accept({...writeRequest,clientId:'another-fixture-client'}),false);
  assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base));
+});
+
+test('signed generic execution binds confirmation, real preview receipt, kill switch and unknown-write guard',async t=>{
+ const origin='https://test.vroomrijscholen.nl';
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
+  db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
+ const registry={
+  prepare(sql){return {bind(...args){return {
+   async run(){return db.prepare(sql).run(...args);},
+   async first(){return db.prepare(sql).get(...args)??null;},
+   async all(){return {success:true,results:db.prepare(sql).all(...args)};}
+  };}};},
+  async batch(stmts){db.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of stmts)out.push(await s.all());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}
+ };
+ const siteKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const sitePublic=(await crypto.subtle.exportKey('jwk',siteKeys.publicKey)).x;
+ const signer=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',signer.privateKey);
+ const cipher=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+ const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+  REGISTRY:registry,OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
+  OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
+  OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin,OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
+  OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},OUTBOUND_READ_RESULT_KEY:{get:async()=>cipher}};
+ run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",siteId,STAGING.tenant,origin);
+ run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",siteId,STAGING.tenant,subject);
+ run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+ run("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active',CURRENT_TIMESTAMP)",subject,STAGING.tenant,subject);
+ run("INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)",'f'.repeat(32),STAGING.tenant,origin,sitePublic);
+ run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',binding,STAGING.tenant,siteId,subject,origin,sitePublic);
+ let clock=stamp(),next=0;
+ t.mock.method(Date,'now',()=>clock*1000);
+ const signed=async(kind,fields,override={})=>{
+  const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:binding,nonce:(++next).toString(16).padStart(32,'0'),ts:++clock,...fields,...override});
+  const sig=Buffer.from(await crypto.subtle.sign('Ed25519',siteKeys.privateKey,new TextEncoder().encode(domain+'\n'+kind+'\n'+body))).toString('base64url');
+  return {body,sig,kind};
+ };
+ const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
+ const exp=stamp()+3600;
+ const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
+ const actions=['connector.actions','connector.batch','post.update','user.list','site.identity.update'];
+ const pollNow=()=>sendPromise(poll(epoch,actions));
+ const sendPromise=async packet=>send(await packet);
+ assert.equal((await pollNow()).status,204);
+ const ops=[{action:'post.update',payload:{id:42,content:'x'.repeat(3000)}}];
+ const sensitive=[{action:'user.list',payload:{}}];
+ const scoped=(domain,operations,mode)=>({...baseActor,scopes:['sites:read',...managementScopesForOperations(domain,operations,mode)]});
+ const call=(domain,operations,mode,input,principal=scoped(domain,operations,mode))=>managementExecutionTool(env,principal,domain,{site_url:origin,...input},mode);
+ const row=job=>get('SELECT * FROM outbound_management_execution_jobs WHERE id=?',job);
+ const sensitiveInput={request_id:'fixture-sensitive-001',operations:sensitive};
+ await assert.rejects(call('users',sensitive,'preview',sensitiveInput));
+ assert.equal(get('SELECT count(*) AS n FROM outbound_management_execution_jobs').n,0);
+ const sp=await call('users',sensitive,'preview',{...sensitiveInput,confirm:true});
+ const queuedScope=await call('users',sensitive,'preview',{request_id:sensitiveInput.request_id,job_id:sp.job_id},baseActor);
+ assert.equal(queuedScope.isError,true);
+ await assert.rejects(call('users',sensitive,'preview',{request_id:'different-request-001',job_id:sp.job_id}));
+ const signedSensitive=await pollNow();
+ assert.equal(signedSensitive.status,200);
+ const sj=await signedSensitive.json();
+ assert.equal(sj.job,sp.job_id);assert.equal(sj.confirm,true);
+ const receipt=(j,data)=>sendPromise(signed('result',{epoch,job:j.job,lease:j.lease,action:j.action,data}));
+ const native=(j,operations,extra={})=>({request_id:'management-exec-'+j.job,action:'connector.batch',dry_run:j.mode==='preview',ok:true,data:{operations,...extra}});
+ assert.equal((await receipt(sj,native(sj,[{action:'user.list',mutation:false,expected_fingerprint:null,recovery_supported:false,readback_verified:false,result:{items:[]}}]))).status,204);
+ assert.equal(row(sp.job_id).receipt,null);
+ const sResult=await call('users',sensitive,'preview',{request_id:sensitiveInput.request_id,job_id:sp.job_id},baseActor);
+ assert.equal(sResult.isError,true);
+ const read=(id,operations=ops)=>call('content',operations,'preview',{request_id:id,operations});
+ const stale=await read('fixture-expired-001');
+ run('UPDATE outbound_management_execution_jobs SET expires_at=? WHERE id=?',stamp()-1,stale.job_id);
+ const preview=await read('fixture-preview-001');
+ assert.equal(row(stale.job_id).state,'cancelled');
+ const signedPreview=await pollNow();
+ assert.equal(signedPreview.status,200);
+ const previewBody=await signedPreview.text(),pj=JSON.parse(previewBody);
+ assert.ok(Buffer.byteLength(previewBody)>2048);
+ assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(signedPreview.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+previewBody)));
+ assert.equal(pj.job,preview.job_id);assert.equal(pj.confirm,false);
+ const fingerprint='d'.repeat(64);
+ const previewItem={action:'post.update',mutation:true,expected_fingerprint:fingerprint,recovery_supported:true,readback_verified:false,result:{}};
+ assert.equal((await receipt(pj,native(pj,[previewItem]))).status,204);
+ assert.equal(row(preview.job_id).state,'ready');assert.equal(row(preview.job_id).receipt,null);
+ const collected=await call('content',ops,'preview',{request_id:'fixture-preview-001',job_id:preview.job_id});
+ assert.equal(collected.status,'preview_ready');
+ const applyInput={request_id:'fixture-preview-001',preview_id:preview.job_id,confirm:true};
+ // Legacy queue and general queue share the same atomic origin write gate.
+ const legacyId='9'.repeat(32);
+ run("INSERT INTO outbound_management_write_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,request_id,expires_at,state) VALUES(?,?,?,?,?,?,?,?,?,'unknown')",legacyId,binding,epoch,origin,STAGING.tenant,subject,siteId,'legacy-unresolved-fixture',stamp()+3600);
+ await assert.rejects(call('content',ops,'apply',applyInput));
+ // Reconcile only the isolated fixture; live unknown writes are never cleared automatically.
+ run("UPDATE outbound_management_write_jobs SET state='verified' WHERE id=?",legacyId);
+ const apply=await call('content',ops,'apply',applyInput);
+ run("INSERT INTO outbound_management_write_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,request_id,expires_at,state,ciphertext) VALUES(?,?,?,?,?,?,?,?,?,'queued','fixture-ciphertext')", '8'.repeat(32),binding,epoch,origin,STAGING.tenant,subject,siteId,'legacy-blocked-fixture',stamp()+3600);
+ assert.equal(get("SELECT count(*) AS n FROM outbound_management_write_jobs WHERE request_id='legacy-blocked-fixture'").n,0);
+
+ const pendingApplyScope=await call('content',ops,'apply',{request_id:applyInput.request_id,job_id:apply.job_id},baseActor);
+ assert.equal(pendingApplyScope.isError,true);
+ env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='0';
+ assert.equal((await pollNow()).status,204);assert.equal(row(apply.job_id).state,'queued');
+ env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='1';
+ const previewExpiry=row(preview.job_id).expires_at;
+ clock+=900; // WordPress's actual scheduled poll interval.
+ assert.ok(clock>previewExpiry);
+ assert.ok(row(preview.job_id).payload_ciphertext);
+
+ assert.ok(row(apply.job_id).expires_at>clock);
+ const dispatch=await pollNow();assert.equal(dispatch.status,200);
+ assert.equal(row(preview.job_id).state,'cancelled');
+ assert.equal(row(preview.job_id).payload_ciphertext,null);assert.equal(row(preview.job_id).result_ciphertext,null);
+ const aj=await dispatch.json();assert.equal(aj.job,apply.job_id);assert.equal(aj.confirm,true);assert.equal(aj.payload.operations[0].expected_fingerprint,fingerprint);
+ const applied={...previewItem,readback_verified:true};
+ assert.equal((await receipt(aj,native(aj,[applied],{rollback_request_id:'management-exec-'+aj.job}))).status,204);
+ assert.equal(row(apply.job_id).state,'complete');
+ const noScope=await call('content',ops,'apply',{request_id:applyInput.request_id,job_id:apply.job_id},baseActor);
+ assert.equal(noScope.isError,true);
+ const appliedResult=await call('content',ops,'apply',{request_id:applyInput.request_id,job_id:apply.job_id});
+ assert.equal(appliedResult.receipt.status,'verified');
+ // A rollback is a separate, once-only signed control referencing a verified
+ // source receipt, never an arbitrary restore payload or a nested control.
+ const identity=[{action:'site.identity.update',payload:{fields:{blogname:'Temporary title'}}}];
+ const identityId='fixture-identity-001';
+ const ip=await call('settings',identity,'preview',{request_id:identityId,operations:identity});
+ const ij=await (await pollNow()).json();
+ const identityItem={action:'site.identity.update',mutation:true,expected_fingerprint:fingerprint,recovery_supported:true,readback_verified:false,result:{}};
+ assert.equal((await receipt(ij,native(ij,[identityItem]))).status,204);
+ const ia=await call('settings',identity,'apply',{request_id:identityId,preview_id:ip.job_id,confirm:true});
+ const iaj=await (await pollNow()).json();
+ assert.equal((await receipt(iaj,native(iaj,[{...identityItem,readback_verified:true}],{rollback_request_id:'management-exec-'+iaj.job}))).status,204);
+ const identityActor=scoped('settings',identity,'apply');
+ const rollback=(input,principal=identityActor)=>managementRollbackTool(env,principal,{site_url:origin,source_job_id:ia.job_id,...input});
+ await assert.rejects(rollback({}));
+ await assert.rejects(rollback({confirm:true,payload:{fields:{blogname:'arbitrary'}}}));
+ assert.equal((await rollback({confirm:true},baseActor)).isError,true);
+ await assert.rejects(rollback({source_job_id:apply.job_id,confirm:true}));
+ clock+=301; // Keep source recovery receipt after native result retention expires.
+ const rb=await rollback({confirm:true});
+ assert.equal(row(ia.job_id).result_ciphertext,null);assert.equal(JSON.parse(row(ia.job_id).receipt).status,'verified');
+ assert.equal(rb.status,'queued');
+ await assert.rejects(rollback({confirm:true}));
+ const rbj=await (await pollNow()).json();
+ assert.equal(rbj.rollback_of,ia.job_id);
+ assert.deepEqual(rbj.payload,{operations:[{action:'site.identity.update',payload:{}}]});
+ const restored={request_id:'management-exec-'+rbj.job,action:'connector.rollback',dry_run:false,ok:true,data:{stored_request_id:'management-exec-'+ia.job_id,stored_with:'connector.batch',result:{restored:true}}};
+ assert.equal((await receipt(rbj,restored)).status,204);
+ const rbResult=await rollback({job_id:rb.job_id});
+ assert.equal(rbResult.receipt.rollback_of,ia.job_id);
+ assert.equal(rbResult.receipt.status,'verified');
+ assert.equal(rbResult.executed,true);
+ assert.equal((await rollback({job_id:rb.job_id},baseActor)).isError,true);
+ await assert.rejects(rollback({confirm:true}));
+ const nextPreview=await read('fixture-preview-002');
+ const nextDispatch=await pollNow();assert.equal(nextDispatch.status,200);
+ const nj=await nextDispatch.json();
+ assert.equal((await receipt(nj,native(nj,[previewItem]))).status,204);
+ const nextApply=await call('content',ops,'apply',{request_id:'fixture-preview-002',preview_id:nextPreview.job_id,confirm:true});
+ assert.equal((await pollNow()).status,200);
+ run('UPDATE outbound_management_execution_jobs SET deadline=? WHERE id=?',stamp()-1,nextApply.job_id);
+ assert.equal((await pollNow()).status,204);
+ assert.equal(row(nextApply.job_id).state,'unknown');
+ const uncertain=await call('content',ops,'apply',{request_id:'fixture-preview-002',job_id:nextApply.job_id});
+ assert.equal(uncertain.status,'unknown');assert.equal(uncertain.executed,null);assert.equal(uncertain.receipt.executed,null);
+
+ const third=await read('fixture-preview-003');
+ const thirdDispatch=await pollNow();assert.equal(thirdDispatch.status,200);
+ const tj=await thirdDispatch.json();assert.equal((await receipt(tj,native(tj,[previewItem]))).status,204);
+ await assert.rejects(call('content',ops,'apply',{request_id:'fixture-preview-003',preview_id:third.job_id,confirm:true}));
 });
