@@ -397,7 +397,7 @@ try {
   assert.equal(await centralWrite(secondSite),0);
   await localPoll(profile,'announce',announcedAt+3);
   assert.equal(await centralWrite(secondSite),1);
-  await localPoll(profile,'announce',announcedAt+4,403);
+  await localPoll(profile,'announce',announcedAt+3,403);
   assert.equal(await centralWrite(secondSite),1);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
