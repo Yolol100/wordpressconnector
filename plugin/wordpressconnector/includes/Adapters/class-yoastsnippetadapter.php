@@ -178,7 +178,20 @@ final class YoastSnippetAdapter {
 			'after'                => $after,
 			'_current_fingerprint' => Fingerprint::make( $before ),
 		);
+
+		$rollback = array(
+			'action'  => 'yoast.snippet.restore',
+			'payload' => array(
+				'id'                         => (int) $post->ID,
+				'fields'                     => array_intersect_key( $before['fields'], $updates ),
+				'expected_after_fingerprint' => Fingerprint::make( $after ),
+			),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
+			if ( ! empty( $context['management_execution'] ) ) {
+				// The batch projects the recovery capability without storing a snapshot.
+				$result['_rollback'] = $rollback;
+			}
 			return $result;
 		}
 		foreach ( $updates as $key => $value ) {
@@ -197,16 +210,9 @@ final class YoastSnippetAdapter {
 			clean_post_cache( (int) $post->ID );
 			throw new RuntimeException( 'Snippet readback mismatch; prior values restored.' );
 		}
-		$result['after']     = $actual;
-		$previous            = array_intersect_key( $before['fields'], $updates );
-		$result['_rollback'] = array(
-			'action'  => 'yoast.snippet.restore',
-			'payload' => array(
-				'id'                         => (int) $post->ID,
-				'fields'                     => $previous,
-				'expected_after_fingerprint' => Fingerprint::make( $actual ),
-			),
-		);
+		$result['after']             = $actual;
+		$result['readback_verified'] = true;
+		$result['_rollback']         = $rollback;
 		return $result;
 	}
 
