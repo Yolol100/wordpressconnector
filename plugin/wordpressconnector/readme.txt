@@ -32,7 +32,7 @@ Background updates are optional. In Plugins, the site administrator can enable *
 == Changelog ==
 
 = 1.20.35 =
-* Pin the private GitHub Actions OIDC executor to the dedicated `oidc-runtime-v1` branch and exact workflow commit. Validate its exact `ref` and `workflow_ref`; retain the public runtime's existing `main` trust and safety policy. No WordPress content or management grants are changed by this release.
+* Refresh the private GitHub Actions OIDC workflow SHA pin to the current exact `main` commit and preserve the required `refs/heads/main` boundary. The public runtime policy is unchanged. No WordPress content or management grants are changed by this release.
 
 = 1.20.34 =
 * Add a dedicated private GitHub Actions OIDC control plane pinned to repository ID 1496408450, the exact trusted executor workflow and immutable workflow SHA 4337cb9b09da8838daf68a8d0910785a1ad9a1e5. Remove the retired public Wordpress repository from private trust. Public runtime restrictions remain unchanged; private actions still enforce WordPress capabilities, confirmation, idempotency, stale-state protection, readback and rollback.
