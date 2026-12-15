@@ -128,10 +128,11 @@
         function onKeyDown(event, name) {
             const index = names.indexOf(name);
             let next = index;
+            const direction = typeof win.getComputedStyle === 'function' && win.getComputedStyle(mount).direction === 'rtl' ? -1 : 1;
             if (event.key === 'ArrowRight') {
-                next = (index + 1) % names.length;
+                next = (index + names.length + direction) % names.length;
             } else if (event.key === 'ArrowLeft') {
-                next = (index + names.length - 1) % names.length;
+                next = (index + names.length - direction) % names.length;
             } else if (event.key === 'Home') {
                 next = 0;
             } else if (event.key === 'End') {
@@ -215,8 +216,14 @@
                         ]
                     })
                 ),
-                element.createElement('p', { className: 'description', role: 'status', 'aria-live': 'polite' },
-                    config.visible + ': ' + visible.length + ' / ' + rows.length)
+                element.createElement('div', { className: 'wpconnector-filter-summary' },
+                    element.createElement('p', { className: 'description', role: 'status', 'aria-live': 'polite' },
+                        visible.length ? config.visible + ': ' + visible.length + ' / ' + rows.length : config.empty),
+                    (query || group || kind) ? element.createElement(Button, {
+                        variant: 'tertiary', type: 'button',
+                        onClick: function () { setQuery(''); setGroup(''); setKind(''); }
+                    }, config.clear) : null
+                )
             );
         }
         if (element.createRoot) {

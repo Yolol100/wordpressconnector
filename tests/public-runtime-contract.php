@@ -352,6 +352,40 @@ foreach (array('tag' => 'v9.9.9', 'package_asset' => 'other.zip', 'from_version'
     }
 }
 
+// Current protected-source previews bind confirmation to the exact package and commit.
+$modernResult = json_decode((string) file_get_contents($updateResultPath), true, 512, JSON_THROW_ON_ERROR);
+$modernResult['data']['would_update_connector'] = array(
+    'from_version' => '1.20.35', 'to_version' => '1.20.36', 'tag' => 'v1.20.36',
+    'package_asset' => 'wordpressconnector.zip', 'checksum_asset' => 'wordpressconnector.zip.sha256',
+    'github_asset_digest' => 'sha256:' . str_repeat('a', 64),
+    'source_commit' => str_repeat('b', 40), 'rollback_supported' => false,
+);
+$modernFingerprint = hash('sha256', json_encode(array(
+    'package_digest' => 'sha256:' . str_repeat('a', 64),
+    'plugin_file' => 'wordpressconnector/wordpressconnector.php',
+    'release_tag' => 'v1.20.36', 'source_commit' => str_repeat('b', 40), 'version' => '1.20.35',
+), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+$modernResult['data']['release_fingerprint'] = $modernFingerprint;
+$modernPath = $writeJson('modern-update.json', $modernResult);
+list($status) = $run($receiptBuilder, array($updateRequestPath, $modernPath, $updateReceiptPath));
+$modernReceipt = json_decode((string) file_get_contents($updateReceiptPath), true, 512, JSON_THROW_ON_ERROR);
+if (0 !== $status || ($modernReceipt['before_fingerprint'] ?? '') !== $modernFingerprint || true !== ($modernReceipt['update_plan_verified'] ?? null)) {
+    throw new RuntimeException('Modern receipt does not match the native release fingerprint.');
+}
+foreach (array('github_asset_digest', 'source_commit', 'release_fingerprint') as $field) {
+    $invalidModern = $modernResult;
+    if ('release_fingerprint' === $field) {
+        $invalidModern['data'][$field] = str_repeat('0', 64);
+    } else {
+        unset($invalidModern['data']['would_update_connector'][$field]);
+    }
+    list($status) = $run($receiptBuilder, array($updateRequestPath, $writeJson('modern-invalid-' . $field . '.json', $invalidModern), $updateReceiptPath));
+    $invalidReceipt = json_decode((string) file_get_contents($updateReceiptPath), true, 512, JSON_THROW_ON_ERROR);
+    if (0 !== $status || isset($invalidReceipt['before_fingerprint']) || false !== ($invalidReceipt['update_plan_verified'] ?? null)) {
+        throw new RuntimeException('Invalid modern preview generated a confirmation fingerprint.');
+    }
+}
+
 $confirmedRequest = $updateConfirm;
 $confirmedRequestPath = $writeJson('update-confirm-request.json', $confirmedRequest);
 $confirmedResultPath = $writeJson('update-confirm-result.json', array(

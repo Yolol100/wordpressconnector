@@ -678,3 +678,29 @@ consent for the exact local actions and independently approved central write
 permission before enabling apply. Refresh the existing ChatGPT OAuth consent;
 never mint or edit grants as a substitute for the authenticated approval.
 No deployment or production grant is created by this source change.
+
+### Independent central site-write confirmation
+
+When the exact production pin is configured and preview is enabled, the existing
+central browser login exposes `/wordpress/outbound-configure/management`.
+It authenticates the pinned GitHub owner with the existing temporary read-only
+PKCE browser client; that token alone never authorizes a grant. A second explicit
+same-origin, one-use encrypted-session form displays the exact origin and the
+currently signed WordPress action selection. Central approval requires a fresh
+local grant containing `connector.batch` and `site.identity.update`, current
+binding, and unchanged action snapshot. The private service binding conditionally
+updates only the corresponding site's `write_granted` bit and reads it back.
+The same page explicitly revokes central writes. No OAuth scope, local action grant,
+write feature flag, WordPress mutation or other site permission is created by
+this browser route. Existing recovery, per-request confirmation and native action
+eligibility remain mandatory.
+
+The WordPress settings screen exposes one default full management profile, without
+individual permission checkboxes. Its explicit connection approval computes the
+entire currently eligible catalog on the server, binds the nonce to the owner,
+site binding and exact descriptors, and delegates to existing local consent storage.
+The status distinguishes registered, eligible and locally approved actions from
+central OAuth and write permission. The profile does not enable disabled high-risk
+flags, silently add future actions or grant permissions on plugin activation or update.
+The central confirmation link may contain only the exact configured site as a query
+parameter; a different origin or duplicate parameter is rejected.

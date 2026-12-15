@@ -9,6 +9,7 @@ import {outboundOrigin,outboundPublicKey,outboundSiteKey} from './outbound-sites
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {createOutboundEnrollment} from './outbound-read-enrollment.mjs';
 import {outwardQueue} from './outbound-read-http.mjs';
+import {previewManagementOwnerGrant,confirmManagementOwnerGrant} from './outbound-management-owner-grant.mjs';
 
 const DOMAIN='webactueel/wordpress-outbound-enrollment/v1', ttl=300;
 const unavailable=()=>new AccessDenied('First WordPress approval unavailable');
@@ -151,6 +152,12 @@ export function createPrivateOutboundFirstSetup(env) {
   const current=(actor,selected,origin)=>env.REGISTRY.prepare('SELECT id FROM outbound_current_bindings WHERE tenant_id=? AND subject=? AND site_id=? AND origin=? AND public_key=?')
     .bind(actor.tenantId,actor.subject,selected.siteId,origin,selected.publicKey).first();
   return {
+    async managementGrantPreview(token,origin){
+      return previewManagementOwnerGrant(env,await identity(token),origin);
+    },
+    async managementGrantConfirm(token,origin,snapshot){
+      return confirmManagementOwnerGrant(env,await identity(token),origin,snapshot);
+    },
     async prepare(token,origin,candidate){
       const actor=await identity(token),selected=await target(actor,origin,candidate);
       // Validate the actual bound signer and result encryption before a grant

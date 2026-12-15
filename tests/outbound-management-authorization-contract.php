@@ -98,16 +98,25 @@ namespace {
 	check_grant( null === Grant::authorization( $r, 'post.list' ), 'Existing read grant never implies management' );
 	$catalog = Grant::catalog( $r );
 	check_grant( count( $catalog ) === 5 && $catalog['post.update']['eligible'] && ! $catalog['secret.read']['eligible'] && ! $catalog['system.update']['eligible'] && ! isset( $catalog['post.update']['handler'] ), 'Actual registry projection, no handler export, separate high risk' );
+	$bulk = Grant::bulk_selection( $r );
+	check_grant( array( 'post.list', 'post.update' ) === $bulk['actions'] && 64 === strlen( $bulk['fingerprint'] ), 'Bulk form contains all and only currently eligible actions' );
+	check_grant( ! Grant::has_consent(), 'Bulk form preparation grants nothing' );
+	check_grant( $bulk['fingerprint'] !== Grant::bulk_selection( fixture_registry( true ) )['fingerprint'], 'Bulk form fingerprint rejects descriptor drift' );
+	$GLOBALS['admin'] = false;
+	check_grant( array() === Grant::bulk_selection( $r ), 'Cron and non-admin cannot prepare a bulk owner form' );
+	$GLOBALS['admin'] = true;
 	foreach ( array( array( '*' ), array( 'missing.action' ), array( 'post.list', 'post.list' ), array( 'system.update' ), array( 'secret.read' ), array( array( 'post.list' ) ) ) as $invalid ) {
 		check_grant( ! Grant::approve( $r, $invalid ), 'Invalid or separate approval action denied' );
 	}
 	putenv( 'WPCONNECTOR_ALLOW_SENSITIVE=true' );
 	putenv( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES=true' );
 	check_grant( Grant::catalog( $r )['secret.read']['eligible'] && Grant::catalog( $r )['system.update']['eligible'], 'Explicit high-risk server opt-ins enable only eligibility' );
+	$expanded = Grant::bulk_selection( $r );
+	check_grant( array( 'post.list', 'post.update', 'secret.read', 'system.update' ) === $expanded['actions'] && $bulk['fingerprint'] !== $expanded['fingerprint'], 'Explicitly enabled high-risk actions are visible and invalidate an earlier bulk form' );
 	check_grant( null === Grant::authorization( $r, 'secret.read' ) && null === Grant::authorization( $r, 'system.update' ), 'Server flags never create local action consent' );
 	putenv( 'WPCONNECTOR_ALLOW_SENSITIVE' );
 	putenv( 'WPCONNECTOR_ALLOW_SYSTEM_UPDATES' );
-	check_grant( Grant::approve( $r, array( 'post.list', 'post.update' ) ), 'Explicit selected names' );
+	check_grant( Grant::approve( $r, Grant::bulk_selection( $r )['actions'] ), 'Explicit bulk selection uses the same exact standing consent path' );
 	$a = Grant::authorization( $r, 'post.update' );
 	check_grant( is_array( $a ) && 42 === $a['owner'] && 64 === strlen( $a['epoch'] ), 'Current bounded local grant' );
 	check_grant( null === Grant::authorization( $r, 'filesystem.write_text' ) && ! Grant::approve( $r, array( 'filesystem.write_text' ) ), 'No silent widening' );

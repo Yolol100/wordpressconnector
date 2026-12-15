@@ -124,6 +124,46 @@ final class OutboundManagementAuthorization {
 	}
 
 	/**
+	 * Snapshot all currently eligible actions for one explicit owner form.
+	 * Bind its nonce to the exact identity, connection and descriptor set.
+	 * This neither saves consent nor executes any action.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @return array Exact names and a form fingerprint, or an empty array.
+	 */
+	public static function bulk_selection( Registry $registry ): array {
+		$context = self::context();
+		if ( null === $context || ! is_admin() || ! current_user_can( 'manage_options' ) ) {
+			return array();
+		}
+		$eligible = array();
+		foreach ( self::catalog( $registry ) as $name => $descriptor ) {
+			if ( ! empty( $descriptor['eligible'] ) ) {
+				unset( $descriptor['eligible'] );
+				$fingerprint = self::fingerprint( $descriptor );
+				if ( '' === $fingerprint ) {
+					return array();
+				}
+				$eligible[ $name ] = $fingerprint;
+			}
+		}
+		if ( ! $eligible || count( $eligible ) > 2048 ) {
+			return array();
+		}
+		ksort( $eligible, SORT_STRING );
+		$fingerprint = self::fingerprint(
+			$context + array(
+				'owner'   => get_current_user_id(),
+				'actions' => $eligible,
+			)
+		);
+		return '' === $fingerprint ? array() : array(
+			'actions'     => array_keys( $eligible ),
+			'fingerprint' => $fingerprint,
+		);
+	}
+
+	/**
 	 * Hash the exact native descriptor, including its permission requirements.
 	 *
 	 * @param array $action Registry descriptor without handler.

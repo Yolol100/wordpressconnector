@@ -891,14 +891,38 @@ if (! $ok) {
                 $receipt['from_version'] = $from;
                 $receipt['to_version'] = $to;
             }
-            if ($planValid
+            $assetsValid = $planValid
                 && ($plan['package_asset'] ?? '') === 'wordpressconnector.zip'
-                && ($plan['checksum_asset'] ?? '') === 'wordpressconnector.zip.sha256') {
+                && ($plan['checksum_asset'] ?? '') === 'wordpressconnector.zip.sha256';
+            $modern = version_compare($from, '1.20.35', '>=')
+                || array_key_exists('github_asset_digest', $plan)
+                || array_key_exists('source_commit', $plan)
+                || array_key_exists('release_fingerprint', $data);
+            if ($assetsValid && $modern) {
+                $digest = $plan['github_asset_digest'] ?? null;
+                $commit = $plan['source_commit'] ?? null;
+                if (is_string($digest) && preg_match('/^sha256:[a-f0-9]{64}$/D', $digest)
+                    && is_string($commit) && preg_match('/^[a-f0-9]{40}$/D', $commit)) {
+                    $releaseFingerprint = $fingerprint(array(
+                        'plugin_file' => 'wordpressconnector/wordpressconnector.php',
+                        'version' => $from,
+                        'release_tag' => $tag,
+                        'package_digest' => $digest,
+                        'source_commit' => $commit,
+                    ));
+                    $claimed = $data['release_fingerprint'] ?? $releaseFingerprint;
+                    if (is_string($claimed) && hash_equals($releaseFingerprint, $claimed)) {
+                        $receipt['before_fingerprint'] = $releaseFingerprint;
+                    }
+                }
+            } elseif ($assetsValid && !$modern) {
+                // Historical previews predating the protected-source release contract.
                 $receipt['before_fingerprint'] = $fingerprint(array(
                     'plugin_file' => 'wordpressconnector/wordpressconnector.php',
                     'version' => $from,
                 ));
             }
+            $receipt['update_plan_verified'] = isset($receipt['before_fingerprint']);
             if (isset($plan['rollback_supported']) && is_bool($plan['rollback_supported'])) {
                 $receipt['rollback_supported'] = $plan['rollback_supported'];
             }
