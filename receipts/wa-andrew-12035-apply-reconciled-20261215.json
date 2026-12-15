@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "ok": true,
+    "request_id": "wa-andrew-12035-apply-reconciled-20261215",
+    "action": "connector.update.apply",
+    "dry_run": false,
+    "completed_at_gmt": "2026-12-15T08:35:07+00:00",
+    "public_repository_mode": true,
+    "full_result_persisted": false,
+    "readback_verified": true,
+    "from_version": "1.20.34",
+    "to_version": "1.20.35",
+    "package_sha256": "114ac823dd91894c41d59df46f46ee6fa4e33b93e8eddace6ca90ff743229205"
+}
