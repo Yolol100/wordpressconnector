@@ -60,6 +60,66 @@ try {
     if (! $restore['restored'] || $afterRestore['fields'] !== $original['fields']) {
         throw new RuntimeException('Official Yoast Ability rollback did not restore metadata.');
     }
+    // A real native snippet write must also restore through the central
+    // Runner's exact signed-action binding, not an arbitrary snapshot replay.
+    (new Webactueel\WordPressConnector\Adapters\YoastSnippetAdapter())->register($registry);
+    $beforeSnippet = $registry->execute('yoast.snippet.inspect', array('id' => $id));
+    $requestId = 'management-exec-' . str_repeat('a', 32);
+    $snapshots = new Webactueel\WordPressConnector\Runtime\SnapshotStore();
+    $runner = new Webactueel\WordPressConnector\Runtime\Runner(
+        $registry, $snapshots, new Webactueel\WordPressConnector\Runtime\ProcessedStore()
+    );
+    $newTitle = 'Central Yoast recovery test';
+    $previewId = 'management-exec-' . str_repeat('b', 32);
+    $operation = array(
+        'action' => 'yoast.snippet.update',
+        'payload' => array('id' => $id, 'fields' => array('title' => $newTitle)),
+    );
+    $base = array('version' => 1, 'action' => 'connector.batch');
+    $context = array('management_execution' => true);
+    $preview = $runner->run(Webactueel\WordPressConnector\Runtime\Request::fromArray($base + array(
+        'request_id' => $previewId, 'payload' => array('operations' => array($operation)),
+        'dry_run' => true, 'confirm' => false,
+    )), $context);
+    $proposed = $preview['data']['operations'][0] ?? array();
+    if (true !== ($preview['ok'] ?? false) || true !== ($preview['dry_run'] ?? false) ||
+        true !== ($proposed['recovery_supported'] ?? false) ||
+        false !== ($proposed['readback_verified'] ?? null) ||
+        ($proposed['expected_fingerprint'] ?? null) !== $beforeSnippet['fingerprint'] ||
+        ($proposed['result']['after']['fields']['title'] ?? null) !== $newTitle ||
+        isset($preview['data']['rollback_request_id']) || isset($proposed['result']['_rollback']) ||
+        is_array($snapshots->getRecord($previewId)) ||
+        $registry->execute('yoast.snippet.inspect', array('id' => $id)) !== $beforeSnippet) {
+        throw new RuntimeException('Central Yoast preview did not prove guarded recovery without writing.');
+    }
+    $operation['expected_fingerprint'] = $proposed['expected_fingerprint'];
+    $batch = $runner->run(Webactueel\WordPressConnector\Runtime\Request::fromArray($base + array(
+        'request_id' => $requestId, 'payload' => array('operations' => array($operation)),
+        'dry_run' => false, 'confirm' => true,
+    )), $context);
+    $applied = $batch['data']['operations'][0] ?? array();
+    $actualSnippet = $registry->execute('yoast.snippet.inspect', array('id' => $id));
+    if (true !== ($batch['ok'] ?? false) || ($batch['data']['rollback_request_id'] ?? null) !== $requestId ||
+        true !== ($applied['recovery_supported'] ?? false) ||
+        true !== ($applied['readback_verified'] ?? false) ||
+        $actualSnippet['fields'] !== array_replace($beforeSnippet['fields'], array('title' => $newTitle))) {
+        throw new RuntimeException('Central Yoast write did not verify readback and retain an exact rollback snapshot.');
+    }
+    $ctx = array('management_rollback' => true, 'management_rollback_action' => 'yoast.snippet.update',
+        'dry_run' => false, 'confirm' => true);
+    try {
+        $runner->rollback(array('request_id' => $requestId),
+            array_replace($ctx, array('management_rollback_action' => 'site.identity.update')));
+        throw new LogicException('Cross-action rollback was incorrectly accepted.');
+    } catch (RuntimeException $expected) {
+        // The snapshot belongs to the SEO action, not the settings action.
+    }
+    $rollback = $runner->rollback(array('request_id' => $requestId), $ctx);
+    $afterSnippet = $registry->execute('yoast.snippet.inspect', array('id' => $id));
+    if (($rollback['result']['restored'] ?? false) !== true || $afterSnippet['fields'] !== $beforeSnippet['fields']) {
+        throw new RuntimeException('The central Yoast restore did not verify the original snippet.');
+    }
+    echo "Central signed-action Yoast snippet restore and cross-action restriction OK\n";
     echo "Official Yoast SEO native Abilities WordPress runtime, edit, readback and rollback OK\n";
 } finally {
     wp_delete_post($id,true);

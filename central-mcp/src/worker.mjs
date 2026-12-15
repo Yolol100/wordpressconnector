@@ -168,17 +168,19 @@ function createServer() {
   }
 
   if(managementExecutionWriteReady(bindings)){
-    server.registerTool('wordpress_management_settings_rollback',{
-      description:'Restore a single verified site.identity.update from this central staging connection, within 24 hours, only after explicit user approval of that exact source job. The native restore checks that the current state still equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.',
-      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,'sites:management:settings:write']),
-      inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
-    },async(input,context)=>{
-      try{
-        const result=await managementRollbackTool(bindings,requestActor(context),input);
-        return result?.isError?result:toolResponse(result);
-      }catch{return toolFailure();}
-    });
+    for(const [domain,action] of [['settings','site.identity.update'],['seo','yoast.snippet.update']]){
+      server.registerTool('wordpress_management_'+domain+'_rollback',{
+        description:`Restore a single verified ${action} from this exact site within 24 hours, only after explicit user approval of that exact source job. The native restore checks that current state equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.`,
+        annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`]),
+        inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+      },async(input,context)=>{
+        try{
+          const result=await managementRollbackTool(bindings,requestActor(context),input,domain);
+          return result?.isError?result:toolResponse(result);
+        }catch{return toolFailure();}
+      });
+    }
   }
 
   if(managementWriteReady(bindings)){

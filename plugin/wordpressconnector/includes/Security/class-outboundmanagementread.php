@@ -157,16 +157,21 @@ final class OutboundManagementRead {
 				$keys[] = 'payload';
 				if ( array_key_exists( 'rollback_of', $job ) ) {
 					$keys[] = 'rollback_of';
-					if ( ! self::hex( $job['rollback_of'] ) || 'apply' !== ( $job['mode'] ?? null ) ||
-						true !== ( $job['confirm'] ?? null ) ||
-						array(
-							'operations' => array(
-								array(
-									'action'  => 'site.identity.update',
-									'payload' => array(),
-								),
+
+					$payload  = $job['payload'] ?? null;
+					$action   = $payload['operations'][0]['action'] ?? null;
+					$expected = array(
+						'operations' => array(
+							array(
+								'action'  => $action,
+								'payload' => array(),
 							),
-						) !== ( $job['payload'] ?? null ) ) {
+						),
+					);
+					if ( ! self::hex( $job['rollback_of'] ) || 'apply' !== ( $job['mode'] ?? null ) ||
+						true !== ( $job['confirm'] ?? null ) || ! is_string( $action ) ||
+						! isset( Policy::MANAGEMENT_RESTORE_ACTIONS[ $action ] ) ||
+						$expected !== $payload ) {
 						return null;
 					}
 				}
@@ -548,6 +553,10 @@ final class OutboundManagementRead {
 					}
 					$id = 'management-exec-' . $job['job'];
 					if ( isset( $job['rollback_of'] ) ) {
+						$rollback_context = array( 'management_rollback' => true );
+
+						$rollback_context['management_rollback_action'] = $job['payload']['operations'][0]['action'];
+
 						$data = $runner->run(
 							Request::fromArray(
 								array(
@@ -559,7 +568,7 @@ final class OutboundManagementRead {
 									'confirm'    => true,
 								)
 							),
-							array( 'management_rollback' => true )
+							$rollback_context
 						);
 					} else {
 						$data = $runner->run(

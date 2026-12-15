@@ -578,23 +578,25 @@ final class Runner {
 		}
 		$rollback = $record['rollback'];
 		if ( ! empty( $context['management_rollback'] ) ) {
-			// The native site-identity restore adapter has an explicit after-state
-			// guard and verifies every restored value. No generic snapshot replay.
-			$operations = $rollback['payload']['operations'] ?? null;
+			// Restore only the recorded action named in the signed job.
+			$source_action   = $context['management_rollback_action'] ?? 'site.identity.update';
+			$restore_action  = is_string( $source_action ) ? ( Policy::MANAGEMENT_RESTORE_ACTIONS[ $source_action ] ?? null ) : null;
+			$operations      = $rollback['payload']['operations'] ?? null;
+			$recorded_action = $operations[0]['action'] ?? null;
 			if ( ! preg_match( '/^management-exec-[a-f0-9]{32}\z/', $request_id ) ||
-				array( 'site.identity.update' ) !== ( $record['management_actions'] ?? null ) ||
+				null === $restore_action || array( $source_action ) !== ( $record['management_actions'] ?? null ) ||
 				'connector.batch' !== ( $record['source_action'] ?? null ) ||
 				'connector.batch' !== ( $rollback['action'] ?? null ) ||
 				! is_array( $operations ) || 1 !== count( $operations ) ||
-				'site.identity.restore' !== ( $operations[0]['action'] ?? null ) ||
+				$restore_action !== $recorded_action ||
 				! is_array( $operations[0]['payload'] ?? null ) ||
 				! empty( $context['dry_run'] ) || empty( $context['confirm'] ) ||
 				( $record['created_at'] ?? 0 ) < time() - DAY_IN_SECONDS ) {
-				throw new RuntimeException( 'Central recovery requires a recent verified site-identity snapshot.' );
+				throw new RuntimeException( 'Central recovery requires a recent verified snapshot for the exact approved action.' );
 			}
-			Policy::assertActionAllowed( $this->registry->descriptor( 'site.identity.update' ), false, true );
-			Policy::assertActionAllowed( $this->registry->descriptor( 'site.identity.restore' ), false, true );
-			$restored = $this->registry->execute( 'site.identity.restore', $operations[0]['payload'], array_merge( $context, array( 'rollback_mode' => true ) ) );
+			Policy::assertActionAllowed( $this->registry->descriptor( $source_action ), false, true );
+			Policy::assertActionAllowed( $this->registry->descriptor( $restore_action ), false, true );
+			$restored = $this->registry->execute( $restore_action, $operations[0]['payload'], array_merge( $context, array( 'rollback_mode' => true ) ) );
 			if ( true !== ( $restored['restored'] ?? false ) ) {
 				throw new RuntimeException( 'Central recovery did not verify native readback.' );
 			}

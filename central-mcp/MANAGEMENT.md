@@ -619,12 +619,13 @@ The request flow is:
 5. A completed multi-action batch exposes its rollback request ID.
    Manual `connector.rollback` remains a separate Runner control and is not
    nested in a domain batch. `wordpress_management_settings_rollback` restores
-   a single verified `site.identity.update` within 24 hours, using the exact
+   a single verified `site.identity.update`. `wordpress_management_seo_rollback`
+   restores only a single verified `yoast.snippet.update`. Both work within 24 hours, using the exact
    source job, current grant epoch, original action scopes and explicit confirmation.
    It accepts no restore payload, requires native snapshot provenance, enforces
    the stored after-state fingerprint and verifies restore readback. The source
    job can be used once; uncertain results are never replayed. Other native
-   recovery adapters are not yet exposed via the central manual rollback route. Batch failures attempt reverse-order
+   recovery adapters are not exposed through these two fixed controls. Batch failures attempt reverse-order
    compensation for snapshots already returned by adapters.
    Expired or ambiguous dispatches become `unknown`; they are never
    automatically replayed. Both write queues share an atomic origin-level
