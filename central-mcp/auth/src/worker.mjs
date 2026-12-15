@@ -10,7 +10,7 @@ import {
   READ_SCOPE,
 } from './github-identity.mjs';
 import {readConsentForm} from './consent-form.mjs';
-import {createOutboundFirstBrowser,firstBrowserPaths,firstBrowserReady,outboundConsentOrigin} from './outbound-first-browser.mjs';
+import {createOutboundFirstBrowser,firstBrowserPaths,firstBrowserReady,outboundConsentOrigin,outboundConsentContext} from './outbound-first-browser.mjs';
 import {createEnrollmentController,enrollmentPaths} from './wordpress-enrollment.mjs';
 import {CONFIGURATION_PATH,configurationRequest,configurationPage} from './site-configuration.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
@@ -66,7 +66,7 @@ function escapeHtml(value) {
   })[c]);
 }
 
-function consentPage(details, authRequest, handle,site) {
+function consentPage(details, authRequest, handle,site,purpose) {
   const name = escapeHtml(details.clientName || details.clientId || 'MCP client');
   const host = escapeHtml(details.redirectHost || 'unknown');
   const scopes = authRequest.scope.map(escapeHtml).join(', ');
@@ -78,7 +78,7 @@ function consentPage(details, authRequest, handle,site) {
     '<p>Client: <strong>', name, '</strong></p>',
     '<p>Access is returned to: <strong>', host, '</strong></p>',
     '<p>Requested permissions: <strong>', scopes, '</strong></p>',
-    ...(site?['<p>Connect this exact WordPress site (read only): <strong>',escapeHtml(site),'</strong></p>','<p>The independent WordPress administrator authorization and signed site proof are still required. No content or write access.</p>']:['<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>']),
+    ...(site?(purpose==='management'?['<p>Sign in as the owner of the exact site: <strong>',escapeHtml(site),'</strong></p>','<p>This read-only identity token does not grant writes. A separate site-specific confirmation follows after login.</p>']:['<p>Connect this exact WordPress site (read only): <strong>',escapeHtml(site),'</strong></p>','<p>The independent WordPress administrator authorization and signed site proof are still required. No content or write access.</p>']):['<p>This signs you in with GitHub. It does not approve any website or hosting order.</p>']),
     ...(authRequest.scope.some(scope=>['sites:files-text:direct','sites:elementor-heading:direct','sites:woocommerce-draft-name:direct'].includes(scope))?['<p>Direct management requires separate revocable standing website-owner grants for the specific approved files, draft headings or draft product names. No arbitrary code or publication access.</p>']:[]),
     ...(authRequest.scope.includes('sites:draft-title:direct')?['<p>Direct draft-title editing requires a separate, revocable website-owner grant for each approved post. It never publishes or grants other write access.</p>']:[]),
     ...(authRequest.scope.includes('sites:file-canary')?['<p>Allows requesting a single disposable staging text-file test only. The independently signed WordPress owner approval is required before dispatch. Does not grant any general file editing permission.</p>']:[]),
@@ -109,13 +109,13 @@ async function consent(request, env) {
   if (request.method === 'GET') {
     const authRequest = await oauth.parseAuthRequest(request);
     if(!firstBrowserAuthorization(authRequest,env)||!resourcePolicy.accept(authRequest))return new Response('Resource scope unavailable',{status:400});
-    const site=authRequest.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID?await outboundConsentOrigin(env,request,authRequest.state):undefined;
+    const context=authRequest.clientId===env.OUTBOUND_FIRST_BROWSER_CLIENT_ID?await outboundConsentContext(env,request,authRequest.state):undefined;
     const details = await oauth.describeConsent(authRequest);
     const begun = await oauth.beginConsent(authRequest);
     const headers = new Headers(begun.headers);
     headers.set('Content-Type', 'text/html; charset=utf-8');
     headers.set('Referrer-Policy', 'no-referrer');
-    return new Response(consentPage(details, authRequest, begun.handle,site), {
+    return new Response(consentPage(details, authRequest, begun.handle,context?.origin,context?.purpose), {
       status: 200, headers,
     });
   }

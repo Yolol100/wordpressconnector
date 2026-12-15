@@ -678,3 +678,19 @@ consent for the exact local actions and independently approved central write
 permission before enabling apply. Refresh the existing ChatGPT OAuth consent;
 never mint or edit grants as a substitute for the authenticated approval.
 No deployment or production grant is created by this source change.
+
+### Independent central site-write confirmation
+
+When the exact production pin is configured and preview is enabled, the existing
+central browser login exposes `/wordpress/outbound-configure/management`.
+It authenticates the pinned GitHub owner with the existing temporary read-only
+PKCE browser client; that token alone never authorizes a grant. A second explicit
+same-origin, one-use encrypted-session form displays the exact origin and the
+currently signed WordPress action selection. Central approval requires a fresh
+local grant containing `connector.batch` and `site.identity.update`, current
+binding, and unchanged action snapshot. The private service binding conditionally
+updates only the corresponding site's `write_granted` bit and reads it back.
+The same page explicitly revokes central writes. No OAuth scope, local action grant,
+write feature flag, WordPress mutation or other site permission is created by
+this browser route. Existing recovery, per-request confirmation and native action
+eligibility remain mandatory.

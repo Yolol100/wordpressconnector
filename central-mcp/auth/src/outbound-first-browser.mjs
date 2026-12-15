@@ -1,16 +1,19 @@
 // One-click browser handoff. All registration challenges/proofs stay on the
 // two servers; only a short-lived PKCE authorization code crosses the browser.
-import { STAGING } from '../../staging-config.mjs';
+import { STAGING,managementExecutionOriginAllowed } from '../../staging-config.mjs';
 import { createEnrollmentSessionStore } from './enrollment-session.mjs';
 import { challenge, randomHex, exact, HEX, digestHex } from '../../src/wordpress-oauth-contract.mjs';
 import {outboundOrigin,outboundPublicKey} from '../../src/outbound-sites.mjs';
 import {OUTBOUND_CONFIGURE_PATH,OUTBOUND_AUDIENCE} from '../../src/outbound-read-protocol.mjs';
 import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
+import {readConsentForm} from './consent-form.mjs';
 export const firstBrowserPaths=Object.freeze({
   setup:OUTBOUND_CONFIGURE_PATH,
   callback:OUTBOUND_CONFIGURE_PATH+'/callback',
   exchange:OUTBOUND_CONFIGURE_PATH+'/exchange',
   finish:OUTBOUND_CONFIGURE_PATH+'/finish',
+  management:OUTBOUND_CONFIGURE_PATH+'/management',
+  managementConfirm:OUTBOUND_CONFIGURE_PATH+'/management/confirm',
 });
 const cookie='__Host-webactueel-outbound-first';
 const safeId=x=>typeof x==='string'&&/^[A-Za-z0-9._~:/-]{3,512}$/.test(x);
@@ -20,8 +23,9 @@ const hdr=()=>new Headers({'cache-control':'no-store','referrer-policy':'no-refe
   'x-frame-options':'DENY','content-security-policy':"default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
   'permissions-policy':'camera=(), microphone=(), geolocation=()'});
 const set=(h,value,age)=>h.set('set-cookie',cookie+'='+value+'; Path=/; Max-Age='+age+'; HttpOnly; Secure; SameSite=Lax');
-const html=(status,body)=>{const h=hdr();h.set('content-type','text/html; charset=utf-8');
-  return new Response('<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Webactueel WordPress</title><main><h1>WordPress: alleen lezen</h1>'+body+'</main>',{status,headers:h});};
+const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const html=(status,body,title='WordPress: alleen lezen')=>{const h=hdr();h.set('content-type','text/html; charset=utf-8');
+  return new Response('<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Webactueel WordPress</title><main><h1>'+escapeHtml(title)+'</h1>'+body+'</main>',{status,headers:h});};
 const deny=(status=403)=>html(status,'<p>Geen toegang verleend. Open WordPress en start de verbinding opnieuw.</p>');
 const json=value=>{const h=hdr();h.set('content-type','application/json');return new Response(JSON.stringify(value),{headers:h});};
 function cookieValue(r) {
@@ -66,11 +70,34 @@ function checkedStart(temp,env){
     !outboundPublicKey(temp.siteKey)||temp.siteKey===env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY)no();
   outboundOrigin(temp.origin);return temp;
 }
-// The actual OAuth owner consent displays the exact site, not a generic grant.
-export async function outboundConsentOrigin(env,request,state){
+function managementBrowserReady(env){
+  return firstBrowserReady(env)&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
+    typeof env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN==='string'&&
+    managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&
+    typeof env.OUTBOUND_FIRST_SETUP?.managementGrantPreview==='function'&&typeof env.OUTBOUND_FIRST_SETUP?.managementGrantConfirm==='function';
+}
+function checkedManagementStart(temp,env){
+  if(!managementBrowserReady(env)||!exact(temp,['purpose','origin','verifier'])||temp.purpose!=='management'||
+    temp.origin!==env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN||!HEX.test(temp.verifier))no();
+  return temp;
+}
+function checkedOwnerSnapshot(s,origin){
+  if(!exact(s,['origin','site_id','binding_id','write_granted','local'])||s.origin!==origin||
+    !/^site-[a-f0-9]{32}$/.test(s.site_id??'')||!/^[a-f0-9]{32}$/.test(s.binding_id??'')||typeof s.write_granted!=='boolean')no();
+  if(s.local!==null&&(!exact(s.local,['epoch','expires_at','actions'])||!HEX.test(s.local.epoch)||!Number.isSafeInteger(s.local.expires_at)||
+    !Array.isArray(s.local.actions)||s.local.actions.length>600||new Set(s.local.actions).size!==s.local.actions.length||
+    !s.local.actions.every(x=>typeof x==='string'&&/^[a-z0-9][a-z0-9._-]{1,159}$/.test(x))||JSON.stringify(s.local.actions).length>10000))no();
+  return s;
+}
+// Sign-in identifies the owner only. The later browser form separately grants or revokes site writes.
+export async function outboundConsentContext(env,request,state){
   if(!firstBrowserReady(env)||typeof state!=='string'||!HEX.test(state))no();
-  const temp=checkedStart(await (await sessions(env)).peekCentral(state,cookieValue(request)),env);
-  return temp.origin;
+  const temp=await (await sessions(env)).peekCentral(state,cookieValue(request));
+  if(temp?.purpose==='management')return {origin:checkedManagementStart(temp,env).origin,purpose:'management'};
+  return {origin:checkedStart(temp,env).origin,purpose:'read'};
+}
+export async function outboundConsentOrigin(env,request,state){
+  return (await outboundConsentContext(env,request,state)).origin;
 }
 export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,now=Date.now}) {
   const client=env?.OUTBOUND_FIRST_BROWSER_CLIENT_ID;
@@ -101,12 +128,63 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
       response_type:'code',scope:'sites:read',state,code_challenge:await challenge(verifier),code_challenge_method:'S256'}).toString();
     const h=hdr();h.set('location',next.href);set(h,sid,300);return new Response(null,{status:303,headers:h});
   }
+  async function managementHome(r,u){
+    if(!managementBrowserReady(env)||r.method!=='GET'||(u.search&&u.search!=='?utm_source=chatgpt.com'))no();
+    await limit();
+    const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
+    await (await store()).put(state,sid,'central',now()+300000,{purpose:'management',origin,verifier});
+    const next=new URL(STAGING.issuer+'/authorize');
+    next.search=new URLSearchParams({client_id:client,redirect_uri:callback,resource:STAGING.resource,
+      response_type:'code',scope:'sites:read',state,code_challenge:await challenge(verifier),code_challenge_method:'S256'}).toString();
+    const h=hdr();h.set('location',next.href);set(h,sid,300);return new Response(null,{status:303,headers:h});
+  }
+  async function managementReview(session,temp,credential,expiry){
+    const snapshot=checkedOwnerSnapshot(await env.OUTBOUND_FIRST_SETUP.managementGrantPreview(credential,temp.origin),temp.origin);
+    const title='Centrale productieschrijfrechten';
+    const wp=escapeHtml(temp.origin+'/wp-admin/options-general.php?page=wordpressconnector');
+    const origin=escapeHtml(temp.origin);
+    const eligible=snapshot.local!==null&&snapshot.local.expires_at*1000>now()&&snapshot.local.actions.includes('connector.batch')&&snapshot.local.actions.includes('site.identity.update');
+    const intro='<p>Website: <strong>'+origin+'</strong></p><p>Centrale schrijfrechten: '+(snapshot.write_granted?'actief':'niet actief')+'</p>';
+    if(!snapshot.write_granted&&!eligible){
+      const page=html(200,intro+'<p>Geen actuele, ondertekende WordPress-beheertoestemming met de vereiste acties. Open <a href="'+wp+'">WordPress Connector</a>, selecteer connector.batch, site.identity.update en de gewenste beheeracties en sla de rechten op. Start daarna deze pagina opnieuw.</p>',title);
+      set(page.headers,'',0);return page;
+    }
+    if(expiry<=now())no();
+    const handle=randomHex(),sid=randomHex();
+    await session.put(handle,sid,'central',expiry,{purpose:'management-confirm',origin:temp.origin,credential,snapshot});
+    const actionList=snapshot.local===null?'':('<details><summary>Actueel lokaal goedgekeurde acties ('+snapshot.local.actions.length+')</summary><ul>'+snapshot.local.actions.map(a=>'<li>'+escapeHtml(a)+'</li>').join('')+'</ul></details>');
+    const description=snapshot.write_granted?'<p>Intrekken blokkeert centrale schrijfacties voor deze site; lopende onzekere mutaties worden niet herhaald.</p>':'<p>Geef uitsluitend deze website centrale schrijfmachtiging. Iedere huidige en toekomstige lokale actie vereist afzonderlijke geldige WordPress-toestemming. OAuth, serverbeleid, preview, bevestiging, fingerprint en herstelvoorwaarden blijven verplicht. Deze toestemming voert geen wijziging uit en zet de uitvoerschakelaars niet aan.</p>';
+    const label=snapshot.write_granted?'Trek centrale schrijfrechten in':'Verleen centrale productieschrijfrechten';
+    const page=html(200,intro+description+actionList+'<form method="post" action="'+firstBrowserPaths.managementConfirm+'"><input type="hidden" name="handle" value="'+handle+'"><button name="decision" value="approve">'+label+'</button><button name="decision" value="deny">Annuleren</button></form>',title);
+    set(page.headers,sid,Math.min(300,Math.max(1,Math.floor((expiry-now())/1000))));return page;
+  }
+  async function managementConfirm(r){
+    if(!managementBrowserReady(env)||r.headers.get('origin')!==STAGING.issuer||r.headers.has('authorization'))no();
+    const form=await readConsentForm(r);
+    if(form.status!==200||!HEX.test(form.handle))no();
+    await limit();
+    const saved=await (await store()).take(form.handle,cookieValue(r),'central');
+    if(!exact(saved,['purpose','origin','credential','snapshot'])||saved.purpose!=='management-confirm'||
+      saved.origin!==env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN||!token(saved.credential))no();
+    const snapshot=checkedOwnerSnapshot(saved.snapshot,saved.origin);
+    identity(await validateCentral(saved.credential));
+    let message='Geen toestemming gewijzigd.';
+    if(form.decision==='approve'){
+      const result=await env.OUTBOUND_FIRST_SETUP.managementGrantConfirm(saved.credential,saved.origin,snapshot);
+      if(!exact(result,['origin','site_id','write_granted'])||result.origin!==saved.origin||result.site_id!==snapshot.site_id||
+         result.write_granted!==!snapshot.write_granted)no();
+      message=result.write_granted?'Centrale site-schrijfmachtiging opgeslagen. De uitvoerschakelaars en ChatGPT-OAuth blijven afzonderlijk vereist.':'Centrale site-schrijfmachtiging ingetrokken.';
+    }
+    const page=html(200,'<p>'+escapeHtml(message)+'</p>','Centrale productieschrijfrechten');set(page.headers,'',0);return page;
+  }
   async function returnFromLogin(r,u) {
     if(r.method!=='GET'||u.search.length>4096||[...u.searchParams.keys()].some(k=>!['state','code','iss'].includes(k)||u.searchParams.getAll(k).length!==1))no();
     const {state,code,iss}=Object.fromEntries(u.searchParams);
     if(!HEX.test(state??'')||!/^[a-zA-Z0-9._~:-]{8,2048}$/.test(code??'')||(iss&&iss!==STAGING.issuer))no();
     await limit();
-    const session=await store(),temp=checkedStart(await session.take(state,cookieValue(r),'central'),env);
+    const session=await store(),raw=await session.take(state,cookieValue(r),'central');
+    const management=raw?.purpose==='management';
+    const temp=management?checkedManagementStart(raw,env):checkedStart(raw,env);
     const began=now();
     const pair=await exchangeCentral({grant_type:'authorization_code',client_id:client,redirect_uri:callback,
       resource:STAGING.resource,code,code_verifier:temp.verifier});
@@ -114,6 +192,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     if(!token(credential)||pair.refresh_token||String(pair.token_type).toLowerCase()!=='bearer'||
       !Number.isSafeInteger(pair.expires_in)||pair.expires_in<1||pair.expires_in>300)no();
     identity(await validateCentral(credential));
+    if(management)return managementReview(session,temp,credential,began+pair.expires_in*1000);
     const c=await env.OUTBOUND_FIRST_SETUP.prepare(credential,temp.origin,temp.siteKey);
     const keys=['id','challenge','expires_at','origin','audience','server_public_key'];
     if(!c||(!exact(c,keys)&&!exact(c,[...keys,'recovery_binding']))||c.origin!==temp.origin||c.audience!==OUTBOUND_AUDIENCE||
@@ -158,9 +237,11 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     try{
       const u=new URL(r.url);
       if(!firstBrowserReady(env)||u.origin!==STAGING.issuer||!Object.values(firstBrowserPaths).includes(u.pathname))return deny(404);
-      if(r.headers.has('authorization')||(u.search&&![firstBrowserPaths.setup,firstBrowserPaths.callback].includes(u.pathname)))no();
+      if(r.headers.has('authorization')||(u.search&&![firstBrowserPaths.setup,firstBrowserPaths.callback,firstBrowserPaths.management].includes(u.pathname)))no();
       if(u.pathname===firstBrowserPaths.setup)return await home(r,u);
       if(u.pathname===firstBrowserPaths.callback)return await returnFromLogin(r,u);
+      if(u.pathname===firstBrowserPaths.management)return await managementHome(r,u);
+      if(u.pathname===firstBrowserPaths.managementConfirm)return await managementConfirm(r);
       return await redeem(r,u.pathname===firstBrowserPaths.finish);
     }catch{return deny();}
   }};

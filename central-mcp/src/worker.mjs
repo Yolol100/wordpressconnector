@@ -327,6 +327,8 @@ export class SiteEnrollment extends WorkerEntrypoint {
 
 // Bind separately from a reviewed, private browser controller only.
 export class OutboundFirstSetup extends WorkerEntrypoint {
+  async managementGrantPreview(accessToken,origin) { return createPrivateOutboundFirstSetup(this.env).managementGrantPreview(accessToken,origin); }
+  async managementGrantConfirm(accessToken,origin,snapshot) { return createPrivateOutboundFirstSetup(this.env).managementGrantConfirm(accessToken,origin,snapshot); }
   fetch() { return new Response(null,{status:404,headers:{'cache-control':'no-store'}}); }
   async prepare(accessToken,origin,siteKey) { return createPrivateOutboundFirstSetup(this.env).prepare(accessToken,origin,siteKey); }
   async complete(accessToken,origin,proof,siteKey,recovery) { return createPrivateOutboundFirstSetup(this.env).complete(accessToken,origin,proof,siteKey,recovery); }

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare';
 import { createOutboundReadQueue,OUTBOUND_JOB_TTL } from './src/outbound-read-queue.mjs';
 import { OUTBOUND_ACTION,OUTBOUND_AUDIENCE } from './src/outbound-read-protocol.mjs';
+import {handleManagementReadHttp} from './src/outbound-management-read.mjs';
 import { handleOutboundReadHttp,queueTool,outboundConfigurationUrl } from './src/outbound-read-http.mjs';
 import { STAGING } from './staging-config.mjs';
 import { createOutboundEnrollment } from './src/outbound-read-enrollment.mjs';
@@ -230,14 +231,17 @@ try {
   console.log('PASS: first approval on empty registry, only pinned owner and site key, atomic read-only enrollment, replay and restoration denied.');
   const bd=await mf.getD1Database('BROWSER','outbound-queue-test');
   const sessions=(await readFile(new URL('./schema-enrollment.sql',import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(Boolean);
-  for(const sql of [...base,...migration,...pinMigration,...originMigration,...sessions])await bd.prepare(sql.trim()).run();
+  const managementMigration=(await readFile(new URL('./schema-outbound-management-read.sql',import.meta.url),'utf8')).split('-- @statement');
+  for(const sql of [...base,...migration,...pinMigration,...originMigration,...sessions,...managementMigration])await bd.prepare(sql.trim()).run();
   await pin(bd,STAGING.tenant,pilotOrigin,pilotPk);
   await bd.prepare('INSERT INTO outbound_origin_approvals(origin,tenant_id,active) VALUES(?,?,1)').bind(secondOrigin,STAGING.tenant).run();
   const browserId='fixture-browser-client', temporary='fixture-short-lived-token-012345';
   let verified=true, receivedClaim;
   const claims=()=>({clientId:browserId,audience:STAGING.resource,userId:verified?actor.subject:'67890',
     props:{tenantId:STAGING.tenant,userId:verified?actor.subject:'67890'},scope:['sites:read']});
-  const privateEnv={...env,...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,AUTH_SERVER:{
+  const privateEnv={...env,...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,DEPLOYMENT_MODE:'staging',
+    OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
+    OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:secondOrigin,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:secondOrigin,AUTH_SERVER:{
     validateToken:async(_a,credential)=>credential===temporary?claims():null,
   }};
   const setup=createPrivateOutboundFirstSetup(privateEnv);
@@ -245,7 +249,8 @@ try {
     TENANT_ID:STAGING.tenant,GITHUB_ALLOWED_USER_ID:actor.subject,OUTBOUND_FIRST_BROWSER_CLIENT_ID:browserId,
     OUTBOUND_FIRST_BROWSER_SESSIONS:bd,OUTBOUND_FIRST_BROWSER_KEY:{get:async()=> 'a'.repeat(64)},
     OUTBOUND_FIRST_BROWSER_LIMIT:{limit:async({key})=>({success:key==='wordpress-outbound-setup'})},
-    OUTBOUND_FIRST_SETUP:{prepare:async(...args)=>receivedClaim=await setup.prepare(...args),complete:(...args)=>setup.complete(...args)}};
+    OUTBOUND_FIRST_SETUP:{prepare:async(...args)=>receivedClaim=await setup.prepare(...args),complete:(...args)=>setup.complete(...args),
+      managementGrantPreview:(...args)=>setup.managementGrantPreview(...args),managementGrantConfirm:(...args)=>setup.managementGrantConfirm(...args)}};
   const ctrl=createOutboundFirstBrowser({env:envBrowser,exchangeCentral:async i=>{
     assert.equal(i.client_id,browserId);assert.equal(i.redirect_uri,STAGING.issuer+firstBrowserPaths.callback);
     assert.match(i.code_verifier,/^[a-f0-9]{64}$/);
@@ -347,6 +352,37 @@ try {
   await queueTool(cloud,browserActor,brSite);
   const secondPending=await queueTool(cloud,browserActor,secondSite);
   const secondBinding=await bd.prepare('SELECT id FROM outbound_current_bindings WHERE site_id=?').bind(secondSite).first();
+  const centralWrite=async site=>(await bd.prepare('SELECT write_granted FROM central_site_grants WHERE site_id=?').bind(site).first()).write_granted;
+  const managementLogin=async()=>{
+    const start=await ctrl.fetch(web(firstBrowserPaths.management));assert.equal(start.status,303);
+    const state=new URL(start.headers.get('location')).searchParams.get('state');
+    const cookie=start.headers.get('set-cookie').split(';')[0];
+    assert.equal(await outboundConsentOrigin(envBrowser,web('/authorize',{headers:{cookie}}),state),secondOrigin);
+    const page=await ctrl.fetch(web(firstBrowserPaths.callback+'?'+new URLSearchParams({state,code:'fixture-code-1234'}),{headers:{cookie}}));
+    assert.equal(page.status,200);const content=await page.text();assert(!content.includes(temporary));
+    return {content,cookie:page.headers.get('set-cookie').split(';')[0],handle:content.match(/name="handle" value="([a-f0-9]{64})"/)?.[1]};
+  };
+  const submitOwner=(page,decision='approve',origin=STAGING.issuer)=>ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
+    headers:{cookie:page.cookie,origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({handle:page.handle,decision})}));
+  assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(pilotOrigin)))).status,403);
+  assert.equal((await managementLogin()).handle,undefined);assert.equal(await centralWrite(secondSite),0);
+  await assert.rejects(setup.managementGrantPreview(temporary,pilotOrigin));
+  const epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;
+  const localPoll=async actions=>{
+    const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),epoch,consent_exp:expiry,actions});
+    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\npoll\n'+data));
+    const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/poll',{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
+    assert.equal(response.status,204);
+  };
+  await localPoll(['connector.batch','site.identity.update']);
+  const consent=await managementLogin();assert.ok(consent.handle);assert.match(consent.content,/Verleen centrale productieschrijfrechten/);
+  assert.equal((await submitOwner(consent,'approve',pilotOrigin)).status,403);assert.equal(await centralWrite(secondSite),0);
+  assert.equal((await submitOwner(consent)).status,200);assert.equal(await centralWrite(secondSite),1);assert.equal(await centralWrite(brSite),0);
+  assert.equal((await submitOwner(consent)).status,403);
+  const revoke=await managementLogin();assert.match(revoke.content,/Trek centrale schrijfrechten in/);
+  assert.equal((await submitOwner(revoke)).status,200);assert.equal(await centralWrite(secondSite),0);
+  const cancelled=await managementLogin();assert.equal((await submitOwner(cancelled,'deny')).status,200);assert.equal(await centralWrite(secondSite),0);
+  console.log('PASS: independent production browser confirmation requires signed local action consent, exact owner/site, CSRF, one-use session, no cross-site grant, and revocation.');
   const message2=async(kind,payload,key=keys2.privateKey,origin=secondOrigin)=>{
     const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),...payload});
     const sig=await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));
