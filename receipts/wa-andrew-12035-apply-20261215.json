@@ -1,0 +1,11 @@
+{
+    "version": 1,
+    "ok": false,
+    "request_id": "wa-andrew-12035-apply-20261215",
+    "action": "connector.update.apply",
+    "dry_run": false,
+    "completed_at_gmt": "2026-12-15T08:33:04+00:00",
+    "public_repository_mode": true,
+    "full_result_persisted": false,
+    "error_code": "stale_target"
+}
