@@ -34,8 +34,7 @@ final class GitHubOidc {
 		),
 		'Yolol100/webactueel-wordpress-control-plane' => array(
 			'repository_id' => '1496408450',
-			'workflow_ref'  => 'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/oidc-runtime-v1',
-			'ref'           => 'refs/heads/oidc-runtime-v1',
+			'workflow_ref'  => 'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
 			'workflow_sha'  => 'be22e4a14d3ac0a03483819e43e592fb754d24a0',
 			'visibility'    => array( 'private' ),
 		),
@@ -135,7 +134,7 @@ final class GitHubOidc {
 		$expected = array(
 			'repository_id'       => (string) $runtime['repository_id'],
 			'repository_owner_id' => self::REPOSITORY_OWNER_ID,
-			'ref'                 => (string) ( $runtime['ref'] ?? 'refs/heads/main' ),
+			'ref'                 => 'refs/heads/main',
 			'workflow_ref'        => (string) $runtime['workflow_ref'],
 			'event_name'          => 'workflow_dispatch',
 			'runner_environment'  => 'github-hosted',
