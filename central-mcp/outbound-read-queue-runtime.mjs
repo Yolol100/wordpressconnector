@@ -399,11 +399,11 @@ try {
   assert.equal(await centralWrite(secondSite),1);
   await localPoll(profile,'announce',announcedAt+3,403);
   assert.equal(await centralWrite(secondSite),1);
+  const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
+  assert.match(status.content,/automatisch/);assert.equal(status.content.includes('<form'),false);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();
-  const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
-  assert.match(status.content,/automatisch/);assert.equal(status.content.includes('<form'),false);
   assert.equal(await centralWrite(brSite),0);
   console.log('PASS: signed local full-profile announcement activates exact production write grant; OAuth remains independent, revocation retires writes, and announce never leases jobs.');
   const message2=async(kind,payload,key=keys2.privateKey,origin=secondOrigin)=>{
