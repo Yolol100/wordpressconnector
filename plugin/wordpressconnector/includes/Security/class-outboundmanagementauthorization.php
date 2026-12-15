@@ -255,6 +255,7 @@ final class OutboundManagementAuthorization {
 	 * grant synchronization, not the registered native action implementations.
 	 * Release 1.20.39 changes scheduling and receipt retention, not action implementations.
 	 * Release 1.20.40 adds scoped recovery for an existing action without changing its descriptor.
+	 * Release 1.20.41 supplies preview and readback evidence without changing action descriptors.
 	 * Unknown releases remain version-bound and every action fingerprint, owner,
 	 * capability, policy, site binding and original expiry is still checked below.
 	 * This neither rewrites nor renews the stored grant.
@@ -267,7 +268,8 @@ final class OutboundManagementAuthorization {
 		return $approved_version === $current_version ||
 			( '1.20.38' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37' ), true ) ) ||
 			( '1.20.39' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37', '1.20.38' ), true ) ) ||
-			( '1.20.40' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37', '1.20.38', '1.20.39' ), true ) );
+			( '1.20.40' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37', '1.20.38', '1.20.39' ), true ) ) ||
+			( '1.20.41' === $current_version && in_array( $approved_version, array( '1.20.36', '1.20.37', '1.20.38', '1.20.39', '1.20.40' ), true ) );
 	}
 
 	/**
