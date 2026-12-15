@@ -186,7 +186,7 @@ export async function handleManagementReadHttp(request,env){
    ]);
    if(out[1]?.results?.[0]?.epoch!==v.epoch)return empty(403);
    if(kind==='announce')return empty(204);
-   const j=out[3]?.results?.[0];
+   const j=out[4]?.results?.[0];
    let envelope;
    if(j){
     const after=now();
