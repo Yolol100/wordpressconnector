@@ -146,19 +146,16 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     const wp=escapeHtml(temp.origin+'/wp-admin/options-general.php?page=wordpressconnector');
     const origin=escapeHtml(temp.origin);
     const eligible=snapshot.local!==null&&snapshot.local.expires_at*1000>now()&&snapshot.local.actions.includes('connector.batch')&&snapshot.local.actions.includes('site.identity.update');
-    const intro='<p>Website: <strong>'+origin+'</strong></p><p>Centrale schrijfrechten: '+(snapshot.write_granted?'actief':'niet actief')+'</p>';
-    if(!snapshot.write_granted&&!eligible){
-      const page=html(200,intro+'<p>Geen actuele, ondertekende WordPress-beheertoestemming met de vereiste acties. Open <a href="'+wp+'">WordPress Connector</a>, activeer daar het standaard beheerprofiel voor deze website. Start daarna deze pagina opnieuw.</p>',title);
-      set(page.headers,'',0);return page;
-    }
+    const intro='<p>Website: <strong>'+origin+'</strong></p><p>Centrale schrijfrechten: '+(snapshot.write_granted?'actief':'nog niet gesynchroniseerd')+'</p>';
     if(expiry<=now())no();
-    const handle=randomHex(),sid=randomHex();
-    await session.put(handle,sid,'central',expiry,{purpose:'management-confirm',origin:temp.origin,credential,snapshot});
     const actionList=snapshot.local===null?'':('<details><summary>Actueel lokaal goedgekeurde acties ('+snapshot.local.actions.length+')</summary><ul>'+snapshot.local.actions.map(a=>'<li>'+escapeHtml(a)+'</li>').join('')+'</ul></details>');
-    const description=snapshot.write_granted?'<p>Intrekken blokkeert centrale schrijfacties voor deze site; lopende onzekere mutaties worden niet herhaald.</p>':'<p>Geef uitsluitend deze website centrale schrijfmachtiging. Het standaard beheerprofiel bevat alle lokaal geautoriseerde beschikbare acties. Nieuwe of gewijzigde acties vereisen een actueel eigenaarprofiel. OAuth, serverbeleid, preview, bevestiging, fingerprint en herstelvoorwaarden blijven verplicht. Deze toestemming voert geen wijziging uit en zet de uitvoerschakelaars niet aan.</p>';
-    const label=snapshot.write_granted?'Trek centrale schrijfrechten in':'Verleen centrale productieschrijfrechten';
-    const page=html(200,intro+description+actionList+'<form method="post" action="'+firstBrowserPaths.managementConfirm+'"><input type="hidden" name="handle" value="'+handle+'"><button name="decision" value="approve">'+label+'</button><button name="decision" value="deny">Annuleren</button></form>',title);
-    set(page.headers,sid,Math.min(300,Math.max(1,Math.floor((expiry-now())/1000))));return page;
+    const description=snapshot.write_granted
+      ?'<p>De centrale schrijfmachtiging volgt automatisch de actuele, ondertekende WordPress-beheerautorisatie. ChatGPT moet daarnaast de bijbehorende OAuth-scope hebben. Je kunt alle lokale beheerrechten intrekken in WordPress; de centrale schrijfmachtiging wordt dan automatisch ingetrokken.</p>'
+      :eligible
+        ?'<p>De lokale beheerautorisatie is aanwezig. De centrale schrijfmachtiging wordt automatisch geactiveerd zodra de ondertekende synchronisatie met de productieverbinding binnenkomt.</p>'
+        :'<p>Er is nog geen actuele lokale eigenaarautorisatie met de vereiste beheeracties. Open <a href="'+wp+'">WordPress Connector</a> om de verbinding te herstellen.</p>';
+    const page=html(200,intro+description+actionList+'<p><a href="'+wp+'">Beheerrechten bekijken of intrekken in WordPress</a></p>',title);
+    set(page.headers,'',0);return page;
   }
   async function managementConfirm(r){
     if(!managementBrowserReady(env)||r.headers.get('origin')!==STAGING.issuer||r.headers.has('authorization'))no();

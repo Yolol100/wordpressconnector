@@ -605,7 +605,11 @@ The request flow is:
    and `confirm=true` before the preview expires. The approved intent has a
    separate dispatch window of at most 30 minutes, bounded by the current
    local grant; it survives the normal 15-minute cron interval. The central site grant must also have
-   `write_granted=1`. Runner rechecks the fingerprint immediately before
+   `write_granted=1`, automatically synchronized from the current signed local full-profile
+   owner grant only on the exact configured production origin. Central write feature flags
+   and ChatGPT OAuth write scopes independently gate actual execution on every request.
+   Local profile revocation clears the central write bit and cancels pending writes.
+   Runner rechecks the fingerprint immediately before
    each write, serializes mutations, records the rollback snapshot, and
    returns only a verified receipt after adapter readback succeeds.
 5. A completed multi-action batch exposes its rollback request ID.

@@ -244,6 +244,7 @@ try {
     props:{tenantId:STAGING.tenant,userId:verified?actor.subject:'67890'},scope:['sites:read']});
   const privateEnv={...env,...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,DEPLOYMENT_MODE:'staging',
     OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
+    OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',
     OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:secondOrigin,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:secondOrigin,AUTH_SERVER:{
     validateToken:async(_a,credential)=>credential===temporary?claims():null,
   }};
@@ -365,8 +366,6 @@ try {
     assert.equal(page.status,200);const content=await page.text();assert(!content.includes(temporary));
     return {content,cookie:page.headers.get('set-cookie').split(';')[0],handle:content.match(/name="handle" value="([a-f0-9]{64})"/)?.[1]};
   };
-  const submitOwner=(page,decision='approve',origin=STAGING.issuer)=>ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
-    headers:{cookie:page.cookie,origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({handle:page.handle,decision})}));
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(pilotOrigin)))).status,403);
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)+'&site='+encodeURIComponent(pilotOrigin)))).status,403);
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)))).status,303);
@@ -379,24 +378,34 @@ try {
     const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
     assert.equal(response.status,expected);
   };
+  const localRevoke=async()=>{
+    const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),epoch});
+    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\nrevoke\n'+data));
+    const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/revoke',{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
+    assert.equal(response.status,204);
+  };
   const profile=['connector.batch','site.identity.update','acf.field_groups'],announcedAt=Math.floor(Date.now()/1000);
   await localPoll(profile,'announce',announcedAt);
-  assert.equal(await centralWrite(secondSite),0);
+  assert.equal(await centralWrite(secondSite),1);
+  assert.equal(await centralWrite(brSite),0);
   const pendingManagement=nonce();
   await bd.prepare("INSERT INTO outbound_management_read_jobs(id,binding_id,epoch,action,expires_at,state) VALUES(?,?,?,'acf.field_groups',?,'queued')").bind(pendingManagement,secondBinding.id,epoch,expiry).run();
   await localPoll(profile,'announce',announcedAt+1);
   assert.deepEqual(await bd.prepare('SELECT state,lease,lease_until FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).first(),{state:'queued',lease:null,lease_until:null});
-  await localPoll(profile,'announce',announcedAt+1,403);
+  assert.equal(await centralWrite(secondSite),1);
+  await localPoll(['connector.batch','acf.field_groups'],'announce',announcedAt+2);
+  assert.equal(await centralWrite(secondSite),0);
+  await localPoll(profile,'announce',announcedAt+3);
+  assert.equal(await centralWrite(secondSite),1);
+  await localPoll(profile,'announce',announcedAt+3,403);
+  assert.equal(await centralWrite(secondSite),1);
+  const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
+  assert.match(status.content,/automatisch/);assert.equal(status.content.includes('<form'),false);
+  await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();
-  const consent=await managementLogin();assert.ok(consent.handle);assert.match(consent.content,/Verleen centrale productieschrijfrechten/);
-  assert.equal((await submitOwner(consent,'approve',pilotOrigin)).status,403);assert.equal(await centralWrite(secondSite),0);
-  assert.equal((await submitOwner(consent)).status,200);assert.equal(await centralWrite(secondSite),1);assert.equal(await centralWrite(brSite),0);
-  assert.equal((await submitOwner(consent)).status,403);
-  const revoke=await managementLogin();assert.match(revoke.content,/Trek centrale schrijfrechten in/);
-  assert.equal((await submitOwner(revoke)).status,200);assert.equal(await centralWrite(secondSite),0);
-  const cancelled=await managementLogin();assert.equal((await submitOwner(cancelled,'deny')).status,200);assert.equal(await centralWrite(secondSite),0);
-  console.log('PASS: independent production browser confirmation requires signed local action consent, exact owner/site, CSRF, one-use session, no cross-site grant, and revocation.');
+  assert.equal(await centralWrite(brSite),0);
+  console.log('PASS: signed local full-profile announcement activates exact production write grant; OAuth remains independent, revocation retires writes, and announce never leases jobs.');
   const message2=async(kind,payload,key=keys2.privateKey,origin=secondOrigin)=>{
     const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),...payload});
     const sig=await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));
