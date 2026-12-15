@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.37
+Stable tag: 1.20.38
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,9 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.20.38 =
+* Combine initial owner connection and the full eligible local management profile in one explicit WordPress action. Bind the profile snapshot to the native nonce, session and callback. Immediately synchronize existing or newly approved profiles using a signed announcement that cannot lease or execute jobs. Keep read-only recovery, independent central write/OAuth approval, expiry and revocation unchanged.
 
 = 1.20.37 =
 * Simplify the admin overview: show connection and management status with the relevant actions; move inventory counts, detailed rights, duplicate WordPress navigation and diagnostic tools into native disclosures or the existing advanced panel. Preserve visible revocation and active test notices. No change to authorization, action scope, runtime or site settings.

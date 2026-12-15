@@ -136,10 +136,45 @@ final class OutboundManagementAuthorization {
 		if ( null === $context || ! is_admin() || ! current_user_can( 'manage_options' ) ) {
 			return array();
 		}
+		return self::selection_snapshot( $registry, $context );
+	}
+
+	/**
+	 * Describe the complete eligible profile before a new connection is established.
+	 * This is an owner-form snapshot only; it cannot create any authorization.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @return array Exact action names and form fingerprint.
+	 */
+	public static function connection_selection( Registry $registry ): array {
+		$origin = OutboundLocalAuthorization::origin();
+		if ( '' === $origin || ! OutboundReadClient::setup_available() || ! is_admin() ||
+			! current_user_can( 'manage_options' ) || ! defined( 'WPCONNECTOR_VERSION' ) ||
+			( defined( 'WPCONNECTOR_OUTBOUND_MANAGEMENT_ENABLED' ) && true !== WPCONNECTOR_OUTBOUND_MANAGEMENT_ENABLED ) ) {
+			return array();
+		}
+		return self::selection_snapshot(
+			$registry,
+			array(
+				'purpose' => 'connect_management',
+				'site'    => $origin,
+				'version' => WPCONNECTOR_VERSION,
+			)
+		);
+	}
+
+	/**
+	 * Build a nonce-bound owner snapshot using the exact installed descriptors.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @param array    $context Form-specific scope.
+	 * @return array
+	 */
+	private static function selection_snapshot( Registry $registry, array $context ): array {
 		$eligible = array();
-		foreach ( self::catalog( $registry ) as $name => $descriptor ) {
-			if ( ! empty( $descriptor['eligible'] ) ) {
-				unset( $descriptor['eligible'] );
+		$owner    = get_current_user_id();
+		foreach ( $registry->catalog() as $name => $descriptor ) {
+			if ( self::eligible( $descriptor, $owner, (string) $name ) ) {
 				$fingerprint = self::fingerprint( $descriptor );
 				if ( '' === $fingerprint ) {
 					return array();

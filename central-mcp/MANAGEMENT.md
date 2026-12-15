@@ -704,3 +704,17 @@ central OAuth and write permission. The profile does not enable disabled high-ri
 flags, silently add future actions or grant permissions on plugin activation or update.
 The central confirmation link may contain only the exact configured site as a query
 parameter; a different origin or duplicate parameter is rejected.
+
+### Combined initial connection and immediate consent synchronization
+
+The initial native owner form explicitly displays the complete eligible local management
+profile. Its distinct nonce binds the exact owner, origin and current descriptors;
+the original session and one-use callback carry only the profile fingerprint. After
+verified binding, an unchanged snapshot is stored through the canonical local owner
+consent path. An existing read-only connection, page load or upgrade never widens access.
+The signed `announce` endpoint publishes the existing exact grant epoch, expiry and
+action set using the same signature and replay checks as poll. It cannot lease, dispatch
+or execute a job and does not set central site-write permission. Local and central
+revocation, 30-day expiry, version-bound legacy grants and OAuth scope restrictions
+remain authoritative. Failed announcement does not undo the local grant; ordinary cron
+continues under the existing approved profile.

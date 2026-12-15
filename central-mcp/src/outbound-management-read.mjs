@@ -14,7 +14,7 @@ export const MANAGEMENT_READ_SCOPE='sites:management-read';
 export const MANAGEMENT_READ_ACTIONS=Object.freeze(['connector.actions','plugin.list','theme.list','connector.discover','filesystem.inspect','post.list','acf.field_groups','woocommerce.product.list']);
 const DOMAIN='webactueel/wordpress-outbound-management-read/v1';
 const prefix='/wordpress/outbound/management-read/';
-const routes=new Map(['poll','result','revoke'].map(k=>[prefix+k,k]));
+const routes=new Map(['poll','announce','result','revoke'].map(k=>[prefix+k,k]));
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
 const hex=(v,n=32)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
@@ -143,8 +143,8 @@ export async function handleManagementReadHttp(request,env){
   request.headers.get('content-type')!=='application/json')return empty(403);
  try{
   if((await env.OUTBOUND_READ_LIMIT.limit({key:'wordpress-outbound-read'}))?.success!==true)return empty(429);
-  const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:(kind==='poll'?32768:2048)),v=JSON.parse(body),t=now(),db=env.REGISTRY;
-  const keys=['aud','site','grant','nonce','ts','epoch',...(kind==='poll'?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
+  const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:(['poll','announce'].includes(kind)?32768:2048)),v=JSON.parse(body),t=now(),db=env.REGISTRY;
+  const keys=['aud','site','grant','nonce','ts','epoch',...(['poll','announce'].includes(kind)?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
   if(!exact(v,keys)||v.aud!==OUTBOUND_AUDIENCE||v.grant!==binding||!hex(v.epoch,64)||!hex(v.nonce)||
    !Number.isSafeInteger(v.ts)||v.ts<t-30||v.ts>t+5)return empty(403);
   const b=await db.prepare('SELECT public_key FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=?').bind(binding,v.site,STAGING.tenant).first();
@@ -159,7 +159,7 @@ export async function handleManagementReadHttp(request,env){
     .bind(v.epoch,at,v.ts,id(),binding,v.site,STAGING.tenant).first();
    return empty(row?.epoch===v.epoch?204:403);
   }
-  if(kind==='poll'){
+  if(kind==='poll'||kind==='announce'){
    if(!validActions(v.actions)||!Number.isSafeInteger(v.consent_exp)||v.consent_exp<=at||v.consent_exp>at+TTL+5)return empty(403);
    const {jobKey,resultKey}=await loadOutboundKeys(env,true);
    const stamp=now(),attempt=id(),lease=id(),deadline=Math.min(stamp+25,v.consent_exp);
@@ -170,10 +170,11 @@ export async function handleManagementReadHttp(request,env){
      .bind(v.epoch,v.consent_exp,JSON.stringify(v.actions),v.ts,attempt,binding,v.site,STAGING.tenant,binding,v.epoch),
     db.prepare('DELETE FROM outbound_management_read_jobs AS j WHERE binding_id=? AND (expires_at<=? OR (epoch=? AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=? AND NOT EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value=j.action))))')
      .bind(binding,stamp,v.epoch,attempt),
-    db.prepare("UPDATE outbound_management_read_jobs AS j SET state='leased',lease=?,lease_until=MIN(expires_at,?) WHERE binding_id=? AND epoch=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND "+currentJob+" AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=?) RETURNING id,action,lease_until")
-     .bind(lease,deadline,binding,v.epoch,stamp,stamp,stamp,stamp-FRESH,attempt)
+    ...(kind==='poll'?[db.prepare("UPDATE outbound_management_read_jobs AS j SET state='leased',lease=?,lease_until=MIN(expires_at,?) WHERE binding_id=? AND epoch=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND "+currentJob+" AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=?) RETURNING id,action,lease_until")
+     .bind(lease,deadline,binding,v.epoch,stamp,stamp,stamp,stamp-FRESH,attempt)]:[])
    ]);
    if(out[1]?.results?.[0]?.epoch!==v.epoch)return empty(403);
+   if(kind==='announce')return empty(204);
    const j=out[3]?.results?.[0];
    let envelope;
    if(j){

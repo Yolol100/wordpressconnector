@@ -114,6 +114,8 @@ $check(substr_count($settings, 'add_options_page(') === 1 && strpos($outbound, '
 $check(strpos($outbound, 'redirect_legacy_page') !== false && strpos($outbound, 'wpconnector-outbound-read') !== false, 'Legacy links redirected, not a second screen.');
 $check(strpos($settings, '$this->registry->catalog()') !== false, 'Management catalog uses actual runtime registry.');
 $check(strpos($js, 'SearchControl') !== false && strpos($js, 'SelectControl') !== false, 'Native WordPress filter components.');
+$check(strpos($outbound, 'connect_management') !== false && strpos($outbound, 'wpconnector_outbound_management_nonce') !== false && strpos($outbound, 'finish_management( $p[\'management\'] ?? \'\' )') !== false, 'Initial owner connection includes the exact profile without a separate local consent form.');
+$check(strpos($settings, 'OutboundManagementRead::synchronize( $this->registry )') !== false, 'Existing approval immediately synchronizes the same profile.');
 $check(strpos($outbound, 'public static function render_diagnostics()') !== false && strpos($settings, 'OutboundReadAdmin::render_diagnostics();') !== false, 'Rare file test stays in advanced diagnostics.');
 $check(strpos($settings, 'Rechten en technische details') !== false && strpos($settings, 'Snelkoppelingen naar WordPress') !== false, 'Secondary information uses native disclosure.');
 $check(strpos($settings, 'Centrale schrijftoegang beheren') !== false && strpos($settings, 'Centrale verbinding controleren') === false, 'A write authorization link is not mislabeled as a read check.');

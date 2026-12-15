@@ -373,13 +373,15 @@ try {
   assert.equal((await managementLogin()).handle,undefined);assert.equal(await centralWrite(secondSite),0);
   await assert.rejects(setup.managementGrantPreview(temporary,pilotOrigin));
   const epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;
-  const localPoll=async actions=>{
+  const localPoll=async (actions,kind='poll')=>{
     const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),epoch,consent_exp:expiry,actions});
-    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\npoll\n'+data));
-    const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/poll',{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
+    const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\n'+kind+'\n'+data));
+    const response=await handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':secondBinding.id,'x-wp-read-signature':Buffer.from(sig).toString('base64url')},body:data}),privateEnv);
     assert.equal(response.status,204);
   };
-  await localPoll(['connector.batch','site.identity.update']);
+  await localPoll(['connector.batch','site.identity.update'],'announce');
+  assert.equal(await centralWrite(secondSite),0);
+  assert.equal((await bd.prepare('SELECT count(*) AS n FROM outbound_management_read_jobs WHERE binding_id=?').bind(secondBinding.id).first()).n,0);
   const consent=await managementLogin();assert.ok(consent.handle);assert.match(consent.content,/Verleen centrale productieschrijfrechten/);
   assert.equal((await submitOwner(consent,'approve',pilotOrigin)).status,403);assert.equal(await centralWrite(secondSite),0);
   assert.equal((await submitOwner(consent)).status,200);assert.equal(await centralWrite(secondSite),1);assert.equal(await centralWrite(brSite),0);

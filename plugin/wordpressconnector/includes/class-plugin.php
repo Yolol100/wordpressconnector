@@ -70,7 +70,6 @@ final class Plugin {
 	 * Process the boot operation in the Plugin component.
 	 */
 	public static function boot(): void {
-		OutboundReadAdmin::register();
 		OutboundReadClient::register();
 		add_action(
 			'before_woocommerce_init',
@@ -124,6 +123,7 @@ final class Plugin {
 		}
 
 		do_action( 'wpconnector_register_actions', $registry );
+		OutboundReadAdmin::register( $registry );
 
 		$runner = new Runner( $registry, new SnapshotStore(), new ProcessedStore() );
 		add_action(

@@ -15,9 +15,12 @@ use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization;
 use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
 use Webactueel\WordPressConnector\Security\OutboundFileCanary;
+use Webactueel\WordPressConnector\Security\OutboundManagementAuthorization;
+use Webactueel\WordPressConnector\Security\OutboundManagementRead;
+use Webactueel\WordPressConnector\Runtime\Registry;
 
 /**
- * The owner approves the exact site and read-only automatic processing.
+ * The owner approves the exact site and the displayed connection profile.
  * No private key, proof, registration form or binding code is exposed.
  */
 final class OutboundReadAdmin {
@@ -29,8 +32,15 @@ final class OutboundReadAdmin {
 
 	public const PENDING_OPTION = 'wpconnector_outbound_connect_pending';
 
-	/** Register only native authenticated admin handlers and the existing settings screen. */
-	public static function register(): void {
+	private static ?Registry $registry = null;
+
+	/**
+	 * Register native authenticated admin handlers using the actual action catalog.
+	 *
+	 * @param Registry|null $registry Installed native actions.
+	 */
+	public static function register( ?Registry $registry = null ): void {
+		self::$registry = $registry;
 		add_action( 'admin_init', array( self::class, 'redirect_legacy_page' ) );
 		add_action( 'load-settings_page_wordpressconnector', array( self::class, 'prepare_settings_page' ) );
 		add_action( 'admin_post_' . self::CONNECT, array( self::class, 'connect' ) );
@@ -167,6 +177,29 @@ final class OutboundReadAdmin {
 		return array( $site, $server );
 	}
 
+	/**
+	 * Complete the explicitly approved initial management profile after binding.
+	 * An old read-only form, changed registry or changed owner never grants it.
+	 *
+	 * @param string $fingerprint Exact pre-enrollment owner snapshot.
+	 * @return string Non-secret status.
+	 */
+	private static function finish_management( string $fingerprint ): string {
+		if ( '' === $fingerprint || null === self::$registry ) {
+			return 'connected';
+		}
+		$intent = OutboundManagementAuthorization::connection_selection( self::$registry );
+		$bulk   = OutboundManagementAuthorization::bulk_selection( self::$registry );
+		if ( ! $intent || ! $bulk || ! hash_equals( $intent['fingerprint'], $fingerprint ) || $intent['actions'] !== $bulk['actions'] ) {
+			return 'management_unavailable';
+		}
+		$status = OutboundManagementRead::save_selection( self::$registry, $bulk['actions'] );
+		if ( ! in_array( $status, array( 'approved', 'unchanged' ), true ) ) {
+			return 'management_unavailable';
+		}
+		return OutboundManagementRead::synchronize( self::$registry ) ? 'management_synced' : 'management_pending';
+	}
+
 	/** Start or disconnect from the single native owner form. */
 	public static function connect(): void {
 		self::private_headers();
@@ -242,8 +275,17 @@ final class OutboundReadAdmin {
 			}
 			self::back( 'revocation_pending' );
 		}
-		if ( 'connect' !== $decision ) {
+		if ( ! in_array( $decision, array( 'connect', 'connect_management' ), true ) ) {
 			self::back( 'unconfirmed' );
+		}
+		$management = '';
+		if ( 'connect_management' === $decision ) {
+			$intent = null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
+			if ( ! $intent ) {
+				self::back( 'management_unavailable' );
+			}
+			check_admin_referer( 'wpconnector_outbound_full:' . $intent['fingerprint'], 'wpconnector_outbound_management_nonce' );
+			$management = $intent['fingerprint'];
 		}
 		try {
 			list( $site_key, $server_key ) = self::keys_for_connection();
@@ -260,7 +302,7 @@ final class OutboundReadAdmin {
 			$saved = OutboundReadClient::saved_binding();
 			if ( '' !== $saved ) {
 				$started = OutboundReadClient::start( $grant, $saved, $site_key, $server_key );
-				self::back( $started ? 'connected' : 'unconfirmed' );
+				self::back( $started ? self::finish_management( $management ) : 'unconfirmed' );
 			}
 			$previous = self::pending();
 			if ( false !== $previous ) {
@@ -280,6 +322,9 @@ final class OutboundReadAdmin {
 				'expires' => time() + 300,
 				'nonce'   => wp_create_nonce( self::RETURN_TO . ':' . hash( 'sha256', $state ) ),
 			);
+			if ( '' !== $management ) {
+				$pending['management'] = $management;
+			}
 			if ( ! add_option( self::PENDING_OPTION, $pending, '', false ) || self::pending() !== $pending ) {
 				self::back( 'pending' );
 			}
@@ -377,8 +422,15 @@ final class OutboundReadAdmin {
 		$state = isset( $_GET['state'] ) && is_string( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
 		$code  = isset( $_GET['code'] ) && is_string( $_GET['code'] ) ? sanitize_text_field( wp_unslash( $_GET['code'] ) ) : '';
 		$site  = OutboundLocalAuthorization::origin();
+		$keys  = array( 'state', 'session', 'user', 'origin', 'grant', 'expires', 'nonce' );
+		if ( array_key_exists( 'management', $p ) ) {
+			if ( ! is_string( $p['management'] ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $p['management'] ) ) {
+				self::back( 'unconfirmed' );
+			}
+			$keys[] = 'management';
+		}
 		if ( 1 !== preg_match( '/^[a-f0-9]{64}$/D', $state ) || 1 !== preg_match( '/^[a-f0-9]{64}$/D', $code ) ||
-			! is_array( $p ) || ! self::exact( $p, array( 'state', 'session', 'user', 'origin', 'grant', 'expires', 'nonce' ) ) ||
+			! is_array( $p ) || ! self::exact( $p, $keys ) ||
 			! is_string( $p['state'] ) || ! hash_equals( $p['state'], hash( 'sha256', $state ) ) ||
 			! is_string( $p['session'] ) || ! hash_equals( $p['session'], hash( 'sha256', $session ) ) ||
 			get_current_user_id() !== $p['user'] || $p['origin'] !== $site || ! is_string( $p['grant'] ) ||
@@ -435,7 +487,7 @@ final class OutboundReadAdmin {
 				}
 				self::back( 'unconfirmed' );
 			}
-			self::back( OutboundReadClient::start( $grant, $binding, $site_key, $server_key ) ? 'connected' : 'unconfirmed' );
+			self::back( OutboundReadClient::start( $grant, $binding, $site_key, $server_key ) ? self::finish_management( $p['management'] ?? '' ) : 'unconfirmed' );
 		} catch ( Throwable $error ) {
 			// The next explicitly approved connection may recover the exact
 			// existing binding, but no uncertain server request is replayed.
@@ -471,12 +523,27 @@ final class OutboundReadAdmin {
 		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() ) ) {
 			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
 		}
-		echo '<p>' . esc_html__( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
+		$intent = ! $connected && null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
+		if ( $intent ) {
+			echo '<p>' . esc_html__( 'Bij verbinden geef je toestemming voor de site-identiteit en alle momenteel beschikbare beheeracties van dit profiel. De toegang is sitegebonden, maximaal 30 dagen geldig en intrekbaar. Centrale schrijfmachtiging en OAuth blijven afzonderlijk beveiligd.', 'wordpressconnector' ) . '</p>';
+			echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Bekijk het volledige beheerprofiel', 'wordpressconnector' ) . '</summary><ul class="wpconnector-action-summary">';
+			foreach ( $intent['actions'] as $action ) {
+				echo '<li><code>' . esc_html( $action ) . '</code></li>';
+			}
+			echo '</ul></details>';
+		} else {
+			echo '<p>' . esc_html__( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
+		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( self::CONNECT );
 		echo '<input type="hidden" name="action" value="wpconnector_outbound_connect">';
 		if ( ! $connected ) {
-			echo '<button name="wpconnector_outbound_decision" value="connect" class="button button-primary">Verbinden met Webactueel</button> ';
+			if ( $intent ) {
+				wp_nonce_field( 'wpconnector_outbound_full:' . $intent['fingerprint'], 'wpconnector_outbound_management_nonce', false );
+				echo '<button name="wpconnector_outbound_decision" value="connect_management" class="button button-primary">' . esc_html__( 'Verbinden voor websitebeheer', 'wordpressconnector' ) . '</button> ';
+			} else {
+				echo '<button name="wpconnector_outbound_decision" value="connect" class="button button-primary">' . esc_html__( 'Verbinden met Webactueel', 'wordpressconnector' ) . '</button> ';
+			}
 		}
 		if ( '' !== $grant && '' !== $scheduled ) {
 			echo '<button name="wpconnector_outbound_decision" value="read_check" class="button">' . esc_html__( 'Controleer leesverbinding', 'wordpressconnector' ) . '</button> ';
@@ -511,6 +578,9 @@ final class OutboundReadAdmin {
 			return;
 		}
 		$messages = array(
+			'management_synced'      => __( 'Website verbonden en het volledige beschikbare beheerprofiel centraal gesynchroniseerd. De centrale schrijftoestemming en OAuth zijn afzonderlijk vereist.', 'wordpressconnector' ),
+			'management_pending'     => __( 'Website verbonden en beheerprofiel lokaal opgeslagen. De bestaande automatische verwerking probeert de centrale synchronisatie opnieuw.', 'wordpressconnector' ),
+			'management_unavailable' => __( 'Het beheerprofiel is niet gewijzigd. Controleer de verbinding en de actuele rechten.', 'wordpressconnector' ),
 			'connected'              => __( 'Controleer de lokale status hieronder en laat ChatGPT een leesopdracht uitvoeren.', 'wordpressconnector' ),
 			'disconnected'           => __( 'Controleer hieronder of de lokale verbinding is ingetrokken.', 'wordpressconnector' ),
 			'canary_approved'        => __( 'Controleer de afzonderlijke toestemming hieronder. Dit is geen bewijs van een uitgevoerde schrijftest.', 'wordpressconnector' ),

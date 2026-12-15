@@ -249,6 +249,9 @@ final class Settings {
 			if ( $bulk ) {
 				check_admin_referer( 'wpconnector_management_all:' . $bulk['fingerprint'], 'wpconnector_management_all_nonce' );
 				$status = OutboundManagementRead::save_selection( $this->registry, $bulk['actions'] );
+				if ( in_array( $status, array( 'approved', 'unchanged' ), true ) && OutboundManagementRead::synchronize( $this->registry ) ) {
+					$status = 'synchronized';
+				}
 			}
 		}
 		$url = add_query_arg( 'wpconnector_management_status', $status, admin_url( 'options-general.php?page=wordpressconnector' ) );
@@ -281,6 +284,7 @@ final class Settings {
 		$status = isset( $_GET['wpconnector_management_status'] ) && is_string( $_GET['wpconnector_management_status'] ) ? sanitize_key( wp_unslash( $_GET['wpconnector_management_status'] ) ) : '';
 		if ( isset( $_GET['_wpnonce'] ) && is_string( $_GET['_wpnonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'wpconnector_management_status:' . $status ) ) {
 			$messages = array(
+				'synchronized'      => __( 'Beheerprofiel centraal gesynchroniseerd. Centrale schrijftoestemming en OAuth blijven afzonderlijk vereist.', 'wordpressconnector' ),
 				'approved'          => __( 'Beheerprofiel lokaal geautoriseerd. Centrale synchronisatie is nog niet bevestigd.', 'wordpressconnector' ),
 				'unchanged'         => __( 'Het beheerprofiel is al geldig. Er is niets gewijzigd.', 'wordpressconnector' ),
 				'revoked_not_saved' => __( 'De oude toestemming is ingetrokken, maar het nieuwe profiel is niet opgeslagen.', 'wordpressconnector' ),
@@ -290,7 +294,7 @@ final class Settings {
 				'unavailable'       => __( 'Toestemming niet gewijzigd.', 'wordpressconnector' ),
 			);
 			if ( isset( $messages[ $status ] ) ) {
-				$notice_type = in_array( $status, array( 'approved', 'unchanged', 'revoked' ), true ) ? 'success' : 'warning';
+				$notice_type = in_array( $status, array( 'approved', 'unchanged', 'revoked', 'synchronized' ), true ) ? 'success' : 'warning';
 				echo '<div class="notice notice-' . esc_attr( $notice_type ) . ' inline"><p role="status">' . esc_html( $messages[ $status ] ) . '</p></div>';
 			}
 		}
