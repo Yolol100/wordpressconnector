@@ -25,7 +25,8 @@ final class OutboundReadClient {
 
 	public const CRON_HOOK = 'wpconnector_outbound_read_tick';
 	public const OPTION    = 'wpconnector_outbound_schedule';
-	private const INTERVAL = 900;
+	private const INTERVAL     = 900;
+	private const MIN_INTERVAL = 120;
 
 	/** Non-autoloaded, origin-bound encrypted local key material. */
 	public const KEY_OPTION = 'wpconnector_outbound_read_keys';
@@ -221,7 +222,7 @@ final class OutboundReadClient {
 	}
 
 	/**
-	 * Schedule the next single event in this installation's stable 15-minute phase.
+	 * Schedule the next single event in this installation's stable bounded phase.
 	 * Core consumes the current event before invoking its callback.
 	 *
 	 * @param string $site Exact local HTTPS origin.
@@ -234,10 +235,18 @@ final class OutboundReadClient {
 		if ( false !== wp_next_scheduled( self::CRON_HOOK ) ) {
 			return true;
 		}
-		$phase = hexdec( substr( hash( 'sha256', $site ), 0, 6 ) ) % self::INTERVAL;
-		$now   = time();
-		$delay = ( $phase - $now % self::INTERVAL + self::INTERVAL ) % self::INTERVAL;
-		$when  = $now + ( 60 > $delay ? $delay + self::INTERVAL : $delay );
+		// Keep the fleet default unless this exact installation opts in at the server.
+		$configured = defined( 'WPCONNECTOR_OUTBOUND_POLL_INTERVAL' ) ? constant( 'WPCONNECTOR_OUTBOUND_POLL_INTERVAL' ) : getenv( 'WPCONNECTOR_OUTBOUND_POLL_INTERVAL' );
+		$interval   = filter_var(
+			$configured,
+			FILTER_VALIDATE_INT,
+			array( 'options' => array( 'min_range' => self::MIN_INTERVAL, 'max_range' => self::INTERVAL ) )
+		);
+		$interval   = false === $interval ? self::INTERVAL : $interval;
+		$phase      = hexdec( substr( hash( 'sha256', $site ), 0, 6 ) ) % $interval;
+		$now        = time();
+		$delay      = ( $phase - $now % $interval + $interval ) % $interval;
+		$when       = $now + ( 60 > $delay ? $delay + $interval : $delay );
 		return true === wp_schedule_single_event( $when, self::CRON_HOOK ) && wp_next_scheduled( self::CRON_HOOK ) === $when;
 	}
 
