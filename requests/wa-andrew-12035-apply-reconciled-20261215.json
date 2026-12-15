@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "site_url": "https://andrewbaeten.nl",
+  "request_id": "wa-andrew-12035-apply-reconciled-20261215",
+  "action": "connector.update.apply",
+  "payload": {},
+  "dry_run": false,
+  "confirm": true,
+  "expected_fingerprint": "04d0c57ce6f64b175a05352f37841b122a4e347f837a26230641c0f7b6f16283"
+}
