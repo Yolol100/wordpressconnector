@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.34
+Stable tag: 1.20.35
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,9 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.20.35 =
+* Pin the private GitHub Actions OIDC executor to the dedicated `oidc-runtime-v1` branch and exact workflow commit. Validate its exact `ref` and `workflow_ref`; retain the public runtime's existing `main` trust and safety policy. No WordPress content or management grants are changed by this release.
 
 = 1.20.34 =
 * Add a dedicated private GitHub Actions OIDC control plane pinned to repository ID 1496408450, the exact trusted executor workflow and immutable workflow SHA 4337cb9b09da8838daf68a8d0910785a1ad9a1e5. Remove the retired public Wordpress repository from private trust. Public runtime restrictions remain unchanged; private actions still enforce WordPress capabilities, confirmation, idempotency, stale-state protection, readback and rollback.
