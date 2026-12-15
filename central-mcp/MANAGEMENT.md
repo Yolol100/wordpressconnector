@@ -600,7 +600,11 @@ The request flow is:
    fingerprint, and whether the native action supplied a recovery contract.
    A preview remains inspectable when recovery is unavailable, but apply is
    refused unless every mutation has a valid preview fingerprint and verified
-   recovery support. Manual rollback remains on its separate control path.
+   recovery support. Ordinary applicable mutation-only previews have a result
+   window of up to 15 minutes, never beyond the original 30-minute job or
+   local grant expiry. Read-only, mixed, sensitive, system and unsupported
+   previews keep the five-minute result window. Manual rollback remains on
+   its separate control path.
 4. `wordpress_management_<domain>_apply` requires the matching preview ID
    and `confirm=true` before the preview expires. The approved intent has a
    separate dispatch window of at most 30 minutes, bounded by the current
@@ -626,7 +630,10 @@ The request flow is:
    automatically replayed. Both write queues share an atomic origin-level
    unresolved-write guard. Native ciphertext is scrubbed after result expiry
    on subsequent authenticated polls or requests, while request tombstones and
-   minimal verified recovery receipts remain. Both dispatched and unknown jobs report
+   minimal verified recovery receipts remain. A completed job can return its
+   verified receipt (without native result data) during the existing 24-hour
+   recovery window, after rechecking current site, epoch and action scopes.
+   Both dispatched and unknown jobs report
    `executed:null`, never definite non-execution.
 
 Sensitive and system-update previews require explicit per-request confirmation
@@ -640,6 +647,20 @@ Signed payloads are bounded to 256 KiB and 59 nested leaf containers
 (the PHP decoder also counts the four enclosing containers).
 The queue itself never grants publishing, executable-file access, payments,
 or production deployment.
+
+### Server-side polling interval
+
+The existing single native cron event remains phased per origin and defaults to
+900 seconds. The exact installation's server configuration may set
+`WPCONNECTOR_OUTBOUND_POLL_INTERVAL` (constant or environment variable) to an
+integer from 120 to 900 seconds. Invalid values retain the default. Existing
+scheduled events are not duplicated or forcibly rescheduled; the next native
+successor uses the validated interval. No public endpoint, permission, or new
+management action is introduced. The HTTPS, consent, binding and rate-limit
+guards are unchanged. Only opt in after measuring site and account capacity;
+do not accelerate the fleet indiscriminately. An external system scheduler
+must invoke due WordPress cron events at the appropriate cadence. This setting
+does not promise immediate execution or bypass a required preview/approval.
 
 ### Migration and default-off staging configuration
 
