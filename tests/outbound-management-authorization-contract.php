@@ -41,7 +41,7 @@ namespace {
 	use Webactueel\WordPressConnector\Security\OutboundManagementRead as ManagementRead;
 	use Webactueel\WordPressConnector\Runtime\Runner;
 	use Webactueel\WordPressConnector\Runtime\Registry;
-	define( 'WPCONNECTOR_VERSION', '1.20.38' );
+	define( 'WPCONNECTOR_VERSION', '1.20.39' );
 	$root = dirname( __DIR__ ) . '/plugin/wordpressconnector/includes/';
 	require $root . 'Security/Policy.php';
 	require $root . 'Runtime/class-registry.php';
@@ -158,7 +158,7 @@ namespace {
 	$GLOBALS['options'][ Grant::OPTION ]['expires_at'] = time() - 1;
 	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Expired grant denied' );
 	$GLOBALS['options'][ Grant::OPTION ] = $record;
-	foreach ( array( '1.20.36', '1.20.37' ) as $compatible_version ) {
+	foreach ( array( '1.20.36', '1.20.37', '1.20.38' ) as $compatible_version ) {
 		$GLOBALS['options'][ Grant::OPTION ]['version'] = $compatible_version;
 		$original_grant = $GLOBALS['options'][ Grant::OPTION ];
 		check_grant( is_array( Grant::authorization( $r, 'post.list' ) ) && is_array( Grant::authorization( $r, 'post.update' ) ), 'Reviewed upgrade preserves the exact original grant' );
@@ -169,8 +169,10 @@ namespace {
 		check_grant( null === Grant::authorization( $r, 'post.update' ), 'Compatible upgrade cannot revive expired approval' );
 		$GLOBALS['options'][ Grant::OPTION ] = $record;
 	}
-	$GLOBALS['options'][ Grant::OPTION ]['version'] = 'old';
-	check_grant( null === Grant::authorization( $r, 'post.update' ), 'Changed plugin version denied until explicit renewal' );
+	foreach ( array( 'old', '1.20.35', '1.20.40' ) as $unreviewed_version ) {
+		$GLOBALS['options'][ Grant::OPTION ]['version'] = $unreviewed_version;
+		check_grant( null === Grant::authorization( $r, 'post.update' ), 'Unreviewed plugin version denied until explicit renewal' );
+	}
 	check_grant( Grant::revoke() && null === Grant::authorization( $r, 'post.update' ), 'Revocation denies immediately' );
 	check_grant( Grant::approve( $r, array( 'post.update' ) ) && $a['epoch'] !== Grant::authorization( $r, 'post.update' )['epoch'], 'Renewal uses distinct epoch' );
 	echo "PASS: exact registry standing consent, capability/policy checks, revocation, binding and version drift; no native execution\n";
