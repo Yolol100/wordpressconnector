@@ -48,14 +48,18 @@ final class Controller {
 	 * @var AssetStore
 	 */
 	private AssetStore $assets;
-	/** @var Registry|null Native registry for the separately signed staging wake. */
+	/**
+	 * Native registry for the separately signed staging wake.
+	 *
+	 * @var Registry|null
+	 */
 	private ?Registry $registry;
 
 	/**
 	 * Initialize the Controller component dependencies.
 	 *
-	 * @param Runner     $runner Input for the operation.
-	 * @param AssetStore $assets Input for the operation.
+	 * @param Runner        $runner Input for the operation.
+	 * @param AssetStore    $assets Input for the operation.
 	 * @param Registry|null $registry Optional native registry for staging wake.
 	 */
 	public function __construct( Runner $runner, AssetStore $assets, ?Registry $registry = null ) {

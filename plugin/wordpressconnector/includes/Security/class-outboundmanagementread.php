@@ -541,8 +541,8 @@ final class OutboundManagementRead {
 				}
 				return;
 			}
-			$first = reset( $grants );
-			$nonce = bin2hex( random_bytes( 16 ) );
+			$first  = reset( $grants );
+			$nonce  = bin2hex( random_bytes( 16 ) );
 			$fields = array(
 				'nonce'       => $nonce,
 				'epoch'       => $first['epoch'],

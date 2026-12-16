@@ -440,12 +440,16 @@ final class OutboundReadClient {
 			return null;
 		}
 		list( $site_key, $server_key ) = self::configured_keys();
-		$binding = self::scheduled_binding( $site_key, $server_key );
+		$binding                       = self::scheduled_binding( $site_key, $server_key );
 		if ( '' === $binding || '' === OutboundLocalAuthorization::current( $site_key, $server_key ) ) {
 			return null;
 		}
 		return OutboundReadProtocol::verify_wake(
-			array( 'aud' => OutboundReadProtocol::audience(), 'site' => OutboundLocalAuthorization::origin(), 'grant' => $binding ),
+			array(
+				'aud'   => OutboundReadProtocol::audience(),
+				'site'  => OutboundLocalAuthorization::origin(),
+				'grant' => $binding,
+			),
 			(string) $request->get_body(),
 			(string) $request->get_header( 'x-wpconnector-wake-signature' ),
 			$server_key,
@@ -465,7 +469,7 @@ final class OutboundReadClient {
 			return false;
 		}
 		list( $site_key, $server_key ) = self::configured_keys();
-		$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
+		$grant                         = OutboundLocalAuthorization::current( $site_key, $server_key );
 		if ( '' === $grant || self::scheduled_binding( $site_key, $server_key ) !== $wake['grant'] ) {
 			return false;
 		}
@@ -499,7 +503,7 @@ final class OutboundReadClient {
 			'grant' => $binding,
 		);
 		try {
-			$nonce = bin2hex( random_bytes( 16 ) );
+			$nonce  = bin2hex( random_bytes( 16 ) );
 			$fields = array( 'nonce' => $nonce );
 			if ( '' !== $target ) {
 				$fields['target'] = $target;
