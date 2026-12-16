@@ -497,8 +497,8 @@ final class OutboundReadAdmin {
 			}
 			$management_status = self::finish_management( $p['management'] ?? '' );
 			if ( 'management_synced' === $management_status ) {
-				$url = add_query_arg( 'site', $site, CentralService::staging_issuer() . self::SETUP . '/management' );
-				$allow = static function ( array $hosts ): array {
+				$url         = add_query_arg( 'site', $site, CentralService::staging_issuer() . self::SETUP . '/management' );
+				$allow       = static function ( array $hosts ): array {
 					$hosts[] = (string) wp_parse_url( CentralService::staging_issuer(), PHP_URL_HOST );
 					return $hosts;
 				};
