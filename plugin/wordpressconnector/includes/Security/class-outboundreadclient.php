@@ -424,15 +424,66 @@ final class OutboundReadClient {
 	}
 
 	/**
+	 * Authenticate a staging-only wake on the existing REST execute route.
+	 * No WordPress user, native action, capability or credential is granted.
+	 *
+	 * @param \WP_REST_Request $request Exact signed request.
+	 * @return array|null
+	 */
+	public static function wake_envelope( \WP_REST_Request $request ): ?array {
+		if ( ! defined( 'WPCONNECTOR_OUTBOUND_WAKE_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_WAKE_ENABLED' ) ||
+			! function_exists( 'wp_get_environment_type' ) || 'staging' !== wp_get_environment_type() || ! is_ssl() ||
+			'POST' !== $request->get_method() || '/webactueel-wordpress-connector/v1/execute' !== $request->get_route() ||
+			'application/json' !== $request->get_header( 'content-type' ) || $request->get_header( 'authorization' ) ||
+			$request->get_header( 'cookie' ) || $request->get_header( 'x-wpconnector-public-repository' ) ||
+			$request->get_header( 'x-webactueel-github-oidc' ) ) {
+			return null;
+		}
+		list( $site_key, $server_key ) = self::configured_keys();
+		$binding = self::scheduled_binding( $site_key, $server_key );
+		if ( '' === $binding || '' === OutboundLocalAuthorization::current( $site_key, $server_key ) ) {
+			return null;
+		}
+		return OutboundReadProtocol::verify_wake(
+			array( 'aud' => OutboundReadProtocol::audience(), 'site' => OutboundLocalAuthorization::origin(), 'grant' => $binding ),
+			(string) $request->get_body(),
+			(string) $request->get_header( 'x-wpconnector-wake-signature' ),
+			$server_key,
+			time()
+		);
+	}
+
+	/**
+	 * Run only the exact approved identity job targeted by a signed wake.
+	 *
+	 * @param \WP_REST_Request $request Authenticated wake request.
+	 * @return bool Whether a verified wake was accepted, not job completion.
+	 */
+	public static function wake_identity( \WP_REST_Request $request ): bool {
+		$wake = self::wake_envelope( $request );
+		if ( null === $wake || 'identity' !== $wake['channel'] ) {
+			return false;
+		}
+		list( $site_key, $server_key ) = self::configured_keys();
+		$grant = OutboundLocalAuthorization::current( $site_key, $server_key );
+		if ( '' === $grant || self::scheduled_binding( $site_key, $server_key ) !== $wake['grant'] ) {
+			return false;
+		}
+		self::run( $grant, $wake['grant'], $site_key, $server_key, $wake['job'] );
+		return true;
+	}
+
+	/**
 	 * Run a single, synchronous poll/read/submit cycle.
 	 *
 	 * @param string $local_grant Local outbound-only authorization identifier (never sent).
 	 * @param string $binding Site-scoped central enrollment identifier.
 	 * @param string $site_key Site signing secret bytes.
 	 * @param string $server_key Pinned central signing public key bytes.
+	 * @param string $target Optional exact queued job identifier.
 	 * @return string A non-sensitive status only.
 	 */
-	public static function run( string $local_grant, string $binding, string $site_key, string $server_key ): string {
+	public static function run( string $local_grant, string $binding, string $site_key, string $server_key, string $target = '' ): string {
 		if ( ! self::keys_enabled( $site_key, $server_key ) ||
 			strlen( $site_key ) !== 64 || strlen( $server_key ) !== 32 || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $binding ) ||
 			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
@@ -449,7 +500,11 @@ final class OutboundReadClient {
 		);
 		try {
 			$nonce = bin2hex( random_bytes( 16 ) );
-			$poll  = OutboundReadProtocol::sign_site_message( $scope, 'poll', array( 'nonce' => $nonce ), $site_key, time() );
+			$fields = array( 'nonce' => $nonce );
+			if ( '' !== $target ) {
+				$fields['target'] = $target;
+			}
+			$poll = OutboundReadProtocol::sign_site_message( $scope, 'poll', $fields, $site_key, time() );
 			if ( null === $poll ) {
 				return 'unavailable';
 			}
@@ -470,7 +525,7 @@ final class OutboundReadClient {
 				return 'unavailable';
 			}
 			$job = OutboundReadProtocol::verify_job( $scope, $nonce, $body, $proof, $server_key, time() );
-			if ( null === $job || ! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
+			if ( null === $job || ( '' !== $target && $target !== $job['job'] ) || ! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 				return 'unavailable';
 			}
 			// Reuse only the registered semantics for this empty-payload read.

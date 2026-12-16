@@ -82,10 +82,10 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
         prune(binding,t),
         st('DELETE FROM outbound_read_jobs WHERE binding_id=? AND expires_at<=?',binding,t),
         st(`UPDATE outbound_read_jobs SET state='leased',lease=?,lease_until=MIN(expires_at,?)
-          WHERE binding_id=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?))
+          WHERE binding_id=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND (? IS NULL OR id=?)
           AND EXISTS(${current}) AND EXISTS(SELECT 1 FROM outbound_poll_clock c
             WHERE c.binding_id=outbound_read_jobs.binding_id AND c.attempt=?)
-          RETURNING id,lease_until`,lease,t+25,binding,t,t,attempt),
+          RETURNING id,lease_until`,lease,t+25,binding,t,t,m.target??null,m.target??null,attempt),
       ]);
       const row=res[3]?.results?.[0];
       if(!row)return null;

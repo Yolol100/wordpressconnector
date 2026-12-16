@@ -89,6 +89,16 @@ final class OutboundManagementRead {
 		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || ! OutboundReadClient::setup_available() ) {
 			return false;
 		}
+		return self::announce_current( $registry );
+	}
+
+	/**
+	 * Announce only the already approved local management profile.
+	 *
+	 * @param Registry $registry Actual installed registry.
+	 * @return bool Acknowledged current profile.
+	 */
+	private static function announce_current( Registry $registry ): bool {
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		$grants                        = self::active( $registry );
@@ -471,6 +481,37 @@ final class OutboundManagementRead {
 		if ( ! wp_doing_cron() || ! OutboundReadClient::setup_available() ) {
 			return;
 		}
+		self::poll( $registry, $runner );
+	}
+
+	/**
+	 * Accept only the exact signed staging wake; preserve all native grants.
+	 *
+	 * @param Registry         $registry Current native action registry.
+	 * @param Runner           $runner Current native runner.
+	 * @param \WP_REST_Request $request Signed wake request.
+	 * @return bool Whether a wake was accepted, not a completion claim.
+	 */
+	public static function wake( Registry $registry, Runner $runner, \WP_REST_Request $request ): bool {
+		$wake = OutboundReadClient::wake_envelope( $request );
+		if ( null === $wake || ! in_array( $wake['channel'], array( 'management', 'refresh' ), true ) ) {
+			return false;
+		}
+		if ( 'refresh' === $wake['channel'] ) {
+			return self::announce_current( $registry );
+		}
+		self::poll( $registry, $runner, $wake['job'] );
+		return true;
+	}
+
+	/**
+	 * Execute one existing signed lease; targeted wakes never claim a different job.
+	 *
+	 * @param Registry $registry Current action registry.
+	 * @param Runner   $runner Current native runner.
+	 * @param string   $target Optional exact queued job.
+	 */
+	private static function poll( Registry $registry, Runner $runner, string $target = '' ): void {
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		if ( ! self::hex( $binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
@@ -500,17 +541,16 @@ final class OutboundManagementRead {
 			}
 			$first = reset( $grants );
 			$nonce = bin2hex( random_bytes( 16 ) );
-			$reply = self::send(
-				'poll',
-				$scope,
-				array(
-					'nonce'       => $nonce,
-					'epoch'       => $first['epoch'],
-					'consent_exp' => $first['expires_at'],
-					'actions'     => array_keys( $grants ),
-				),
-				$site_key
+			$fields = array(
+				'nonce'       => $nonce,
+				'epoch'       => $first['epoch'],
+				'consent_exp' => $first['expires_at'],
+				'actions'     => array_keys( $grants ),
 			);
+			if ( '' !== $target ) {
+				$fields['target'] = $target;
+			}
+			$reply = self::send( 'poll', $scope, $fields, $site_key );
 			if ( ! is_array( $reply ) || 200 !== wp_remote_retrieve_response_code( $reply ) ||
 				'application/json' !== wp_remote_retrieve_header( $reply, 'content-type' ) ) {
 				return;
@@ -521,7 +561,7 @@ final class OutboundManagementRead {
 				return;
 			}
 			$job = self::verify_job( $scope, $grants, $nonce, $body, $proof, $server_key );
-			if ( null === $job ) {
+			if ( null === $job || ( '' !== $target && $target !== $job['job'] ) ) {
 				return;
 			}
 			$grant = $grants[ $job['action'] ];

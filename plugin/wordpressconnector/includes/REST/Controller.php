@@ -13,6 +13,9 @@ use RuntimeException;
 use Throwable;
 use Webactueel\WordPressConnector\Runtime\Request;
 use Webactueel\WordPressConnector\Runtime\Runner;
+use Webactueel\WordPressConnector\Runtime\Registry;
+use Webactueel\WordPressConnector\Security\OutboundReadClient;
+use Webactueel\WordPressConnector\Security\OutboundManagementRead;
 use Webactueel\WordPressConnector\Security\GitHubOidc;
 use Webactueel\WordPressConnector\Security\Policy;
 
@@ -45,16 +48,20 @@ final class Controller {
 	 * @var AssetStore
 	 */
 	private AssetStore $assets;
+	/** @var Registry|null Native registry for the separately signed staging wake. */
+	private ?Registry $registry;
 
 	/**
 	 * Initialize the Controller component dependencies.
 	 *
 	 * @param Runner     $runner Input for the operation.
 	 * @param AssetStore $assets Input for the operation.
+	 * @param Registry|null $registry Optional native registry for staging wake.
 	 */
-	public function __construct( Runner $runner, AssetStore $assets ) {
-		$this->runner = $runner;
-		$this->assets = $assets;
+	public function __construct( Runner $runner, AssetStore $assets, ?Registry $registry = null ) {
+		$this->runner   = $runner;
+		$this->assets   = $assets;
+		$this->registry = $registry;
 	}
 
 	/**
@@ -92,6 +99,23 @@ final class Controller {
 				return new \WP_Error( 'wpconnector_public_context_invalid', 'Public-repository mode header must be exactly 1.', array( 'status' => 400 ) );
 			}
 			Policy::setPublicRepositoryContext( true );
+		}
+		return true;
+	}
+
+	/**
+	 * Keep ordinary REST administrator authorization unchanged. A wake can
+	 * only poll an exact existing signed job, never invoke native REST execute.
+	 *
+	 * @param \WP_REST_Request $request Input.
+	 * @return mixed
+	 */
+	public function authorize_execute( \WP_REST_Request $request ) {
+		if ( '' === (string) $request->get_header( 'x-wpconnector-wake-signature' ) ) {
+			return $this->authorize( $request );
+		}
+		if ( null === $this->registry || null === OutboundReadClient::wake_envelope( $request ) ) {
+			return new \WP_Error( 'wpconnector_wake_denied', 'Signed wake unavailable.', array( 'status' => 403 ) );
 		}
 		return true;
 	}
@@ -156,6 +180,15 @@ final class Controller {
 	 * @return mixed Operation result.
 	 */
 	public function execute( \WP_REST_Request $request ) {
+		if ( '' !== (string) $request->get_header( 'x-wpconnector-wake-signature' ) ) {
+			$wake = OutboundReadClient::wake_envelope( $request );
+			if ( null === $this->registry || null === $wake ) {
+				return new \WP_Error( 'wpconnector_wake_denied', 'Signed wake unavailable.', array( 'status' => 403 ) );
+			}
+			$accepted = 'identity' === $wake['channel'] ? OutboundReadClient::wake_identity( $request ) :
+				OutboundManagementRead::wake( $this->registry, $this->runner, $request );
+			return new \WP_REST_Response( null, $accepted ? 204 : 403 );
+		}
 		$body = (string) $request->get_body();
 		if ( '' === $body || strlen( $body ) > self::MAX_REQUEST_BYTES ) {
 			return new \WP_Error( 'wpconnector_request_size', 'Request JSON is empty or exceeds 256 KiB.', array( 'status' => 413 ) );

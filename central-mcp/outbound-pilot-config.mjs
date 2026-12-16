@@ -107,3 +107,10 @@ export function outboundManagement(env,staging,pilot) {
   return {read:readEnabled,write:writeEnabled,executionRead:executionReadEnabled,
     executionWrite:executionWriteEnabled,executionOrigin,client,...(productionOrigin===undefined?{}:{productionOrigin})};
 }
+
+// Same signed transport; opt-in only, with no new site grants or credentials.
+export function outboundWake(env,staging,pilot){
+  const on=env.CENTRAL_OUTBOUND_WAKE_ENABLED??'false';
+  if(!['true','false'].includes(on)||(on==='true'&&(!staging||!pilot)))throw new Error('Immediate wake requires the isolated outbound staging pilot');
+  return on==='true';
+}

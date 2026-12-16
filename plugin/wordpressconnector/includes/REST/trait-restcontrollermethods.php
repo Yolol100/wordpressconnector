@@ -66,7 +66,7 @@ trait RESTControllerMethods {
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
 				'callback'            => array( $this, 'execute' ),
-				'permission_callback' => array( $this, 'authorize' ),
+				'permission_callback' => array( $this, 'authorize_execute' ),
 			)
 		);
 	}
