@@ -371,7 +371,7 @@ try {
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)))).status,303);
   assert.equal((await managementLogin()).handle,undefined);assert.equal(await centralWrite(secondSite),0);
   await assert.rejects(setup.managementGrantPreview(temporary,pilotOrigin));
-  const epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;
+  let epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;
   const localPoll=async (actions,kind='poll',ts=Math.floor(Date.now()/1000),expected=204)=>{
     const data=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:secondOrigin,grant:secondBinding.id,nonce:nonce(),ts,epoch,consent_exp:expiry,actions});
     const sig=await crypto.subtle.sign('Ed25519',keys2.privateKey,new TextEncoder().encode('webactueel/wordpress-outbound-management-read/v1\n'+kind+'\n'+data));
@@ -411,6 +411,20 @@ try {
   assert.equal(await centralWrite(secondSite),1);
   const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
   assert.match(status.content,/automatisch/);assert.match(status.content,/Centrale schrijftoegang intrekken/);
+  await localRevoke();
+  assert.equal(await centralWrite(secondSite),0);
+  // A local revoke retires its epoch permanently. Re-authorize with a fresh
+  // owner epoch before testing central approval; central approval must never
+  // revive the revoked epoch or bypass the local owner signature.
+  epoch='f'.repeat(64);
+  await localPoll(profile,'announce',announcedAt+4);
+  const metadataApproval=await managementLogin();
+  const metadataConfirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
+    headers:{cookie:metadataApproval.cookie,'sec-fetch-site':'same-origin','sec-fetch-mode':'navigate','content-type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({handle:metadataApproval.handle,decision:'approve'})}));
+  assert.equal(metadataConfirmed.status,200);
+  assert.match(await metadataConfirmed.text(),/opgeslagen/);
+  assert.equal(await centralWrite(secondSite),1);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();

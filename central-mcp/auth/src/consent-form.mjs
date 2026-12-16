@@ -7,14 +7,18 @@ async function cancelBody(body) {
   try { await body?.cancel(); } catch { /* Best-effort cleanup. */ }
 }
 
-export async function readConsentForm(request) {
+export async function readConsentForm(request, {allowSameOriginNavigation = false} = {}) {
   const mediaType = (request.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+  const fetchSite = request.headers.get('sec-fetch-site');
+  const fetchMode = request.headers.get('sec-fetch-mode');
+  const verifiedSameOriginNavigation = allowSameOriginNavigation && fetchSite === 'same-origin' && fetchMode === 'navigate';
   const declared = request.headers.get('content-length');
   let invalidStatus = 0;
   if (request.method !== 'POST') invalidStatus = 405;
   else if (mediaType !== 'application/x-www-form-urlencoded') invalidStatus = 415;
   else if (declared !== null && (!/^\d+$/.test(declared) || !Number.isSafeInteger(Number(declared)))) invalidStatus = 400;
   else if (declared !== null && Number(declared) > MAX_BYTES) invalidStatus = 413;
+  else if (allowSameOriginNavigation && (request.headers.has('sec-fetch-site') || fetchMode !== null) && !verifiedSameOriginNavigation) invalidStatus = 403;
   else if (!request.body || typeof request.body.getReader !== 'function') invalidStatus = 400;
   if (invalidStatus) {
     await cancelBody(request.body);

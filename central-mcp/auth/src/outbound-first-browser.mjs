@@ -160,9 +160,17 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     if(eligible)set(page.headers,browser,300);else set(page.headers,'',0);
     return page;
   }
-  async function managementConfirm(r){
-    if(!managementBrowserReady(env)||r.headers.get('origin')!==STAGING.issuer||r.headers.has('authorization'))no();
-    const form=await readConsentForm(r);
+  function sameOriginManagementPost(request){
+  const origin=request.headers.get('origin');
+  if(origin!==null){try{return new URL(origin).origin===STAGING.issuer;}catch{return false;}}
+  // Some managed Chromium form submissions omit Origin. Accept that case only
+  // when Fetch Metadata confirms a same-origin navigation; the __Host- cookie,
+  // one-use handle and encrypted session remain independently mandatory.
+  return request.headers.get('sec-fetch-site')==='same-origin'&&request.headers.get('sec-fetch-mode')==='navigate';
+}
+async function managementConfirm(r){
+    if(!managementBrowserReady(env)||!sameOriginManagementPost(r)||r.headers.has('authorization'))no();
+    const form=await readConsentForm(r,{allowSameOriginNavigation:true});
     if(form.status!==200||!HEX.test(form.handle)||form.decision!=='approve')no();
     await limit();
     const saved=await (await store()).take(form.handle,cookieValue(r),'central');
