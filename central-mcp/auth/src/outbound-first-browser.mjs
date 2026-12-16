@@ -72,13 +72,12 @@ function checkedStart(temp,env){
 }
 function managementBrowserReady(env){
   return firstBrowserReady(env)&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
-    typeof env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN==='string'&&
     managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&
     typeof env.OUTBOUND_FIRST_SETUP?.managementGrantPreview==='function'&&typeof env.OUTBOUND_FIRST_SETUP?.managementGrantConfirm==='function';
 }
 function checkedManagementStart(temp,env){
   if(!managementBrowserReady(env)||!exact(temp,['purpose','origin','verifier'])||temp.purpose!=='management'||
-    temp.origin!==env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN||!HEX.test(temp.verifier))no();
+    temp.origin!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!HEX.test(temp.verifier))no();
   return temp;
 }
 function checkedOwnerSnapshot(s,origin){
@@ -142,7 +141,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
   }
   async function managementReview(session,temp,credential,expiry){
     const snapshot=checkedOwnerSnapshot(await env.OUTBOUND_FIRST_SETUP.managementGrantPreview(credential,temp.origin),temp.origin);
-    const title='Centrale productieschrijfrechten';
+    const title=env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===temp.origin?'Centrale productieschrijfrechten':'Centrale staging-schrijfrechten';
     const wp=escapeHtml(temp.origin+'/wp-admin/options-general.php?page=wordpressconnector');
     const origin=escapeHtml(temp.origin);
     const eligible=snapshot.local!==null&&snapshot.local.expires_at*1000>now()&&snapshot.local.actions.includes('connector.batch')&&snapshot.local.actions.includes('site.identity.update');
@@ -164,7 +163,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     await limit();
     const saved=await (await store()).take(form.handle,cookieValue(r),'central');
     if(!exact(saved,['purpose','origin','credential','snapshot'])||saved.purpose!=='management-confirm'||
-      saved.origin!==env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN||!token(saved.credential))no();
+      saved.origin!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!token(saved.credential))no();
     const snapshot=checkedOwnerSnapshot(saved.snapshot,saved.origin);
     identity(await validateCentral(saved.credential));
     let message='Geen toestemming gewijzigd.';
