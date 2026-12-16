@@ -497,17 +497,16 @@ final class OutboundReadAdmin {
 			}
 			$management_status = self::finish_management( $p['management'] ?? '' );
 			if ( 'management_synced' === $management_status ) {
-				$url         = add_query_arg( 'site', $site, CentralService::staging_issuer() . self::SETUP . '/management' );
-				$allow       = static function ( array $hosts ): array {
+				$allow = static function ( array $hosts ): array {
 					$hosts[] = (string) wp_parse_url( CentralService::staging_issuer(), PHP_URL_HOST );
 					return $hosts;
 				};
 				add_filter( 'allowed_redirect_hosts', $allow );
-				$redirected  = wp_safe_redirect( $url, 303, 'WordPress Connector' );
-				remove_filter( 'allowed_redirect_hosts', $allow );
-				if ( $redirected ) {
+				if ( wp_safe_redirect( add_query_arg( 'site', $site, CentralService::staging_issuer() . self::SETUP . '/management' ), 303, 'WordPress Connector' ) ) {
+					remove_filter( 'allowed_redirect_hosts', $allow );
 					exit;
 				}
+				remove_filter( 'allowed_redirect_hosts', $allow );
 			}
 			self::back( $management_status );
 		} catch ( Throwable $error ) {
