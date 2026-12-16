@@ -17,7 +17,7 @@ const enabled=(env,actor)=>outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&
 export async function makeWakeEnvelope(key,origin,binding,channel,job,t){
   if(!allowed(origin)||!hex(binding)||!Number.isSafeInteger(t)||!['identity','management','refresh'].includes(channel)||
     (channel==='refresh'?job!==null:!hex(job)))throw new Error('Invalid immediate wake');
-  const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:binding,channel,job,exp:t+20});
+  const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:binding,channel,job,exp:t+15});
   return {body,signature:url64(await crypto.subtle.sign('Ed25519',key,frame(body)))};
 }
 export async function sendWake(key,origin,binding,channel,job,{fetcher=fetch,time=now}={}){

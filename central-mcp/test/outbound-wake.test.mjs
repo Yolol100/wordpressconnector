@@ -17,7 +17,7 @@ test('immediate wake is opt-in and staging-only',()=>{
 test('only exact signed staging wake with bounded target, fixed path and no native credentials',async()=>{
   const key=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);
   const envelope=await makeWakeEnvelope(key.privateKey,site,binding,'management',job,t);
-  assert.deepEqual(JSON.parse(envelope.body),{aud:OUTBOUND_AUDIENCE,site,grant:binding,channel:'management',job,exp:t+20});
+  assert.deepEqual(JSON.parse(envelope.body),{aud:OUTBOUND_AUDIENCE,site,grant:binding,channel:'management',job,exp:t+15});
   assert.equal(await crypto.subtle.verify('Ed25519',key.publicKey,Buffer.from(envelope.signature,'base64url'),frame('wake',envelope.body)),true);
   await assert.rejects(makeWakeEnvelope(key.privateKey,'https://other.example.org',binding,'identity',job,t));
   await assert.rejects(makeWakeEnvelope(key.privateKey,site,binding,'management',null,t));

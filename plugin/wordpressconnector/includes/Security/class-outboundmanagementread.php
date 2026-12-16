@@ -96,13 +96,14 @@ final class OutboundManagementRead {
 	 * Announce only the already approved local management profile.
 	 *
 	 * @param Registry $registry Actual installed registry.
+	 * @param string   $expected_binding Optional exact signed wake binding.
 	 * @return bool Acknowledged current profile.
 	 */
-	private static function announce_current( Registry $registry ): bool {
+	private static function announce_current( Registry $registry, string $expected_binding = '' ): bool {
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		$grants                        = self::active( $registry );
-		if ( ! $grants || ! self::hex( $binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
+		if ( ! $grants || ! self::hex( $binding ) || ( '' !== $expected_binding && $binding !== $expected_binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
 			return false;
 		}
 		$first = reset( $grants );
@@ -498,9 +499,9 @@ final class OutboundManagementRead {
 			return false;
 		}
 		if ( 'refresh' === $wake['channel'] ) {
-			return self::announce_current( $registry );
+			return self::announce_current( $registry, $wake['grant'] );
 		}
-		self::poll( $registry, $runner, $wake['job'] );
+		self::poll( $registry, $runner, $wake['job'], $wake['grant'] );
 		return true;
 	}
 
@@ -510,11 +511,12 @@ final class OutboundManagementRead {
 	 * @param Registry $registry Current action registry.
 	 * @param Runner   $runner Current native runner.
 	 * @param string   $target Optional exact queued job.
+	 * @param string   $expected_binding Optional exact signed wake binding.
 	 */
-	private static function poll( Registry $registry, Runner $runner, string $target = '' ): void {
+	private static function poll( Registry $registry, Runner $runner, string $target = '', string $expected_binding = '' ): void {
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
-		if ( ! self::hex( $binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
+		if ( ! self::hex( $binding ) || ( '' !== $expected_binding && $binding !== $expected_binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
 			return;
 		}
 		$scope  = array(
