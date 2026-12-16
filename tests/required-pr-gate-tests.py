@@ -63,6 +63,13 @@ class RequiredPrGateTests(unittest.TestCase):
         self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths[:-1], False))
         self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths, True))
 
+    def test_required_gate_checks_out_current_trusted_main(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/required-pr-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("          ref: main", workflow)
+        self.assertNotIn("github.event.pull_request.base.sha", workflow)
+        self.assertIn("pull_request_target:", workflow)
+
     def test_untrusted_pr_cannot_modify_its_ci_or_release_authority(self):
         for path in sorted(gate.PROTECTED_GOVERNANCE_PATHS):
             with self.subTest(path=path), self.assertRaises(gate.GateError):
