@@ -61,7 +61,7 @@ class RequiredPrGateTests(unittest.TestCase):
         self.assertFalse(gate.approved_governance_bootstrap(1580, "a" * 40, paths, False))
         self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths + ["README.md"], False))
         self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths[:-1], False))
-        self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_PATHS, paths, True))
+        self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths, True))
 
     def test_untrusted_pr_cannot_modify_its_ci_or_release_authority(self):
         for path in sorted(gate.PROTECTED_GOVERNANCE_PATHS):
