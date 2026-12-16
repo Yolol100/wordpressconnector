@@ -424,15 +424,27 @@ final class OutboundReadClient {
 	}
 
 	/**
-	 * Authenticate a staging-only wake on the existing REST execute route.
+	 * Enable signed request-time delivery automatically on real HTTPS sites.
+	 * The central signature, exact local grant and active binding remain required;
+	 * an explicit false constant is retained only as an emergency local opt-out.
+	 *
+	 * @return bool
+	 */
+	private static function wake_enabled(): bool {
+		return ( ! defined( 'WPCONNECTOR_OUTBOUND_WAKE_ENABLED' ) || true === constant( 'WPCONNECTOR_OUTBOUND_WAKE_ENABLED' ) ) &&
+			function_exists( 'wp_get_environment_type' ) &&
+			in_array( wp_get_environment_type(), array( 'staging', 'production' ), true ) && is_ssl();
+	}
+
+	/**
+	 * Authenticate a signed wake on the existing REST execute route.
 	 * No WordPress user, native action, capability or credential is granted.
 	 *
 	 * @param \WP_REST_Request $request Exact signed request.
 	 * @return array|null
 	 */
 	public static function wake_envelope( \WP_REST_Request $request ): ?array {
-		if ( ! defined( 'WPCONNECTOR_OUTBOUND_WAKE_ENABLED' ) || true !== constant( 'WPCONNECTOR_OUTBOUND_WAKE_ENABLED' ) ||
-			! function_exists( 'wp_get_environment_type' ) || 'staging' !== wp_get_environment_type() || ! is_ssl() ||
+		if ( ! self::wake_enabled() ||
 			'POST' !== $request->get_method() || '/webactueel-wordpress-connector/v1/execute' !== $request->get_route() ||
 			'application/json' !== $request->get_header( 'content-type' ) || $request->get_header( 'authorization' ) ||
 			$request->get_header( 'cookie' ) || $request->get_header( 'x-wpconnector-public-repository' ) ||
