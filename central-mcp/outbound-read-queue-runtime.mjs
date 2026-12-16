@@ -413,6 +413,15 @@ try {
   assert.match(status.content,/automatisch/);assert.match(status.content,/Centrale schrijftoegang intrekken/);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
+  const metadataApproval=await managementLogin();
+  const metadataConfirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
+    headers:{cookie:metadataApproval.cookie,'sec-fetch-site':'same-origin','sec-fetch-mode':'navigate','content-type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({handle:metadataApproval.handle,decision:'approve'})}));
+  assert.equal(metadataConfirmed.status,200);
+  assert.match(await metadataConfirmed.text(),/opgeslagen/);
+  assert.equal(await centralWrite(secondSite),1);
+  await localRevoke();
+  assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();
   assert.equal(await centralWrite(brSite),0);
   console.log('PASS: signed local full-profile announcement activates exact production write grant; OAuth remains independent, revocation retires writes, and announce never leases jobs.');
