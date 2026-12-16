@@ -8,11 +8,11 @@ import {OUTBOUND_AUDIENCE,verifySiteMessage} from '../src/outbound-read-protocol
 const site='https://test.vroomrijscholen.nl',binding='1'.repeat(32),job='2'.repeat(32),t=1720000000;
 const frame=(kind,body)=>new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body);
 const b64=b=>Buffer.from(b).toString('base64url');
-test('immediate wake is opt-in and staging-only',()=>{
-  assert.equal(outboundWake({},true,{}),false);
-  assert.equal(outboundWake({CENTRAL_OUTBOUND_WAKE_ENABLED:'true'},true,{}),true);
-  assert.throws(()=>outboundWake({CENTRAL_OUTBOUND_WAKE_ENABLED:'true'},false,{}));
-  assert.throws(()=>outboundWake({CENTRAL_OUTBOUND_WAKE_ENABLED:'true'},true,null));
+test('immediate wake follows the existing outbound profile without a second switch',()=>{
+  assert.equal(outboundWake({},true,{}),true);
+  assert.equal(outboundWake({},false,{}),true);
+  assert.equal(outboundWake({},true,null),false);
+  assert.equal(outboundWake({},false,null),false);
 });
 test('only exact signed staging wake with bounded target, fixed path and no native credentials',async()=>{
   const key=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);
