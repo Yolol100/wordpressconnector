@@ -52,6 +52,8 @@ if (false === strpos($runner, 'run_python tests/release-supply-chain-tests.py') 
     false === strpos($runner, 'run_python tests/plan-fleet-release-tests.py') ||
     false === strpos($runner, 'run_python tests/fleet-health-tests.py') ||
     false === strpos($script, 'tests/fleet-health-tests.py') ||
+    false === strpos($runner, 'run_python tests/outbound-management-expiry-tests.py') ||
+    false === strpos($script, 'tests/outbound-management-expiry-tests.py') ||
     false === strpos($runner, 'python3 -B "$@"')) {
     throw new RuntimeException('Canonical CI must retain native Python execution.');
 }

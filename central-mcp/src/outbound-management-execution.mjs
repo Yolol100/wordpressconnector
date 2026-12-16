@@ -113,7 +113,9 @@ async function retireExpired(db,binding,epoch,origin,t){
  // Scrub expired native data across every epoch of the approved origin, while
  // keeping immutable request IDs, verified recovery receipts and unknown-write
  // tombstones. A ready preview must transition before its ciphertext is removed.
- await db.prepare("UPDATE outbound_management_execution_jobs SET state=CASE WHEN state='ready' THEN 'cancelled' ELSE state END,payload_ciphertext=NULL,result_ciphertext=NULL WHERE origin=? AND expires_at<=? AND state IN ('ready','complete','unknown','denied','cancelled') AND (payload_ciphertext IS NOT NULL OR result_ciphertext IS NOT NULL)").bind(origin,t).run();
+ // Of these states only 'ready' can retain a payload, and it must also have a result.
+ // Match the existing partial expiry index instead of scanning the site's job history.
+ await db.prepare("UPDATE outbound_management_execution_jobs SET state=CASE WHEN state='ready' THEN 'cancelled' ELSE state END,payload_ciphertext=NULL,result_ciphertext=NULL WHERE origin=? AND expires_at<=? AND state IN ('ready','complete','unknown','denied','cancelled') AND result_ciphertext IS NOT NULL").bind(origin,t).run();
 
  await db.prepare("UPDATE outbound_management_execution_jobs SET state='cancelled',payload_ciphertext=NULL WHERE binding_id=? AND epoch=? AND origin=? AND state='queued' AND expires_at<=?").bind(binding,epoch,origin,t).run();
  await db.prepare("UPDATE outbound_management_execution_jobs SET state='unknown',lease=NULL,deadline=NULL,payload_ciphertext=NULL,receipt=COALESCE(receipt,?) WHERE binding_id=? AND epoch=? AND origin=? AND state='dispatched' AND deadline<=?")

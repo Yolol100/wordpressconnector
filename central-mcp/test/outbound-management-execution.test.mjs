@@ -145,6 +145,37 @@ test('execution schema applies after the existing signed outbound management mig
   }finally{db.close();}
 });
 
+test('expired management data uses the partial expiry index',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    const schema=readFileSync(new URL('../schema-outbound-management-execution.sql',import.meta.url),'utf8');
+    const table=schema.match(/CREATE TABLE IF NOT EXISTS outbound_management_execution_jobs [\s\S]+?\n\);/)[0];
+    const index=schema.match(/CREATE INDEX IF NOT EXISTS outbound_management_execution_expiry[\s\S]+?;/)[0];
+    db.exec('CREATE TABLE outbound_management_read_grants (binding_id TEXT, epoch TEXT, PRIMARY KEY(binding_id,epoch));');
+    db.exec(table+index);
+    db.prepare("INSERT INTO outbound_management_read_grants VALUES ('binding',?)").run(HEX);
+    const source=readFileSync(new URL('../src/outbound-management-execution.mjs',import.meta.url),'utf8');
+    const query=source.split('\n').find(line=>line.includes("SET state=CASE WHEN state='ready' THEN 'cancelled'"));
+    assert.ok(query);
+    const sql=query.split('"')[1];
+    const insert=db.prepare("INSERT INTO outbound_management_execution_jobs (id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,expires_at,state,payload_ciphertext,result_ciphertext,receipt,created_at) VALUES (?, 'binding', ?, ?, 'tenant', 'subject', 'site', 'settings', ?, ?, ?, ?, ?, ?, ?, 0)");
+    const row=(n,origin,mode,expiry,state,payload,result,receipt=null)=>insert.run(String(n).padStart(32,'0'),HEX,origin,mode,'request-'+n,expiry,state,payload,result,receipt);
+    row(1,'first','preview',10,'ready','payload','result');
+    row(2,'first','apply',10,'complete',null,'result','verified');
+    row(3,'first','apply',10,'unknown',null,null,'unknown');
+    row(4,'first','preview',11,'ready','payload','result');
+    row(5,'second','preview',10,'ready','payload','result');
+    const plan=db.prepare('EXPLAIN QUERY PLAN '+sql).all('first',10);
+    assert.ok(plan.some(({detail})=>detail.includes('outbound_management_execution_expiry')&&detail.includes('expires_at<?')));
+    assert.equal(db.prepare(sql).run('first',10).changes,2);
+    const rows=db.prepare('SELECT state,payload_ciphertext,result_ciphertext,receipt FROM outbound_management_execution_jobs ORDER BY id').all();
+    assert.deepEqual(rows.map(Object.values),[
+      ['cancelled',null,null,null],['complete',null,null,'verified'],['unknown',null,null,'unknown'],
+      ['ready','payload','result',null],['ready','payload','result',null],
+    ]);
+  }finally{db.close();}
+});
+
 test('OAuth policy pins the exact existing ChatGPT client and keeps execution default-off',()=>{
   const base={accept:()=>true,options:{scopesSupported:['sites:read']}};
   const off=directTitleOAuthPolicy({
