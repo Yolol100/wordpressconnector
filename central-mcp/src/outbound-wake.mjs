@@ -16,7 +16,7 @@ const enc=new TextEncoder();
 const frame=body=>enc.encode('webactueel/wordpress-outbound-read/v1\nwake\n'+body);
 const url64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const now=()=>Math.floor(Date.now()/1000);
-const enabled=(env,actor)=>outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&env.OUTBOUND_WAKE_ENABLED==='1'&&actor?.tenantId===STAGING.tenant;
+const enabled=(env,actor)=>outboundReady(env)&&env.OUTBOUND_WAKE_ENABLED==='1'&&actor?.tenantId===STAGING.tenant;
 export async function makeWakeEnvelope(key,origin,binding,channel,job,t){
   if(!allowed(origin)||!hex(binding)||!Number.isSafeInteger(t)||!['identity','management','refresh'].includes(channel)||
     (channel==='refresh'?job!==null:!hex(job)))throw new Error('Invalid immediate wake');
