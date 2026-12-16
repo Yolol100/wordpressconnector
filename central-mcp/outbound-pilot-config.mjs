@@ -108,9 +108,11 @@ export function outboundManagement(env,staging,pilot) {
     executionWrite:executionWriteEnabled,executionOrigin,client,...(productionOrigin===undefined?{}:{productionOrigin})};
 }
 
-// Same signed transport; opt-in only, with no new site grants or credentials.
+// The signed wake is part of the existing outbound profile. No second
+// per-site switch is needed: a configured profile already has the signer,
+// result key, rate limit, and owner-approved binding required by the protocol.
+// Production still requires its own independently configured outbound profile.
 export function outboundWake(env,staging,pilot){
-  const on=env.CENTRAL_OUTBOUND_WAKE_ENABLED??'false';
-  if(!['true','false'].includes(on)||(on==='true'&&(!staging||!pilot)))throw new Error('Immediate wake requires the isolated outbound staging pilot');
-  return on==='true';
+  if(!staging&&!pilot)return false;
+  return Boolean(pilot);
 }
