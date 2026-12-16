@@ -34,6 +34,15 @@ test('actual received bytes enforce the exact limit even without or with a false
   assert.deepEqual(await parse('handle='+'é'.repeat(2048)+suffix), {status:413});
 });
 
+test('fetch metadata restrictions are opt-in for management consent only', async () => {
+  const body = 'handle=fixture&decision=approve';
+  const sameOrigin = {'sec-fetch-site':'same-origin','sec-fetch-mode':'navigate'};
+  const crossSite = {'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate'};
+  assert.equal((await readConsentForm(request(body, sameOrigin))).status, 200);
+  assert.equal((await readConsentForm(request(body, sameOrigin), {allowSameOriginNavigation:true})).status, 200);
+  assert.deepEqual(await readConsentForm(request(body, crossSite), {allowSameOriginNavigation:true}), {status:403});
+});
+
 test('oversized streamed body is cancelled immediately', async () => {
   let cancelled = false;
   const stream = new ReadableStream({
