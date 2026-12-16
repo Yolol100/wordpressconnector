@@ -65,4 +65,17 @@ $contains($oauth, 'managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXEC
 $contains($schema, 'outbound_management_execution_read_retire', 'Read-grant revocation does not retire queued execution jobs.');
 $contains($schema, 'outbound_management_execution_write_retire', 'Write-grant revocation does not retire queued execution jobs.');
 
+$primaryAction = strpos($settings, 'Beheerverbinding beheren');
+$advancedDetails = strpos($settings, 'echo \'<details class="wpconnector-profile-details"><summary>\'');
+$revokeAction = strpos($settings, 'Beheerrechten intrekken');
+if ( false === $primaryAction || false === $advancedDetails || false === $revokeAction ||
+    ! ( $primaryAction < $advancedDetails && $advancedDetails < $revokeAction ) ) {
+    throw new RuntimeException('The default management screen must expose one primary action and keep revocation available under Advanced.');
+}
+if ( false === strpos($settings, 'value="revoke"') ||
+    false === strpos($settings, 'value="approve_all"') ) {
+    throw new RuntimeException('The unified management UI must preserve both approval and revocation handlers.');
+}
+$contains($settings, 'Centrale schrijftoestemming en OAuth blijven afzonderlijk vereist.', 'Simplified UI must retain separate central write and OAuth authorization requirements.');
+
 echo "PASS: domain-scoped signed management execution, exact owner grants, preview fingerprints, guarded rollback, readback and staging-only defaults\n";
