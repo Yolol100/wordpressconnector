@@ -47,7 +47,7 @@ DOCKER_EXACT = {
 
 # One-time owner-approved bootstrap for one immutable PR head and exact file set.
 GOVERNANCE_BOOTSTRAP_PR = 1580
-GOVERNANCE_BOOTSTRAP_HEAD = "45c258a6e914562c03b28efa743e33ab8a1c6f63"
+GOVERNANCE_BOOTSTRAP_HEAD = "0650c28cdca793178e0f2b02e88a69c8e6639131"
 GOVERNANCE_BOOTSTRAP_PATHS = frozenset({
     ".github/workflows/ci.yml",
     ".github/workflows/docker-runtime-smoke.yml",
@@ -58,6 +58,7 @@ GOVERNANCE_BOOTSTRAP_PATHS = frozenset({
     "plugin/wordpressconnector/readme.txt",
     "plugin/wordpressconnector/wordpressconnector.php",
     "tests/wordpress-rest-discovery-runtime.php",
+    "tests/workflow-security-contract.php",
 })
 
 
