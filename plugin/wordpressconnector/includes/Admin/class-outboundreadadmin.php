@@ -492,7 +492,23 @@ final class OutboundReadAdmin {
 				}
 				self::back( 'unconfirmed' );
 			}
-			self::back( OutboundReadClient::start( $grant, $binding, $site_key, $server_key ) ? self::finish_management( $p['management'] ?? '' ) : 'unconfirmed' );
+			if ( ! OutboundReadClient::start( $grant, $binding, $site_key, $server_key ) ) {
+				self::back( 'unconfirmed' );
+			}
+			$management_status = self::finish_management( $p['management'] ?? '' );
+			if ( 'management_synced' === $management_status ) {
+				$allow = static function ( array $hosts ): array {
+					$hosts[] = (string) wp_parse_url( CentralService::staging_issuer(), PHP_URL_HOST );
+					return $hosts;
+				};
+				add_filter( 'allowed_redirect_hosts', $allow );
+				if ( wp_safe_redirect( add_query_arg( 'site', $site, CentralService::staging_issuer() . self::SETUP . '/management' ), 303, 'WordPress Connector' ) ) {
+					remove_filter( 'allowed_redirect_hosts', $allow );
+					exit;
+				}
+				remove_filter( 'allowed_redirect_hosts', $allow );
+			}
+			self::back( $management_status );
 		} catch ( Throwable $error ) {
 			// The next explicitly approved connection may recover the exact
 			// existing binding, but no uncertain server request is replayed.

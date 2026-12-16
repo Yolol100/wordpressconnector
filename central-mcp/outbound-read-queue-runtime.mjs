@@ -117,7 +117,7 @@ try {
   await run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',pg,actor.tenantId,pilot,actor.subject,pilotOrigin,pilotPk);
   const httpKey=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',httpKey.privateKey);
-  const secondOrigin='https://second-site.example.org';
+  const secondOrigin='https://test.vroomrijscholen.nl';
   const keys2=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
   const pk2=(await crypto.subtle.exportKey('jwk',keys2.publicKey)).x;
   const env={REGISTRY:db,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
@@ -245,7 +245,7 @@ try {
   const privateEnv={...env,...badEnv,REGISTRY:bd,OUTBOUND_FIRST_TENANT:STAGING.tenant,DEPLOYMENT_MODE:'staging',
     OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
     OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',
-    OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:secondOrigin,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:secondOrigin,AUTH_SERVER:{
+    OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:secondOrigin,AUTH_SERVER:{
     validateToken:async(_a,credential)=>credential===temporary?claims():null,
   }};
   const setup=createPrivateOutboundFirstSetup(privateEnv);
@@ -386,6 +386,16 @@ try {
   };
   const profile=['connector.batch','site.identity.update','acf.field_groups'],announcedAt=Math.floor(Date.now()/1000);
   await localPoll(profile,'announce',announcedAt);
+  assert.equal(await centralWrite(secondSite),0);
+  const stagingApproval=await managementLogin();
+  assert.match(stagingApproval.content,/Centrale staging-schrijfrechten/);
+  assert.match(stagingApproval.content,/Centrale schrijftoegang toestaan/);
+  assert.match(stagingApproval.handle,/^[a-f0-9]{64}$/);
+  const confirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
+    headers:{cookie:stagingApproval.cookie,origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({handle:stagingApproval.handle,decision:'approve'})}));
+  assert.equal(confirmed.status,200);
+  assert.match(await confirmed.text(),/opgeslagen/);
   assert.equal(await centralWrite(secondSite),1);
   assert.equal(await centralWrite(brSite),0);
   const pendingManagement=nonce();
@@ -394,13 +404,13 @@ try {
   assert.deepEqual(await bd.prepare('SELECT state,lease,lease_until FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).first(),{state:'queued',lease:null,lease_until:null});
   assert.equal(await centralWrite(secondSite),1);
   await localPoll(['connector.batch','acf.field_groups'],'announce',announcedAt+2);
-  assert.equal(await centralWrite(secondSite),0);
+  assert.equal(await centralWrite(secondSite),1); // Central grant persists; the current local action allowlist still gates every write.
   await localPoll(profile,'announce',announcedAt+3);
   assert.equal(await centralWrite(secondSite),1);
   await localPoll(profile,'announce',announcedAt+3,403);
   assert.equal(await centralWrite(secondSite),1);
   const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
-  assert.match(status.content,/automatisch/);assert.equal(status.content.includes('<form'),false);
+  assert.match(status.content,/automatisch/);assert.match(status.content,/Centrale schrijftoegang intrekken/);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();

@@ -14,9 +14,9 @@ const validActions=a=>Array.isArray(a)&&a.length<=600&&new Set(a).size===a.lengt
 const eligible=s=>s.local!==null&&s.local.actions.includes('connector.batch')&&s.local.actions.includes('site.identity.update');
 
 export function managementOwnerGrantReady(env,origin){
-  return typeof env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN==='string'&&
-    managementExecutionReady(env)&&origin===env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN&&
-    managementExecutionOriginAllowed(origin,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN);
+  return managementExecutionReady(env)&&origin===env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN&&
+    managementExecutionOriginAllowed(origin,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&
+    (env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===undefined||env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===origin);
 }
 export function validManagementOwnerSnapshot(s,origin){
   return s&&typeof s==='object'&&!Array.isArray(s)&&Object.keys(s).length===5&&

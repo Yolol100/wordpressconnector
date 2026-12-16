@@ -339,8 +339,8 @@ try {
     if ('root' !== DB_USER || 'root' !== DB_PASSWORD) {
         throw new RuntimeException('Unexpected disposable database credentials.');
     }
-    $run(array('docker', 'ps', '--no-trunc', '--filter', 'ancestor=mysql:8.4',
-        '--filter', 'publish=3306', '--filter', 'status=running', '--format', '{{.ID}}'),
+    $run(array('docker', 'ps', '--no-trunc', '--filter', 'publish=3306',
+        '--filter', 'status=running', '--format', '{{.ID}}'),
         'identify_mysql_service', null, $identity);
     $service = trim((string) file_get_contents($identity));
     if (! preg_match('/^[a-f0-9]{64}$/D', $service)) {
@@ -350,9 +350,9 @@ try {
         'verify_mysql_service', null, $identity);
     $identityParts = explode('|', trim((string) file_get_contents($identity)), 2);
     $ports = json_decode($identityParts[1] ?? '', true);
-    if ('mysql:8.4' !== ($identityParts[0] ?? '') || ! is_array($ports)
+    if ('mirror.gcr.io/library/mysql@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac' !== ($identityParts[0] ?? '') || ! is_array($ports)
         || ! in_array('3306', array_column($ports['3306/tcp'] ?? array(), 'HostPort'), true)) {
-        throw new RuntimeException('MySQL service image or mapped port differs from the disposable fixture.');
+        throw new RuntimeException('MySQL service image digest or mapped port differs from the pinned disposable fixture.');
     }
     $mysqlEnv = array_merge(getenv(), array('MYSQL_PWD' => DB_PASSWORD));
     $docker = array('docker', 'exec', '-i', '--env', 'MYSQL_PWD', $service);
