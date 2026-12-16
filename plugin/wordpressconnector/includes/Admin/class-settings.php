@@ -304,23 +304,18 @@ final class Settings {
 			echo '<p>' . esc_html__( 'Lokale beheerrechten zijn geldig. Centrale toegang wordt afzonderlijk gecontroleerd.', 'wordpressconnector' ) . '</p>';
 		}
 		echo '<p class="description">' . esc_html__( 'Toegang is gebonden aan deze website en vervalt uiterlijk na 30 dagen. Je kunt de toegang altijd intrekken.', 'wordpressconnector' ) . '</p>';
-		if ( ( $bulk && ! $complete ) || $stored ) {
+		if ( $bulk && ! $complete ) {
 			echo '<form class="wpconnector-profile-actions" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 			wp_nonce_field( 'wpconnector_management_read:' . OutboundManagementAuthorization::revocation_epoch() );
+			wp_nonce_field( 'wpconnector_management_all:' . $bulk['fingerprint'], 'wpconnector_management_all_nonce', false );
 			echo '<input type="hidden" name="action" value="wpconnector_management_read">';
-			if ( $bulk && ! $complete ) {
-				wp_nonce_field( 'wpconnector_management_all:' . $bulk['fingerprint'], 'wpconnector_management_all_nonce', false );
-				echo '<button name="wpconnector_management_decision" value="approve_all" class="button button-primary">' . esc_html__( 'Beheerverbinding activeren', 'wordpressconnector' ) . '</button>';
-			} elseif ( $complete ) {
-				$url = add_query_arg( 'site', OutboundLocalAuthorization::origin(), CentralService::staging_issuer() . '/wordpress/outbound-configure/management' );
-				echo '<a class="button button-primary" href="' . esc_url( $url ) . '" rel="noreferrer">' . esc_html__( 'Centrale schrijftoegang beheren', 'wordpressconnector' ) . '</a>';
-			}
-			if ( $stored ) {
-				echo '<button name="wpconnector_management_decision" value="revoke" class="button button-secondary">' . esc_html__( 'Beheerrechten intrekken', 'wordpressconnector' ) . '</button>';
-			}
+			echo '<button name="wpconnector_management_decision" value="approve_all" class="button button-primary">' . esc_html__( 'Beheerverbinding activeren', 'wordpressconnector' ) . '</button>';
 			echo '</form>';
+		} elseif ( $complete ) {
+			$url = add_query_arg( 'site', OutboundLocalAuthorization::origin(), CentralService::staging_issuer() . '/wordpress/outbound-configure/management' );
+			echo '<p class="wpconnector-profile-actions"><a class="button button-primary" href="' . esc_url( $url ) . '" rel="noreferrer">' . esc_html__( 'Beheerverbinding beheren', 'wordpressconnector' ) . '</a></p>';
 		}
-		echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Rechten en technische details', 'wordpressconnector' ) . '</summary>';
+		echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Geavanceerd', 'wordpressconnector' ) . '</summary>';
 		echo '<dl class="wpconnector-metrics">';
 		$metrics = array(
 			array( __( 'Geregistreerd', 'wordpressconnector' ), count( $catalog ) ),
@@ -341,6 +336,13 @@ final class Settings {
 				}
 			}
 			echo '</ul>';
+		}
+		if ( $stored ) {
+			echo '<form class="wpconnector-profile-revoke" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+			wp_nonce_field( 'wpconnector_management_read:' . OutboundManagementAuthorization::revocation_epoch() );
+			echo '<input type="hidden" name="action" value="wpconnector_management_read">';
+			echo '<button name="wpconnector_management_decision" value="revoke" class="button button-link-delete">' . esc_html__( 'Beheerrechten intrekken', 'wordpressconnector' ) . '</button>';
+			echo '</form>';
 		}
 		echo '<p><a href="#wpconnector-management">' . esc_html__( 'Bekijk de volledige actiecatalogus', 'wordpressconnector' ) . '</a></p>';
 		echo '</details></section>';
