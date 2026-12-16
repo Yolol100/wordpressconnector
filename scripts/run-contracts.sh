@@ -103,6 +103,7 @@ run_php tests/direct-mcp-admin-runtime.php
 run_python tests/plan-readonly-audit-tests.py
 run_python tests/plan-fleet-release-tests.py
 run_python tests/fleet-health-tests.py
+run_python tests/outbound-management-expiry-tests.py
 run_php tests/connection-readiness-contract.php
 run_php tests/mcp-admin-connection-doctor-contract.php
 run_php tests/admin-ui-contract.php
