@@ -149,7 +149,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     if(expiry<=now())no();
     const actionList=snapshot.local===null?'':('<details><summary>Actueel lokaal goedgekeurde acties ('+snapshot.local.actions.length+')</summary><ul>'+snapshot.local.actions.map(a=>'<li>'+escapeHtml(a)+'</li>').join('')+'</ul></details>');
     const description=snapshot.write_granted
-      ?'<p>De centrale schrijfmachtiging is actief. ChatGPT moet daarnaast de bijbehorende OAuth-scope hebben. Je kunt de machtiging hieronder intrekken of alle lokale beheerrechten in WordPress intrekken.</p>'
+      ?'<p>De centrale schrijfmachtiging is actief. ChatGPT moet daarnaast de bijbehorende OAuth-scope hebben. Lokale intrekking trekt de centrale machtiging automatisch in.</p>'
       :eligible
         ?'<p>De lokale beheerautorisatie is aanwezig. Bevestig hieronder een centrale schrijfmachtiging voor uitsluitend deze website.</p>'
         :'<p>Er is nog geen actuele lokale eigenaarautorisatie met de vereiste beheeracties. Open <a href="'+wp+'">WordPress Connector</a> om de verbinding te herstellen.</p>';
