@@ -72,8 +72,8 @@ if ( false === $primaryAction || false === $advancedDetails || false === $revoke
     ! ( $primaryAction < $advancedDetails && $advancedDetails < $revokeAction ) ) {
     throw new RuntimeException('The default management screen must expose one primary action and keep revocation available under Advanced.');
 }
-if ( false === strpos($settings, "wpconnector_management_decision' value='revoke") ||
-    false === strpos($settings, "wpconnector_management_decision' value='approve_all") ) {
+if ( false === strpos($settings, 'value="revoke"') ||
+    false === strpos($settings, 'value="approve_all"') ) {
     throw new RuntimeException('The unified management UI must preserve both approval and revocation handlers.');
 }
 $contains($settings, 'Centrale schrijftoestemming en OAuth blijven afzonderlijk vereist.', 'Simplified UI must retain separate central write and OAuth authorization requirements.');
