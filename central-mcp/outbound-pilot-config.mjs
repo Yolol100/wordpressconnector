@@ -75,7 +75,7 @@ export function outboundFileCanary(env,staging,pilot) {
 
 // The existing ChatGPT client receives only separately enabled staging scopes.
 // These switches never create a site grant or a local WordPress owner approval.
-export function outboundManagement(env,staging,pilot) {
+export function outboundManagement(env,staging,pilot,vpc=null) {
   const read=env.CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED??'false';
   const write=env.CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED??'false';
   const execution=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED??'false';
@@ -90,10 +90,20 @@ export function outboundManagement(env,staging,pilot) {
     throw new Error('General management execution write requires the existing read and write transports');
   const productionOrigin=env.CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
   if(productionOrigin!==undefined&&!executionReadEnabled)throw new Error('Production origin requires explicitly enabled general execution');
+  if(staging&&productionOrigin!==undefined)throw new Error('A staging deployment cannot bind a production management origin');
   if(!readEnabled&&!writeEnabled&&!executionReadEnabled&&!executionWriteEnabled)
     return {read:false,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:null};
-  if(!staging||!pilot)throw new Error('Outbound management is restricted to the isolated staging pilot');
   const client=ref(env,'CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID',/^https:\/\/chatgpt\.com\/oauth\/client\.json$/);
+  if(!staging){
+    if(!vpc||vpc.profile!=='production-read')throw new Error('Production management requires the independent production site profile');
+    const pinned=ref(env,'CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN',/^https:\/\/[A-Za-z0-9.-]+$/);
+    const execution=ref(env,'CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN',/^https:\/\/[A-Za-z0-9.-]+$/);
+    if(pinned!==vpc.origin||execution!==vpc.origin||!managementExecutionOriginAllowed(execution,pinned))
+      throw new Error('Production management must be pinned to the exact independently configured production site');
+    return {read:readEnabled,write:writeEnabled,executionRead:executionReadEnabled,executionWrite:executionWriteEnabled,
+      executionOrigin:execution,productionOrigin:pinned,client};
+  }
+  if(!pilot)throw new Error('Staging management requires the isolated staging pilot');
   if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)
     throw new Error('Management scopes require the existing ChatGPT app client, not an enrollment client');
   let executionOrigin=null;

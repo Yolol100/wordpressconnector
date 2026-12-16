@@ -177,9 +177,13 @@ test('new scope is opt-in, pinned to a specific staging app, never grants anothe
   for(const patch of [{clientId:'other-client'},{resource:'https://foreign.example.org/mcp'},
     {scope:[DIRECT_DRAFT_TITLE_SCOPE]},{scope:[...scopes,'sites:admin']},{scope:[...scopes,DIRECT_DRAFT_TITLE_SCOPE]}])
     assert.equal(on.accept({resource:STAGING.resource,clientId:client,scope:scopes,...patch}),false);
-  for(const patch of [{DEPLOYMENT_MODE:'production'},{ISSUER:'https://other.example.org'},{TENANT_ID:'foreign-tenant'},
+  for(const patch of [{DEPLOYMENT_MODE:'production',ISSUER:'https://other.example.org',MCP_SERVER_URL:'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp',TENANT_ID:'team-webactueel'},
+    {ISSUER:'https://other.example.org'},{TENANT_ID:'foreign-tenant'},
     {SITE_DIRECT_DRAFT_TITLE_CLIENT_ID:''},{SITE_ENROLLMENT_CLIENT_ID:client},{SITE_RETIRED_ENROLLMENT_CLIENT_ID:client},{OUTBOUND_FIRST_BROWSER_CLIENT_ID:client},{SITE_ENROLLMENT_PROFILE:'production-read'},{SITE_DIRECT_DRAFT_TITLE_ENABLED:'true'}])
     assert.throws(()=>policy({...enabled,...patch}));
+  const production=policy({...enabled,DEPLOYMENT_MODE:'production',ISSUER:'https://webactueel-central-auth.andrew-baeten.workers.dev',
+    MCP_SERVER_URL:'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp',TENANT_ID:'team-webactueel'});
+  assert.equal(production.accept({resource:'https://webactueel-central-mcp.andrew-baeten.workers.dev/mcp',clientId:client,scope:scopes}),true);
   const hosting=policy({...enabled,HMP_ENABLE_HOSTING_RESOURCE:'true',HMP_HOSTING_RESOURCE:HOSTING_STAGING_RESOURCE});
   assert.equal(hosting.accept({resource:HOSTING_STAGING_RESOURCE,clientId:client,scope:scopes}),false);
   assert.equal(hosting.accept({resource:HOSTING_STAGING_RESOURCE,clientId:client,scope:['hosting:read']}),true);

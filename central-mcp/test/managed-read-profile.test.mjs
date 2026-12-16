@@ -22,7 +22,7 @@ test('managed registration is an independent read-only profile with actual envir
 test('managed private enrollment rejects app tokens, unknown origins and profile substitution before any registry read',async()=>{
   const origin='https://approved.example.com';
   let client='ordinary-app-client',touches=0;
-  const env={SITE_ENROLLMENT_ENABLED:'1',SITE_ENROLLMENT_PROFILE:MANAGED_READ,
+  const env={SITE_ENROLLMENT_ENABLED:'1',DEPLOYMENT_MODE:'staging',TENANT_ID:STAGING.tenant,SITE_ENROLLMENT_PROFILE:MANAGED_READ,
     SITE_ENROLLMENT_ORIGIN:origin,SITE_ENROLLMENT_CLIENT_ID:'managed-browser-client',
     MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
     AUTH_SERVER:{validateToken:async()=>({audience:STAGING.resource,clientId:client,userId:'123456',props:{tenantId:STAGING.tenant,userId:'123456'},scope:['sites:read']})},

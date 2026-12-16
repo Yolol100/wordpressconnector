@@ -1,18 +1,21 @@
 // Internal, disabled-by-default protocol. This is not a grant store or an HTTP route.
 import { canonicalSiteOrigin } from './site-policy.mjs';
 import { IDENTITY_FIELDS } from './site-read-broker.mjs';
-import { STAGING } from '../staging-config.mjs';
+import {controlPlaneAudience} from '../control-plane-profile.mjs';
+import {PRODUCTION} from '../staging-config.mjs';
 
 const domain='webactueel/wordpress-outbound-read/v1';
 export const OUTBOUND_ACTION='site.identity.inspect';
 export const OUTBOUND_CONFIGURE_PATH='/wordpress/outbound-configure';
-export const OUTBOUND_AUDIENCE=new URL(STAGING.resource).origin;
+export const OUTBOUND_AUDIENCE='https://webactueel-central-mcp-staging.andrew-baeten.workers.dev';
+export const PRODUCTION_OUTBOUND_AUDIENCE=new URL(PRODUCTION.resource).origin;
+export const outboundAudience=env=>controlPlaneAudience(env);
 const hex=/^[a-f0-9]{32}$/;
 const b64=/^[A-Za-z0-9_-]{86}$/;
 const encoder=new TextEncoder();
 const equalKeys=(o,ks)=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
 function context(scope) {
-  if (!equalKeys(scope,['aud','site','grant']) || scope.aud!==OUTBOUND_AUDIENCE || scope.site!==canonicalSiteOrigin(scope.site) || !/\.[a-z]{2,63}$/.test(scope.site) || typeof scope.grant!=='string' || !hex.test(scope.grant)) throw new Error('Invalid protocol scope');
+  if (!equalKeys(scope,['aud','site','grant']) || ![OUTBOUND_AUDIENCE,PRODUCTION_OUTBOUND_AUDIENCE].includes(scope.aud) || scope.site!==canonicalSiteOrigin(scope.site) || !/\.[a-z]{2,63}$/.test(scope.site) || typeof scope.grant!=='string' || !hex.test(scope.grant)) throw new Error('Invalid protocol scope');
 }
 function frame(kind,body) { return encoder.encode(domain+'\n'+kind+'\n'+body); }
 function decodeSignature(sig) {

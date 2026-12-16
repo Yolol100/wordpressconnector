@@ -3,7 +3,7 @@ import {readProfile,profilePaths,PRODUCTION_READ,MANAGED_READ,ALL_ENROLLMENT_PAT
 // Existing auth Worker browser flow. No public credential or pairing RPC.
 // The central browser client is pre-registered ONCE on the existing issuer,
 // with the exact callback and public PKCE. No extra GitHub app or MCP server.
-import {STAGING} from '../../staging-config.mjs';
+import {controlPlaneProfile} from '../../control-plane-profile.mjs';
 import {boundedJson} from '../../src/site-read-broker.mjs';
 import {PREPARE_INGRESS,ABORT_INGRESS,
   ID,HEX,WP_TOKEN,PKCE,exact,record,fail,digestHex,randomHex,challenge,bindingOf,wordpressAuthorizeUrl} from '../../src/wordpress-oauth-contract.mjs';
@@ -37,10 +37,10 @@ function callbackQuery(url,{issuer,wordpress=false}={}){
   if(error&&!/^[a-z_]{3,80}$/.test(error))fail();
   return {state,code,error};
 }
-function principal(claims,env){
-  if(!record(claims)||claims.audience!==STAGING.resource||claims.clientId!==env.SITE_ENROLLMENT_CLIENT_ID||
+function principal(claims,env,selected){
+  if(!record(claims)||claims.audience!==selected.resource||claims.clientId!==env.SITE_ENROLLMENT_CLIENT_ID||
       claims.userId!==env.GITHUB_ALLOWED_USER_ID||!record(claims.props)||claims.props.userId!==claims.userId||
-      claims.props.tenantId!==STAGING.tenant||!Array.isArray(claims.scope)||claims.scope.length!==1||claims.scope[0]!=='sites:read')fail();
+      claims.props.tenantId!==selected.tenant||!Array.isArray(claims.scope)||claims.scope.length!==1||claims.scope[0]!=='sites:read')fail();
   return claims.userId;
 }
 async function privateCall(broker,url,value){
@@ -59,13 +59,14 @@ async function privateCall(broker,url,value){
   }finally{clearTimeout(timer);ctl.abort();}
 }
 export async function createEnrollmentController({env,exchangeCentral,validateCentral,revokeCentral,now=Date.now}={}){
-  if(!env||env.SITE_ENROLLMENT_ENABLED!=='1'||env.DEPLOYMENT_MODE!=='staging'||env.ISSUER!==STAGING.issuer||
-      env.MCP_SERVER_URL!==STAGING.resource||env.TENANT_ID!==STAGING.tenant||
+  const control=controlPlaneProfile(env);
+  if(!env||env.SITE_ENROLLMENT_ENABLED!=='1'||!control||
       !safeId(env.SITE_ENROLLMENT_CLIENT_ID)||!(/^[1-9][0-9]{2,19}$/).test(env.GITHUB_ALLOWED_USER_ID??'')||
       typeof env.SITE_ENROLLMENT_KEY?.get!=='function'||typeof env.SITE_ENROLLMENT?.reserve!=='function'||
       typeof env.SITE_ENROLLMENT?.complete!=='function'||typeof env.SITE_READ_BROKER?.fetch!=='function'||
       ![exchangeCentral,validateCentral,revokeCentral,now].every(f=>typeof f==='function'))fail();
   const selected=readProfile(env.SITE_ENROLLMENT_PROFILE);
+  if(selected.issuer!==control.issuer||selected.resource!==control.resource||selected.tenant!==control.tenant)fail();
   const production=selected.id===PRODUCTION_READ;
   const paths=profilePaths(selected);
   const managed=selected.id===MANAGED_READ;
@@ -90,9 +91,9 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
     signal?.throwIfAborted();
     const state=randomHex(),browser=randomHex(),verifier=randomHex();
     await sessions.put(state,browser,'central',now()+300000,{origin,verifier});
-    const auth=new URL(STAGING.issuer+'/authorize');
+    const auth=new URL(selected.issuer+'/authorize');
     auth.search=new URLSearchParams({client_id:env.SITE_ENROLLMENT_CLIENT_ID,redirect_uri:selected.centralRedirect,
-      response_type:'code',scope:'sites:read',resource:STAGING.resource,state,
+      response_type:'code',scope:'sites:read',resource:selected.resource,state,
       code_challenge:await challenge(verifier),code_challenge_method:'S256'}).toString();
     signal?.throwIfAborted();
     return redirect(auth.href,browser,300,cookieName);
@@ -107,7 +108,7 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
     }catch{return configurationPage(403,selected.id);}
   }
   async function central(request,url){
-    const query=callbackQuery(url,{issuer:STAGING.issuer});
+    const query=callbackQuery(url,{issuer:selected.issuer});
     const browser=browserCookie(request,cookieName),pending=await sessions.take(query.state,browser,'central');
     if(!exact(pending,['origin','verifier'])||typeof pending.verifier!=='string'||!PKCE.test(pending.verifier))fail();
     const origin=approvedOrigin(pending.origin,origins);
@@ -116,17 +117,17 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
     try{
       const issuedAt=now();
       const pair=await exchangeCentral({code:query.code,code_verifier:pending.verifier,client_id:env.SITE_ENROLLMENT_CLIENT_ID,
-        redirect_uri:selected.centralRedirect,resource:STAGING.resource,grant_type:'authorization_code'});
+        redirect_uri:selected.centralRedirect,resource:selected.resource,grant_type:'authorization_code'});
       // Capture any valid returned token for cleanup even on malformed metadata.
       tokens={access:pair?.access_token,refresh:pair?.refresh_token??null};
       if(!record(pair)||!safeToken(tokens.access)||(tokens.refresh!==null&&!safeToken(tokens.refresh))||
           String(pair.token_type??'').toLowerCase()!=='bearer'||!Number.isSafeInteger(pair.expires_in)||pair.expires_in<1||pair.expires_in>86400)fail();
-      const subject=principal(await validateCentral(tokens.access),env);
+      const subject=principal(await validateCentral(tokens.access),env,selected);
       const reservation=await env.SITE_ENROLLMENT.reserve(tokens.access,forEnrollment({origin}));
       if(!exact(reservation,['site_id','origin','secret','expires_at'])||reservation.origin!==origin||
           typeof reservation.site_id!=='string'||!ID.test(reservation.site_id)||typeof reservation.secret!=='string'||!HEX.test(reservation.secret))fail();
-      const binding=bindingOf({site_id:reservation.site_id,tenant_id:STAGING.tenant,subject,origin,
-        challenge_sha256:await digestHex(reservation.secret),expires_at:reservation.expires_at},origin,now());
+      const binding=bindingOf({site_id:reservation.site_id,tenant_id:selected.tenant,subject,origin,
+        challenge_sha256:await digestHex(reservation.secret),expires_at:reservation.expires_at},origin,now(),false,selected.tenant);
       const nextState=randomHex(),nextBrowser=randomHex(),verifier=randomHex();
       const expiry=Math.min(binding.expires_at*1000,issuedAt+pair.expires_in*1000);
       const target=await wordpressAuthorizeUrl(origin,nextState,verifier,selected.id);
@@ -146,11 +147,11 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
       if(!exact(pending,['binding','secret','verifier','tokens'])||!exact(pending.tokens,['access','refresh']))fail();
       tokens=pending.tokens;
       if(!safeToken(tokens.access)||(tokens.refresh!==null&&!safeToken(tokens.refresh)))fail();
-      binding=bindingOf(pending.binding,origin,now());
+      binding=bindingOf(pending.binding,origin,now(),false,selected.tenant);
       if(typeof pending.secret!=='string'||!HEX.test(pending.secret)||await digestHex(pending.secret)!==binding.challenge_sha256||
           typeof pending.verifier!=='string'||!PKCE.test(pending.verifier))fail();
       if(q.error)return reply(403,'WordPress permission denied. The website is not connected.',cookieName);
-      if(principal(await validateCentral(tokens.access),env)!==binding.subject)fail();
+      if(principal(await validateCentral(tokens.access),env,selected)!==binding.subject)fail();
       attempted=true;
       // Only this private service sees the native code/verifier. No central
       // token, raw registry secret, admin cookie or arbitrary URL is forwarded.
@@ -169,7 +170,7 @@ export async function createEnrollmentController({env,exchangeCentral,validateCe
       const url=new URL(request.url);
       if(!paths.includes(url.pathname))return reply(404,'Site connection unavailable.');
       if(url.pathname===selected.configure)return await configure(request);
-      if(url.origin!==STAGING.issuer||request.method!=='GET'||request.headers.has('authorization'))fail();
+      if(url.origin!==selected.issuer||request.method!=='GET'||request.headers.has('authorization'))fail();
       if(url.pathname===selected.start)return await start(url);
       if(url.pathname===selected.central)return await central(request,url);
       return await wordpress(request,url);

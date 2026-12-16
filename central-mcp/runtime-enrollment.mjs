@@ -9,7 +9,7 @@ import {createHash,randomBytes,createDecipheriv} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
 import {finishEnrollmentFixture} from './enrollment-result.mjs';
-import {STAGING,CONFIGURATION_PATH as STAGING_CONFIGURATION_PATH} from './staging-config.mjs';
+import {STAGING,PRODUCTION,CONFIGURATION_PATH as STAGING_CONFIGURATION_PATH} from './staging-config.mjs';
 import {createManagedSiteBroker} from './src/managed-site-broker.mjs';
 import {createVPCWordPressPost} from './src/private-vpc-wordpress.mjs';
 import {createPrivateVPCWordPressEndpoint} from './src/private-vpc-wordpress-node.mjs';
@@ -24,7 +24,8 @@ assert.ok(!multi||!production,'multi-site profile is staging only');
 const profile=readProfile(production?PRODUCTION_READ:managed?MANAGED_READ:undefined);
 const {client:WP_CLIENT,wpRedirect:WP_CALLBACK,centralRedirect:CENTRAL_CALLBACK,configure:CONFIGURATION_PATH}=profile;
 let reportedEnvironment=managed?'production':profile.environment;
-const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUBJECT='123456789';
+const AUTH=production?PRODUCTION.issuer:STAGING.issuer,MCP=production?PRODUCTION.resource:STAGING.resource,
+  TENANT=production?'team-webactueel':STAGING.tenant,SUBJECT='123456789';
 const origin='https://pairing.example.com',secondOrigin='https://second-pairing.example.com',appCallback='https://client.example/callback';
 const originConfig=multi?{SITE_ENROLLMENT_ORIGINS:JSON.stringify([origin,secondOrigin])}:{SITE_ENROLLMENT_ORIGIN:origin};
 const loginSecret='fixture-secret-not-real-0123456789',upstreamToken='fixture-github-token-not-real-0123456789';
@@ -94,12 +95,12 @@ async function options(browserClient,retired){
   return convertV4MiniflareOptions({host:'127.0.0.1',port:0,kvPersist:join(root,'kv'),d1Persist:join(root,'d1'),workers:[
     {...common,name:'driver',script:`export default {async fetch(req,env){const url=${JSON.stringify(MCP)};const headers=new Headers(req.headers);headers.set('host',new URL(url).host);return env.RESOURCE.fetch(new Request(url,{method:req.method,headers,body:req.body}));}}`,routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
     {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
-      bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,...profileBindings,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{}),
+      bindings:{MCP_SERVER_URL:MCP,AUTH_SERVER_URL:AUTH,DEPLOYMENT_MODE:production?'production':'staging',TENANT_ID:TENANT,...profileBindings,...(enabled?{SITE_ENROLLMENT_ENABLED:'1'}:{}),
         ...(durable?{SITE_PRIVATE_VPC_ENABLED:'1',...originConfig,SITE_PRIVATE_VAULT_KEY:key,SITE_PRIVATE_EGRESS_KEY:relayKey}:{})},
       serviceBindings:{AUTH_SERVER:'auth',...(enabled?{SITE_READ_BROKER:brokerService}:{}),...(durable?{SITE_PRIVATE_EGRESS:fixtureVPC}:{})},
       ...(durable?{durableObjects:{SITE_PRIVATE_VAULT:{className:'PrivateSiteReadVault',useSQLite:true}}}:{}),d1Databases:{REGISTRY:'enrollment-db'},outboundService:deny},
     {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
-      bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,...profileBindings,...(retired?(managed?{SITE_RETIRED_ENROLLMENT_CLIENT_IDS:JSON.stringify([retired])}:{SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired}):{}),DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
+      bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,...profileBindings,...(retired?(managed?{SITE_RETIRED_ENROLLMENT_CLIENT_IDS:JSON.stringify([retired])}:{SITE_RETIRED_ENROLLMENT_CLIENT_ID:retired}):{}),DEPLOYMENT_MODE:production?'production':'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUBJECT,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
         ...(enabled?{SITE_ENROLLMENT_ENABLED:'1',...originConfig,SITE_ENROLLMENT_CLIENT_ID:browserClient}:{})},
       kvNamespaces:{OAUTH_KV:'enrollment-kv'},d1Databases:{SITE_ENROLLMENT_SESSIONS:'enrollment-db'},
       secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'enrollment-store',secret_name:'fixture-login'},
@@ -171,7 +172,7 @@ try{
   assert.equal((await fetchLocal(AUTH+'/wordpress/connect?origin='+origin)).status,404);
   const blocked=await fetchLocal(AUTH+STAGING_CONFIGURATION_PATH);
   if(production||managed)assert.equal((await fetchLocal(AUTH+CONFIGURATION_PATH)).status,404);
-  assert.equal(blocked.status,503);assert.doesNotMatch(await blocked.text(),/<form/);
+  assert.equal(blocked.status,production?404:503);assert.doesNotMatch(await blocked.text(),/<form/);
   pass('default auth Worker exposes only an unavailable configuration notice, no enrollment');
   const browserClient=await register(CENTRAL_CALLBACK,'Fixture browser enrollment',['authorization_code']);
   const retired=(production||managed)?await register(readProfile().centralRedirect,'Fixture inactive staging browser',['authorization_code']):null;

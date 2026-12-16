@@ -195,7 +195,7 @@ function privateFixture(t,{context=tokenContext,changeContext,proofChange}={}){
   f.sql.prepare(`INSERT INTO central_identity_links (provider,provider_subject,tenant_id,subject,status,approved_at)
     VALUES ('github',?,?,?,'active','fixture')`).run(stagingActor.subject,stagingActor.tenantId,stagingActor.subject);
   let authCalls=0,proofCalls=0;
-  const env={REGISTRY:f.db,SITE_ENROLLMENT_ENABLED:'1',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+  const env={REGISTRY:f.db,SITE_ENROLLMENT_ENABLED:'1',DEPLOYMENT_MODE:'staging',TENANT_ID:STAGING.tenant,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
     AUTH_SERVER:{async validateToken(resource,token){
       assert.equal(resource,STAGING.resource);assert.equal(token,stagingToken);authCalls++;
       return changeContext?changeContext(authCalls):context;

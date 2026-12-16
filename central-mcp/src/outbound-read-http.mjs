@@ -1,7 +1,7 @@
 // Opt-in WordPress sender boundary. OAuth actor tokens are never accepted here.
-import { OUTBOUND_ACTION, OUTBOUND_AUDIENCE, OUTBOUND_CONFIGURE_PATH } from './outbound-read-protocol.mjs';
+import { OUTBOUND_ACTION, OUTBOUND_CONFIGURE_PATH, outboundAudience } from './outbound-read-protocol.mjs';
 import { createOutboundReadQueue, OUTBOUND_JOB_TTL } from './outbound-read-queue.mjs';
-import { STAGING } from '../staging-config.mjs';
+import {controlPlaneProfile} from '../control-plane-profile.mjs';
 import {outboundPublicKey} from './outbound-sites.mjs';
 import {AccessDenied} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
@@ -13,8 +13,7 @@ const b64url=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
 const decode=x=>Uint8Array.from(atob(x.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
 
 export function outboundReady(env) {
-  return env?.OUTBOUND_READ_ENABLED==='1' && env.MCP_SERVER_URL===STAGING.resource &&
-    env.AUTH_SERVER_URL===STAGING.issuer && outboundPublicKey(env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY) &&
+  return env?.OUTBOUND_READ_ENABLED==='1' && controlPlaneProfile(env)!==null && outboundPublicKey(env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY) &&
     typeof env.REGISTRY?.batch==='function' && typeof env.OUTBOUND_READ_LIMIT?.limit==='function' &&
     typeof env.OUTBOUND_READ_JOB_SIGNER?.get==='function' && typeof env.OUTBOUND_READ_RESULT_KEY?.get==='function';
 }
@@ -22,14 +21,14 @@ export function outboundReady(env) {
 // The existing app uses one setup tool for the active transport profile.
 export function outboundConfigurationReady(env){
   return outboundReady(env)&&env.OUTBOUND_FIRST_SETUP_ENABLED==='1'&&
-    env.OUTBOUND_FIRST_TENANT===STAGING.tenant&&/^[1-9][0-9]{2,19}$/.test(env.OUTBOUND_FIRST_OWNER??'')&&
+    env.OUTBOUND_FIRST_TENANT===controlPlaneProfile(env)?.tenant&&/^[1-9][0-9]{2,19}$/.test(env.OUTBOUND_FIRST_OWNER??'')&&
     typeof env.OUTBOUND_FIRST_BROWSER_CLIENT_ID==='string'&&/^[A-Za-z0-9_-]{12,128}$/.test(env.OUTBOUND_FIRST_BROWSER_CLIENT_ID)&&
     typeof env.AUTH_SERVER?.validateToken==='function';
 }
 export function outboundConfigurationUrl(env,actor){
   if(!outboundConfigurationReady(env)||actor?.verified!==true||actor.tenantId!==env.OUTBOUND_FIRST_TENANT||
     actor.subject!==env.OUTBOUND_FIRST_OWNER||!Array.isArray(actor.scopes)||!actor.scopes.includes('sites:read'))throw new Error('Outbound setup unavailable');
-  return STAGING.issuer+OUTBOUND_CONFIGURE_PATH;
+  return controlPlaneProfile(env).issuer+OUTBOUND_CONFIGURE_PATH;
 }
 
 export async function loadOutboundKeys(env,verifySigner=false) {
@@ -53,7 +52,7 @@ export async function loadOutboundKeys(env,verifySigner=false) {
 
 export async function outwardQueue(env,verifySigner=false) {
   const {jobKey,resultKey}=await loadOutboundKeys(env,verifySigner);
-  return createOutboundReadQueue({db:env.REGISTRY,jobKey,resultKey,now:()=>Math.floor(Date.now()/1000),
+  return createOutboundReadQueue({db:env.REGISTRY,jobKey,resultKey,now:()=>Math.floor(Date.now()/1000),audience:outboundAudience(env),
     serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY});
 }
 
@@ -88,7 +87,7 @@ export async function limitedBody(request,limit) {
 
 export async function handleOutboundReadHttp(request,env) {
   const u=new URL(request.url),kind=routes.get(u.pathname);
-  if(!outboundReady(env)||u.origin!==OUTBOUND_AUDIENCE||u.search||u.hash||!kind||request.method!=='POST')return response(404);
+  if(!outboundReady(env)||u.origin!==outboundAudience(env)||u.search||u.hash||!kind||request.method!=='POST')return response(404);
   const signature=request.headers.get('x-wp-read-signature')??'';
   const grant=request.headers.get('x-wp-read-binding')??'';
   if(request.headers.has('authorization')||request.headers.has('cookie')||

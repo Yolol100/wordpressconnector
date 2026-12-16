@@ -18,11 +18,11 @@ const OUTBOUND_RESULT_TTL=300;
 const receipt = `EXISTS(SELECT 1 FROM outbound_read_receipts n
  WHERE n.binding_id=outbound_read_jobs.binding_id AND n.nonce=? AND n.attempt=?)`;
 
-export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPublicKey}) {
+export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPublicKey, audience=OUTBOUND_AUDIENCE}) {
   if (typeof db?.prepare!=='function' || typeof db?.batch!=='function' || jobKey?.type!=='private' ||
       jobKey.algorithm?.name!=='Ed25519' || !jobKey.usages.includes('sign') ||
       resultKey?.type!=='secret' || resultKey.extractable!==false || resultKey.algorithm?.name!=='AES-GCM' || resultKey.algorithm.length!==256 ||
-      !['encrypt','decrypt'].every(x=>resultKey.usages.includes(x)) || typeof now!=='function' || !outboundPublicKey(serverPublicKey)) throw unavailable();
+      !['encrypt','decrypt'].every(x=>resultKey.usages.includes(x)) || typeof now!=='function' || !outboundPublicKey(serverPublicKey) || typeof audience!=='string' || !/^https:\/\//.test(audience)) throw unavailable();
   const st = (sql,...args) => db.prepare(sql).bind(...args);
   const time = () => { const t=now(); if(!Number.isSafeInteger(t)||t<0)throw unavailable(); return t; };
   const receiptStmt = (binding,m,attempt,t) => st(`INSERT INTO outbound_read_receipts(binding_id,nonce,attempt,expires_at)
@@ -34,7 +34,7 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
     if(!isId(binding))throw unavailable();
     const row=await st('SELECT origin,public_key FROM outbound_current_bindings WHERE id=?',binding).first();
     if(!row||!outboundPublicKey(row.public_key)||row.public_key===serverPublicKey)throw unavailable();
-    const scope={aud:OUTBOUND_AUDIENCE,site:row.origin,grant:binding};
+    const scope={aud:audience,site:row.origin,grant:binding};
     const key=await crypto.subtle.importKey('jwk',{kty:'OKP',crv:'Ed25519',x:row.public_key},'Ed25519',false,['verify']);
     return {scope,m:await verifySiteMessage(key,kind,body,signature,scope,time())};
   }

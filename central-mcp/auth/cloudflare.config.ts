@@ -8,8 +8,9 @@ export default defineConfig(({mode, isPreview}) => {
   const staging = isStagingMode(mode, isPreview);
   const protectedRegistryId = '23eaa16d-61f1-4c69-bf15-fb189fee6e7d';
   const vpc = privateVpcForExistingApp(process.env,staging,protectedRegistryId);
+  const resourceWorker = staging ? STAGING.resourceName : 'webactueel-central-mcp';
   const pilot = outboundPilot(process.env,staging,protectedRegistryId,vpc);
-  const management = outboundManagement(process.env,staging,pilot);
+  const management = outboundManagement(process.env,staging,pilot,vpc);
   const fileCanary = outboundFileCanary(process.env,staging,pilot);
   const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
   if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');
@@ -66,9 +67,10 @@ export default defineConfig(({mode, isPreview}) => {
         ...(vpc.origins?{SITE_ENROLLMENT_ORIGINS:bindings.text(JSON.stringify(vpc.origins))}:{SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin)}),
         SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client),
         SITE_ENROLLMENT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.enrollment}),
-        SITE_ENROLLMENT:bindings.worker({worker:STAGING.resourceName,exportName:'SiteEnrollment'}),
-        SITE_READ_BROKER:bindings.worker({worker:STAGING.resourceName,exportName:'ManagedSiteRead'}),
-        SITE_ENROLLMENT_SESSIONS:bindings.d1({name:vpc.registryId?'webactueel-wordpress-live-read':'webactueel-central-mcp-registry-staging',
+        SITE_ENROLLMENT:bindings.worker({worker:resourceWorker,exportName:'SiteEnrollment'}),
+        SITE_READ_BROKER:bindings.worker({worker:resourceWorker,exportName:'ManagedSiteRead'}),
+        SITE_ENROLLMENT_SESSIONS:bindings.d1({
+          name:vpc.profile==='production-read'?'webactueel-central-mcp-registry':'webactueel-central-mcp-registry-staging',
           id:vpc.registryId??stagingRegistry(process.env,protectedRegistryId)}),
       }:{}),
       OAUTH_KV: bindings.kv({id: selected.kvId}),

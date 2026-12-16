@@ -17,6 +17,7 @@ test('only signs the fixed existing site-identity read',async()=>{
   assert.equal(await crypto.subtle.verify('Ed25519',publicKey,Buffer.from(x.signature,'base64url'),new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\njob\n'+x.body)),true);
   await assert.rejects(makeReadJob(privateKey,scope,{nonce,job,lease,exp:now+30,action:'site.update'},now));
   await assert.rejects(makeReadJob(privateKey,{...scope,aud:'https://other.example'}, {nonce,job,lease,exp:now+30},now));
+  await assert.rejects(makeReadJob(privateKey,{...scope,aud:'http://webactueel-central-mcp.andrew-baeten.workers.dev'}, {nonce,job,lease,exp:now+30},now));
   await assert.rejects(makeReadJob(privateKey,scope,{nonce,job,lease,exp:now+31},now));
 });
 test('requires correct key, site, audience, grant, time, envelope shape and purpose',async()=>{

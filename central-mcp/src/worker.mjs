@@ -12,6 +12,7 @@ import {fileCanaryReady,fileCanaryTool,fileCanaryScopeChallenge,isFileCanaryRout
 import {FILE_CANARY_SCOPE} from './outbound-file-canary-policy.mjs';
 import {MANAGEMENT_READ_SCOPE,MANAGEMENT_READ_ACTIONS,managementReadReady,managementReadTool,managementReadScopeChallenge,isManagementReadRoute,handleManagementReadHttp} from './outbound-management-read.mjs';
 import {STAGING} from '../staging-config.mjs';
+import {controlPlaneProfile} from '../control-plane-profile.mjs';
 import {MANAGEMENT_WRITE_SCOPE,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from './outbound-management-write.mjs';
 import { delegateDraftTitle, draftTitleAvailable, DRAFT_TITLE_SCOPE } from './draft-title-delegation.mjs';
 import { delegateDirectDraftTitle, directDraftTitleAvailable } from './direct-draft-title-delegation.mjs';
@@ -57,8 +58,9 @@ function createServer() {
 
   // Fixed first-party browser entry, offered by the SAME app. This is not
   // an OAuth token, automatic enrollment or an app reconfiguration API.
-  const inboundSetup=bindings.SITE_ENROLLMENT_ENABLED==='1'&&bindings.MCP_SERVER_URL===STAGING.resource&&
-    bindings.AUTH_SERVER_URL===STAGING.issuer&&typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
+  const control=controlPlaneProfile(bindings);
+  const inboundSetup=bindings.SITE_ENROLLMENT_ENABLED==='1'&&control!==null&&
+    typeof bindings.SITE_READ_BROKER?.fetch==='function'&&
     typeof bindings.AUTH_SERVER?.validateToken==='function';
   const outboundSetup=outboundConfigurationReady(bindings);
   // Deployment configuration also prohibits mixing these two profiles.
@@ -71,8 +73,8 @@ function createServer() {
     },async (_input,context)=>{
       try{
         const actor=requestActor(context);
-        if(actor.tenantId!==STAGING.tenant||!/^[1-9][0-9]{2,19}$/.test(actor.subject))return toolFailure();
-        return toolResponse({configuration_url:outboundSetup?outboundConfigurationUrl(bindings,actor):STAGING.issuer+selected.configure,access:'read-only',status:'requires-browser-admin-consent'});
+        if(actor.tenantId!==controlPlaneProfile(bindings)?.tenant||!/^[1-9][0-9]{2,19}$/.test(actor.subject))return toolFailure();
+        return toolResponse({configuration_url:outboundSetup?outboundConfigurationUrl(bindings,actor):selected.issuer+selected.configure,access:'read-only',status:'requires-browser-admin-consent'});
       }catch{return toolFailure();}
     });
   }
@@ -372,7 +374,7 @@ export default {
     // staging capability. Never make the file scope a global read requirement.
     const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[]),...(managementWriteReady(env)?[MANAGEMENT_WRITE_SCOPE]:[]),...(managementExecutionReady(env)?[...MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]:[]),...(managementExecutionWriteReady(env)?MANAGEMENT_EXECUTION_WRITE_SCOPES:[])];
     if(optionalScopes.length&&request.method==='GET'&&response.status===200&&
-      request.url===new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href){
+      request.url===new URL('/.well-known/oauth-protected-resource/mcp',bindings.MCP_SERVER_URL).href){
       const metadata=await response.json();
       const headers=new Headers(response.headers);
       headers.delete('content-length');

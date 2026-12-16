@@ -1,7 +1,7 @@
 import {readProfile} from '../../src/native-read-profile.mjs';
 // Browser entry point for the existing central read-only enrollment flow.
 // Never accepts an arbitrary outbound origin, credential or permission.
-import {STAGING,CONFIGURATION_PATH} from '../../staging-config.mjs';
+import {CONFIGURATION_PATH} from '../../staging-config.mjs';
 import {canonicalSiteOrigin} from '../../src/site-policy.mjs';
 
 export {CONFIGURATION_PATH};
@@ -23,7 +23,7 @@ export function publicEntryQuery(url,expectsOrigin=false){
 export function configurationRequest(request,profile){
   const selected=readProfile(profile);
   const url=new URL(request.url);
-  return url.origin===STAGING.issuer&&url.pathname===selected.configure&&
+  return url.origin===selected.issuer&&url.pathname===selected.configure&&
     (url.search===''||(request.method==='GET'&&publicEntryQuery(url)))&&!request.headers.has('authorization');
 }
 
@@ -63,8 +63,9 @@ export async function configurationPage(status=200,profile){
 // Same-origin POST only. Body is actually bounded; no duplicate fields,
 // alternative redirect URI, arbitrary URL or CSRF-prone form submission.
 export async function readConfigurationOrigin(request,approvedOrigin,profile){
-  if(!configurationRequest(request,profile)||request.method!=='POST'||
-      request.headers.get('origin')!==STAGING.issuer||
+  const selected=readProfile(profile);
+  if(!configurationRequest(request,selected.id)||request.method!=='POST'||
+      request.headers.get('origin')!==selected.issuer||
       (request.headers.has('sec-fetch-site')&&request.headers.get('sec-fetch-site')!=='same-origin')||
       (request.headers.get('content-type')??'').split(';',1)[0].trim().toLowerCase()!=='application/x-www-form-urlencoded'||
       !request.body)throw Error('Invalid configuration request');

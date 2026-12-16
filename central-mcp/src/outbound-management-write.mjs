@@ -1,7 +1,8 @@
 // First bounded native mutation, sharing the existing signed management poll.
 // The current registry write grant, local standing action grant, dedicated
 // OAuth scope and explicit confirmed fingerprint are all independently needed.
-import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {controlPlaneProfile} from '../control-plane-profile.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
@@ -27,7 +28,7 @@ function writeOriginAllowed(env,origin){
   (env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&origin===env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN&&managementExecutionOriginAllowed(origin,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN));
 }
 export function managementWriteReady(env){
- return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1';
+ return outboundReady(env)&&controlPlaneProfile(env)!==null&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1';
 }
 function fieldsOk(fields){
  if(!fields||typeof fields!=='object'||Array.isArray(fields))return false;
@@ -43,7 +44,7 @@ export const validManagementWritePayload=p=>exact(p,['fields','expected_fingerpr
 async function selected(env,actor,origin){
  if(!managementWriteReady(env)||!writeOriginAllowed(env,origin))throw deny();
  assertReadPrincipal(actor);
- if(actor.tenantId!==STAGING.tenant)throw deny();
+ if(actor.tenantId!==controlPlaneProfile(env)?.tenant)throw deny();
  const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,origin);
  if(sites.length!==1||sites[0].site_url!==origin)throw deny();
  const site=sites[0].site_id,t=now();
@@ -57,7 +58,7 @@ export async function managementWriteScopeChallenge(env,actor,origin){
  await selected(env,actor,origin);
  if(actor.scopes.includes(MANAGEMENT_WRITE_SCOPE))throw deny();
  return {isError:true,content:[{type:'text',text:'Separate OAuth consent is required for this approved WordPress write capability. No job was created.'}],
-  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href+'", error="insufficient_scope", scope="sites:read '+MANAGEMENT_WRITE_SCOPE+'"']}};
+  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',controlPlaneProfile(env).resource).href+'", error="insufficient_scope", scope="sites:read '+MANAGEMENT_WRITE_SCOPE+'"']}};
 }
 async function encrypt(key,row,payload){
  const iv=crypto.getRandomValues(new Uint8Array(12));

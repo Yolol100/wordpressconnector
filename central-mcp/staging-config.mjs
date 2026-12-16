@@ -11,10 +11,6 @@ const STAGING_SECRET_REFS=[
   'CENTRAL_STAGING_ENROLLMENT_SECRET_NAME',
 ];
 
-function stagingSecrets(env) {
-  return ['central-auth-github-oauth-secret',STAGING.secretName,
-    ...STAGING_SECRET_REFS.map(key=>env[key]).filter(value=>typeof value==='string')].map(value=>value.toLowerCase());
-}
 // The WordPress package and both Workers use the same public trust profile.
 // Service endpoints identify the control plane, not authorized customer sites.
 function serviceOrigin(value,path){
@@ -101,7 +97,7 @@ export function privateVpcStaging(env,staging) {
 export function privateVpcForExistingApp(env,staging,protectedRegistryId){
   const enabled=env.CENTRAL_LIVE_WORDPRESS_READ_ENABLED;
   if(enabled!==undefined&&enabled!=='false'&&enabled!=='true')throw new Error('Invalid production reader switch');
-  const stage=privateVpcStaging(env,staging);
+  const stage=staging?privateVpcStaging(env,true):null;
   const ids=/^[a-zA-Z0-9_-]{12,128}$/;
   if(enabled!=='true'){
     const retired=env.CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID;
@@ -109,18 +105,19 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
     if(!ids.test(retired)||retired===stage.client||(stage.retired&&stage.retired!==retired))throw new Error('Conflicting enrollment client retirement');
     return {...stage,retired};
   }
-  if(!staging||stage||env.CENTRAL_STAGING_WORDPRESS_ORIGINS!==undefined||env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED==='true')throw new Error('Production reader requires its own existing-app profile');
+  if(staging||stage)throw new Error('Production reader requires its own existing-app profile');
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-  const stageRegistry=stagingRegistry(env,protectedRegistryId);
-  const registryId=reference(env,'CENTRAL_LIVE_WORDPRESS_D1_ID',uuid,stageRegistry);
-  if(registryId.toLowerCase()===protectedRegistryId.toLowerCase())throw new Error('Production reader requires an independent registry');
+  const registryId=env.CENTRAL_LIVE_WORDPRESS_D1_ID===undefined
+    ? protectedRegistryId
+    : reference(env,'CENTRAL_LIVE_WORDPRESS_D1_ID',uuid);
+  if(registryId.toLowerCase()!==protectedRegistryId.toLowerCase())
+    throw new Error('Production reader must use the existing production D1 registry');
   const origin=env.CENTRAL_LIVE_WORDPRESS_ORIGIN;
-  if(canonicalSiteOrigin(origin)!==origin||origin===env.CENTRAL_STAGING_WORDPRESS_ORIGIN||
-     origin===STAGING.issuer||origin===new URL(STAGING.resource).origin)throw new Error('Independent exact HTTPS WordPress origin required');
+  if(canonicalSiteOrigin(origin)!==origin||origin===PRODUCTION.issuer||origin===new URL(PRODUCTION.resource).origin)throw new Error('Independent exact HTTPS WordPress origin required');
   // Cloudflare supplies one account-level store. Bind only independently
   // named, role-specific live keys; sharing the store must not share secrets.
   const storeId=reference(env,'CENTRAL_LIVE_WORDPRESS_SECRET_STORE_ID',/^[a-f0-9]{32}$/i);
-  const blocked=stagingSecrets(env);
+  const blocked=['central-auth-github-oauth-secret'];
   const [vault,egress,enrollment]=['vault','egress','enrollment'].map(role=>{
     const key='CENTRAL_LIVE_WORDPRESS_'+role.toUpperCase()+'_SECRET_NAME';
     const name=reference(env,key,SECRET_NAME);
@@ -128,15 +125,15 @@ export function privateVpcForExistingApp(env,staging,protectedRegistryId){
     if(!name.startsWith(prefix)||name.length<=prefix.length||blocked.includes(name.toLowerCase()))throw new Error('Independent production secret reference required: '+key);
     return name;
   });
-  const retired=env.CENTRAL_STAGING_ENROLLMENT_CLIENT_ID??'';
-  if(retired&&!ids.test(retired))throw new Error('Invalid old enrollment client');
+  const retired=env.CENTRAL_LIVE_WORDPRESS_RETIRED_ENROLLMENT_CLIENT_ID??'';
+  if(retired&&!ids.test(retired))throw new Error('Invalid retired production enrollment client');
   return {profile:'production-read',registryId,origin,storeId,vault,egress,enrollment,retired,
-    service:reference(env,'CENTRAL_LIVE_WORDPRESS_VPC_SERVICE_ID',uuid,env.CENTRAL_STAGING_PRIVATE_VPC_SERVICE_ID),
+    service:reference(env,'CENTRAL_LIVE_WORDPRESS_VPC_SERVICE_ID',uuid),
     client:reference(env,'CENTRAL_LIVE_WORDPRESS_ENROLLMENT_CLIENT_ID',ids,retired)};
 }
 
-// General management execution is opt-in and pinned to the disposable
-// staging site. Production origins are deliberately excluded.
+// Staging management execution remains pinned to its disposable staging site.
+// Production uses a separate profile and an independently pinned exact origin.
 export const STAGING_MANAGEMENT_EXECUTION_ORIGINS = Object.freeze(['https://test.vroomrijscholen.nl']);
 export const STAGING_MANAGEMENT_EXECUTION_DEFAULTS = Object.freeze({enabled:'0',writeEnabled:'0',origin:''});
 
@@ -147,7 +144,6 @@ export function managementExecutionOriginAllowed(origin, productionOrigin) {
   try {
     return typeof productionOrigin==='string' && origin===productionOrigin &&
       canonicalSiteOrigin(productionOrigin)===productionOrigin &&
-      !STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(productionOrigin) &&
-      ![STAGING.issuer,PRODUCTION.issuer,new URL(STAGING.resource).origin,new URL(PRODUCTION.resource).origin].includes(productionOrigin);
+      ![PRODUCTION.issuer,new URL(PRODUCTION.resource).origin].includes(productionOrigin);
   } catch {return false;}
 }

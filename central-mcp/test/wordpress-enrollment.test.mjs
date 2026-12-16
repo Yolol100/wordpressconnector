@@ -86,7 +86,7 @@ function fixture(t,{member=true,mock=nativeFixture(),centralClaims={},completeFa
   const validate=async token=>authValid&&token===centralToken?claims:null;
   const broker=createManagedSiteBroker({registry:db,vaultDb:vaultSql,key:Buffer.from(fixtureKey,'hex'),origin,
     resolve4:async()=>['93.184.216.34'],request:mock.request});
-  const privateEnv={SITE_ENROLLMENT_ENABLED:'1',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,REGISTRY:db,SITE_READ_BROKER:broker,
+  const privateEnv={SITE_ENROLLMENT_ENABLED:'1',DEPLOYMENT_MODE:'staging',TENANT_ID:STAGING.tenant,MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,REGISTRY:db,SITE_READ_BROKER:broker,
     AUTH_SERVER:{validateToken:async(resource,token)=>resource===STAGING.resource?validate(token):null}};
   const enrollment=createPrivateEnrollment(privateEnv);
   const env={...privateEnv,DEPLOYMENT_MODE:'staging',ISSUER:STAGING.issuer,TENANT_ID:STAGING.tenant,

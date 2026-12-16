@@ -2,7 +2,7 @@ import {approvedOrigins,approvedOrigin} from './staging-origins.mjs';
 import {readProfile,PRODUCTION_READ,MANAGED_READ} from './native-read-profile.mjs';
 import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
-import {STAGING} from '../staging-config.mjs';
+import {controlPlaneProfile} from '../control-plane-profile.mjs';
 import {createDurableVaultDb} from './durable-vault-db.mjs';
 import {createManagedSiteBroker} from './managed-site-broker.mjs';
 import {createVPCWordPressPost} from './private-vpc-wordpress.mjs';
@@ -11,8 +11,7 @@ import {PREPARE_INGRESS,ABORT_INGRESS} from './wordpress-oauth-contract.mjs';
 
 const allowed=new Set([READ_INGRESS,OWNER_PROOF_INGRESS,PREPARE_INGRESS,ABORT_INGRESS]);
 const unavailable=()=>Response.json({error:'Private site connection unavailable'},{status:403,headers:{'cache-control':'no-store'}});
-const enabled=(env,req)=>env.SITE_PRIVATE_VPC_ENABLED==='1'&&env.AUTH_SERVER_URL===STAGING.issuer&&
-  env.MCP_SERVER_URL===STAGING.resource&&req instanceof Request&&req.method==='POST'&&
+const enabled=(env,req)=>env.SITE_PRIVATE_VPC_ENABLED==='1'&&controlPlaneProfile(env)!==null&&req instanceof Request&&req.method==='POST'&&
   allowed.has(req.url)&&!req.headers.has('authorization')&&!req.headers.has('cookie')&&!req.signal.aborted;
 async function secret(value){
   const key=typeof value?.get==='function'?await value.get():value;
@@ -34,7 +33,8 @@ export class PrivateSiteReadVault extends DurableObject {
   async fetch(req){
     if(!enabled(this.env,req))return unavailable();
     try{
-      const env=this.env,profile=readProfile(env.SITE_ENROLLMENT_PROFILE).id;
+      const env=this.env,selected=readProfile(env.SITE_ENROLLMENT_PROFILE),profile=selected.id,control=controlPlaneProfile(env);
+      if(!control||selected.resource!==control.resource||selected.issuer!==control.issuer||selected.tenant!==control.tenant)return unavailable();
       const origins=approvedOrigins(env.SITE_ENROLLMENT_ORIGIN,env.SITE_ENROLLMENT_ORIGINS,profile===PRODUCTION_READ);
       let origin=origins[0],forward=req;
       if(origins.length>1){

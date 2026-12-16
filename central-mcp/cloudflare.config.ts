@@ -7,8 +7,9 @@ export default defineConfig(({ mode, isPreview }) => {
   const staging = isStagingMode(mode, isPreview);
   const productionRegistry = "23eaa16d-61f1-4c69-bf15-fb189fee6e7d";
   const vpc = privateVpcForExistingApp(process.env,staging,productionRegistry);
+  const resourceWorker = staging ? STAGING.resourceName : 'webactueel-central-mcp';
   const pilot = outboundPilot(process.env,staging,productionRegistry,vpc);
-  const management = outboundManagement(process.env,staging,pilot);
+  const management = outboundManagement(process.env,staging,pilot,vpc);
   const fileCanary = outboundFileCanary(process.env,staging,pilot);
   return {
   worker: {
@@ -58,18 +59,19 @@ export default defineConfig(({ mode, isPreview }) => {
         ...(vpc.profile?{SITE_ENROLLMENT_PROFILE:bindings.text(vpc.profile),SITE_ENROLLMENT_CLIENT_ID:bindings.text(vpc.client)}:{}),
         SITE_PRIVATE_VPC_ENABLED:bindings.text('1'),
         ...(vpc.origins?{SITE_ENROLLMENT_ORIGINS:bindings.text(JSON.stringify(vpc.origins))}:{SITE_ENROLLMENT_ORIGIN:bindings.text(vpc.origin)}),
-        SITE_READ_BROKER:bindings.worker({worker:STAGING.resourceName,exportName:'ManagedSiteRead'}),
-        SITE_PRIVATE_VAULT:bindings.durableObject({worker:STAGING.resourceName,exportName:'PrivateSiteReadVault'}),
+        SITE_READ_BROKER:bindings.worker({worker:resourceWorker,exportName:'ManagedSiteRead'}),
+        SITE_PRIVATE_VAULT:bindings.durableObject({worker:resourceWorker,exportName:'PrivateSiteReadVault'}),
         SITE_PRIVATE_EGRESS:bindings.vpcService({id:vpc.service}),
         SITE_PRIVATE_VAULT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.vault}),
         SITE_PRIVATE_EGRESS_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.egress}),
       }:{}),
       DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
+      TENANT_ID: bindings.text(staging ? STAGING.tenant : 'team-webactueel'),
       AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       AUTH_SERVER: bindings.worker({ worker: staging ? STAGING.authName : "webactueel-central-auth" }),
       REGISTRY: bindings.d1({
-        name: (pilot || vpc?.registryId) ? "webactueel-wordpress-live-read" : staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",
+        name: pilot ? "webactueel-wordpress-live-read" : staging ? "webactueel-central-mcp-registry-staging" : "webactueel-central-mcp-registry",
         id: pilot?.registry ?? vpc?.registryId ?? (staging ? stagingRegistry(process.env, productionRegistry) : productionRegistry),
       }),
     },

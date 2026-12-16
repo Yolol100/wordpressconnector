@@ -2,7 +2,6 @@ import {readProfile} from './native-read-profile.mjs';
 // Private vault using an owner-only synchronous SQLite adapter and a
 // separately managed 256-bit key. Never open a public listener.
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
-import {STAGING} from '../staging-config.mjs';
 import {canonicalSiteOrigin} from './site-policy.mjs';
 import {bindingOf,sameBinding,exact,WP_TOKEN,WP_SCOPE,NATIVE_MCP_PATH,ID,fail} from './wordpress-oauth-contract.mjs';
 
@@ -41,7 +40,8 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
   db.exec(VAULT_SQL.schema);
   const selected=readProfile(profile);
   const version=selected.environment==='production'?'wpconnector-production-vault-v1':selected.id==='managed-read'?'wpconnector-managed-read-vault-v1':'wpconnector-vault-v1';
-  const aad=(id,rev,status)=>Buffer.from(JSON.stringify([version,STAGING.tenant,id,rev,status]));
+  const tenant=selected.tenant;
+  const aad=(id,rev,status)=>Buffer.from(JSON.stringify([version,tenant,id,rev,status]));
   function seal(id,rev,status,value){
     const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',secret,iv);
     cipher.setAAD(aad(id,rev,status));
@@ -63,7 +63,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
           typeof v.consent_id!=='string'||!/^consent-[a-f0-9]{32}$/.test(v.consent_id)||
           !Number.isSafeInteger(v.approved_at)||!Number.isSafeInteger(v.grant_expires_at)||
           v.grant_expires_at!==v.approved_at+GRANT_TTL||typeof v.remote_revoked!=='boolean'||(v.remote_revoked&&(r.status!=='revoked'||v.pair!==null)))fail();
-      v.binding=bindingOf(v.binding,origin,now(),true);
+      v.binding=bindingOf(v.binding,origin,now(),true,selected.tenant);
       return {id,rev:r.revision,status:r.status,value:v};
     }catch{fail();}
   }
@@ -81,7 +81,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
     return {id:r.id,rev,status,value};
   }
   function requireBinding(b,{expired=false,status=['ready']}={}){
-    const binding=bindingOf(b,origin,now(),expired),r=row(binding.site_id);
+    const binding=bindingOf(b,origin,now(),expired,selected.tenant),r=row(binding.site_id);
     if(!r||!status.includes(r.status)||!sameBinding(r.value.binding,binding))fail();
     return r;
   }
@@ -103,7 +103,7 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
     // have been authenticated. Consent is proven by the actual PKCE exchange.
     async prepare(input,code,verifier,signal){
       checkSignal(signal);
-      const binding=bindingOf(input,origin,now());
+      const binding=bindingOf(input,origin,now(),false,selected.tenant);
       await assertPending(binding,signal);checkSignal(signal);
       const previous=row(binding.site_id);
       const approvedAt=now();
@@ -118,9 +118,9 @@ export function createWordPressVault({db,key,origin,oauth,assertPending,now=Date
       let pair;
       try{
         if(sync){await sync();await assertPending(binding,signal);if(row(claimed.id)?.rev!==claimed.rev)fail();}
-        checkSignal(signal);bindingOf(binding,origin,now());
+        checkSignal(signal);bindingOf(binding,origin,now(),false,selected.tenant);
         pair=assertPair(await oauth.exchange(code,verifier,signal),now());
-        checkSignal(signal);bindingOf(binding,origin,now());
+        checkSignal(signal);bindingOf(binding,origin,now(),false,selected.tenant);
         await assertPending(binding,signal);checkSignal(signal);
         change(claimed,'ready',{...value,pair});
         return true;

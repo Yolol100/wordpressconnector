@@ -67,7 +67,7 @@ test('outbound management is default-off and staging-only',()=>{
   const pilot=outboundPilot(env,true,primary,null);
   const readEnv={...env,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:'https://chatgpt.com/oauth/client.json'};
   assert.deepEqual(outboundManagement(readEnv,true,pilot),{read:true,write:false,executionRead:false,executionWrite:false,executionOrigin:null,client:'https://chatgpt.com/oauth/client.json'});
-  assert.throws(()=>outboundManagement(readEnv,false,pilot),/staging/);
+  assert.throws(()=>outboundManagement(readEnv,false,pilot),/production site profile/);
   assert.throws(()=>outboundManagement(readEnv,true,null),/staging pilot/);
 });
 
@@ -122,7 +122,7 @@ test('general management execution is default-off and pinned to one disposable s
   });
   assert.throws(()=>outboundManagement({...base,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://andrewbaeten.nl'},true,pilot),/staging WordPress origin/);
   assert.throws(()=>outboundManagement({...base,CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'false'},true,pilot),/requires the signed management-read transport/);
-  assert.throws(()=>outboundManagement(base,false,pilot),/staging pilot/);
+  assert.throws(()=>outboundManagement(base,false,pilot),/production site profile/);
   const write={...base,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'true',
     CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'true'};
   assert.deepEqual(outboundManagement(write,true,pilot),{
@@ -140,11 +140,16 @@ test('production management requires a separate exact origin pin and preserves d
     CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED:'true',CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'true',
     CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin};
   assert.throws(()=>outboundManagement(base,true,pilot));
+  const productionProfile={profile:'production-read',origin};
   const opted={...base,CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin};
-  assert.equal(outboundManagement(opted,true,pilot).productionOrigin,origin);
-  assert.equal(outboundManagement(opted,true,pilot).executionWrite,false);
-  for(const value of ['https://other.example.org',origin+'/', 'https://*.example.org','https://test.vroomrijscholen.nl'])
-    assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:value},true,pilot));
-  assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'},true,pilot));
-  assert.throws(()=>outboundManagement(opted,false,pilot));
+  assert.throws(()=>outboundManagement(opted,false,null),/production site profile/);
+  const configured=outboundManagement(opted,false,null,productionProfile);
+  assert.equal(configured.productionOrigin,origin);
+  assert.equal(configured.executionOrigin,origin);
+  assert.equal(configured.executionWrite,false);
+  for(const value of ['https://other.example.org',origin+'/', 'https://*.example.org'])
+    assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:value},false,null,productionProfile));
+  assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://other.example.org'},false,null,productionProfile));
+  assert.throws(()=>outboundManagement({...opted,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'},false,null,productionProfile));
+  assert.throws(()=>outboundManagement(opted,false,null));
 });

@@ -1,11 +1,12 @@
 // Shared opt-in management transport on the existing signed site binding,
 // encryption key, rate limiter and native cron. Inventory and bounded writes
 // retain separate permissions, feature flags and durable job contracts.
-import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {controlPlaneProfile,controlPlaneAudience} from '../control-plane-profile.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys,limitedBody} from './outbound-read-http.mjs';
-import {OUTBOUND_AUDIENCE} from './outbound-read-protocol.mjs';
+import {outboundAudience} from './outbound-read-protocol.mjs';
 import {MANAGEMENT_WRITE_ACTION,dispatchManagementWrite,submitManagementWrite} from './outbound-management-write.mjs';
 import {dispatchManagementExecution,submitManagementExecution} from './outbound-management-execution.mjs';
 import {managementDomainForAction} from './management-execution-policy.mjs';
@@ -43,7 +44,7 @@ const currentJob='EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound
  +' WHERE b.id=j.binding_id AND '+currentGrant+')';
 
 export function managementReadReady(env){
- return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1';
+ return outboundReady(env)&&controlPlaneProfile(env)!==null&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1';
 }
 export const isManagementReadRoute=request=>routes.has(new URL(request.url).pathname);
 
@@ -92,7 +93,8 @@ export function validManagementReadResult(a,data){
 async function selected(env,actor,origin,a){
  if(!managementReadReady(env)||!action(a))throw deny();
  assertReadPrincipal(actor);
- if(actor.tenantId!==STAGING.tenant)throw deny();
+ const profile=controlPlaneProfile(env);
+ if(!profile||actor.tenantId!==profile.tenant)throw deny();
  const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,origin);
  if(sites.length!==1||sites[0].site_url!==origin)throw deny();
  const site=sites[0].site_id,t=now();
@@ -106,7 +108,7 @@ export async function managementReadScopeChallenge(env,actor,origin,a){
  await selected(env,actor,origin,a);
  if(actor.scopes.includes(MANAGEMENT_READ_SCOPE))throw deny();
  return {isError:true,content:[{type:'text',text:'Separate OAuth consent is required for approved WordPress management inventory. No job was created.'}],
-  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href+'", error="insufficient_scope", scope="sites:read '+MANAGEMENT_READ_SCOPE+'"']}};
+  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',controlPlaneProfile(env).resource).href+'", error="insufficient_scope", scope="sites:read '+MANAGEMENT_READ_SCOPE+'"']}};
 }
 export async function managementReadTool(env,actor,origin,a,job){
  assertReadPrincipal(actor);
@@ -137,7 +139,7 @@ export async function managementReadTool(env,actor,origin,a,job){
 }
 export async function handleManagementReadHttp(request,env){
  const u=new URL(request.url),kind=routes.get(u.pathname);
- if(!managementReadReady(env)||!kind||request.method!=='POST'||u.origin!==OUTBOUND_AUDIENCE||u.search||u.hash)return empty(404);
+ if(!managementReadReady(env)||!kind||request.method!=='POST'||u.origin!==outboundAudience(env)||u.search||u.hash)return empty(404);
  const binding=request.headers.get('x-wp-read-binding')??'',sig=request.headers.get('x-wp-read-signature')??'';
  if(!hex(binding)||!/^[A-Za-z0-9_-]{86}$/.test(sig)||request.headers.has('authorization')||request.headers.has('cookie')||
   request.headers.get('content-type')!=='application/json')return empty(403);
@@ -145,9 +147,9 @@ export async function handleManagementReadHttp(request,env){
   if((await env.OUTBOUND_READ_LIMIT.limit({key:'wordpress-outbound-read'}))?.success!==true)return empty(429);
   const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:(['poll','announce'].includes(kind)?32768:2048)),v=JSON.parse(body),t=now(),db=env.REGISTRY;
   const keys=['aud','site','grant','nonce','ts','epoch',...(['poll','announce'].includes(kind)?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
-  if(!exact(v,keys)||v.aud!==OUTBOUND_AUDIENCE||v.grant!==binding||!hex(v.epoch,64)||!hex(v.nonce)||
+  if(!exact(v,keys)||v.aud!==outboundAudience(env)||v.grant!==binding||!hex(v.epoch,64)||!hex(v.nonce)||
    !Number.isSafeInteger(v.ts)||v.ts<t-30||v.ts>t+5)return empty(403);
-  const b=await db.prepare('SELECT public_key FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=?').bind(binding,v.site,STAGING.tenant).first();
+  const b=await db.prepare('SELECT public_key FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=?').bind(binding,v.site,controlPlaneProfile(env).tenant).first();
   if(!b||b.public_key===env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY)return empty(403);
   const pub=await crypto.subtle.importKey('jwk',{kty:'OKP',crv:'Ed25519',x:b.public_key},'Ed25519',false,['verify']);
   const signature=unb64(sig.replace(/-/g,'+').replace(/_/g,'/')+'==');
@@ -157,9 +159,9 @@ export async function handleManagementReadHttp(request,env){
   if(kind==='revoke'){
    const out=await db.batch([
     db.prepare("INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) SELECT id,?,?,0,'[]',?,? FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=? ON CONFLICT(binding_id,epoch) DO UPDATE SET active=0,last_ts=MAX(last_ts,excluded.last_ts) RETURNING epoch")
-     .bind(v.epoch,at,v.ts,id(),binding,v.site,STAGING.tenant),
+     .bind(v.epoch,at,v.ts,id(),binding,v.site,controlPlaneProfile(env).tenant),
     db.prepare("UPDATE central_site_grants SET write_granted=0 WHERE site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND revoked_at IS NULL AND write_granted=1 RETURNING site_id")
-     .bind(binding,v.site,STAGING.tenant,STAGING.tenant,binding,v.site,STAGING.tenant)
+     .bind(binding,v.site,controlPlaneProfile(env).tenant,controlPlaneProfile(env).tenant,binding,v.site,controlPlaneProfile(env).tenant)
    ]);
    return empty(out[0]?.results?.[0]?.epoch===v.epoch?204:403);
   }
@@ -175,11 +177,11 @@ export async function handleManagementReadHttp(request,env){
    const out=await db.batch([
     db.prepare('UPDATE outbound_management_read_grants SET active=0 WHERE binding_id=? AND active=1 AND expires_at<=?').bind(binding,stamp),
     db.prepare("INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) SELECT id,?,?,1,?,?,? FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=? AND NOT EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.active=1 AND g.epoch<>?) ON CONFLICT(binding_id,epoch) DO UPDATE SET actions=excluded.actions,last_ts=excluded.last_ts,attempt=excluded.attempt WHERE active=1 AND expires_at=excluded.expires_at AND excluded.last_ts>last_ts RETURNING epoch")
-     .bind(v.epoch,v.consent_exp,JSON.stringify(v.actions),v.ts,attempt,binding,v.site,STAGING.tenant,binding,v.epoch),
+     .bind(v.epoch,v.consent_exp,JSON.stringify(v.actions),v.ts,attempt,binding,v.site,controlPlaneProfile(env).tenant,binding,v.epoch),
     db.prepare('DELETE FROM outbound_management_read_jobs AS j WHERE binding_id=? AND (expires_at<=? OR (epoch=? AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=? AND NOT EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value=j.action))))')
      .bind(binding,stamp,v.epoch,attempt),
     db.prepare("UPDATE central_site_grants SET write_granted=? WHERE site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND read_granted=1 AND revoked_at IS NULL AND ?=1 AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=?) RETURNING write_granted")
-     .bind(autoWrite?1:0,binding,v.site,STAGING.tenant,STAGING.tenant,binding,v.site,STAGING.tenant,productionBinding?1:0,binding,v.epoch,stamp,stamp-FRESH,attempt),
+     .bind(autoWrite?1:0,binding,v.site,controlPlaneProfile(env).tenant,controlPlaneProfile(env).tenant,binding,v.site,controlPlaneProfile(env).tenant,productionBinding?1:0,binding,v.epoch,stamp,stamp-FRESH,attempt),
     ...(kind==='poll'?[db.prepare("UPDATE outbound_management_read_jobs AS j SET state='leased',lease=?,lease_until=MIN(expires_at,?) WHERE binding_id=? AND epoch=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND "+currentJob+" AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=?) RETURNING id,action,lease_until")
      .bind(lease,deadline,binding,v.epoch,stamp,stamp,stamp,stamp-FRESH,attempt)]:[])
    ]);

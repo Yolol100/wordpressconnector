@@ -25,9 +25,9 @@ export async function challenge(verifier,cryptoProvider=globalThis.crypto){
   if(typeof verifier!=='string'||!PKCE.test(verifier))fail();
   return btoa(String.fromCharCode(...new Uint8Array(await cryptoProvider.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
-export function bindingOf(input,origin,now=Date.now(),allowExpired=false){
+export function bindingOf(input,origin,now=Date.now(),allowExpired=false,tenant=STAGING.tenant){
   if(!exact(input,BINDING_KEYS)||typeof input.site_id!=='string'||!ID.test(input.site_id)||
-      input.tenant_id!==STAGING.tenant||typeof input.subject!=='string'||!/^[1-9][0-9]{2,19}$/.test(input.subject)||
+      input.tenant_id!==tenant||typeof input.subject!=='string'||!/^[1-9][0-9]{2,19}$/.test(input.subject)||
       input.origin!==origin||canonicalSiteOrigin(origin)!==origin||typeof input.challenge_sha256!=='string'||!HEX.test(input.challenge_sha256)||
       !Number.isSafeInteger(input.expires_at)||!Number.isSafeInteger(input.expires_at*1000)||input.expires_at<=0||
       input.expires_at*1000>now+300000||(!allowExpired&&input.expires_at*1000<=now))fail();

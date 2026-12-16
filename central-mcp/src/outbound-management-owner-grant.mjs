@@ -1,7 +1,8 @@
 // Private browser-only central site-write approval. A read token authenticates
 // the pinned owner; it never grants writes. The trusted auth Worker must consume
 // an explicit same-origin, one-use consent form before calling confirm.
-import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {controlPlaneProfile} from '../control-plane-profile.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {managementExecutionReady} from './outbound-management-execution.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
@@ -27,7 +28,7 @@ export function validManagementOwnerSnapshot(s,origin){
 }
 async function current(env,actor,origin){
   assertReadPrincipal(actor);
-  if(!managementOwnerGrantReady(env,origin)||actor.tenantId!==STAGING.tenant||
+  if(!managementOwnerGrantReady(env,origin)||actor.tenantId!==controlPlaneProfile(env)?.tenant||
      actor.tenantId!==env.OUTBOUND_FIRST_TENANT||actor.subject!==env.OUTBOUND_FIRST_OWNER)throw deny();
   const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,origin);
   if(sites.length!==1||sites[0].site_url!==origin)throw deny();

@@ -4,6 +4,7 @@ import {createSiteReadBroker,createPrivateOwnerProofHandler,boundedJson,READ_ING
 import {createWordPressVault} from './wordpress-vault.mjs';
 import {loadAuthorizedSite} from './registry.mjs';
 import {bindingOf,exact,fail,PREPARE_INGRESS,ABORT_INGRESS,WP_TOKEN,PKCE} from './wordpress-oauth-contract.mjs';
+import {readProfile} from './native-read-profile.mjs';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 // Bound pairing ingress independently of the caller; keep vault lifecycle semantics unchanged.
 async function pairingInput(req,limit){
@@ -19,7 +20,7 @@ export function createManagedSiteBroker({registry,vaultDb,key,origin,resolve4,re
   if(!registry||typeof registry.prepare!=='function')fail();
   const assertPending=async(b,signal)=>{
     signal.throwIfAborted();
-    bindingOf(b,origin,now());
+    bindingOf(b,origin,now(),false,readProfile(profile).tenant);
     const row=await registry.prepare(`SELECT s.id AS site_id
       FROM central_sites s JOIN central_pairing_challenges c ON c.site_id=s.id
       WHERE s.id=? AND s.tenant_id=? AND s.canonical_origin=? AND s.status='pending'
