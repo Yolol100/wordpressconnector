@@ -1,14 +1,17 @@
 // Request-time wake-up of the existing, already authorized signed queue.
 // No WordPress credential, alternate executor, redirect, arbitrary URL or new route.
-import {STAGING,STAGING_MANAGEMENT_EXECUTION_ORIGINS} from '../staging-config.mjs';
-import {assertReadPrincipal} from './site-policy.mjs';
+import {STAGING} from '../staging-config.mjs';
+import {canonicalSiteOrigin,assertReadPrincipal} from './site-policy.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
 import {OUTBOUND_AUDIENCE} from './outbound-read-protocol.mjs';
 
 const TABLES=Object.freeze({identity:'outbound_read_jobs',inventory:'outbound_management_read_jobs',
   execution:'outbound_management_execution_jobs',write:'outbound_management_write_jobs'});
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
-const allowed=origin=>STAGING_MANAGEMENT_EXECUTION_ORIGINS.includes(origin);
+// The exact origin comes only from the authenticated, owner-approved binding
+// selected from the registry below. WordPress independently verifies its
+// staging environment, local grant and the signed site/binding tuple.
+const allowed=origin=>{try{return canonicalSiteOrigin(origin)===origin;}catch{return false;}};
 const enc=new TextEncoder();
 const frame=body=>enc.encode('webactueel/wordpress-outbound-read/v1\nwake\n'+body);
 const url64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -22,8 +25,9 @@ export async function makeWakeEnvelope(key,origin,binding,channel,job,t){
 }
 export async function sendWake(key,origin,binding,channel,job,{fetcher=fetch,time=now}={}){
   const {body,signature}=await makeWakeEnvelope(key,origin,binding,channel,job,time());
-  // The existing Worker sets global_fetch_strictly_public. Exact existing staging
-  // allowlist only; no native bearer credential is ever sent on this route.
+  // The existing Worker enforces public-only egress. The destination is the
+  // exact canonical origin of the already approved binding; no bearer credential
+  // is sent, and WordPress independently enforces staging + local owner grant.
   const reply=await fetcher(origin+'/wp-json/webactueel-wordpress-connector/v1/execute',{
     method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/json','x-wpconnector-wake-signature':signature,'cache-control':'no-store'},

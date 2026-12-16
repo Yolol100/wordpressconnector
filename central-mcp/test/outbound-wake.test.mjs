@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeWakeEnvelope,sendWake} from '../src/outbound-wake.mjs';
 import {outboundWake} from '../outbound-pilot-config.mjs';
-import {STAGING_MANAGEMENT_EXECUTION_ORIGINS} from '../staging-config.mjs';
+import {canonicalSiteOrigin} from '../src/site-policy.mjs';
 import {OUTBOUND_AUDIENCE,verifySiteMessage} from '../src/outbound-read-protocol.mjs';
 
-const site=STAGING_MANAGEMENT_EXECUTION_ORIGINS[0],binding='1'.repeat(32),job='2'.repeat(32),t=1720000000;
+const site='https://test.vroomrijscholen.nl',binding='1'.repeat(32),job='2'.repeat(32),t=1720000000;
 const frame=(kind,body)=>new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body);
 const b64=b=>Buffer.from(b).toString('base64url');
 test('immediate wake is opt-in and staging-only',()=>{
@@ -19,7 +19,12 @@ test('only exact signed staging wake with bounded target, fixed path and no nati
   const envelope=await makeWakeEnvelope(key.privateKey,site,binding,'management',job,t);
   assert.deepEqual(JSON.parse(envelope.body),{aud:OUTBOUND_AUDIENCE,site,grant:binding,channel:'management',job,exp:t+15});
   assert.equal(await crypto.subtle.verify('Ed25519',key.publicKey,Buffer.from(envelope.signature,'base64url'),frame('wake',envelope.body)),true);
-  await assert.rejects(makeWakeEnvelope(key.privateKey,'https://other.example.org',binding,'identity',job,t));
+  const other='https://another-approved-site.example.org';
+  const generic=await makeWakeEnvelope(key.privateKey,other,binding,'identity',job,t);
+  assert.equal(JSON.parse(generic.body).site,other);
+  for(const bad of ['http://example.org','https://localhost','https://127.0.0.1','https://example.org:8443','https://example.org/path'])
+    await assert.rejects(makeWakeEnvelope(key.privateKey,bad,binding,'identity',job,t));
+  assert.equal(canonicalSiteOrigin(other),other);
   await assert.rejects(makeWakeEnvelope(key.privateKey,site,binding,'management',null,t));
   await assert.rejects(makeWakeEnvelope(key.privateKey,site,binding,'refresh',job,t));
   let calls=0;
