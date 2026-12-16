@@ -170,7 +170,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
 }
 async function managementConfirm(r){
     if(!managementBrowserReady(env)||!sameOriginManagementPost(r)||r.headers.has('authorization'))no();
-    const form=await readConsentForm(r);
+    const form=await readConsentForm(r,{allowSameOriginNavigation:true});
     if(form.status!==200||!HEX.test(form.handle)||form.decision!=='approve')no();
     await limit();
     const saved=await (await store()).take(form.handle,cookieValue(r),'central');
