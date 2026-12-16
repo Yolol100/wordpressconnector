@@ -315,7 +315,7 @@ final class Settings {
 			$url = add_query_arg( 'site', OutboundLocalAuthorization::origin(), CentralService::staging_issuer() . '/wordpress/outbound-configure/management' );
 			echo '<p class="wpconnector-profile-actions"><a class="button button-primary" href="' . esc_url( $url ) . '" rel="noreferrer">' . esc_html__( 'Beheerverbinding beheren', 'wordpressconnector' ) . '</a></p>';
 		}
-		echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Geavanceerd', 'wordpressconnector' ) . '</summary>';
+		echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Rechten en technische details', 'wordpressconnector' ) . '</summary>';
 		echo '<dl class="wpconnector-metrics">';
 		$metrics = array(
 			array( __( 'Geregistreerd', 'wordpressconnector' ), count( $catalog ) ),
