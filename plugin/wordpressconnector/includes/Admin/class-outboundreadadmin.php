@@ -503,7 +503,7 @@ final class OutboundReadAdmin {
 					return $hosts;
 				};
 				add_filter( 'allowed_redirect_hosts', $allow );
-				$redirected = wp_safe_redirect( $url, 303, 'WordPress Connector' );
+				$redirected  = wp_safe_redirect( $url, 303, 'WordPress Connector' );
 				remove_filter( 'allowed_redirect_hosts', $allow );
 				if ( $redirected ) {
 					exit;
