@@ -389,7 +389,7 @@ try {
   assert.equal(await centralWrite(secondSite),0);
   const stagingApproval=await managementLogin();
   assert.match(stagingApproval.content,/Centrale staging-schrijfrechten/);
-  assert.match(stagingApproval.content,/Centrale schrijfmachtiging toestaan/);
+  assert.match(stagingApproval.content,/Centrale schrijftoegang toestaan/);
   assert.match(stagingApproval.handle,/^[a-f0-9]{64}$/);
   const confirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
     headers:{cookie:stagingApproval.cookie,origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded'},
