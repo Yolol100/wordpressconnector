@@ -406,11 +406,18 @@ try {
   await localPoll(['connector.batch','acf.field_groups'],'announce',announcedAt+2);
   assert.equal(await centralWrite(secondSite),0);
   await localPoll(profile,'announce',announcedAt+3);
+  assert.equal(await centralWrite(secondSite),0);
+  const renewedApproval=await managementLogin();
+  assert.match(renewedApproval.content,/Centrale staging-schrijfrechten/);
+  const renewedConfirm=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
+    headers:{cookie:renewedApproval.cookie,origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({handle:renewedApproval.handle,decision:'approve'})}));
+  assert.equal(renewedConfirm.status,200);
   assert.equal(await centralWrite(secondSite),1);
   await localPoll(profile,'announce',announcedAt+3,403);
   assert.equal(await centralWrite(secondSite),1);
   const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
-  assert.match(status.content,/automatisch/);assert.equal(status.content.includes('<form'),false);
+  assert.match(status.content,/automatisch/);assert.match(status.content,/Centrale schrijftoegang intrekken/);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();
