@@ -29,7 +29,7 @@ $trustedGateIsSafe = static function (string $source): bool {
     foreach (array(
         "on:\n  pull_request_target:\n",
         'name: Required PR Gate',
-        'ref: ${{ github.event.pull_request.base.sha }}',
+        'ref: main',
         'persist-credentials: false',
         'contents: read',
         'actions: read',
@@ -44,7 +44,7 @@ $trustedGateIsSafe = static function (string $source): bool {
     }
     if (1 !== substr_count($source, 'pull_request_target:')
         || 1 !== substr_count($source, 'uses:')
-        || 1 !== substr_count($source, 'ref: ${{ github.event.pull_request.base.sha }}')
+        || 1 !== substr_count($source, 'ref: main')
         || false !== strpos($source, 'secrets.')
         || preg_match('/(?m)^\s*(contents|actions|pull-requests|id-token|checks|statuses):\s*write\s*$/', $source)) {
         return false;
@@ -58,11 +58,11 @@ $trustedGateIsSafe = static function (string $source): bool {
     );
 };
 if (! $trustedGateIsSafe($trustedGate)) {
-    fwrite(STDERR, "Trusted required PR gate lost its base-only read-only execution contract.\n");
+    fwrite(STDERR, "Trusted required PR gate lost its current-main-only read-only execution contract.\n");
     exit(1);
 }
 foreach (array(
-    str_replace('ref: ${{ github.event.pull_request.base.sha }}', 'ref: ${{ github.event.pull_request.head.sha }}', $trustedGate),
+    str_replace('ref: main', 'ref: ${{ github.event.pull_request.head.sha }}', $trustedGate),
     str_replace('contents: read', 'contents: write', $trustedGate),
     str_replace('persist-credentials: false', 'persist-credentials: true', $trustedGate),
     str_replace('run: python3 -B tests/required-pr-gate-tests.py', 'run: bash attacker.sh', $trustedGate),
