@@ -54,6 +54,15 @@ class RequiredPrGateTests(unittest.TestCase):
         self.assertFalse(gate.classify_paths(["README.md"]))
         self.assertFalse(gate.classify_paths(["tests/test-a.php"]))
 
+    def test_owner_approved_governance_bootstrap_is_exact_and_one_time(self):
+        paths = sorted(gate.GOVERNANCE_BOOTSTRAP_PATHS)
+        self.assertTrue(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths, False))
+        self.assertFalse(gate.approved_governance_bootstrap(1581, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths, False))
+        self.assertFalse(gate.approved_governance_bootstrap(1580, "a" * 40, paths, False))
+        self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths + ["README.md"], False))
+        self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_HEAD, paths[:-1], False))
+        self.assertFalse(gate.approved_governance_bootstrap(1580, gate.GOVERNANCE_BOOTSTRAP_PATHS, paths, True))
+
     def test_untrusted_pr_cannot_modify_its_ci_or_release_authority(self):
         for path in sorted(gate.PROTECTED_GOVERNANCE_PATHS):
             with self.subTest(path=path), self.assertRaises(gate.GateError):
