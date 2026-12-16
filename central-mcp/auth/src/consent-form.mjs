@@ -18,8 +18,7 @@ export async function readConsentForm(request, {allowSameOriginNavigation = fals
   else if (mediaType !== 'application/x-www-form-urlencoded') invalidStatus = 415;
   else if (declared !== null && (!/^\d+$/.test(declared) || !Number.isSafeInteger(Number(declared)))) invalidStatus = 400;
   else if (declared !== null && Number(declared) > MAX_BYTES) invalidStatus = 413;
-  else if (request.headers.has('sec-fetch-site') && !verifiedSameOriginNavigation) invalidStatus = 403;
-  else if (fetchMode !== null && fetchMode !== 'navigate' && verifiedSameOriginNavigation) invalidStatus = 403;
+  else if (allowSameOriginNavigation && (request.headers.has('sec-fetch-site') || fetchMode !== null) && !verifiedSameOriginNavigation) invalidStatus = 403;
   else if (!request.body || typeof request.body.getReader !== 'function') invalidStatus = 400;
   if (invalidStatus) {
     await cancelBody(request.body);
