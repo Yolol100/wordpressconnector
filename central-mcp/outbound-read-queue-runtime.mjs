@@ -413,6 +413,9 @@ try {
   assert.match(status.content,/automatisch/);assert.match(status.content,/Centrale schrijftoegang intrekken/);
   await localRevoke();
   assert.equal(await centralWrite(secondSite),0);
+  // Re-establish the independently signed local owner grant before testing
+  // central approval; central approval must never revive a revoked local grant.
+  await localPoll(profile,'announce',announcedAt+4);
   const metadataApproval=await managementLogin();
   const metadataConfirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
     headers:{cookie:metadataApproval.cookie,'sec-fetch-site':'same-origin','sec-fetch-mode':'navigate','content-type':'application/x-www-form-urlencoded'},
