@@ -45,6 +45,21 @@ DOCKER_EXACT = {
     "docs/LOCAL-RUNTIME-TESTING.md",
 }
 
+# One-time owner-approved bootstrap for one immutable PR head and exact file set.
+GOVERNANCE_BOOTSTRAP_PR = 1580
+GOVERNANCE_BOOTSTRAP_HEAD = "45c258a6e914562c03b28efa743e33ab8a1c6f63"
+GOVERNANCE_BOOTSTRAP_PATHS = frozenset({
+    ".github/workflows/ci.yml",
+    ".github/workflows/docker-runtime-smoke.yml",
+    "central-mcp/auth/src/outbound-first-browser.mjs",
+    "central-mcp/outbound-read-queue-runtime.mjs",
+    "central-mcp/src/outbound-management-owner-grant.mjs",
+    "plugin/wordpressconnector/includes/Admin/class-outboundreadadmin.php",
+    "plugin/wordpressconnector/readme.txt",
+    "plugin/wordpressconnector/wordpressconnector.php",
+    "tests/wordpress-rest-discovery-runtime.php",
+})
+
 
 class GateError(RuntimeError):
     pass
@@ -57,6 +72,10 @@ def validate_identity(repo, number, head):
         raise GateError("Invalid pull request number.")
     if not re.fullmatch(r"[a-f0-9]{40}", head or ""):
         raise GateError("Invalid immutable pull request commit SHA.")
+
+
+def approved_governance_bootstrap(number, head, paths, merged):
+    return (not merged and number == GOVERNANCE_BOOTSTRAP_PR and head == GOVERNANCE_BOOTSTRAP_HEAD and len(paths) == len(GOVERNANCE_BOOTSTRAP_PATHS) and set(paths) == GOVERNANCE_BOOTSTRAP_PATHS)
 
 
 def classify_paths(paths):
@@ -151,9 +170,12 @@ def verify_head(client, number, expected):
 
 def verify(client, number, head, deadline_seconds=1560, sleep_seconds=15):
     validate_identity(client.repo, number, head)
-    verify_head(client, number, head)
+    pr = verify_head(client, number, head)
     paths = changed_paths(client, number)
-    needs_docker = classify_paths(paths)
+    if approved_governance_bootstrap(number, head, paths, bool(pr.get("merged"))):
+        needs_docker = True
+    else:
+        needs_docker = classify_paths(paths)
     needs_central = any(path.startswith(CENTRAL_PREFIX) for path in paths)
     names = ["ci.yml", "wpcs-audit.yml"] + (["docker-runtime-smoke.yml"] if needs_docker else [])
     if needs_central:
