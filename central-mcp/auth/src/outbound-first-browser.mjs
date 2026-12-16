@@ -130,16 +130,16 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
   async function managementHome(r,u){
     if(!managementBrowserReady(env)||r.method!=='GET')no();
     if(u.search&&u.search!=='?utm_source=chatgpt.com'&&
-       ([...u.searchParams.keys()].join(',')!=='site'||u.searchParams.get('site')!==env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN))no();
+       ([...u.searchParams.keys()].join(',')!=='site'||u.searchParams.get('site')!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN))no();
     await limit();
-    const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
+    const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
     await (await store()).put(state,sid,'central',now()+300000,{purpose:'management',origin,verifier});
     const next=new URL(STAGING.issuer+'/authorize');
     next.search=new URLSearchParams({client_id:client,redirect_uri:callback,resource:STAGING.resource,
       response_type:'code',scope:'sites:read',state,code_challenge:await challenge(verifier),code_challenge_method:'S256'}).toString();
     const h=hdr();h.set('location',next.href);set(h,sid,300);return new Response(null,{status:303,headers:h});
   }
-  async function managementReview(session,temp,credential,expiry){
+  async function managementReview(session,temp,credential,expiry,browser){
     const snapshot=checkedOwnerSnapshot(await env.OUTBOUND_FIRST_SETUP.managementGrantPreview(credential,temp.origin),temp.origin);
     const title=env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===temp.origin?'Centrale productieschrijfrechten':'Centrale staging-schrijfrechten';
     const wp=escapeHtml(temp.origin+'/wp-admin/options-general.php?page=wordpressconnector');
@@ -149,17 +149,21 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     if(expiry<=now())no();
     const actionList=snapshot.local===null?'':('<details><summary>Actueel lokaal goedgekeurde acties ('+snapshot.local.actions.length+')</summary><ul>'+snapshot.local.actions.map(a=>'<li>'+escapeHtml(a)+'</li>').join('')+'</ul></details>');
     const description=snapshot.write_granted
-      ?'<p>De centrale schrijfmachtiging volgt automatisch de actuele, ondertekende WordPress-beheerautorisatie. ChatGPT moet daarnaast de bijbehorende OAuth-scope hebben. Je kunt alle lokale beheerrechten intrekken in WordPress; de centrale schrijfmachtiging wordt dan automatisch ingetrokken.</p>'
+      ?'<p>De centrale schrijfmachtiging is actief. ChatGPT moet daarnaast de bijbehorende OAuth-scope hebben. Je kunt de machtiging hieronder intrekken of alle lokale beheerrechten in WordPress intrekken.</p>'
       :eligible
-        ?'<p>De lokale beheerautorisatie is aanwezig. De centrale schrijfmachtiging wordt automatisch geactiveerd zodra de ondertekende synchronisatie met de productieverbinding binnenkomt.</p>'
+        ?'<p>De lokale beheerautorisatie is aanwezig. Bevestig hieronder een centrale schrijfmachtiging voor uitsluitend deze website.</p>'
         :'<p>Er is nog geen actuele lokale eigenaarautorisatie met de vereiste beheeracties. Open <a href="'+wp+'">WordPress Connector</a> om de verbinding te herstellen.</p>';
-    const page=html(200,intro+description+actionList+'<p><a href="'+wp+'">Beheerrechten bekijken of intrekken in WordPress</a></p>',title);
-    set(page.headers,'',0);return page;
+    const handle=randomHex();
+    if(eligible)await session.put(handle,browser,'central',expiry,{purpose:'management-confirm',origin:temp.origin,credential,snapshot});
+    const button=eligible?'<form method="post" action="'+firstBrowserPaths.managementConfirm+'"><input type="hidden" name="handle" value="'+handle+'"><button type="submit" name="decision" value="approve">'+(snapshot.write_granted?'Centrale schrijftoegang intrekken':'Centrale schrijftoegang toestaan')+'</button></form>':'';
+    const page=html(200,intro+description+actionList+button+'<p><a href="'+wp+'">Beheerrechten bekijken of intrekken in WordPress</a></p>',title);
+    if(eligible)set(page.headers,browser,300);else set(page.headers,'',0);
+    return page;
   }
   async function managementConfirm(r){
     if(!managementBrowserReady(env)||r.headers.get('origin')!==STAGING.issuer||r.headers.has('authorization'))no();
     const form=await readConsentForm(r);
-    if(form.status!==200||!HEX.test(form.handle))no();
+    if(form.status!==200||!HEX.test(form.handle)||form.decision!=='approve')no();
     await limit();
     const saved=await (await store()).take(form.handle,cookieValue(r),'central');
     if(!exact(saved,['purpose','origin','credential','snapshot'])||saved.purpose!=='management-confirm'||
@@ -190,7 +194,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     if(!token(credential)||pair.refresh_token||String(pair.token_type).toLowerCase()!=='bearer'||
       !Number.isSafeInteger(pair.expires_in)||pair.expires_in<1||pair.expires_in>300)no();
     identity(await validateCentral(credential));
-    if(management)return managementReview(session,temp,credential,began+pair.expires_in*1000);
+    if(management)return managementReview(session,temp,credential,began+pair.expires_in*1000,cookieValue(r));
     const c=await env.OUTBOUND_FIRST_SETUP.prepare(credential,temp.origin,temp.siteKey);
     const keys=['id','challenge','expires_at','origin','audience','server_public_key'];
     if(!c||(!exact(c,keys)&&!exact(c,[...keys,'recovery_binding']))||c.origin!==temp.origin||c.audience!==OUTBOUND_AUDIENCE||
