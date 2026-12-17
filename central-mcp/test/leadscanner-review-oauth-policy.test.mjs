@@ -38,6 +38,7 @@ test('enabled staging accepts only the dedicated client, exact audience and exac
     {resource:STAGING.resource,clientId:CLIENT,scope:[...scopes,'offline_access']},
     {resource:STAGING.resource,clientId:CLIENT,scope:[...scopes,'sites:management-write']},
     {resource:STAGING.resource,clientId:CLIENT,scope:'sites:read leads:commercial-review'},
+    {resource:STAGING.resource,clientId:'another-client',scope:'sites:read leads:commercial-review'},
   ]) assert.equal(p.accept(request),false);
 });
 
@@ -62,11 +63,11 @@ test('review capability cannot be enabled outside the exact staging tenant',()=>
     {ISSUER:'https://attacker.example'},
     {MCP_SERVER_URL:'https://attacker.example/mcp'},
     {TENANT_ID:'other-tenant'},
-    {LEADSCANNER_REVIEW_CLIENT_ID:CLIENT},
     {LEADSCANNER_REVIEW_ENABLED:'true',LEADSCANNER_REVIEW_CLIENT_ID:CLIENT},
     {LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:'not-a-url'},
     {LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:baseEnv.SITE_ENROLLMENT_CLIENT_ID},
   ]) assert.throws(()=>policy({LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:CLIENT,...patch}));
+  assert.throws(()=>policy({LEADSCANNER_REVIEW_CLIENT_ID:CLIENT}));
 });
 
 test('existing WordPress read policy remains unchanged when review is disabled',()=>{

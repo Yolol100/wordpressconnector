@@ -45,10 +45,8 @@ export function leadscannerReviewOAuthPolicy(env, base) {
     const scopes = request?.scope;
     if (enabled && request?.clientId === client &&
         (!Array.isArray(scopes) || !scopes.includes(LEADSCANNER_REVIEW_SCOPE))) return false;
-    if (!Array.isArray(scopes)) {
-      if (typeof scopes === 'string' && scopes.split(/\\s+/).includes(LEADSCANNER_REVIEW_SCOPE)) return false;
-      return base.accept(request);
-    }
+    if (typeof scopes === 'string' && scopes.includes(LEADSCANNER_REVIEW_SCOPE)) return false;
+    if (!Array.isArray(scopes)) return base.accept(request);
     if (!scopes.includes(LEADSCANNER_REVIEW_SCOPE)) return base.accept(request);
     return enabled &&
       request.resource === STAGING.resource &&
