@@ -5,7 +5,17 @@ import {STAGING} from '../../staging-config.mjs';
 import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 
 export const LEADSCANNER_REVIEW_SCOPE = 'leads:commercial-review';
-const CLIENT_ID = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/;
+function validClientId(value) {
+  if (typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !!url.hostname &&
+      !url.username && !url.password && !url.port && !url.search && !url.hash &&
+      url.pathname !== '/' && !url.pathname.includes('\\\\');
+  } catch {
+    return false;
+  }
+}
 
 function exactReviewScope(scope) {
   return Array.isArray(scope) && scope.length === 2 &&
@@ -24,8 +34,7 @@ export function leadscannerReviewOAuthPolicy(env, base) {
         env.ISSUER !== STAGING.issuer ||
         env.MCP_SERVER_URL !== STAGING.resource ||
         env.TENANT_ID !== STAGING.tenant ||
-        typeof client !== 'string' || client.length > 2048 ||
-        !CLIENT_ID.test(client) ||
+        !validClientId(client) ||
         client === env.SITE_ENROLLMENT_CLIENT_ID ||
         client === env.OUTBOUND_FIRST_BROWSER_CLIENT_ID ||
         client === env.SITE_DIRECT_DRAFT_TITLE_CLIENT_ID ||

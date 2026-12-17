@@ -65,6 +65,7 @@ test('review capability cannot be enabled outside the exact staging tenant',()=>
     {TENANT_ID:'other-tenant'},
     {LEADSCANNER_REVIEW_ENABLED:'true',LEADSCANNER_REVIEW_CLIENT_ID:CLIENT},
     {LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:'not-a-url'},
+    {LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:'https://review.example.test/client.json?next=evil'},
     {LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:baseEnv.SITE_ENROLLMENT_CLIENT_ID},
   ]) assert.throws(()=>policy({LEADSCANNER_REVIEW_ENABLED:'1',LEADSCANNER_REVIEW_CLIENT_ID:CLIENT,...patch}));
   assert.throws(()=>policy({LEADSCANNER_REVIEW_CLIENT_ID:CLIENT}));
