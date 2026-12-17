@@ -157,7 +157,12 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
     if(eligible)await session.put(handle,browser,'central',expiry,{purpose:'management-confirm',origin:temp.origin,credential,snapshot});
     const button=eligible?'<form method="post" action="'+firstBrowserPaths.managementConfirm+'"><input type="hidden" name="handle" value="'+handle+'"><button type="submit" name="decision" value="approve">'+(snapshot.write_granted?'Centrale schrijftoegang intrekken':'Centrale schrijftoegang toestaan')+'</button></form>':'';
     const page=html(200,intro+description+actionList+button+'<p><a href="'+wp+'">Beheerrechten bekijken of intrekken in WordPress</a></p>',title);
-    if(eligible)set(page.headers,browser,300);else set(page.headers,'',0);
+    if(eligible){
+      // A browser may send Origin: null with no-referrer on a top-level POST.
+      // On staging send only the origin, never the OAuth callback path or query.
+      if(env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN!==temp.origin)page.headers.set('referrer-policy','strict-origin');
+      set(page.headers,browser,300);
+    }else set(page.headers,'',0);
     return page;
   }
   function sameOriginManagementPost(request){
