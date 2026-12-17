@@ -86,9 +86,21 @@ jobs:
           CENTRAL_STAGING_KV_ID: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
           CENTRAL_STAGING_GITHUB_CLIENT_ID: 'FixtureStagingClient'
           CENTRAL_STAGING_GITHUB_USER_ID: '123456789'
+          CENTRAL_STAGING_LEADSCANNER_REVIEW_ENABLED: 'true'
+          CENTRAL_STAGING_LEADSCANNER_REVIEW_CLIENT_ID: 'https://webactueel-commercial-review-staging.andrew-baeten.workers.dev/oauth/client.json'
         run: |
+          set -euo pipefail
           ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
-          (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision)
+          mkdir -p ../artifacts/auth-staging
+          (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision --outdir ../../artifacts/auth-staging)
+
+      - name: Preserve staging auth bundle for controlled Cloudflare version upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: central-auth-staging-bundle
+          path: artifacts/auth-staging/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify SQLite tenant foreign-key isolation
         run: |
