@@ -11,6 +11,7 @@ const baseEnv={
   ISSUER:STAGING.issuer,
   MCP_SERVER_URL:STAGING.resource,
   TENANT_ID:STAGING.tenant,
+  SITE_ENROLLMENT_CLIENT_ID:"site-enrollment-client-12345",
 };
 const scopes=['sites:read',LEADSCANNER_REVIEW_SCOPE];
 function policy(patch={}) {

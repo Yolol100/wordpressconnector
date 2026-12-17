@@ -2,6 +2,7 @@
 // It deliberately uses a separate OAuth client and a narrow scope; it never
 // reuses WordPress management scopes or changes the default resource policy.
 import {STAGING} from '../../staging-config.mjs';
+import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 
 export const LEADSCANNER_REVIEW_SCOPE = 'leads:commercial-review';
 const CLIENT_ID = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/;
@@ -32,7 +33,8 @@ export function leadscannerReviewOAuthPolicy(env, base) {
         client === env.OUTBOUND_FILE_CANARY_CLIENT_ID ||
         client === env.OUTBOUND_MANAGEMENT_READ_CLIENT_ID ||
         client === env.OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID ||
-        client === env.OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID) {
+        client === env.OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID ||
+        isRetiredEnrollmentClient(env, client)) {
       throw new Error('Unapproved Leadscanner review client');
     }
   } else if (client !== undefined && client !== '') {
@@ -41,9 +43,13 @@ export function leadscannerReviewOAuthPolicy(env, base) {
 
   function accept(request) {
     const scopes = request?.scope;
-    if (!Array.isArray(scopes) || !scopes.includes(LEADSCANNER_REVIEW_SCOPE)) {
+    if (enabled && request?.clientId === client &&
+        (!Array.isArray(scopes) || !scopes.includes(LEADSCANNER_REVIEW_SCOPE))) return false;
+    if (!Array.isArray(scopes)) {
+      if (typeof scopes === 'string' && scopes.split(/\\s+/).includes(LEADSCANNER_REVIEW_SCOPE)) return false;
       return base.accept(request);
     }
+    if (!scopes.includes(LEADSCANNER_REVIEW_SCOPE)) return base.accept(request);
     return enabled &&
       request.resource === STAGING.resource &&
       request.clientId === client &&
