@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.43
+Stable tag: 1.20.44
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,9 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.20.44 =
+* Use the exact reviewed private GitHub Control Plane workflow revision for OIDC authentication. No changes to site permissions.
 
 = 1.20.43 =
 * Simplify the management screen to one primary action; keep revocation available under Advanced and preserve all existing capabilities, authorization boundaries, logging and rollback.
