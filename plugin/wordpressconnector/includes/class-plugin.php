@@ -143,7 +143,7 @@ final class Plugin {
 		( new Settings( $registry ) )->register();
 		( new ElementorJsonExport() )->register();
 		( new ElementorJsonImport() )->register();
-		$rest_controller = new Controller( $runner, new AssetStore() );
+		$rest_controller = new Controller( $runner, new AssetStore(), $registry );
 		$rest_controller->register();
 		( new NativeOAuthServer() )->register();
 		$oauth_resource = new OAuthResourceServer();

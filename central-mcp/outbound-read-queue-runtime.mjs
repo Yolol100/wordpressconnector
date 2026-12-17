@@ -54,7 +54,11 @@ try {
   await assert.rejects(q.enqueue({...actor,subject:'67890'},site,OUTBOUND_ACTION));
   const first=await q.enqueue(actor,site,OUTBOUND_ACTION);
   await assert.rejects(q.enqueue(actor,site,OUTBOUND_ACTION)); // one pending job
-  const p1=await sign('poll',{nonce:nonce()});
+  const wrongTarget=await sign('poll',{nonce:nonce(),target:'f'.repeat(32)});
+  assert.equal(await q.poll(grant,...wrongTarget),null);
+  assert.equal((await get('SELECT state FROM outbound_read_jobs WHERE id=?',first)).state,'queued');
+  t+=1;
+  const p1=await sign('poll',{nonce:nonce(),target:first});
   const candidates=await Promise.all(Array.from({length:5},()=>q.poll(grant,...p1)));
   assert.equal(candidates.filter(Boolean).length,1);
   const j1=JSON.parse(candidates.find(Boolean).body);
@@ -77,7 +81,10 @@ try {
   assert.equal(await q.poll(grant,...idle),null); // An idle replay cannot claim newly queued work.
   assert.equal((await get('SELECT count(*) AS n FROM outbound_read_receipts')).n,receiptCount);
   t+=1;
-  const p2=JSON.parse((await q.poll(grant,...await sign('poll',{nonce:nonce()}))).body);
+  assert.equal(await q.poll(grant,...await sign('poll',{nonce:nonce(),target:first})),null); // Completed target cannot lease the next job.
+  assert.equal((await get('SELECT state FROM outbound_read_jobs WHERE id=?',second)).state,'queued');
+  t+=1;
+  const p2=JSON.parse((await q.poll(grant,...await sign('poll',{nonce:nonce(),target:second}))).body);
   await run('UPDATE central_site_grants SET read_granted=0 WHERE site_id=?',site);
   await run('UPDATE central_site_grants SET read_granted=1 WHERE site_id=?',site);
   await assert.rejects(q.submit(grant,...await sign('result',{job:second,lease:p2.lease,nonce:nonce(),identity:draft})));

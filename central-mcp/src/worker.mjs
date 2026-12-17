@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { AccessDenied } from './site-policy.mjs';
 import { createPrivateEnrollment } from './pairing-challenge.mjs';
 import { outboundReady, outboundConfigurationReady, outboundConfigurationUrl, isOutboundReadRoute, handleOutboundReadHttp, queueTool } from './outbound-read-http.mjs';
+import {wakeQueued,refreshManagement} from './outbound-wake.mjs';
 import { createPrivateOutboundFirstSetup } from './outbound-first-approval.mjs';
 import {fileCanaryReady,fileCanaryTool,fileCanaryScopeChallenge,isFileCanaryRoute,handleFileCanaryHttp} from './outbound-file-canary.mjs';
 import {FILE_CANARY_SCOPE} from './outbound-file-canary-policy.mjs';
@@ -79,7 +80,7 @@ function createServer() {
 
   if (outboundReady(bindings)) {
     server.registerTool('wordpress_site_identity_read_queued', {
-      description: 'Queue an approved read of the WordPress site identity in the central service, or collect its one-use result. Provide exactly one of site_url (the exact HTTPS website root) or site_id (from the approved site list). Collect using the returned site_id and job_id, or the same site_url and job_id. This creates a temporary job or consumes its result; do not retry blindly. Scheduled sites normally pull every 15 minutes, subject to WordPress cron. Pending is not success. Never changes WordPress or reads posts, files or plugins.',
+      description: 'Queue an approved read of the WordPress site identity in the central service, or collect its one-use result. Provide exactly one of site_url (the exact HTTPS website root) or site_id (from the approved site list). Collect using the returned site_id and job_id, or the same site_url and job_id. This creates a temporary job or consumes its result; do not retry blindly. When the staged immediate transport is enabled, it attempts the same signed job immediately. Otherwise the original scheduled poll collects it. Pending is not success. Never changes WordPress or reads posts, files or plugins.',
       annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
       _meta: {securitySchemes:[{type:'oauth2',scopes:[READ_SCOPE]}]},
       inputSchema: {
@@ -88,7 +89,11 @@ function createServer() {
         job_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),
       },
     },async ({site_id,site_url,job_id},context)=>{
-      try{return toolResponse(await queueTool(bindings,requestActor(context),site_id,job_id,site_url));}
+      try{
+        const actor=requestActor(context);
+        const result=await queueTool(bindings,actor,site_id,job_id,site_url);
+        return toolResponse(job_id===undefined?await wakeQueued(bindings,actor,'identity',result,id=>queueTool(bindings,actor,result.site_id,id,undefined)):result);
+      }
       catch{return toolFailure();}
     });
   }
@@ -120,7 +125,9 @@ function createServer() {
       try{
         const actor=requestActor(context);
         if(!actor.scopes.includes(MANAGEMENT_READ_SCOPE))return await managementReadScopeChallenge(bindings,actor,site_url,action);
-        return toolResponse(await managementReadTool(bindings,actor,site_url,action,job_id));
+        if(job_id===undefined)await refreshManagement(bindings,actor,site_url);
+        const result=await managementReadTool(bindings,actor,site_url,action,job_id);
+        return toolResponse(job_id===undefined?await wakeQueued(bindings,actor,'inventory',result,id=>managementReadTool(bindings,actor,site_url,action,id)):result);
       }catch{return toolFailure();}
     });
   }
@@ -142,8 +149,10 @@ function createServer() {
       },async(input,context)=>{
         try{
           const actor=requestActor(context);
+          if(input.job_id===undefined)await refreshManagement(bindings,actor,input.site_url);
           const result=await managementExecutionTool(bindings,actor,domain.key,input,'preview');
-          return result?.isError?result:toolResponse(result);
+          const collected=input.job_id===undefined?await wakeQueued(bindings,actor,'execution',result,id=>managementExecutionTool(bindings,actor,domain.key,{site_url:input.site_url,request_id:input.request_id,job_id:id},'preview')):result;
+          return collected?.isError?collected:toolResponse(collected);
         }catch{return toolFailure();}
       });
     }
@@ -160,8 +169,10 @@ function createServer() {
       },async(input,context)=>{
         try{
           const actor=requestActor(context);
+          if(input.job_id===undefined)await refreshManagement(bindings,actor,input.site_url);
           const result=await managementExecutionTool(bindings,actor,domain.key,input,'apply');
-          return result?.isError?result:toolResponse(result);
+          const collected=input.job_id===undefined?await wakeQueued(bindings,actor,'execution',result,id=>managementExecutionTool(bindings,actor,domain.key,{site_url:input.site_url,request_id:input.request_id,job_id:id},'apply')):result;
+          return collected?.isError?collected:toolResponse(collected);
         }catch{return {isError:true,content:[{type:'text',text:'Management apply was not verified. Inspect the existing request and site state; do not retry automatically.'}]};}
       });
     }
@@ -176,8 +187,11 @@ function createServer() {
         inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
       },async(input,context)=>{
         try{
-          const result=await managementRollbackTool(bindings,requestActor(context),input,domain);
-          return result?.isError?result:toolResponse(result);
+          const actor=requestActor(context);
+          if(input.job_id===undefined)await refreshManagement(bindings,actor,input.site_url);
+          const result=await managementRollbackTool(bindings,actor,input,domain);
+          const collected=input.job_id===undefined?await wakeQueued(bindings,actor,'execution',result,id=>managementRollbackTool(bindings,actor,{site_url:input.site_url,source_job_id:input.source_job_id,job_id:id},domain)):result;
+          return collected?.isError?collected:toolResponse(collected);
         }catch{return toolFailure();}
       });
     }
@@ -195,7 +209,9 @@ function createServer() {
       try{
         const actor=requestActor(context);
         if(!actor.scopes.includes(MANAGEMENT_WRITE_SCOPE))return await managementWriteScopeChallenge(bindings,actor,input.site_url);
-        return toolResponse(await managementWriteTool(bindings,actor,input));
+        if(input.fields!==undefined)await refreshManagement(bindings,actor,input.site_url);
+        const result=await managementWriteTool(bindings,actor,input);
+        return toolResponse(input.fields!==undefined?await wakeQueued(bindings,actor,'write',result,()=>managementWriteTool(bindings,actor,{site_url:input.site_url,request_id:input.request_id})):result);
       }catch{return {isError:true,content:[{type:'text',text:'Management write unavailable. Inspect the existing request before attempting another change.'}]};}
     });
   }

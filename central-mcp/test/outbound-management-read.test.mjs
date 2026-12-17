@@ -52,7 +52,7 @@ test('existing signed connection: separate inventory grant, native action select
  };
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
- const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
+ const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'],target)=>signed('poll',{epoch:e,consent_exp:exp,actions,...(target===undefined?{}:{target})});
  const queue=(a,j)=>managementReadTool(env,actor,origin,a,j);
  const data={items:[{name:'connector.actions',mutation:false,privileged:false,sensitive:false,system_update:false,capability:null,transport_supported:true,approved:true},{name:'post.update',mutation:true,privileged:false,sensitive:false,system_update:false,capability:'edit_posts',transport_supported:false,approved:false}]};
  assert.equal(managementReadReady({...env,OUTBOUND_MANAGEMENT_READ_ENABLED:'0'}),false);
@@ -71,7 +71,9 @@ test('existing signed connection: separate inventory grant, native action select
  assert.equal(first.executed,false);
  await assert.rejects(queue('plugin.list'));
  assert.equal((await send(initial)).status,403);
- const resp=await send(await poll());
+ assert.equal((await send(await poll(epoch,undefined,'f'.repeat(32)))).status,204);
+ assert.equal(get('SELECT state FROM outbound_management_read_jobs WHERE id=?',first.job_id).state,'queued');
+ const resp=await send(await poll(epoch,undefined,first.job_id));
  assert.equal(resp.status,200);
  const body=await resp.text(),j=JSON.parse(body);
  assert.equal(j.job,first.job_id);assert.equal(j.action,'connector.actions');assert.equal(j.epoch,epoch);
@@ -156,13 +158,15 @@ test('existing signed connection: separate inventory grant, native action select
  await assert.rejects(write(update));
  await assert.rejects(write({...update,request_id:'fixture-write-0002'}));
  assert.ok(!get('SELECT ciphertext FROM outbound_management_write_jobs WHERE id=?',w.job_id).ciphertext.includes(update.fields.blogname));
- const dispatch=await send(await poll(epoch2,writeActions));
+ assert.equal((await send(await poll(epoch2,writeActions,'f'.repeat(32)))).status,204);
+ assert.equal((await inspect(update.request_id)).status,'queued');
+ const dispatch=await send(await poll(epoch2,writeActions,w.job_id));
  assert.equal(dispatch.status,200);
  const wbody=await dispatch.text(),wj=JSON.parse(wbody);
  assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(dispatch.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+wbody)));
  assert.equal(wj.job,w.job_id);assert.equal(wj.action,MANAGEMENT_WRITE_ACTION);
  assert.deepEqual(wj.payload,{fields:update.fields,expected_fingerprint:update.expected_fingerprint});
- assert.equal((await send(await poll(epoch2,writeActions))).status,204); // Never re-lease a dispatched mutation.
+ assert.equal((await send(await poll(epoch2,writeActions,w.job_id))).status,204); // Never re-lease a dispatched mutation.
  assert.equal((await inspect(update.request_id)).executed,null);
  const wdata={status:'verified',before_fingerprint:update.expected_fingerprint,after_fingerprint:'e'.repeat(64),recovery_id:'management-write-'+wj.job,fields:update.fields};
  const wreceipt={epoch:epoch2,job:wj.job,lease:wj.lease,action:wj.action,data:wdata};
@@ -247,9 +251,9 @@ for(const production of [false,true])test('signed generic execution binds confir
  };
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
- const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
+ const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'],target)=>signed('poll',{epoch:e,consent_exp:exp,actions,...(target===undefined?{}:{target})});
  const actions=['connector.actions','connector.batch','post.update','user.list','site.identity.update','yoast.snippet.update'];
- const pollNow=()=>sendPromise(poll(epoch,actions));
+ const pollNow=target=>sendPromise(poll(epoch,actions,target));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
  const ops=[{action:'post.update',payload:{id:42,content:'x'.repeat(3000)}}];
@@ -280,7 +284,9 @@ for(const production of [false,true])test('signed generic execution binds confir
  run('UPDATE outbound_management_execution_jobs SET expires_at=? WHERE id=?',stamp()-1,stale.job_id);
  const preview=await read('fixture-preview-001');
  assert.equal(row(stale.job_id).state,'cancelled');
- const signedPreview=await pollNow();
+ assert.equal((await pollNow(sp.job_id)).status,204); // A previous ready preview cannot lease a different request.
+ assert.equal(row(preview.job_id).state,'queued');
+ const signedPreview=await pollNow(preview.job_id);
  assert.equal(signedPreview.status,200);
  const previewBody=await signedPreview.text(),pj=JSON.parse(previewBody);
  assert.ok(Buffer.byteLength(previewBody)>2048);
@@ -328,7 +334,9 @@ for(const production of [false,true])test('signed generic execution binds confir
  assert.ok(row(preview.job_id).payload_ciphertext);
 
  assert.ok(row(apply.job_id).expires_at>clock);
- const dispatch=await pollNow();assert.equal(dispatch.status,200);
+ assert.equal((await pollNow(preview.job_id)).status,204);
+ assert.equal(row(apply.job_id).state,'queued');
+ const dispatch=await pollNow(apply.job_id);assert.equal(dispatch.status,200);
  assert.equal(row(preview.job_id).state,'cancelled');
  assert.equal(row(preview.job_id).payload_ciphertext,null);assert.equal(row(preview.job_id).result_ciphertext,null);
  const aj=await dispatch.json();assert.equal(aj.job,apply.job_id);assert.equal(aj.confirm,true);assert.equal(aj.payload.operations[0].expected_fingerprint,fingerprint);

@@ -127,6 +127,43 @@ final class OutboundReadProtocol {
 	}
 
 	/**
+	 * Validate a request-time wake for the existing signed queue, not a native action.
+	 *
+	 * @param array  $scope Exact active local binding.
+	 * @param string $body Signed JSON.
+	 * @param string $proof Detached central proof.
+	 * @param string $key Pinned central public key.
+	 * @param int    $now Current UNIX time.
+	 * @return array|null
+	 */
+	public static function verify_wake( array $scope, string $body, string $proof, string $key, int $now ): ?array {
+		if ( ! self::scope_valid( $scope ) || strlen( $body ) > 1024 || 32 !== strlen( $key ) ||
+			1 !== preg_match( '/^[a-zA-Z0-9_-]{86}$/D', $proof ) ||
+			! function_exists( 'sodium_crypto_sign_verify_detached' ) || ! function_exists( 'sodium_base642bin' ) ||
+			! function_exists( 'sodium_bin2base64' ) ) {
+			return null;
+		}
+		try {
+			$signature = sodium_base642bin( $proof, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
+		} catch ( \SodiumException $error ) {
+			return null;
+		}
+		if ( 64 !== strlen( $signature ) || self::encode( $signature ) !== $proof ||
+			! sodium_crypto_sign_verify_detached( $signature, self::frame( 'wake', $body ), $key ) ) {
+			return null;
+		}
+		$wake = json_decode( $body, true, 8 );
+		if ( ! is_array( $wake ) || ! self::exact( $wake, array( 'aud', 'site', 'grant', 'channel', 'job', 'exp' ) ) ||
+			$scope['aud'] !== $wake['aud'] || $scope['site'] !== $wake['site'] || $scope['grant'] !== $wake['grant'] ||
+			! in_array( $wake['channel'], array( 'identity', 'management', 'refresh' ), true ) ||
+			( 'refresh' === $wake['channel'] ? null !== $wake['job'] : ! self::hex( $wake['job'] ) ) ||
+			! is_int( $wake['exp'] ) || $wake['exp'] <= $now || $wake['exp'] > $now + 20 ) {
+			return null;
+		}
+		return $wake;
+	}
+
+	/**
 	 * Construct a signed poll or bounded identity result, never an HTTP call.
 	 *
 	 * @param array  $scope Enrollment site and grant.
@@ -141,13 +178,13 @@ final class OutboundReadProtocol {
 			return null;
 		}
 		if ( in_array( $kind, array( 'poll', 'revoke' ), true ) ) {
-			$expected = array( 'nonce' );
+			$expected = 'poll' === $kind && array_key_exists( 'target', $data ) ? array( 'nonce', 'target' ) : array( 'nonce' );
 		} elseif ( 'result' === $kind ) {
 			$expected = array( 'nonce', 'job', 'lease', 'identity' );
 		} else {
 			return null;
 		}
-		if ( ! self::exact( $data, $expected ) || ! self::hex( $data['nonce'] ) ) {
+		if ( ! self::exact( $data, $expected ) || ! self::hex( $data['nonce'] ) || ( isset( $data['target'] ) && ! self::hex( $data['target'] ) ) || ( array_key_exists( 'target', $data ) && null === $data['target'] ) ) {
 			return null;
 		}
 		if ( 'result' === $kind && ( ! self::hex( $data['job'] ) || ! self::hex( $data['lease'] ) ||
