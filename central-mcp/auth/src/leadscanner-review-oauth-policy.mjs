@@ -11,7 +11,7 @@ function validClientId(value) {
     const url = new URL(value);
     return url.protocol === 'https:' && !!url.hostname &&
       !url.username && !url.password && !url.port && !url.search && !url.hash &&
-      url.pathname !== '/' && !url.pathname.includes('\\\\');
+      url.pathname !== '/' && !url.pathname.includes(String.fromCharCode(92));
   } catch {
     return false;
   }

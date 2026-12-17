@@ -17,8 +17,11 @@ export default defineConfig(({mode, isPreview}) => {
   if(reviewFlag!==undefined&&reviewFlag!=='true'&&reviewFlag!=='false')throw new Error('Invalid Leadscanner review switch');
   if(reviewFlag==='true'&&!staging)throw new Error('Leadscanner review capability is staging only');
   const reviewClient=process.env.CENTRAL_STAGING_LEADSCANNER_REVIEW_CLIENT_ID;
-  if(reviewFlag==='true'&&(!reviewClient||!/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~!  const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
-  if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');'()*+,;=:@%/-]+$/.test(reviewClient)))throw new Error('Dedicated Leadscanner review client ID required');
+  let reviewClientUrl;
+  try { if(reviewClient) reviewClientUrl=new URL(reviewClient); } catch { reviewClientUrl=undefined; }
+  if(reviewFlag==='true'&&(!reviewClientUrl||reviewClientUrl.protocol!=='https:'||!reviewClientUrl.hostname||
+    reviewClientUrl.username||reviewClientUrl.password||reviewClientUrl.port||reviewClientUrl.search||
+    reviewClientUrl.hash||reviewClientUrl.pathname==='/'))throw new Error('Dedicated Leadscanner review client ID required');
   if(reviewFlag!=='true'&&reviewClient!==undefined)throw new Error('Leadscanner review client configured while disabled');
   const productionKvId = '9112d5d0c4b34e0ba8e28ae6737506e4';
   const productionClientId = 'Ov23li4w6NyZWDQ5kEa0';
