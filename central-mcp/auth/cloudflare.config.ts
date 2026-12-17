@@ -13,6 +13,13 @@ export default defineConfig(({mode, isPreview}) => {
   const fileCanary = outboundFileCanary(process.env,staging,pilot);
   const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
   if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');
+  const reviewFlag=process.env.CENTRAL_STAGING_LEADSCANNER_REVIEW_ENABLED;
+  if(reviewFlag!==undefined&&reviewFlag!=='true'&&reviewFlag!=='false')throw new Error('Invalid Leadscanner review switch');
+  if(reviewFlag==='true'&&!staging)throw new Error('Leadscanner review capability is staging only');
+  const reviewClient=process.env.CENTRAL_STAGING_LEADSCANNER_REVIEW_CLIENT_ID;
+  if(reviewFlag==='true'&&(!reviewClient||!/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~!  const hostingEnabled = process.env.CENTRAL_STAGING_HOSTING_RESOURCE_ENABLED === 'true';
+  if(hostingEnabled&&!staging)throw new Error('Hosting resource is staging only');'()*+,;=:@%/-]+$/.test(reviewClient)))throw new Error('Dedicated Leadscanner review client ID required');
+  if(reviewFlag!=='true'&&reviewClient!==undefined)throw new Error('Leadscanner review client configured while disabled');
   const productionKvId = '9112d5d0c4b34e0ba8e28ae6737506e4';
   const productionClientId = 'Ov23li4w6NyZWDQ5kEa0';
   const selected = staging ? stagingAuth(process.env, productionKvId, productionClientId) : {
@@ -76,6 +83,7 @@ export default defineConfig(({mode, isPreview}) => {
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
       DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
       ...(hostingEnabled?{HMP_ENABLE_HOSTING_RESOURCE:bindings.text('true'),HMP_HOSTING_RESOURCE:bindings.text(HOSTING_STAGING_RESOURCE)}:{}),
+      ...(reviewFlag==='true'?{LEADSCANNER_REVIEW_ENABLED:bindings.text('1'),LEADSCANNER_REVIEW_CLIENT_ID:bindings.text(reviewClient)}:{}),
       TENANT_ID: bindings.text(staging ? STAGING.tenant : 'team-webactueel'),
       GITHUB_ALLOWED_USER_ID: bindings.text(selected.userId),
       GITHUB_CLIENT_ID: bindings.text(selected.clientId),

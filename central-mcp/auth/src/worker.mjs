@@ -17,10 +17,11 @@ import {boundedJson} from '../../src/site-read-broker.mjs';
 import {STAGING} from '../../staging-config.mjs';
 import {hostingResourcePolicy} from './hosting-resource-policy.mjs';
 import {directTitleOAuthPolicy} from './direct-title-oauth-policy.mjs';
+import {leadscannerReviewOAuthPolicy,LEADSCANNER_REVIEW_SCOPE} from './leadscanner-review-oauth-policy.mjs';
 import {isRetiredEnrollmentClient} from './enrollment-client-retirement.mjs';
 
 const hostingPolicy=hostingResourcePolicy(workerBindings);
-const resourcePolicy=directTitleOAuthPolicy(workerBindings,hostingPolicy);
+const resourcePolicy=leadscannerReviewOAuthPolicy(workerBindings,directTitleOAuthPolicy(workerBindings,hostingPolicy));
 
 const provider = new OAuthAuthorizationServer({
   issuer: workerBindings.ISSUER,
@@ -44,6 +45,17 @@ const provider = new OAuthAuthorizationServer({
         resource!==STAGING.resource||!Array.isArray(scope)||scope.length!==1||scope[0]!==READ_SCOPE||
         !Array.isArray(requestedScope)||requestedScope.length!==1||requestedScope[0]!==READ_SCOPE){
         throw new OAuthError('invalid_grant',{description:'Enrollment grant unavailable'});
+      }
+      return {accessTokenTTL:300,refreshTokenTTL:0};
+    }
+    const reviewClient=env?.LEADSCANNER_REVIEW_CLIENT_ID;
+    if(typeof reviewClient==='string'&&reviewClient&&
+      (clientId===reviewClient||subjectClientId===reviewClient)){
+      if(env.LEADSCANNER_REVIEW_ENABLED!=='1'||grantType!=='authorization_code'||
+        clientId!==reviewClient||subjectClientId!==reviewClient||resource!==STAGING.resource||
+        !Array.isArray(scope)||scope.length!==2||!scope.includes(READ_SCOPE)||!scope.includes(LEADSCANNER_REVIEW_SCOPE)||
+        !Array.isArray(requestedScope)||requestedScope.length!==2||!requestedScope.includes(READ_SCOPE)||!requestedScope.includes(LEADSCANNER_REVIEW_SCOPE)){
+        throw new OAuthError('invalid_grant',{description:'Commercial review grant unavailable'});
       }
       return {accessTokenTTL:300,refreshTokenTTL:0};
     }
@@ -87,6 +99,7 @@ function consentPage(details, authRequest, handle,site,purpose) {
     ...(authRequest.scope.includes('sites:management-execution')?['<p>Allows domain-scoped previews and signed native connector.batch jobs only after the exact WordPress administrator has separately approved each action. Every mutation must pass the native Runner policy, fingerprint check and recovery contract. General execution remains disabled unless the staging feature flags are enabled.</p>']:[]),
     ...(authRequest.scope.includes('sites:management-sensitive')?['<p>Allows access to sensitive action classes only where the local WordPress owner grant and the site-side sensitive-data policy also permit them. User, customer, order and other sensitive records are not enabled by this OAuth scope alone.</p>']:[]),
     ...(authRequest.scope.includes('sites:management-system-updates')?['<p>Allows system-update action classes only with separate site-side update policy, explicit owner selection and per-action confirmation. It does not enable production deployment or bypass WordPress capabilities.</p>']:[]),
+    ...(authRequest.scope.includes(LEADSCANNER_REVIEW_SCOPE)?['<p>Allows the Webactueel owner to review an evidence-backed potential service fit for a verified business. It does not grant WordPress access, CRM write permission, or permission to contact a business.</p>']:[]),
     '<form method="post" action="/authorize">',
     '<input type="hidden" name="handle" value="', escapeHtml(handle), '">',
     '<button type="submit" name="decision" value="approve">Approve and sign in with GitHub</button>',
