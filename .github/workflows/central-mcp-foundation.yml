@@ -92,7 +92,20 @@ jobs:
           set -euo pipefail
           ./node_modules/.bin/cf deploy --mode staging --dry-run --no-provision
           mkdir -p ../artifacts/auth-staging
-          (cd auth && ../node_modules/.bin/cf deploy --mode staging --dry-run --no-provision --outdir ../../artifacts/auth-staging)
+          (
+            cd auth
+            cat > wrangler.build.jsonc <<'JSON'
+          {
+            "$schema": "node_modules/wrangler/config-schema.json",
+            "name": "webactueel-central-auth-staging-build",
+            "main": "src/worker.mjs",
+            "compatibility_date": "2026-11-22",
+            "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"]
+          }
+          JSON
+            trap 'rm -f wrangler.build.jsonc' EXIT
+            ../node_modules/.bin/wrangler deploy --config wrangler.build.jsonc --dry-run --outdir ../../artifacts/auth-staging
+          )
 
       - name: Preserve staging auth bundle for controlled Cloudflare version upload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
