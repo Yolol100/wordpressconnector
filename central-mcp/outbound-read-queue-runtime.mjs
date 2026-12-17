@@ -364,12 +364,15 @@ try {
     assert.equal(await outboundConsentOrigin(envBrowser,web('/authorize',{headers:{cookie}}),state),secondOrigin);
     const page=await ctrl.fetch(web(firstBrowserPaths.callback+'?'+new URLSearchParams({state,code:'fixture-code-1234'}),{headers:{cookie}}));
     assert.equal(page.status,200);const content=await page.text();assert(!content.includes(temporary));
-    return {content,cookie:page.headers.get('set-cookie').split(';')[0],handle:content.match(/name="handle" value="([a-f0-9]{64})"/)?.[1]};
+    return {content,referrerPolicy:page.headers.get('referrer-policy'),cookie:page.headers.get('set-cookie').split(';')[0],handle:content.match(/name="handle" value="([a-f0-9]{64})"/)?.[1]};
   };
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(pilotOrigin)))).status,403);
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)+'&site='+encodeURIComponent(pilotOrigin)))).status,403);
   assert.equal((await ctrl.fetch(web(firstBrowserPaths.management+'?site='+encodeURIComponent(secondOrigin)))).status,303);
-  assert.equal((await managementLogin()).handle,undefined);assert.equal(await centralWrite(secondSite),0);
+  const unavailable=await managementLogin();
+  assert.equal(unavailable.handle,undefined);
+  assert.equal(unavailable.referrerPolicy,'no-referrer');
+  assert.equal(await centralWrite(secondSite),0);
   await assert.rejects(setup.managementGrantPreview(temporary,pilotOrigin));
   let epoch='e'.repeat(64),expiry=Math.floor(Date.now()/1000)+3600;
   const localPoll=async (actions,kind='poll',ts=Math.floor(Date.now()/1000),expected=204)=>{
@@ -389,6 +392,7 @@ try {
   assert.equal(await centralWrite(secondSite),0);
   const stagingApproval=await managementLogin();
   assert.match(stagingApproval.content,/Centrale staging-schrijfrechten/);
+  assert.equal(stagingApproval.referrerPolicy,'strict-origin');
   assert.match(stagingApproval.content,/Centrale schrijftoegang toestaan/);
   assert.match(stagingApproval.handle,/^[a-f0-9]{64}$/);
   const confirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
