@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "ok": true,
+    "request_id": "a4f9c2e17b6d4a0f9e8d7c6b5a432110",
+    "action": "connector.update.check",
+    "dry_run": true,
+    "completed_at_gmt": "2026-12-18T06:36:05+00:00",
+    "public_repository_mode": true,
+    "full_result_persisted": false,
+    "current_version": "1.20.44",
+    "latest_version": "1.20.44",
+    "update_available": false,
+    "readback_verified": null
+}
