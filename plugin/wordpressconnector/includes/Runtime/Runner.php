@@ -665,7 +665,9 @@ final class Runner {
 			if ( ! empty( $audit_key ) && ! empty( $audit_created ) ) {
 				$event['result'] = $execution_started ? 'unknown' : 'blocked_before_execution';
 				if ( 'pending' === $event['recovery'] ) {
-					$event['recovery'] = ! empty( $compensation[0]['ok'] ) && ! empty( $compensation[0]['result']['readback_verified'] ) && $this->management_health() ? 'restored' : 'unknown';
+					// A rollback handler's self-reported success is not independent proof.
+					$event['recovery'] = 1 === count( $compensation ) && ! empty( $compensation[0]['ok'] ) &&
+						$this->verify_management_restore_readback( $rollbacks[0] ?? array(), $context ) ? 'restored' : 'unknown';
 				}
 				if ( ! update_option( $audit_key, $event, false ) ) {
 					throw new RuntimeException( 'Management failure audit could not be persisted.', 0, $error );
@@ -693,6 +695,39 @@ final class Runner {
 			);
 		}
 		return $output;
+	}
+
+	/**
+	 * Independently inspect the restored state rather than trusting the write receipt.
+	 * Only the currently approved Additional CSS recovery has an inspection contract.
+	 *
+	 * @param array $rollback Recorded compensating operation.
+	 * @param array $context  Authorized execution context.
+	 * @return bool Whether an independent registry read matches the saved baseline.
+	 */
+	private function verify_management_restore_readback( array $rollback, array $context ): bool {
+		if ( 'custom_css.update' !== ( $rollback['action'] ?? null ) ||
+			! is_array( $rollback['payload'] ?? null ) ||
+			! is_string( $rollback['payload']['stylesheet'] ?? null ) ||
+			! is_string( $rollback['payload']['css'] ?? null ) ) {
+			return false;
+		}
+		try {
+			$expected = $rollback['payload'];
+			$observed = $this->registry->execute(
+				'custom_css.inspect',
+				array( 'stylesheet' => $expected['stylesheet'] ),
+				array_merge( $context, array( 'dry_run' => true, 'confirm' => false ) )
+			);
+			$snapshot = $observed['custom_css'] ?? null;
+			return is_array( $snapshot ) &&
+				( $snapshot['stylesheet'] ?? null ) === $expected['stylesheet'] &&
+				( $snapshot['css'] ?? null ) === $expected['css'] &&
+				is_string( $observed['fingerprint'] ?? null ) &&
+				hash_equals( Fingerprint::make( $snapshot ), $observed['fingerprint'] );
+		} catch ( Throwable $error ) {
+			return false;
+		}
 	}
 
 	/**
