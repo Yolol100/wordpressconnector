@@ -1,4 +1,5 @@
 name: WordPress Coding Standards Audit
+# PHPCBF trigger: execute the automatic Runner.php fixer before the full scan.
 
 on:
   pull_request:
