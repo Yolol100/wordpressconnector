@@ -562,15 +562,18 @@ final class Runner {
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
 						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
 						if ( ! is_array( $probe['before'] ?? null ) ||
 							( 'site.identity.update' === $action
 								? ! $this->valid_management_identity_snapshot( $probe['before'] )
-								: ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-									! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ||
+								: ( 'yoast.snippet.update' === $action
+									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
+										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
+									: ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
+										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
@@ -579,6 +582,9 @@ final class Runner {
 							$restore_payload                               = array();
 							$restore_payload['fields']                     = $probe['before'];
 							$restore_payload['expected_after_fingerprint'] = Fingerprint::make( $probe['after'] );
+						} elseif ( 'yoast.snippet.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
 						} else {
 							$restore_action  = 'custom_css.update';
 							$restore_payload = array(
@@ -734,31 +740,42 @@ final class Runner {
 	 * @return bool Whether an independent registry read matches the saved baseline.
 	 */
 	private function verify_management_restore_readback( array $rollback, array $context ): bool {
-		if ( 'custom_css.update' !== ( $rollback['action'] ?? null ) ||
-			! is_array( $rollback['payload'] ?? null ) ||
-			! is_string( $rollback['payload']['stylesheet'] ?? null ) ||
-			! is_string( $rollback['payload']['css'] ?? null ) ) {
+		if ( ! is_array( $rollback['payload'] ?? null ) ) {
 			return false;
 		}
 		try {
 			$expected = $rollback['payload'];
-			$observed = $this->registry->execute(
-				'custom_css.inspect',
-				array( 'stylesheet' => $expected['stylesheet'] ),
-				array_merge(
-					$context,
-					array(
-						'dry_run' => true,
-						'confirm' => false,
-					)
+			$read_context = array_merge(
+				$context,
+				array(
+					'dry_run' => true,
+					'confirm' => false,
 				)
 			);
-			$snapshot = $observed['custom_css'] ?? null;
-			return is_array( $snapshot ) &&
-				( $snapshot['stylesheet'] ?? null ) === $expected['stylesheet'] &&
-				( $snapshot['css'] ?? null ) === $expected['css'] &&
-				is_string( $observed['fingerprint'] ?? null ) &&
-				hash_equals( Fingerprint::make( $snapshot ), $observed['fingerprint'] );
+			if ( 'custom_css.update' === ( $rollback['action'] ?? null ) &&
+				is_string( $expected['stylesheet'] ?? null ) && is_string( $expected['css'] ?? null ) ) {
+				$observed = $this->registry->execute( 'custom_css.inspect', array( 'stylesheet' => $expected['stylesheet'] ), $read_context );
+				$snapshot = $observed['custom_css'] ?? null;
+				return is_array( $snapshot ) && ( $snapshot['stylesheet'] ?? null ) === $expected['stylesheet'] &&
+					( $snapshot['css'] ?? null ) === $expected['css'] && is_string( $observed['fingerprint'] ?? null ) &&
+					hash_equals( Fingerprint::make( $snapshot ), $observed['fingerprint'] );
+			}
+			if ( 'yoast.snippet.restore' === ( $rollback['action'] ?? null ) && is_int( $expected['id'] ?? null ) &&
+				is_array( $expected['fields'] ?? null ) && is_string( $expected['expected_after_fingerprint'] ?? null ) ) {
+				$observed = $this->registry->execute( 'yoast.snippet.inspect', array( 'id' => $expected['id'] ), $read_context );
+				$fields   = $observed['fields'] ?? null;
+				if ( ! is_array( $fields ) || ! is_string( $observed['fingerprint'] ?? null ) ||
+					! hash_equals( $expected['expected_after_fingerprint'], $observed['fingerprint'] ) ) {
+					return false;
+				}
+				foreach ( $expected['fields'] as $key => $value ) {
+					if ( ! array_key_exists( $key, $fields ) || $fields[ $key ] !== $value ) {
+						return false;
+					}
+				}
+				return true;
+			}
+			return false;
 		} catch ( Throwable $error ) {
 			return false;
 		}
