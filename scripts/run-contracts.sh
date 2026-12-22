@@ -35,6 +35,7 @@ run_php tests/outbound-read-protocol-contract.php
 run_php tests/outbound-file-canary-contract.php
 run_php tests/outbound-management-authorization-contract.php
 run_php tests/outbound-management-execution-contract.php
+run_php tests/management-audit-contract.php
 run_php tests/outbound-read-enrollment-contract.php
 run_php tests/outbound-read-enrollment-contract.php --opt-out
 run_php tests/outbound-one-click-contract.php
@@ -169,3 +170,4 @@ run_php tests/single-plugin-contract.php
 if command -v pwsh >/dev/null 2>&1; then
   pwsh -NoProfile -NonInteractive -File tests/local-docker-runner-preflight.ps1
 fi
+
