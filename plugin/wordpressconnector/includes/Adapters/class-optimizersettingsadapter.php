@@ -232,8 +232,17 @@ final class OptimizerSettingsAdapter {
 		if ( 'ewww' === $provider ) {
 			$this->assert_ewww_write_capability();
 		}
+		$expected_state = $current;
+		if ( true === $payload['exists'] ) {
+			$expected_state[ $key ] = $payload['value'];
+		} else {
+			unset( $expected_state[ $key ] );
+		}
 		$this->write( $provider, $current, $key, $payload['value'] ?? null, $payload['exists'] );
 		$readback = $this->state( $provider );
+		if ( $readback !== $expected_state ) {
+			throw new RuntimeException( 'Optimizer rollback changed an unrelated setting or failed full-state readback.' );
+		}
 		if ( true === $payload['exists'] ) {
 			if ( ! array_key_exists( $key, $readback )
 			|| $readback[ $key ] !== $payload['value'] ) {
