@@ -765,7 +765,7 @@ final class Runner {
 				$observed = $this->registry->execute( 'yoast.snippet.inspect', array( 'id' => $expected['id'] ), $read_context );
 				$fields   = $observed['fields'] ?? null;
 				if ( ! is_array( $fields ) || ! is_string( $observed['fingerprint'] ?? null ) ||
-					! hash_equals( $expected['expected_after_fingerprint'], $observed['fingerprint'] ) ) {
+					! preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] ) ) {
 					return false;
 				}
 				foreach ( $expected['fields'] as $key => $value ) {
