@@ -370,12 +370,19 @@ final class Runner {
 		wp_cache_delete( $key, 'options' );
 		$event = get_option( $key, false );
 		if ( ! is_array( $event ) ) {
-			return;
+			throw new RuntimeException( 'Management audit reservation is missing; execution outcome cannot be certified.' );
 		}
+		$after             = Fingerprint::make( $result );
 		$event['result']   = $status;
-		$event['after']    = Fingerprint::make( $result );
+		$event['after']    = $after;
 		$event['recovery'] = $recovery;
 		update_option( $key, $event, false );
+		wp_cache_delete( $key, 'options' );
+		$stored = get_option( $key, false );
+		if ( ! is_array( $stored ) || ( $stored['result'] ?? null ) !== $status ||
+			( $stored['after'] ?? null ) !== $after || ( $stored['recovery'] ?? null ) !== $recovery ) {
+			throw new RuntimeException( 'Management audit completion could not be read back; execution outcome remains uncertified.' );
+		}
 	}
 
 	/**
