@@ -576,10 +576,9 @@ final class Runner {
 						}
 						if ( 'site.identity.update' === $action ) {
 							$restore_action  = 'site.identity.restore';
-							$restore_payload = array(
-								'fields'                     => $probe['before'],
-								'expected_after_fingerprint' => Fingerprint::make( $probe['after'] ),
-							);
+							$restore_payload                                      = array();
+							$restore_payload['fields']                            = $probe['before'];
+							$restore_payload['expected_after_fingerprint']        = Fingerprint::make( $probe['after'] );
 						} else {
 							$restore_action  = 'custom_css.update';
 							$restore_payload = array(
