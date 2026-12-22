@@ -680,7 +680,7 @@ final class Runner {
 						$this->management_health() ? 'restored' : 'unknown';
 				}
 				if ( ! update_option( $audit_key, $event, false ) ) {
-					throw new RuntimeException( esc_html( 'Management failure audit could not be persisted.' ), 0, $error );
+					throw new RuntimeException( 'Management failure audit could not be persisted.' );
 				}
 				$this->verify_batch_audit( $audit_key, $event );
 			}
@@ -742,12 +742,12 @@ final class Runner {
 				'custom_css.inspect',
 				array( 'stylesheet' => $expected['stylesheet'] ),
 				array_merge(
-				$context,
-				array(
-					'dry_run' => true,
-					'confirm' => false,
+					$context,
+					array(
+						'dry_run' => true,
+						'confirm' => false,
+					)
 				)
-			)
 			);
 			$snapshot = $observed['custom_css'] ?? null;
 			return is_array( $snapshot ) &&
