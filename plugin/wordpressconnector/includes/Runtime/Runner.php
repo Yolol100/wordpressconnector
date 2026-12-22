@@ -667,7 +667,8 @@ final class Runner {
 				if ( 'pending' === $event['recovery'] ) {
 					// A rollback handler's self-reported success is not independent proof.
 					$event['recovery'] = 1 === count( $compensation ) && ! empty( $compensation[0]['ok'] ) &&
-						$this->verify_management_restore_readback( $rollbacks[0] ?? array(), $context ) ? 'restored' : 'unknown';
+						$this->verify_management_restore_readback( $rollbacks[0] ?? array(), $context ) &&
+						$this->management_health() ? 'restored' : 'unknown';
 				}
 				if ( ! update_option( $audit_key, $event, false ) ) {
 					throw new RuntimeException( 'Management failure audit could not be persisted.', 0, $error );
