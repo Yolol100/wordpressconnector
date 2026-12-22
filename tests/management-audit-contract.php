@@ -40,6 +40,8 @@ $runnerClass = new ReflectionClass( Runner::class );
 $runner      = $runnerClass->newInstanceWithoutConstructor();
 $begin       = $runnerClass->getMethod( 'begin_management_audit' );
 $finish      = $runnerClass->getMethod( 'finish_management_audit' );
+$begin->setAccessible( true );
+$finish->setAccessible( true );
 $request     = Request::fromArray( array(
 	'version'   => 1,
 	'request_id'=> 'audit-request-0001',

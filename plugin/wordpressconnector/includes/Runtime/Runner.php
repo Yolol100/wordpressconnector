@@ -170,7 +170,7 @@ final class Runner {
 							'idempotent_replay'    => true,
 							'original_result_hash' => $existing['result_hash'] ?? null,
 						),
-					array( 'request_fingerprint' => $request_fingerprint )
+						array( 'request_fingerprint' => $request_fingerprint )
 					);
 					$this->finish_management_audit( $management_audit_key, 'replayed', $result, 'unknown' );
 					return $result;
