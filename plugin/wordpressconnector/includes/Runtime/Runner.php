@@ -560,14 +560,18 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.site_representation|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.site_representation|gtranslate\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
 						if ( ! is_array( $probe['before'] ?? null ) ||
-							( 'yoast.site_representation.update' === $action
+							( 'gtranslate.settings.update' === $action
+								? ( ! is_array( $probe['fields'] ?? null ) || ! is_array( $probe['_rollback'] ?? null ) ||
+									'gtranslate.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
+									! is_array( $probe['_rollback']['payload']['previous_fields'] ?? null ) )
+								: ( 'yoast.site_representation.update' === $action
 								? ( array_keys( $probe['before'] ) !== array( 'company_or_person', 'company_name', 'company_logo', 'company_logo_id', 'company_logo_meta', 'org_description' ) ||
 									! is_array( $probe['after'] ?? null ) || array_keys( $probe['after'] ) !== array_keys( $probe['before'] ) ||
 									! is_string( $probe['_current_fingerprint'] ?? null ) )
@@ -577,11 +581,14 @@ final class Runner {
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
 									: ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ||
+										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
-						if ( 'yoast.site_representation.update' === $action ) {
+						if ( 'gtranslate.settings.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'yoast.site_representation.update' === $action ) {
 							$restore_action  = 'yoast.site_representation.restore';
 							$restore_payload = array(
 								'fields' => $probe['before'],
@@ -763,6 +770,22 @@ final class Runner {
 					'confirm' => false,
 				)
 			);
+			if ( 'gtranslate.settings.restore' === ( $rollback['action'] ?? null ) &&
+				is_array( $expected['previous_fields'] ?? null ) && is_string( $expected['expected_after_fingerprint'] ?? null ) ) {
+				$observed = $this->registry->execute( 'gtranslate.settings.inspect', array(), $read_context );
+				$fields   = $observed['fields'] ?? null;
+				if ( ! is_array( $fields ) ) {
+					return false;
+				}
+				foreach ( $expected['previous_fields'] as $key => $entry ) {
+					if ( ! is_array( $entry ) || ! is_bool( $entry['exists'] ?? null ) ||
+						( $entry['exists'] && ( ! array_key_exists( 'value', $entry ) || ( $fields[ $key ] ?? null ) !== $entry['value'] ) ) ||
+						( ! $entry['exists'] && array_key_exists( $key, $fields ) && null !== $fields[ $key ] ) ) {
+						return false;
+					}
+				}
+				return is_string( $observed['fingerprint'] ?? null ) && preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
+			}
 			if ( 'yoast.site_representation.restore' === ( $rollback['action'] ?? null ) &&
 				is_array( $expected['fields'] ?? null ) && is_string( $expected['expected_after_fingerprint'] ?? null ) ) {
 				$observed = $this->registry->execute( 'yoast.site_representation.inspect', array(), $read_context );

@@ -22,6 +22,7 @@ final class Policy {
 		'site.identity.update'             => 'site.identity.restore',
 		'yoast.snippet.update'             => 'yoast.snippet.restore',
 		'yoast.site_representation.update' => 'yoast.site_representation.restore',
+		'gtranslate.settings.update'        => 'gtranslate.settings.restore',
 	);
 
 	use PolicyMethods {
