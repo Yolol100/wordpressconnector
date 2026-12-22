@@ -362,6 +362,7 @@ final class Runner {
 	 * @param string $status Bounded outcome label.
 	 * @param array  $result Sanitized Connector result envelope.
 	 * @param string $recovery Bounded recovery status.
+	 * @throws RuntimeException When the reserved event cannot be persisted and verified.
 	 */
 	private function finish_management_audit( string $key, string $status, array $result, string $recovery ): void {
 		if ( '' === $key ) {
