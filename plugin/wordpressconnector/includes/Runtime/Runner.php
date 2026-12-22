@@ -734,6 +734,7 @@ final class Runner {
 	/**
 	 * Independently inspect the restored state rather than trusting the write receipt.
 	 * Only the currently approved Additional CSS recovery has an inspection contract.
+	 * Yoast recovery is independently inspected against its exact restored fields.
 	 *
 	 * @param array $rollback Recorded compensating operation.
 	 * @param array $context  Authorized execution context.
