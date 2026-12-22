@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 19725)
-Total output lines: 1750
-
 <?php
 /**
  * Provides Runner behavior for connector request processing.
@@ -173,7 +170,7 @@ final class Runner {
 							'idempotent_replay'    => true,
 							'original_result_hash' => $existing['result_hash'] ?? null,
 						),
-						array( 'request_fingerprint' => $request_fingerprint )
+					array( 'request_fingerprint' => $request_fingerprint )
 					);
 					$this->finish_management_audit( $management_audit_key, 'replayed', $result, 'unknown' );
 					return $result;
@@ -329,7 +326,7 @@ final class Runner {
 		}
 		$attempt = bin2hex( random_bytes( 16 ) );
 		$key     = 'wpconnector_event_' . hash( 'sha256', $request->id() . ':' . $request->action() . ':' . $attempt );
-		$event = array(
+		$event   = array(
 			'time'     => time(),
 			'site'     => function_exists( 'get_current_blog_id' ) ? get_current_blog_id() : 1,
 			'user'     => function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0,
@@ -724,7 +721,388 @@ final class Runner {
 		$request_id = isset( $payload['request_id'] ) ? (string) $payload['request_id'] : '';
 		if ( ! preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]{7,99}\z/', $request_id ) ) {
 			throw new RuntimeException( 'rollback requires a valid payload.request_id.' );
-…4725 tokens truncated…s'
+		}
+		$record = $this->snapshots->getRecord( $request_id );
+		if ( ! $record || empty( $record['rollback'] ) || ! is_array( $record['rollback'] ) ) {
+			throw new RuntimeException( 'Rollback snapshot was not found.' );
+		}
+		$rollback = $record['rollback'];
+		if ( ! empty( $context['management_rollback'] ) ) {
+			// Restore only the recorded action named in the signed job.
+			$source_action   = $context['management_rollback_action'] ?? 'site.identity.update';
+			$restore_action  = is_string( $source_action ) ? ( Policy::MANAGEMENT_RESTORE_ACTIONS[ $source_action ] ?? null ) : null;
+			$operations      = $rollback['payload']['operations'] ?? null;
+			$recorded_action = $operations[0]['action'] ?? null;
+			if ( ! preg_match( '/^management-exec-[a-f0-9]{32}\z/', $request_id ) ||
+				null === $restore_action || array( $source_action ) !== ( $record['management_actions'] ?? null ) ||
+				'connector.batch' !== ( $record['source_action'] ?? null ) ||
+				'connector.batch' !== ( $rollback['action'] ?? null ) ||
+				! is_array( $operations ) || 1 !== count( $operations ) ||
+				$restore_action !== $recorded_action ||
+				! is_array( $operations[0]['payload'] ?? null ) ||
+				! empty( $context['dry_run'] ) || empty( $context['confirm'] ) ||
+				( $record['created_at'] ?? 0 ) < time() - DAY_IN_SECONDS ) {
+				throw new RuntimeException( 'Central recovery requires a recent verified snapshot for the exact approved action.' );
+			}
+			Policy::assertActionAllowed( $this->registry->descriptor( $source_action ), false, true );
+			Policy::assertActionAllowed( $this->registry->descriptor( $restore_action ), false, true );
+			$restored = $this->registry->execute( $restore_action, $operations[0]['payload'], array_merge( $context, array( 'rollback_mode' => true ) ) );
+			if ( true !== ( $restored['restored'] ?? false ) ) {
+				throw new RuntimeException( 'Central recovery did not verify native readback.' );
+			}
+			return array(
+				'stored_request_id' => $request_id,
+				'stored_with'       => 'connector.batch',
+				'result'            => array( 'restored' => true ),
+			);
+		}
+		if ( empty( $rollback['action'] ) || ! isset( $rollback['payload'] ) || ! is_array( $rollback['payload'] ) ) {
+			throw new RuntimeException( 'Rollback snapshot was not found.' );
+		}
+		if ( Policy::publicRepositoryContext() ) {
+			$this->assert_public_rollback_record( $record );
+			$fingerprint = $this->public_rollback_fingerprint( $rollback, $context );
+			if ( ! preg_match( '/^[a-f0-9]{64}\z/', $fingerprint ) ) {
+				throw new RuntimeException( 'Public rollback target cannot enforce stale-state protection.' );
+			}
+			if ( ! empty( $context['dry_run'] ) ) {
+				return array(
+					'would_execute_action' => (string) $rollback['action'],
+					'source_action'        => (string) ( $record['source_action'] ?? '' ),
+					'_current_fingerprint' => $fingerprint,
+				);
+			}
+		} elseif ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_execute' => $rollback );
+		}
+		if ( in_array( $rollback['action'], array( 'connector.rollback', 'connector.cleanup' ), true ) ) {
+			throw new RuntimeException( 'Recursive rollback is not allowed.' );
+		}
+		$descriptor = $this->registry->descriptor( (string) $rollback['action'] );
+		if ( ! Policy::publicRepositoryContext() ) {
+			Policy::assertActionAllowed( $descriptor, false, true );
+		}
+		$result = $this->registry->execute(
+			(string) $rollback['action'],
+			$rollback['payload'],
+			array_merge(
+				$context,
+				array(
+					'rollback_mode'        => true,
+					'expected_fingerprint' => null,
+				)
+			)
+		);
+		unset( $result['_rollback'], $result['_current_fingerprint'] );
+		return array(
+			'restored_request_id' => $request_id,
+			'restored_with'       => $rollback['action'],
+			'result'              => $result,
+		);
+	}
+
+	/**
+	 * Process the cleanup operation in the Runner component.
+	 *
+	 * @param array $payload Requested action payload.
+	 * @param array $context Authorized execution context.
+	 *
+	 * @return array Operation result.
+	 */
+	public function cleanup( array $payload, array $context ): array {
+		$days = isset( $payload['older_than_days'] ) ? max( 1, min( 365, (int) $payload['older_than_days'] ) ) : 30;
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_delete_state_older_than_days' => $days );
+		}
+		$seconds             = $days * DAY_IN_SECONDS;
+		$oidc_replay_deleted = class_exists( \Webactueel\WordPressConnector\Security\GitHubOidc::class )
+			? \Webactueel\WordPressConnector\Security\GitHubOidc::cleanupReplayClaims( $seconds )
+			: 0;
+		return array(
+			'snapshots_deleted'          => $this->snapshots->cleanup( $seconds ),
+			'processed_deleted'          => $this->processed->cleanup( $seconds ),
+			'oidc_replay_claims_deleted' => $oidc_replay_deleted,
+		);
+	}
+
+	/**
+	 * Process the public descriptor operation in the Runner component.
+	 *
+	 * @param string      $action Input for the operation.
+	 * @param array       $payload Requested action payload.
+	 * @param array       $descriptor Input for the operation.
+	 * @param bool        $dry_run Input for the operation.
+	 * @param string|null $expected_fingerprint Input for the operation.
+	 *
+	 * @return array Operation result.
+	 *
+	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 */
+	private function public_descriptor( string $action, array $payload, array $descriptor, bool $dry_run, ?string $expected_fingerprint ): array {
+		if ( 'elementor.header_links.inspect' === $action ) {
+			return $this->public_header_links_inspect_descriptor( $payload, $descriptor, $dry_run );
+		}
+		if ( 'elementor.header_links.replace' === $action ) {
+			return $this->public_header_links_replace_descriptor( $payload, $descriptor, $dry_run, $expected_fingerprint );
+		}
+		if ( 'yoast.snippet.inspect' === $action || 'yoast.snippet.update' === $action ) {
+			$inspect = 'yoast.snippet.inspect' === $action;
+			if ( $inspect ) {
+				if ( array_keys( $payload ) !== array( 'id' ) || ! is_int( $payload['id'] ) || $payload['id'] < 1 || ! $dry_run ) {
+					throw new RuntimeException( 'Public snippet inspection requires only an id and dry-run.' );
+				}
+			} else {
+				if ( array_diff( array_keys( $payload ), array( 'id', 'fields' ) ) ||
+					! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
+					throw new RuntimeException( 'Public snippet edit accepts only id and fields.' );
+				}
+				\Webactueel\WordPressConnector\Adapters\YoastSnippetAdapter::validateFields( $payload['fields'] ?? null );
+				if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+					throw new RuntimeException( 'Confirmed snippet edit requires expected_fingerprint from dry-run.' );
+				}
+			}
+			return $descriptor;
+		}
+		if ( 'yoast.templates.inspect' === $action || 'yoast.templates.update' === $action ) {
+			if ( 'yoast.templates.inspect' === $action ) {
+				if ( $payload ) {
+					throw new RuntimeException( 'Public Yoast templates inspection requires an empty payload.' );
+				}
+			} else {
+				if ( array_diff( array_keys( $payload ), array( 'fields' ) ) ) {
+					throw new RuntimeException( 'Public Yoast template update accepts only fields.' );
+				}
+				$fields            = $payload['fields'] ?? null;
+				$allowed_variables = array(
+					'category_title'         => '%%term_title%%',
+					'product_category_title' => '%%term_title%%',
+					'product_title'          => '%%title%%',
+					'product_description'    => '%%excerpt%%',
+				);
+				if ( ! is_array( $fields ) || ! $fields || count( $fields ) > count( $allowed_variables ) ) {
+					throw new RuntimeException( 'Public Yoast templates require one to four allowlisted fields.' );
+				}
+				foreach ( $fields as $key => $value ) {
+					$required_variable = is_string( $key ) && array_key_exists( $key, $allowed_variables )
+						? $allowed_variables[ $key ] : null;
+					if ( null === $required_variable || ! is_string( $value )
+					|| strlen( $value ) > 150 || strlen( $value ) < 10
+					|| false === strpos( $value, $required_variable )
+					|| preg_match( '/[\\x00-\\x1f\\x7f<>]/', $value ) ) {
+						throw new RuntimeException( 'Public Yoast template field or value is not allowed.' );
+					}
+				}
+				if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\\z/', $expected_fingerprint ) ) ) {
+					throw new RuntimeException( 'Confirmed public Yoast templates require a dry-run fingerprint.' );
+				}
+			}
+			$descriptor['privileged']             = false;
+			$descriptor['public_repository_safe'] = false;
+			return $descriptor;
+		}
+		if ( in_array( $action, array( 'gtranslate.settings.update', 'yoast.site_representation.update' ), true ) ) {
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public provider settings update requires expected_fingerprint from dry-run.' );
+			}
+			return $descriptor;
+		}
+
+		if ( 'site.identity.update' === $action ) {
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed site identity update requires expected_fingerprint from the preceding dry-run.' );
+			}
+			return $descriptor;
+		}
+
+		if ( 'post.literal_replace' === $action ) {
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed literal replacement requires expected_fingerprint from the preceding dry-run.' );
+			}
+			return $descriptor;
+		}
+
+		if ( 'acf.update' === $action ) {
+			$this->assert_public_acf_update_payload( $payload );
+			$descriptor['privileged'] = false;
+			return $descriptor;
+		}
+		if ( 'acf.portfolio_stats_update' === $action ) {
+			$this->assert_public_portfolio_stats_payload( $payload );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public portfolio stats update requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['privileged']             = false;
+			$descriptor['public_repository_safe'] = false;
+			return $descriptor;
+		}
+		if ( 'portfolio.case_text_update' === $action ) {
+			$this->assert_public_portfolio_case_text_payload( $payload );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public portfolio case text update requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['privileged']             = false;
+			$descriptor['public_repository_safe'] = false;
+			return $descriptor;
+		}
+		if ( 'custom_css.inspect' === $action ) {
+			$this->assert_public_custom_css_payload( $payload, false );
+			$descriptor['privileged'] = false;
+			return $descriptor;
+		}
+		if ( 'custom_css.patch' === $action ) {
+			$this->assert_public_custom_css_payload( $payload, true );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public custom_css.patch requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['privileged']             = false;
+			$descriptor['public_repository_safe'] = false;
+			return $descriptor;
+		}
+		if ( 'maintenance.cache_flush' === $action ) {
+			$this->assert_public_cache_flush_payload( $payload );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public cache flush requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['privileged']             = false;
+			$descriptor['public_repository_safe'] = false;
+			return $descriptor;
+		}
+		if ( 'code_snippets.patch' === $action ) {
+			$this->assert_public_code_snippets_patch_payload( $payload );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public Code Snippets patch requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['privileged']             = false;
+			$descriptor['public_repository_safe'] = false;
+			return $descriptor;
+		}
+		if ( 'theme.install_package' === $action ) {
+			$allowed = array( 'source_path', 'sha256', 'expected_stylesheet', 'overwrite' );
+			if ( array_diff( array_keys( $payload ), $allowed ) || count( $payload ) !== 4
+			|| ! isset( $payload['source_path'] ) || ! is_string( $payload['source_path'] )
+			|| ! preg_match( '#^theme-packages/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.zip\z#', $payload['source_path'] )
+			|| ! isset( $payload['sha256'] ) || ! is_string( $payload['sha256'] )
+			|| ! preg_match( '/^[a-f0-9]{64}\z/', $payload['sha256'] )
+			|| ! isset( $payload['expected_stylesheet'] ) || ! is_string( $payload['expected_stylesheet'] )
+			|| ! preg_match( '/^[a-z0-9][a-z0-9._-]{0,79}\z/', $payload['expected_stylesheet'] )
+			|| false !== $payload['overwrite'] ) {
+				throw new RuntimeException( 'Public theme packages require a new theme, exact ZIP checksum and overwrite=false.' );
+			}
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public theme install requires preceding dry-run fingerprint.' );
+			}
+			$descriptor['public_repository_safe'] = true;
+			return $descriptor;
+		}
+		if ( 'plugin.install_package' === $action ) {
+			$this->assert_public_plugin_install_payload( $payload );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public plugin package install requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['public_repository_safe'] = true;
+			return $descriptor;
+		}
+		if ( 'connector.rollback' === $action ) {
+			$request_id = isset( $payload['request_id'] ) ? (string) $payload['request_id'] : '';
+			if ( ! preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]{7,99}\z/', $request_id ) ) {
+				throw new RuntimeException( 'rollback requires a valid payload.request_id.' );
+			}
+			$record = $this->snapshots->getRecord( $request_id );
+			if ( ! $record ) {
+				throw new RuntimeException( 'Rollback snapshot was not found.' );
+			}
+			$this->assert_public_rollback_record( $record );
+			if ( ! $dry_run && ( null === $expected_fingerprint || ! preg_match( '/^[a-f0-9]{64}\z/', $expected_fingerprint ) ) ) {
+				throw new RuntimeException( 'Confirmed public rollback requires expected_fingerprint from the preceding dry-run.' );
+			}
+			$descriptor['privileged'] = false;
+			return $descriptor;
+		}
+		return $descriptor;
+	}
+
+	/**
+	 * Process the public header links inspect descriptor operation in the Runner component.
+	 *
+	 * @param array $payload Requested action payload.
+	 * @param array $descriptor Input for the operation.
+	 * @param bool  $dry_run Input for the operation.
+	 *
+	 * @return array Operation result.
+	 *
+	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 */
+	private function public_header_links_inspect_descriptor( array $payload, array $descriptor, bool $dry_run ): array {
+		if ( array_diff( array_keys( $payload ), array( 'post_id', 'checks' ) )
+		|| ! is_int( $payload['post_id'] ?? null ) || $payload['post_id'] < 1 ) {
+			throw new RuntimeException( 'Header diagnostics require only a positive post_id and checks.' );
+		}
+		$checks = $payload['checks'] ?? null;
+		if ( ! is_array( $checks ) || ! $checks || count( $checks ) > 4 ) {
+			throw new RuntimeException( 'Header diagnostics require 1-4 checks.' );
+		}
+		$host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+		$seen = array();
+		foreach ( $checks as $check ) {
+			if ( ! is_array( $check ) || array_diff( array_keys( $check ), array( 'element_id', 'from' ) ) ) {
+				throw new RuntimeException( 'Invalid header diagnostic check keys.' );
+			}
+			$id  = $check['element_id'] ?? null;
+			$url = $check['from'] ?? null;
+			if ( ! is_string( $id ) || ! preg_match( '/^[A-Za-z0-9_-]{5,64}\\z/', $id )
+			|| isset( $seen[ $id ] ) || ! is_string( $url ) || strlen( $url ) > 500
+			|| ! filter_var( $url, FILTER_VALIDATE_URL )
+			|| wp_parse_url( $url, PHP_URL_SCHEME ) !== 'https'
+			|| strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) !== $host ) {
+				throw new RuntimeException( 'Invalid header diagnostic widget or site URL.' );
+			}
+			$seen[ $id ] = true;
+		}
+		if ( ! $dry_run ) {
+			throw new RuntimeException( 'Header diagnostics are read-only.' );
+		}
+		$descriptor['privileged']             = false;
+		$descriptor['public_repository_safe'] = false;
+		return $descriptor;
+	}
+
+	/**
+	 * Process the public header links replace descriptor operation in the Runner component.
+	 *
+	 * @param array       $payload Requested action payload.
+	 * @param array       $descriptor Input for the operation.
+	 * @param bool        $dry_run Input for the operation.
+	 * @param string|null $expected_fingerprint Input for the operation.
+	 *
+	 * @return array Operation result.
+	 *
+	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 */
+	private function public_header_links_replace_descriptor( array $payload, array $descriptor, bool $dry_run, ?string $expected_fingerprint ): array {
+		if ( array_diff( array_keys( $payload ), array( 'post_id', 'changes' ) )
+		|| ! isset( $payload['post_id'] ) || ! is_int( $payload['post_id'] ) || $payload['post_id'] < 1 ) {
+			throw new RuntimeException( 'Header link repair requires only post_id and changes.' );
+		}
+		$changes = $payload['changes'] ?? null;
+		if ( ! is_array( $changes ) || ! $changes || count( $changes ) > 4 ) {
+			throw new RuntimeException( 'Header link repair requires 1-4 replacements.' );
+		}
+		$home_host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
+		$seen      = array();
+		foreach ( $changes as $change ) {
+			if ( ! is_array( $change ) || array_diff( array_keys( $change ), array( 'element_id', 'from', 'to' ) ) ) {
+				throw new RuntimeException( 'Header link replacement keys are not allowed.' );
+			}
+			$element_id = $change['element_id'] ?? '';
+			if ( ! is_string( $element_id ) || ! preg_match( '/^[a-zA-Z0-9_-]{5,64}\\z/', $element_id )
+			|| isset( $seen[ $element_id ] ) ) {
+				throw new RuntimeException( 'Header link widget ID must be unique and bounded.' );
+			}
+			$seen[ $element_id ] = true;
+			foreach ( array( 'from', 'to' ) as $field ) {
+				$url = $change[ $field ] ?? null;
+				if ( ! is_string( $url ) || strlen( $url ) > 500 || ! filter_var( $url, FILTER_VALIDATE_URL )
+				|| wp_parse_url( $url, PHP_URL_SCHEME ) !== 'https'
 				|| strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) !== $home_host
 				|| ( 'to' === $field && ( null !== wp_parse_url( $url, PHP_URL_QUERY ) || null !== wp_parse_url( $url, PHP_URL_FRAGMENT ) ) ) ) {
 					throw new RuntimeException( 'Header link URLs must be exact HTTPS same-site URLs.' );
@@ -1369,4 +1747,3 @@ final class Runner {
 			'' !== trim( wp_remote_retrieve_body( $response ) );
 	}
 }
-
