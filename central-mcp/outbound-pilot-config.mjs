@@ -107,3 +107,12 @@ export function outboundManagement(env,staging,pilot) {
   return {read:readEnabled,write:writeEnabled,executionRead:executionReadEnabled,
     executionWrite:executionWriteEnabled,executionOrigin,client,...(productionOrigin===undefined?{}:{productionOrigin})};
 }
+
+// The signed wake is part of the existing outbound profile. No second
+// per-site switch is needed: a configured profile already has the signer,
+// result key, rate limit, and owner-approved binding required by the protocol.
+// Production still requires its own independently configured outbound profile.
+export function outboundWake(env,staging,pilot){
+  if(!staging&&!pilot)return false;
+  return Boolean(pilot);
+}

@@ -56,6 +56,7 @@ namespace {
 
     class WP_REST_Request
     {
+        public function get_header(string $name): string { return ''; }
         public function get_body(): string { return '{"id":"request-12345678"}'; }
         public function get_json_params(): array { return array('id' => 'request-12345678'); }
     }

@@ -1,7 +1,7 @@
 import { bindings, defineConfig, exports as workerExports } from "cf/config";
 import {STAGING, PRODUCTION, isStagingMode, stagingRegistry, privateVpcForExistingApp } from "./staging-config.mjs";
 
-import { outboundPilot, outboundFileCanary, outboundManagement } from "./outbound-pilot-config.mjs";
+import { outboundPilot, outboundFileCanary, outboundManagement, outboundWake } from "./outbound-pilot-config.mjs";
 
 export default defineConfig(({ mode, isPreview }) => {
   const staging = isStagingMode(mode, isPreview);
@@ -9,6 +9,7 @@ export default defineConfig(({ mode, isPreview }) => {
   const vpc = privateVpcForExistingApp(process.env,staging,productionRegistry);
   const pilot = outboundPilot(process.env,staging,productionRegistry,vpc);
   const management = outboundManagement(process.env,staging,pilot);
+  const wake = outboundWake(process.env,staging,pilot);
   const fileCanary = outboundFileCanary(process.env,staging,pilot);
   return {
   worker: {
@@ -48,6 +49,7 @@ export default defineConfig(({ mode, isPreview }) => {
         OUTBOUND_READ_RESULT_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.result}),
       }:{}),
       ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1')}:{}),
+      ...(wake?{OUTBOUND_WAKE_ENABLED:bindings.text('1')}:{}),
       ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1')}:{}),
       ...(management.executionRead?{OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:bindings.text(management.executionOrigin)}:{}),
       ...(management.productionOrigin?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:bindings.text(management.productionOrigin)}:{}),
