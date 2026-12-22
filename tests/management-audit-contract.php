@@ -62,18 +62,12 @@ if ( 'completed' !== $row['result'] || 'none' !== $row['recovery'] ||
 	strpos( json_encode( $row, JSON_THROW_ON_ERROR ), 'must-not-be-stored' ) !== false ) {
 	throw new RuntimeException( 'Management audit did not record a hashed completion safely.' );
 }
-try {
-	$begin->invoke( $runner, $request, array( 'management_execution' => true ) );
-	throw new RuntimeException( 'A duplicate management audit reservation was accepted.' );
-} catch ( ReflectionException $error ) {
-	throw $error;
-} catch ( Throwable $error ) {
-	if ( strpos( $error->getMessage(), 'could not be reserved' ) === false ) {
-		throw $error;
-	}
+$replayKey = $begin->invoke( $runner, $request, array( 'management_execution' => true ) );
+if ( ! is_string( $replayKey ) || $key === $replayKey || ! isset( $GLOBALS['management_audit_options'][ $replayKey ] ) ) {
+	throw new RuntimeException( 'An idempotent retry was not given a separate management audit event.' );
 }
 $ordinary = $begin->invoke( $runner, $request, array() );
 if ( '' !== $ordinary ) {
 	throw new RuntimeException( 'Non-management actions were unexpectedly audited as central management.' );
 }
-echo "Management audit reservation, payload privacy, completion hash and duplicate refusal passed\n";
+echo "Management audit reservation, payload privacy, completion hash and retry coverage passed\n";

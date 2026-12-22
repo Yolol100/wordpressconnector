@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 19701)
-Total output lines: 1748
+Warning: truncated output (original token count: 19725)
+Total output lines: 1750
 
 <?php
 /**
@@ -315,7 +315,7 @@ final class Runner {
 	}
 
 	/**
-	 * Start an append-only management event before any routed action can run.
+	 * Reserve a management event before any routed action can run.
 	 * Payloads and credentials are deliberately excluded from the record.
 	 *
 	 * @param Request $request Validated request.
@@ -327,13 +327,15 @@ final class Runner {
 		if ( empty( $context['management_execution'] ) ) {
 			return '';
 		}
-		$key   = 'wpconnector_event_' . hash( 'sha256', $request->id() . ':' . $request->action() );
+		$attempt = bin2hex( random_bytes( 16 ) );
+		$key     = 'wpconnector_event_' . hash( 'sha256', $request->id() . ':' . $request->action() . ':' . $attempt );
 		$event = array(
 			'time'     => time(),
 			'site'     => function_exists( 'get_current_blog_id' ) ? get_current_blog_id() : 1,
 			'user'     => function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0,
 			'action'   => $request->action(),
 			'request'  => hash( 'sha256', $request->id() ),
+			'attempt'  => hash( 'sha256', $attempt ),
 			'before'   => $request->expectedFingerprint(),
 			'after'    => null,
 			'result'   => 'unknown',
@@ -722,9 +724,7 @@ final class Runner {
 		$request_id = isset( $payload['request_id'] ) ? (string) $payload['request_id'] : '';
 		if ( ! preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]{7,99}\z/', $request_id ) ) {
 			throw new RuntimeException( 'rollback requires a valid payload.request_id.' );
-		}
-		$record = $this->snapshots->getRecord( $request_id );
-		if ( ! $record || empty( $record['r…4701 tokens truncated…s'
+…4725 tokens truncated…s'
 				|| strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) ) !== $home_host
 				|| ( 'to' === $field && ( null !== wp_parse_url( $url, PHP_URL_QUERY ) || null !== wp_parse_url( $url, PHP_URL_FRAGMENT ) ) ) ) {
 					throw new RuntimeException( 'Header link URLs must be exact HTTPS same-site URLs.' );
