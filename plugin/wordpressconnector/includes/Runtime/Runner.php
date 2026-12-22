@@ -782,7 +782,7 @@ final class Runner {
 				$observed = $this->registry->execute( 'optimizer.settings.inspect', array( 'provider' => 'ewww' ), $read_context );
 				$fields   = $observed['fields'] ?? null;
 				if ( ! is_array( $fields ) || ! is_string( $observed['fingerprint'] ?? null ) ||
-					! preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] ) ) {
+					! hash_equals( $expected['expected_after_fingerprint'], $observed['fingerprint'] ) ) {
 					return false;
 				}
 				if ( $expected['exists'] && ( ! array_key_exists( $expected['field'], $fields ) || $fields[ $expected['field'] ] !== $expected['value'] ) ) {
