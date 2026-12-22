@@ -352,7 +352,7 @@ trait SystemAdapterActions {
 		if ( 'administrator' === $role_name ) {
 			throw new RuntimeException( 'Refusing to change the WordPress administrator role through the connector.' );
 		}
-		$role      = get_role( $role_name );
+		$role = get_role( $role_name );
 		if ( ! $role ) {
 			throw new RuntimeException( 'Role not found.' );
 		}
