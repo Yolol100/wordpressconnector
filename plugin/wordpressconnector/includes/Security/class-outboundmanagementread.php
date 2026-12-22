@@ -83,6 +83,7 @@ final class OutboundManagementRead {
 	 * Normal cron remains responsible for subsequent work and retry.
 	 *
 	 * @param Registry $registry Actual installed registry.
+	 * @param bool     $connect Require a binding-specific central write receipt.
 	 * @return bool Whether the central service acknowledged the current grant.
 	 */
 	public static function synchronize( Registry $registry, bool $connect = false ): bool {

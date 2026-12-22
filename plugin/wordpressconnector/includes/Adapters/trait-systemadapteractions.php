@@ -1438,6 +1438,13 @@ trait SystemAdapterActions {
 	private function cron_run_compat( array $payload, array $context ): array {
 		return $this->cron_run( $payload, $context );
 	}
+
+	/**
+	 * Keep an administrator on the current site.
+	 *
+	 * @param \WP_User $user Account targeted by the operation.
+	 * @throws RuntimeException When there is no other administrator.
+	 */
 	private function require_other_administrator( $user ): void {
 		if ( ! in_array( 'administrator', (array) $user->roles, true ) ) {
 			return;

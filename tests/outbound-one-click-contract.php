@@ -129,7 +129,7 @@ namespace {
 	ob_start();
 	Admin::render();
 	$screen = ob_get_clean();
-	check( str_contains( $screen, 'Verbinden met Webactueel' ) && ! str_contains( $screen, '<textarea' ) && ! str_contains( $screen, 'Koppelcode' ), 'No manual setup fields' );
+	check( 1 === substr_count( $screen, 'Verbind met ChatGPT' ) && ! str_contains( $screen, '<textarea' ) && ! str_contains( $screen, 'Koppelcode' ), 'No manual setup fields' );
 	check( ! $GLOBALS['opts'] && 0 === $GLOBALS['requests'], 'Opening page is read-only' );
 	$link = Admin::plugin_link( array() );
 	check( count( $link ) === 1 && str_contains( $link[0], 'page=wordpressconnector#wpconnector-chatgpt' ), 'Plugin row points to the sole settings screen' );

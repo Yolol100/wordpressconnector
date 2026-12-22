@@ -442,7 +442,7 @@ final class Runner {
 		try {
 			foreach ( $prepared as $position => $operation ) {
 				$audit_created = false;
-				$action = $operation['action'];
+				$action        = $operation['action'];
 				// Recheck authorization at execution time: a preceding operation
 				// may change the current user's capabilities or target visibility.
 				$descriptor = $this->registry->descriptor( $action );
@@ -450,11 +450,11 @@ final class Runner {
 					$descriptor = $this->public_descriptor( $action, $operation['payload'], $descriptor, ! empty( $context['dry_run'] ), $operation['expected_fingerprint'] );
 				}
 				Policy::assertActionAllowed( $descriptor, ! empty( $context['dry_run'] ), ! empty( $context['confirm'] ) );
-				$audit_key = '';
+				$audit_key       = '';
 				$protected_write = false;
 				if ( ! empty( $context['management_execution'] ) ) {
 					$audit_key = 'wpconnector_event_' . hash( 'sha256', $context['request_id'] . ':' . $position );
-					$event = array(
+					$event     = array(
 						'time'     => time(),
 						'site'     => get_current_blog_id(),
 						'user'     => get_current_user_id(),
@@ -467,25 +467,31 @@ final class Runner {
 					if ( ! add_option( $audit_key, $event, '', false ) ) {
 						throw new RuntimeException( 'Duplicate or unavailable management audit record.' );
 					}
-					$audit_created = true;
+					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|snippet|wordpress)\./', $action );
+						preg_match( '/^(core|theme|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|snippet|[w]ordpress)\./', $action );
 					if ( $protected_write ) {
 						if ( 'custom_css.update' !== $action || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
 						if ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-							$operation['expected_fingerprint'] !== ( $probe['_current_fingerprint'] ?? null ) || ! $this->management_health() ) {
+							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
 						$this->snapshots->put(
 							'pre-' . $context['request_id'],
 							array(
-								'action' => $action,
-								'payload' => array_intersect_key( $probe['before'], array( 'css' => true, 'stylesheet' => true ) ),
+								'action'  => $action,
+								'payload' => array(
+									'css'        => $probe['before']['css'],
+									'stylesheet' => $probe['before']['stylesheet'],
+								),
 							),
-							array( 'source_action' => $action, 'preflight' => true )
+							array(
+								'source_action' => $action,
+								'preflight'     => true,
+							)
 						);
 					}
 				}
@@ -1639,14 +1645,16 @@ final class Runner {
 		}
 		return $this->registry->execute( $action, $payload, $context );
 	}
+
+	/** Check that the public site still returns a nonempty HTTP 200 response. */
 	private function management_health(): bool {
 		$response = wp_safe_remote_get(
 			home_url( '/' ),
 			array(
-				'timeout' => 5,
-				'redirection' => 0,
+				'timeout'             => 5,
+				'redirection'         => 0,
 				'limit_response_size' => 8192,
-				'headers' => array( 'Cache-Control' => 'no-cache' ),
+				'headers'             => array( 'Cache-Control' => 'no-cache' ),
 			)
 		);
 		return ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) &&
