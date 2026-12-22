@@ -114,11 +114,11 @@ final class Runner {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function run( Request $request, array $context = array() ): array {
-		$lock_token = '';
+		$lock_token          = '';
 		$management_audit_key = '';
 		try {
 			$management_audit_key = $this->begin_management_audit( $request, $context );
-			$descriptor = $this->registry->descriptor( $request->action() );
+			$descriptor           = $this->registry->descriptor( $request->action() );
 			if ( Policy::publicRepositoryContext() ) {
 				$descriptor = $this->public_descriptor( $request->action(), $request->payload(), $descriptor, $request->dryRun(), $request->expectedFingerprint() );
 			}
