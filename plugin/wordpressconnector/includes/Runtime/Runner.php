@@ -562,23 +562,31 @@ final class Runner {
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
 						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
-						if ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-							! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ||
+						if ( ! is_array( $probe['before'] ?? null ) ||
+							( 'site.identity.update' === $action
+								? ! $this->valid_management_identity_snapshot( $probe['before'] )
+								: ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
+									! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
 						$this->snapshots->put(
 							'pre-' . $context['request_id'],
 							array(
-								'action'  => $action,
-								'payload' => array(
-									'css'        => $probe['before']['css'],
-									'stylesheet' => $probe['before']['stylesheet'],
-								),
+								'action'  => 'site.identity.update' === $action ? 'site.identity.restore' : 'custom_css.update',
+								'payload' => 'site.identity.update' === $action
+									? array(
+										'fields'                     => $probe['before'],
+										'expected_after_fingerprint' => Fingerprint::make( $probe['after'] ),
+									)
+									: array(
+										'css'        => $probe['before']['css'],
+										'stylesheet' => $probe['before']['stylesheet'],
+									),
 							),
 							array(
 								'source_action' => $action,
@@ -697,6 +705,20 @@ final class Runner {
 			);
 		}
 		return $output;
+	}
+
+	/**
+	 * Validate the complete, bounded WordPress site identity before-image.
+	 *
+	 * @param array $snapshot Candidate identity fields.
+	 * @return bool Whether every expected field is present as text.
+	 */
+	private function valid_management_identity_snapshot( array $snapshot ): bool {
+		$keys = array( 'blogname', 'blogdescription', 'timezone_string', 'WPLANG' );
+		return count( $snapshot ) === count( $keys ) &&
+			! array_diff( array_keys( $snapshot ), $keys ) &&
+			! array_diff( $keys, array_keys( $snapshot ) ) &&
+			count( array_filter( $snapshot, 'is_string' ) ) === count( $keys );
 	}
 
 	/**
