@@ -575,10 +575,10 @@ final class Runner {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
 						if ( 'site.identity.update' === $action ) {
-							$restore_action  = 'site.identity.restore';
-							$restore_payload                                      = array();
-							$restore_payload['fields']                            = $probe['before'];
-							$restore_payload['expected_after_fingerprint']        = Fingerprint::make( $probe['after'] );
+							$restore_action                                = 'site.identity.restore';
+							$restore_payload                               = array();
+							$restore_payload['fields']                     = $probe['before'];
+							$restore_payload['expected_after_fingerprint'] = Fingerprint::make( $probe['after'] );
 						} else {
 							$restore_action  = 'custom_css.update';
 							$restore_payload = array(
