@@ -614,6 +614,7 @@ final class Runner {
 					if ( ! update_option( $audit_key, $event, false ) ) {
 						throw new RuntimeException( 'Audit write failed.' );
 					}
+					$this->verify_batch_audit( $audit_key, $event );
 				}
 				unset( $result['_rollback'], $result['_current_fingerprint'] );
 				if ( ! empty( $context['management_execution'] ) ) {
@@ -666,7 +667,10 @@ final class Runner {
 				if ( 'pending' === $event['recovery'] ) {
 					$event['recovery'] = ! empty( $compensation[0]['ok'] ) && ! empty( $compensation[0]['result']['readback_verified'] ) && $this->management_health() ? 'restored' : 'unknown';
 				}
-				update_option( $audit_key, $event, false );
+				if ( ! update_option( $audit_key, $event, false ) ) {
+					throw new RuntimeException( 'Management failure audit could not be persisted.', 0, $error );
+				}
+				$this->verify_batch_audit( $audit_key, $event );
 			}
 			$failure = $this->batch_failure( count( $results ), $error, $compensation );
 			throw $failure;
@@ -689,6 +693,21 @@ final class Runner {
 			);
 		}
 		return $output;
+	}
+
+	/**
+	 * Verify the exact persisted batch audit outcome before acknowledging it.
+	 *
+	 * @param string $key   Reserved audit option name.
+	 * @param array  $event Expected payload-free audit record.
+	 * @throws RuntimeException When persistence or readback cannot be verified.
+	 */
+	private function verify_batch_audit( string $key, array $event ): void {
+		wp_cache_delete( $key, 'options' );
+		$stored = get_option( $key, false );
+		if ( ! is_array( $stored ) || $stored !== $event ) {
+			throw new RuntimeException( 'Management batch audit readback failed; outcome remains uncertified.' );
+		}
 	}
 
 	/**
