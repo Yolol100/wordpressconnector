@@ -129,6 +129,16 @@ final class OptimizerSettingsAdapter {
 			'_current_fingerprint' => $fingerprint,
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
+			$out['_rollback'] = array(
+				'action'  => 'optimizer.settings.restore',
+				'payload' => array(
+					'provider'                   => $provider,
+					'field'                      => $key,
+					'exists'                     => true,
+					'value'                      => $old[ $key ],
+					'expected_after_fingerprint' => Fingerprint::make( $after_raw ),
+				),
+			);
 			return $out;
 		}
 		// Revalidate the snapshot used by Runner at the actual adapter baseline.
@@ -171,8 +181,9 @@ final class OptimizerSettingsAdapter {
 			}
 			throw new RuntimeException( 'Optimizer did not retain requested setting; previous state restored.' );
 		}
-		$out['after']     = $this->public_fields( $provider, $next );
-		$out['_rollback'] = array(
+		$out['after']             = $this->public_fields( $provider, $next );
+		$out['readback_verified'] = true;
+		$out['_rollback']         = array(
 			'action'  => 'optimizer.settings.restore',
 			'payload' => array(
 				'provider'                   => $provider,
@@ -232,9 +243,10 @@ final class OptimizerSettingsAdapter {
 			throw new RuntimeException( 'Optimizer rollback failed to remove the new field.' );
 		}
 		return array(
-			'restored' => true,
-			'provider' => $provider,
-			'field'    => $key,
+			'restored'          => true,
+			'readback_verified' => true,
+			'provider'          => $provider,
+			'field'             => $key,
 		);
 	}
 

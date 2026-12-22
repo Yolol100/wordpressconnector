@@ -560,14 +560,18 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.site_representation|gtranslate\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.site_representation|gtranslate\.settings|optimizer\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
 						if ( ! is_array( $probe['before'] ?? null ) ||
-							( 'gtranslate.settings.update' === $action
+							( 'optimizer.settings.update' === $action
+								? ( 'ewww' !== ( $operation['payload']['provider'] ?? null ) || ! is_array( $probe['_rollback'] ?? null ) ||
+									'optimizer.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
+									! is_array( $probe['_rollback']['payload'] ?? null ) || ! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) )
+								: ( 'gtranslate.settings.update' === $action
 								? ( ! is_array( $probe['fields'] ?? null ) || ! is_array( $probe['_rollback'] ?? null ) ||
 									'gtranslate.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
 									! is_array( $probe['_rollback']['payload']['previous_fields'] ?? null ) )
@@ -581,11 +585,14 @@ final class Runner {
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
 									: ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ||
+										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
-						if ( 'gtranslate.settings.update' === $action ) {
+						if ( 'optimizer.settings.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'gtranslate.settings.update' === $action ) {
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
 						} elseif ( 'yoast.site_representation.update' === $action ) {
@@ -770,6 +777,19 @@ final class Runner {
 					'confirm' => false,
 				)
 			);
+			if ( 'optimizer.settings.restore' === ( $rollback['action'] ?? null ) && 'ewww' === ( $expected['provider'] ?? null ) &&
+				is_string( $expected['field'] ?? null ) && is_bool( $expected['exists'] ?? null ) ) {
+				$observed = $this->registry->execute( 'optimizer.settings.inspect', array( 'provider' => 'ewww' ), $read_context );
+				$fields   = $observed['fields'] ?? null;
+				if ( ! is_array( $fields ) || ! is_string( $observed['fingerprint'] ?? null ) ||
+					! preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] ) ) {
+					return false;
+				}
+				if ( $expected['exists'] && ( ! array_key_exists( $expected['field'], $fields ) || $fields[ $expected['field'] ] !== $expected['value'] ) ) {
+					return false;
+				}
+				return true;
+			}
 			if ( 'gtranslate.settings.restore' === ( $rollback['action'] ?? null ) &&
 				is_array( $expected['previous_fields'] ?? null ) && is_string( $expected['expected_after_fingerprint'] ?? null ) ) {
 				$observed = $this->registry->execute( 'gtranslate.settings.inspect', array(), $read_context );
