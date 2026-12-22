@@ -21,6 +21,7 @@ final class Policy {
 	public const MANAGEMENT_RESTORE_ACTIONS = array(
 		'site.identity.update' => 'site.identity.restore',
 		'yoast.snippet.update' => 'yoast.snippet.restore',
+		'yoast.site_representation.update' => 'yoast.site_representation.restore',
 	);
 
 	use PolicyMethods {
