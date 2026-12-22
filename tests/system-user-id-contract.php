@@ -39,6 +39,14 @@ function get_user_by($field, $id) {
     return 99 === $id ? $GLOBALS['user_fixture'] : false;
 }
 function current_user_can($capability, $id = null): bool { return true; }
+function get_current_blog_id(): int { return 42; }
+function get_users($args): array {
+    if (42 !== ($args['blog_id'] ?? null) || 'administrator' !== ($args['role'] ?? '') || array(99) !== ($args['exclude'] ?? null)) {
+        throw new RuntimeException('Administrator query escaped the current site or did not exclude the target.');
+    }
+    return $GLOBALS['other_admins'] ?? array();
+}
+
 function sanitize_key($value): string { return strtolower((string) $value); }
 function wp_update_user($fields) {
     ++$GLOBALS['user_updates'];
@@ -235,4 +243,34 @@ foreach (array(new WP_Error(), false, 0, 100, '99') as $failure) {
     }
 }
 unset($GLOBALS['user_provider_result']);
+$GLOBALS['user_fixture']->roles = array('administrator');
+$updates = $GLOBALS['user_updates'];
+foreach (array(true, false) as $dryRun) {
+    foreach (array(
+        static fn() => $adapter->userUpdate(array('id'=>99,'role'=>'editor'),array('dry_run'=>$dryRun)),
+        static fn() => $adapter->userUpdate(array('id'=>99,'remove_roles'=>array('administrator')),array('dry_run'=>$dryRun)),
+        static fn() => $adapter->userDelete(array('id'=>99),array('dry_run'=>$dryRun)),
+    ) as $remove) {
+        try {
+            $remove();
+            throw new RuntimeException('The last administrator was not protected.');
+        } catch (RuntimeException $error) {
+            if ('The last site administrator must remain an administrator.' !== $error->getMessage()) throw $error;
+        }
+    }
+    try {
+        $adapter->role_update(array('role'=>'administrator','remove'=>array('manage_options')),array('dry_run'=>$dryRun));
+        throw new RuntimeException('Administrator role mutation was not blocked.');
+    } catch (RuntimeException $error) {
+        if ('Refusing to change the WordPress administrator role through the connector.' !== $error->getMessage()) throw $error;
+    }
+}
+if ($updates !== $GLOBALS['user_updates'] || array('administrator') !== $GLOBALS['user_fixture']->roles) {
+    throw new RuntimeException('A rejected administrator action changed native state.');
+}
+$GLOBALS['other_admins'] = array('77');
+$preview = $adapter->userUpdate(array('id'=>99,'role'=>'editor'),array('dry_run'=>true));
+if (array('editor') !== $preview['after']['roles'] || array('administrator') !== $GLOBALS['user_fixture']->roles) {
+    throw new RuntimeException('A separate site administrator should allow a harmless demotion preview.');
+}
 echo "System user exact ID, reassignment, rollback and dry-run contract OK\n";

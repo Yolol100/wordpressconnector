@@ -109,7 +109,10 @@ trait PolicyMethods {
 	 */
 	public static function assert_option_key_allowed( string $key ): void {
 		self::assertKeyAllowed( $key );
-		if ( in_array( strtolower( $key ), self::BLOCKED_OPTION_KEYS, true ) ) {
+		$normalized = strtolower( $key );
+		if ( in_array( $normalized, self::BLOCKED_OPTION_KEYS, true ) ||
+			preg_match( '/user_roles\z/', $normalized ) ||
+			0 === strpos( $normalized, 'wpconnector_event_' ) ) {
 			throw new RuntimeException( 'System-owned option must use its dedicated semantic action instead of generic option access.' );
 		}
 	}

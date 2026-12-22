@@ -348,6 +348,10 @@ trait SystemAdapterActions {
 	 */
 	public function role_update( array $payload, array $context ): array {
 		$role_name = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
+		// Role capabilities affect every holder, including the last administrator.
+		if ( 'administrator' === $role_name ) {
+			throw new RuntimeException( 'Refusing to change the WordPress administrator role through the connector.' );
+		}
 		$role      = get_role( $role_name );
 		if ( ! $role ) {
 			throw new RuntimeException( 'Role not found.' );

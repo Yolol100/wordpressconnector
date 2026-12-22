@@ -441,8 +441,9 @@ final class Runner {
 		$rollbacks = array();
 		try {
 			foreach ( $prepared as $position => $operation ) {
-				$audit_created = false;
-				$action        = $operation['action'];
+				$audit_created     = false;
+				$execution_started = false;
+				$action            = $operation['action'];
 				// Recheck authorization at execution time: a preceding operation
 				// may change the current user's capabilities or target visibility.
 				$descriptor = $this->registry->descriptor( $action );
@@ -469,7 +470,7 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|snippet|[w]ordpress)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|code_snippets|snippet|wordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
 						if ( 'custom_css.update' !== $action || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
@@ -495,7 +496,8 @@ final class Runner {
 						);
 					}
 				}
-				$result              = $this->execute_with_state_guards(
+				$execution_started = true;
+				$result            = $this->execute_with_state_guards(
 					$action,
 					$operation['payload'],
 					$context,
@@ -511,7 +513,8 @@ final class Runner {
 					array_unshift( $rollbacks, $result['_rollback'] );
 				}
 				if ( '' !== $audit_key ) {
-					$event['after'] = isset( $result['after'] ) ? Fingerprint::make( $result['after'] ) : null;
+					$event['before'] = $event['before'] ?? $current_fingerprint;
+					$event['after']  = array_key_exists( 'after', $result ) ? Fingerprint::make( $result['after'] ) : null;
 					if ( $protected_write && ( ! $recovery_supported || ! $readback_verified || ! $this->management_health() ) ) {
 						$event['recovery'] = 'pending';
 						throw new RuntimeException( 'Post-write health check failed.' );
@@ -568,7 +571,7 @@ final class Runner {
 				}
 			}
 			if ( ! empty( $audit_key ) && ! empty( $audit_created ) ) {
-				$event['result'] = 'unknown';
+				$event['result'] = $execution_started ? 'unknown' : 'blocked_before_execution';
 				if ( 'pending' === $event['recovery'] ) {
 					$event['recovery'] = ! empty( $compensation[0]['ok'] ) && ! empty( $compensation[0]['result']['readback_verified'] ) && $this->management_health() ? 'restored' : 'unknown';
 				}

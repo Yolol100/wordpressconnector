@@ -7,6 +7,8 @@ import {outboundManagement} from '../outbound-pilot-config.mjs';
 import {managementEnvironment} from '../src/management-environment.mjs';
 import {PRODUCTION,STAGING} from '../staging-config.mjs';
 const site='https://www.example.org';
+const registryId='11111111-2222-4333-8444-555555555555';
+const testBinding={expectedRegistryId:registryId,readRegistryIdentity:async ()=>registryId};
 const env={CENTRAL_OUTBOUND_MANAGEMENT_PROFILE:'owner-v1',CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:site,
  CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:site,CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:'https://chatgpt.com/oauth/client.json'};
 test('one profile, explicit production transport and exact pin',()=>{
@@ -30,10 +32,31 @@ test('migration is repeatable and blocks release on missing readback',async()=>{
  const registry={prepare:sql=>({sql,all:()=>({results:db.prepare(sql).all()})}),batch:items=>items.map(({sql})=>{db.exec(sql);return {success:true}})};
  let released=0;
  const release=({verifiedObjects})=>{assert.ok(verifiedObjects>=20);released++};
- for(let i=0;i<2;i++)await rolloutManagement({registry,release});
- await assert.rejects(rolloutManagement({registry:{...registry,prepare:sql=>({sql,all:()=>({results:[]})})},release}),/Schema mismatch/);
+ for(let i=0;i<2;i++)await rolloutManagement({registry,release,...testBinding});
+ await assert.rejects(rolloutManagement({registry:{...registry,prepare:sql=>({sql,all:()=>({results:sql.includes('name LIKE')?[]:db.prepare(sql).all()})})},release,...testBinding}),/Schema mismatch/);
  assert.equal(released,2);
  assert.equal(db.prepare('SELECT count(*) n FROM central_site_grants').get().n,0);
+ db.close();
+});
+
+test('wrong identity or incomplete base never executes DDL or releases',async()=>{
+ const db=new DatabaseSync(':memory:');
+ let writes=0;
+ const registry={
+  prepare:sql=>({sql,all:()=>({results:db.prepare(sql).all()})}),
+  batch:()=>{writes++;return []},
+ };
+ const release=()=>assert.fail('release must be blocked');
+ await assert.rejects(rolloutManagement({registry,release}),/registry identity/);
+ await assert.rejects(rolloutManagement({registry,release,...testBinding,
+  readRegistryIdentity:async binding=>{
+   assert.equal(binding,registry);
+   return 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  }}),/identity mismatch/);
+ await assert.rejects(rolloutManagement({registry,release,...testBinding}),/Base schema mismatch/);
+ db.exec("CREATE TABLE central_sites (id TEXT PRIMARY KEY NOT NULL);");
+ await assert.rejects(rolloutManagement({registry,release,...testBinding}),/Base schema mismatch: central_sites/);
+ assert.equal(writes,0);
  db.close();
 });
 
@@ -44,7 +67,7 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  for(const name of ['schema','schema-outbound-read'])db.exec(readFileSync(new URL('../'+name+'.sql',import.meta.url),'utf8'));
  const registry={prepare(sql){return {sql,bind(...values){return {first:()=>db.prepare(sql).get(...values),run:()=>db.prepare(sql).all(...values)}}}},
  batch(items){return items.map(i=>({success:true,results:i.run?i.run():db.exec(i.sql)}))}};
- await rolloutManagement({registry:{...registry,prepare(sql){return {...registry.prepare(sql),all:()=>({results:db.prepare(sql).all()})}}},release:()=>{}});
+ await rolloutManagement({registry:{...registry,prepare(sql){return {...registry.prepare(sql),all:()=>({results:db.prepare(sql).all()})}}},release:()=>{},...testBinding});
  const key=generateKeyPairSync('ed25519').privateKey;
  const server=generateKeyPairSync('ed25519').privateKey.export({format:'jwk'});
  const binding='a'.repeat(32),epoch='e'.repeat(64),tenant=STAGING.tenant;

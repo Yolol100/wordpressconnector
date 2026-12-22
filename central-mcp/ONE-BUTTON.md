@@ -29,3 +29,22 @@ This is a source inventory. Deployed flags, grants and registry contents were no
 4. Persist per-operation time, site, actor, action, state digests, outcome and recovery status without raw inputs, tokens or passwords. Verify failure and compensation records as well as success. Close gaps for non-batch routes and retention before release.
 5. For each heavy adapter require an exact native restore plan persisted before mutation, stale-state guard, readback and uncached health probe. On regression restore once, verify state and health, otherwise retain unknown and prevent replay. The first slice covers custom_css.update. Other matched heavy operations fail closed. Complete the action inventory and test fatal errors with an independent recovery worker before production.
 6. Reject deletion or role removal of the last administrator on the target blog regardless of ID. Test concurrent requests, multisite, batch, rollback and indirect role paths. Verify one disconnect button revokes grants, cancels queued work and leaves dispatched writes unresolved. Run the full PHP, contract, Worker and WordPress integration suites before merge.
+
+### Task 060: pre-write recovery boundary
+
+This is a guard on management execution, not a new recovery adapter or a production grant.
+The current tested pre-write path is a single `custom_css.update` operation. Leave the
+other matched heavy operations blocked until their own recovery contracts are verified:
+
+- Files and core: a checksum alone cannot recover file bytes, permissions, or a partial update.
+- Plugins, themes and code snippets: activation hooks, data migrations and fatal errors can
+  outlive an option restore; an independent health and recovery path is needed.
+- Generic settings, network settings and infrastructure controls: rollback needs the exact
+  scope and old values, plus verification that any related side effects were undone.
+- Users, roles and multisite: recovering a role list does not restore sessions, permissions,
+  deleted identities or transferred content; the last-administrator guard is separate.
+- Connector configuration: restoring a local value does not restore remote grants or reconcile
+  a dispatched write.
+
+An audit record distinguishes a known refusal before execution from an unknown outcome.
+Native non-batch routes and multi-operation compensation are not complete audit coverage.
