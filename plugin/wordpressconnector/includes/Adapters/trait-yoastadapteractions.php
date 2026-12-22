@@ -83,7 +83,7 @@ trait YoastAdapterActions {
 		if ( Fingerprint::make( $readback ) !== Fingerprint::make( $after ) ) {
 			throw new RuntimeException( 'Yoast organization settings readback failed.' );
 		}
-		$result['after']              = $readback;
+		$result['after']             = $readback;
 		$result['readback_verified'] = true;
 		$result['_rollback']         = array(
 			'action'  => 'yoast.site_representation.restore',
