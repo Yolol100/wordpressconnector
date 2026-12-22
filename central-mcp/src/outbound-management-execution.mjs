@@ -138,6 +138,13 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
  }
  const row={id:job,binding_id:selectedSite.binding_id,epoch:selectedSite.epoch,mode};
  await retireExpired(db,selectedSite.binding_id,selectedSite.epoch,siteUrl,t);
+ // A new request ID, refreshed grant or reconnected epoch must not bypass an
+ // unresolved write. Unknown results require independent manual reconciliation.
+ if(mode==='apply'){
+  const unresolved=await db.prepare("SELECT id FROM outbound_management_execution_jobs WHERE tenant_id=? AND site_id=? AND origin=? AND mode='apply' AND state IN ('unknown','dispatched') LIMIT 1")
+   .bind(selectedSite.tenant_id,selectedSite.site_id,siteUrl).first();
+  if(unresolved)throw new AccessDenied('An earlier management write has an unknown outcome; reconcile it before another write');
+ }
  const ciphertext=await encrypt(resultKey,row,{operations,confirm,...(rollbackOf?{rollback_of:rollbackOf}:{})});
  const inserted=await db.prepare(
   "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id"
