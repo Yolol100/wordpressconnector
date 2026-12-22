@@ -188,6 +188,10 @@ namespace {
 		$pub = sodium_crypto_sign_publickey_from_secretkey( $GLOBALS['fixture_keys'][0] );
 		if ( ! sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $domain . "\n" . $kind . "\n" . $args['body'], $pub ) ) { throw new RuntimeException( 'Wrong local signature' ); }
 		$GLOBALS['fixture_messages'][] = $p + array( 'kind' => $kind );
+		if ( 'connect' === $kind ) {
+			$receipt = $GLOBALS['fixture_grant_receipt'] ?? $p['grant'] . '.' . $p['epoch'];
+			return array( 'code' => 204, 'headers' => array( 'x-wp-grant' => $receipt ) );
+		}
 		if ( 'poll' !== $kind ) { return array( 'code' => 'revoke' === $kind ? ( $GLOBALS['fixture_revoke_code'] ?? 204 ) : 204 ); }
 		$job = array( 'aud' => $p['aud'], 'site' => $p['site'], 'grant' => $p['grant'], 'nonce' => $p['nonce'], 'epoch' => $p['epoch'], 'job' => str_repeat( 'e', 32 ), 'lease' => str_repeat( 'f', 32 ), 'exp' => time() + 25, 'action' => $GLOBALS['fixture_action'] );
 		if ( 'wrong_nonce' === $GLOBALS['fixture_mode'] ) { $job['nonce'] = str_repeat( '1', 32 ); }
@@ -432,6 +436,9 @@ namespace {
 	$intent = Grant::connection_selection( $extended_registry );
 	check_grant( 'management_unavailable' === $finish->invoke( null, str_repeat( '0', 64 ) ) && ! Grant::has_consent(), 'Changed or invalid profile snapshot cannot authorize' );
 	$before = $GLOBALS['fixture_calls'];
+	$GLOBALS['fixture_grant_receipt'] = 'wrong-binding';
+	check_grant( 'management_pending' === $finish->invoke( null, $intent['fingerprint'] ), 'A wrong receipt cannot confirm central access' );
+	unset( $GLOBALS['fixture_grant_receipt'] );
 	check_grant( 'management_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit first connection saves and announces the exact profile' );
 	check_grant( $before === $GLOBALS['fixture_calls'] && array_keys( Grant::approved_actions( $extended_registry ) ) === $intent['actions'], 'Combined connection does not run native actions or add unapproved rights' );
 	check_grant( Grant::revoke(), 'Retire isolated fixture grant' );
