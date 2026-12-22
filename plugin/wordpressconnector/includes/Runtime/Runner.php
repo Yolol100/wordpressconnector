@@ -584,7 +584,7 @@ final class Runner {
 						if ( 'yoast.site_representation.update' === $action ) {
 							$restore_action  = 'yoast.site_representation.restore';
 							$restore_payload = array(
-								'fields'                     => $probe['before'],
+								'fields' => $probe['before'],
 								'expected_after_fingerprint' => Fingerprint::make( $probe['after'] ),
 							);
 						} elseif ( 'site.identity.update' === $action ) {
