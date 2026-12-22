@@ -745,7 +745,7 @@ final class Runner {
 			return false;
 		}
 		try {
-			$expected = $rollback['payload'];
+			$expected     = $rollback['payload'];
 			$read_context = array_merge(
 				$context,
 				array(
@@ -767,7 +767,15 @@ final class Runner {
 				$fields   = $observed['fields'] ?? null;
 				if ( ! is_array( $fields ) || ( $observed['post_id'] ?? null ) !== $expected['id'] ||
 					! is_string( $observed['fingerprint'] ?? null ) ||
-					! hash_equals( Fingerprint::make( array( 'post_id' => $expected['id'], 'fields' => $fields ) ), $observed['fingerprint'] ) ) {
+					! hash_equals(
+						Fingerprint::make(
+							array(
+								'post_id' => $expected['id'],
+								'fields'  => $fields,
+							)
+						),
+						$observed['fingerprint']
+					) ) {
 					return false;
 				}
 				foreach ( $expected['fields'] as $key => $value ) {
