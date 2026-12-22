@@ -74,7 +74,12 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  assert.equal(response.headers.get('x-wp-grant'),binding+'.'+epoch);
  assert.equal(grant(),1);
  assert.equal((await send('connect')).status,403);
+ const insert=db.prepare("INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,expires_at,state,lease,deadline,payload_ciphertext,created_at) VALUES(?,?,?,?,?,'123','s','content',?,?,?, ?,?,?, 'opaque',?)");
+ insert.run('1'.repeat(32),binding,epoch,site,tenant,'preview','req-one',ts+90,'queued',null,null,ts);
+ insert.run('2'.repeat(32),binding,epoch,site,tenant,'apply','req-two',ts+90,'dispatched','f'.repeat(32),ts+25,ts);
  assert.equal((await send('revoke')).status,204);
+ assert.deepEqual(db.prepare('SELECT state FROM outbound_management_execution_jobs ORDER BY id').all().map(row=>row.state),['cancelled','unknown']);
+ assert.throws(()=>insert.run('3'.repeat(32),binding,epoch,site,tenant,'apply','req-three',ts+90,'queued',null,null,ts),/UNIQUE/);
  assert.equal(grant(),0);
  assert.equal((await send('connect')).status,403);
  assert.equal(grant(),0);

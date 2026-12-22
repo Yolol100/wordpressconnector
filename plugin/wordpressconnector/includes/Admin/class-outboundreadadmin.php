@@ -529,7 +529,7 @@ final class OutboundReadAdmin {
 		} else {
 			echo '<p>Deze website is nog niet centraal verbonden.</p>';
 		}
-		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() ) ) {
+		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() || OutboundManagementAuthorization::has_consent() ) ) {
 			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
 		}
 		$intent = ! $connected && null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
@@ -555,7 +555,7 @@ final class OutboundReadAdmin {
 			}
 		}
 
-		if ( '' !== $grant || '' !== $binding || false !== self::pending() ) {
+		if ( '' !== $grant || '' !== $binding || false !== self::pending() || OutboundManagementAuthorization::has_consent() ) {
 			echo '<button name="wpconnector_outbound_decision" value="disconnect" class="button">Verbinding verbreken</button>';
 		}
 		echo '</form>';

@@ -225,7 +225,7 @@ final class Settings {
 		$outbound = class_exists( OutboundReadAdmin::class ) && OutboundReadAdmin::available();
 		if ( $outbound ) {
 			OutboundReadAdmin::render();
-			$this->render_management_read();
+			// The connection form owns both site consent and revocation.
 		} elseif ( self::single_connection_profile() ) {
 			$this->render_native_connection();
 		} else {
