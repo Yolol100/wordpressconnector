@@ -1,8 +1,9 @@
+import {managementEnvironment} from './management-environment.mjs';
 // Default-off general management queue over the existing signed outbound site binding.
 // ChatGPT never sends a native action directly to WordPress: the resource validates
 // domain scopes and grants, encrypts a bounded intent, then signs a one-use job for
 // the WordPress cron Runner. Unknown writes are never re-leased or retried.
-import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {managementExecutionOriginAllowed} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
@@ -28,7 +29,7 @@ const deny=()=>new AccessDenied('Central management execution unavailable; inspe
 const MAX_REQUEST=262144,FRESH=1800,TTL=1800,RESULT_TTL=300,PREVIEW_RESULT_TTL=900,RECOVERY_TTL=86400;
 
 export function managementExecutionReady(env){
- return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&
+ return outboundReady(env)&&managementEnvironment(env)!==null&&
   env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
   managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN);
 }
@@ -62,14 +63,14 @@ async function decryptResult(key,row){
  return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(parts[0]),additionalData:aad(row)},key,unb64(parts[1]))));
 }
 function hasScopes(actor,scopes){return Array.isArray(actor?.scopes)&&scopes.every(scope=>actor.scopes.includes(scope));}
-function scopeChallenge(scopes){
+function scopeChallenge(env,scopes){
  const required=[...new Set(['sites:read',...scopes])].join(' ');
  return {isError:true,content:[{type:'text',text:'Separate OAuth consent is required for the requested WordPress management domain and action classes. No job was created.'}],
-  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href+'", error="insufficient_scope", scope="'+required+'"']}};
+  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',managementEnvironment(env).resource).href+'", error="insufficient_scope", scope="'+required+'"']}};
 }
 async function selected(env,actor,siteUrl,domainKey,mode,operations){
  if(!managementExecutionReady(env)||siteUrl!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||
-  !managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)||!record(actor)||actor.tenantId!==STAGING.tenant)throw deny();
+  !managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)||!record(actor)||actor.tenantId!==managementEnvironment(env).tenant)throw deny();
  assertReadPrincipal(actor);
  const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
  if(!domain)throw deny();
@@ -89,9 +90,9 @@ async function selected(env,actor,siteUrl,domainKey,mode,operations){
  return {site_id:sites[0].site_id,binding_id:row.binding_id,epoch:row.epoch,expires_at:row.expires_at,
   domain,tenant_id:actor.tenantId,subject:actor.subject};
 }
-function validateScopes(actor,domain,operations,mode){
+function validateScopes(env,actor,domain,operations,mode){
  const scopes=managementScopesForOperations(domain,operations,mode);
- return hasScopes(actor,scopes)?null:scopeChallenge(scopes);
+ return hasScopes(actor,scopes)?null:scopeChallenge(env,scopes);
 }
 function previewApplicable(domainKey,operations,result){
  const batch=result?.data;
@@ -124,7 +125,7 @@ async function retireExpired(db,binding,epoch,origin,t){
 async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId,confirm,rollbackOf=null){
  if(typeof confirm!=='boolean'||(confirmationRequired(operations,mode)&&!confirm))throw deny();
  const selectedSite=await selected(env,actor,siteUrl,domainKey,mode,operations);
- const challenge=validateScopes(actor,domainKey,operations,mode);
+ const challenge=validateScopes(env,actor,domainKey,operations,mode);
  if(challenge)return challenge;
  const db=env.REGISTRY,t=now(),job=id(),resultKey=await keys(env);
  const expiresAt=Math.min(t+TTL,selectedSite.expires_at);
@@ -169,7 +170,7 @@ async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
   }else if(row.state==='complete')throw deny();
  }else if(row.state==='complete')throw deny();
  await selected(env,actor,siteUrl,domainKey,mode,operations);
- return validateScopes(actor,domainKey,operations,mode);
+ return validateScopes(env,actor,domainKey,operations,mode);
 }
 // Separate recovery command. The only initially eligible adapter has a native
 // after-state guard and verified restore readback. Never accept caller-supplied
@@ -187,7 +188,7 @@ export async function managementRollbackTool(env,actor,input,domainKey='settings
  if(Object.keys(input).some(k=>!['site_url','source_job_id','confirm'].includes(k))||input.confirm!==true)throw deny();
  const ops=[{action,payload:{}}];
  const site=await selected(env,actor,input.site_url,domainKey,'apply',ops);
- const challenge=validateScopes(actor,domainKey,ops,'apply');
+ const challenge=validateScopes(env,actor,domainKey,ops,'apply');
  if(challenge)return challenge;
  const source=await env.REGISTRY.prepare(
   "SELECT receipt FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain=? AND mode='apply' AND state='complete' AND created_at>=?"
@@ -244,7 +245,7 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
   if(!preview)throw deny();
   const resultKey=await keys(env),original=await decryptPayload(resultKey,preview),previewResult=await decryptResult(resultKey,preview);
   const operations=validateManagementOperations(domainKey,original.operations,'preview');
-  const challenge=validateScopes(actor,domainKey,operations,'apply');
+  const challenge=validateScopes(env,actor,domainKey,operations,'apply');
   if(challenge)return challenge;
   const payload=applyPayload(domainKey,operations,previewResult);
   return enqueue(env,actor,input.site_url,domainKey,input.request_id,'apply',payload.operations,input.preview_id,true);

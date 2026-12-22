@@ -118,6 +118,10 @@ trait SystemAdapterActions {
 		if ( ( isset( $payload['role'] ) || isset( $payload['add_roles'] ) || isset( $payload['remove_roles'] ) ) && ! current_user_can( 'promote_users' ) ) {
 			throw new RuntimeException( 'Current user is not allowed to change user roles.' );
 		}
+		if ( ( isset( $payload['role'] ) && 'administrator' !== sanitize_key( (string) $payload['role'] ) ) ||
+			in_array( 'administrator', array_map( 'sanitize_key', (array) ( $payload['remove_roles'] ?? array() ) ), true ) ) {
+			$this->require_other_administrator( $user );
+		}
 		$after = $before;
 		foreach ( array( 'email', 'display_name', 'first_name', 'last_name', 'description', 'url' ) as $key ) {
 			if ( array_key_exists( $key, $payload ) ) {
@@ -251,6 +255,7 @@ trait SystemAdapterActions {
 		if ( 1 === (int) $user->ID ) {
 			throw new RuntimeException( 'Refusing to delete user ID 1.' );
 		}
+		$this->require_other_administrator( $user );
 		$reassign = null;
 		if ( isset( $payload['reassign'] ) ) {
 			try {
@@ -1432,5 +1437,22 @@ trait SystemAdapterActions {
 	 */
 	private function cron_run_compat( array $payload, array $context ): array {
 		return $this->cron_run( $payload, $context );
+	}
+	private function require_other_administrator( $user ): void {
+		if ( ! in_array( 'administrator', (array) $user->roles, true ) ) {
+			return;
+		}
+		$others = get_users(
+			array(
+				'blog_id' => get_current_blog_id(),
+				'role'    => 'administrator',
+				'exclude' => array( (int) $user->ID ),
+				'number'  => 1,
+				'fields'  => 'ID',
+			)
+		);
+		if ( empty( $others ) || (int) $others[0] === (int) $user->ID ) {
+			throw new RuntimeException( 'The last site administrator must remain an administrator.' );
+		}
 	}
 }

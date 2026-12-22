@@ -440,7 +440,8 @@ final class Runner {
 		$results   = array();
 		$rollbacks = array();
 		try {
-			foreach ( $prepared as $operation ) {
+			foreach ( $prepared as $position => $operation ) {
+				$audit_created = false;
 				$action = $operation['action'];
 				// Recheck authorization at execution time: a preceding operation
 				// may change the current user's capabilities or target visibility.
@@ -449,6 +450,45 @@ final class Runner {
 					$descriptor = $this->public_descriptor( $action, $operation['payload'], $descriptor, ! empty( $context['dry_run'] ), $operation['expected_fingerprint'] );
 				}
 				Policy::assertActionAllowed( $descriptor, ! empty( $context['dry_run'] ), ! empty( $context['confirm'] ) );
+				$audit_key = '';
+				$protected_write = false;
+				if ( ! empty( $context['management_execution'] ) ) {
+					$audit_key = 'wpconnector_event_' . hash( 'sha256', $context['request_id'] . ':' . $position );
+					$event = array(
+						'time'     => time(),
+						'site'     => get_current_blog_id(),
+						'user'     => get_current_user_id(),
+						'action'   => $action,
+						'before'   => $operation['expected_fingerprint'],
+						'after'    => null,
+						'result'   => 'unknown',
+						'recovery' => 'none',
+					);
+					if ( ! add_option( $audit_key, $event, '', false ) ) {
+						throw new RuntimeException( 'Duplicate or unavailable management audit record.' );
+					}
+					$audit_created = true;
+					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
+						preg_match( '/^(core|theme|plugin|file|filesystem|role|user|multisite|custom_css|connector|code_snippet|snippet|wordpress)\./', $action );
+					if ( $protected_write ) {
+						if ( 'custom_css.update' !== $action || 1 !== count( $prepared ) ) {
+							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
+						}
+						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
+						if ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
+							$operation['expected_fingerprint'] !== ( $probe['_current_fingerprint'] ?? null ) || ! $this->management_health() ) {
+							throw new RuntimeException( 'Management preflight failed.' );
+						}
+						$this->snapshots->put(
+							'pre-' . $context['request_id'],
+							array(
+								'action' => $action,
+								'payload' => array_intersect_key( $probe['before'], array( 'css' => true, 'stylesheet' => true ) ),
+							),
+							array( 'source_action' => $action, 'preflight' => true )
+						);
+					}
+				}
 				$result              = $this->execute_with_state_guards(
 					$action,
 					$operation['payload'],
@@ -463,6 +503,17 @@ final class Runner {
 				$readback_verified   = true === ( $result['readback_verified'] ?? false );
 				if ( $recovery_supported ) {
 					array_unshift( $rollbacks, $result['_rollback'] );
+				}
+				if ( '' !== $audit_key ) {
+					$event['after'] = isset( $result['after'] ) ? Fingerprint::make( $result['after'] ) : null;
+					if ( $protected_write && ( ! $recovery_supported || ! $readback_verified || ! $this->management_health() ) ) {
+						$event['recovery'] = 'pending';
+						throw new RuntimeException( 'Post-write health check failed.' );
+					}
+					$event['result'] = empty( $context['dry_run'] ) ? 'completed' : 'preview';
+					if ( ! update_option( $audit_key, $event, false ) ) {
+						throw new RuntimeException( 'Audit write failed.' );
+					}
 				}
 				unset( $result['_rollback'], $result['_current_fingerprint'] );
 				if ( ! empty( $context['management_execution'] ) ) {
@@ -509,6 +560,13 @@ final class Runner {
 						);
 					}
 				}
+			}
+			if ( ! empty( $audit_key ) && ! empty( $audit_created ) ) {
+				$event['result'] = 'unknown';
+				if ( 'pending' === $event['recovery'] ) {
+					$event['recovery'] = ! empty( $compensation[0]['ok'] ) && ! empty( $compensation[0]['result']['readback_verified'] ) && $this->management_health() ? 'restored' : 'unknown';
+				}
+				update_option( $audit_key, $event, false );
 			}
 			$failure = $this->batch_failure( count( $results ), $error, $compensation );
 			throw $failure;
@@ -1580,5 +1638,18 @@ final class Runner {
 			$context['expected_prewrite_fingerprint'] = $current;
 		}
 		return $this->registry->execute( $action, $payload, $context );
+	}
+	private function management_health(): bool {
+		$response = wp_safe_remote_get(
+			home_url( '/' ),
+			array(
+				'timeout' => 5,
+				'redirection' => 0,
+				'limit_response_size' => 8192,
+				'headers' => array( 'Cache-Control' => 'no-cache' ),
+			)
+		);
+		return ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) &&
+			'' !== trim( wp_remote_retrieve_body( $response ) );
 	}
 }

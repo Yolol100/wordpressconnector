@@ -84,6 +84,7 @@ export default defineConfig(({mode, isPreview}) => {
       OAUTH_KV: bindings.kv({id: selected.kvId}),
       ISSUER: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),
+      ...(management.profile?{OUTBOUND_MANAGEMENT_PROFILE:bindings.text(management.profile)}:{}),
       DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
       ...(hostingEnabled?{HMP_ENABLE_HOSTING_RESOURCE:bindings.text('true'),HMP_HOSTING_RESOURCE:bindings.text(HOSTING_STAGING_RESOURCE)}:{}),
       ...(reviewFlag==='true'?{LEADSCANNER_REVIEW_ENABLED:bindings.text('1'),LEADSCANNER_REVIEW_CLIENT_ID:bindings.text(reviewClient)}:{}),

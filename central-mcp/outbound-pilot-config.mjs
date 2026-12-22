@@ -76,6 +76,19 @@ export function outboundFileCanary(env,staging,pilot) {
 // The existing ChatGPT client receives only separately enabled staging scopes.
 // These switches never create a site grant or a local WordPress owner approval.
 export function outboundManagement(env,staging,pilot) {
+  const profile=env.CENTRAL_OUTBOUND_MANAGEMENT_PROFILE;
+  if(profile!==undefined){
+    if(profile!=='owner-v1'||Object.keys(env).some(k=>/^CENTRAL_OUTBOUND_MANAGEMENT_(READ|WRITE|EXECUTION|EXECUTION_WRITE)_ENABLED$/.test(k)))
+      throw new Error('Choose only the managed owner-v1 profile');
+    const origin=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
+    const pin=env.CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
+    if(!pilot||!managementExecutionOriginAllowed(origin,pin)||(!staging&&(!pin||pilot.mode!=='production')))
+      throw new Error('Missing isolated transport or exact management origin');
+    const client=ref(env,'CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID',/^https:\/\/chatgpt\.com\/oauth\/client\.json$/);
+    if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)throw new Error('Invalid management client');
+    return {profile,read:true,write:true,executionRead:true,executionWrite:true,executionOrigin:origin,client,
+      ...(pin===undefined?{}:{productionOrigin:pin})};
+  }
   const read=env.CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED??'false';
   const write=env.CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED??'false';
   const execution=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED??'false';
