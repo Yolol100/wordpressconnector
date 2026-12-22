@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Trusted required PR gate regression cases
+      - name: Check workflow isolation and legacy policy regressions
         run: python3 -B tests/required-pr-gate-tests.py
 
       - name: Validate PHP and complete contracts
@@ -99,13 +99,8 @@ jobs:
             exit 1
           fi
           forbidden_event="pull_request""_target"
-          # Only the protected-base read-only gate and the protected-base
-          # request dispatcher may use this event. The existing
-          # workflow-security-contract.php checks both trust boundaries,
-          # including negative PR-head checkout / event-switch scenarios.
-          # This is an unapproved governance change until independently
-          # bootstrapped on the protected default branch.
-          violations="$(grep -RIn --exclude='required-pr-gate.yml' --exclude='wordpress-request.yml' "$forbidden_event" .github/workflows || true)"
+          # Only the trusted WordPress Request dispatcher may use this event.
+          violations="$(grep -RIn --exclude='wordpress-request.yml' "$forbidden_event" .github/workflows || true)"
           if [[ -n "$violations" ]]; then
             echo "$violations" >&2
             echo 'Privileged pull-request event outside reviewed trusted-base workflows.' >&2

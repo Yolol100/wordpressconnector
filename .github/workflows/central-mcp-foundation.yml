@@ -8,6 +8,8 @@ on:
       - '.github/workflows/central-mcp-foundation.yml'
   pull_request:
     paths:
+      - 'tests/required-pr-gate-tests.py'
+      - 'scripts/verify-required-pr-gate.py'
       - 'central-mcp/**'
       - '.github/workflows/central-mcp-foundation.yml'
 
@@ -76,7 +78,7 @@ jobs:
             npm run test:runtime -- --staging --broker
           fi
 
-      - name: Test candidate trusted-gate logic without secrets
+      - name: Test workflow isolation and legacy policy without secrets
         run: python3 -I -B tests/required-pr-gate-tests.py
 
       - name: Verify staging deployment packages without uploads or provisioning

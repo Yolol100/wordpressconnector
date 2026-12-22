@@ -10,7 +10,7 @@ foreach ($files as $file) {
     $relative = str_replace($root . '/', '', $file);
     $source = (string) file_get_contents($file);
     if (strpos($source, 'pull_request_target') !== false
-        && ! in_array(basename($file), array('required-pr-gate.yml', 'wordpress-request.yml'), true)) {
+        && 'wordpress-request.yml' !== basename($file)) {
         fwrite(STDERR, "Forbidden pull_request_target in {$relative}.\n");
         exit(1);
     }
@@ -21,54 +21,10 @@ foreach ($files as $file) {
         if (! preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[a-f0-9]{40}$/D', $uses)) { fwrite(STDERR, "External action is not pinned to a full commit SHA in {$relative}: {$uses}\n"); exit(1); }
     }
 }
-// Required PR Gate remains a separate strictly read-only trusted-base workflow.
-// The WordPress Request dispatcher is also trusted-base-only; its PR payload
-// remains data. Neither workflow is allowed to execute PR-head source.
-$trustedGate = (string) file_get_contents($workflowDir . '/required-pr-gate.yml');
-$trustedGateIsSafe = static function (string $source): bool {
-    foreach (array(
-        "on:\n  pull_request_target:\n",
-        'name: Required PR Gate',
-        'ref: main',
-        'persist-credentials: false',
-        'contents: read',
-        'actions: read',
-        'pull-requests: read',
-        'GITHUB_TOKEN: ${{ github.token }}',
-        'EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}',
-        'PR_NUMBER: ${{ github.event.pull_request.number }}',
-    ) as $required) {
-        if (false === strpos($source, $required)) {
-            return false;
-        }
-    }
-    if (1 !== substr_count($source, 'pull_request_target:')
-        || 1 !== substr_count($source, 'uses:')
-        || 1 !== substr_count($source, 'ref: main')
-        || false !== strpos($source, 'secrets.')
-        || preg_match('/(?m)^\s*(contents|actions|pull-requests|id-token|checks|statuses):\s*write\s*$/', $source)) {
-        return false;
-    }
-    if (! preg_match_all('/(?m)^\s*run:\s*([^\r\n]+)$/', $source, $runs)) {
-        return false;
-    }
-    return $runs[1] === array(
-        'python3 -B tests/required-pr-gate-tests.py',
-        'python3 -B scripts/verify-required-pr-gate.py',
-    );
-};
-if (! $trustedGateIsSafe($trustedGate)) {
-    fwrite(STDERR, "Trusted required PR gate lost its current-main-only read-only execution contract.\n");
-    exit(1);
-}
-foreach (array(
-    str_replace('ref: main', 'ref: ${{ github.event.pull_request.head.sha }}', $trustedGate),
-    str_replace('contents: read', 'contents: write', $trustedGate),
-    str_replace('persist-credentials: false', 'persist-credentials: true', $trustedGate),
-    str_replace('run: python3 -B tests/required-pr-gate-tests.py', 'run: bash attacker.sh', $trustedGate),
-) as $unsafeVariant) {
-    if ($trustedGateIsSafe($unsafeVariant)) {
-        fwrite(STDERR, "Trusted required PR gate accepted an unsafe mutation.\n");
+// PR #1589 retired the legacy gate. A reintroduction requires explicit review.
+foreach (array('required-pr-gate.yml', 'required-pr-gate.yaml') as $retired) {
+    if (file_exists($workflowDir . '/' . $retired)) {
+        fwrite(STDERR, "Retired workflow found: {$retired}.\n");
         exit(1);
     }
 }
