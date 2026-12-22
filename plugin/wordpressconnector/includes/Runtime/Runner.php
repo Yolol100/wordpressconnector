@@ -574,19 +574,24 @@ final class Runner {
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
+						if ( 'site.identity.update' === $action ) {
+							$restore_action  = 'site.identity.restore';
+							$restore_payload = array(
+								'fields'                     => $probe['before'],
+								'expected_after_fingerprint' => Fingerprint::make( $probe['after'] ),
+							);
+						} else {
+							$restore_action  = 'custom_css.update';
+							$restore_payload = array(
+								'css'        => $probe['before']['css'],
+								'stylesheet' => $probe['before']['stylesheet'],
+							);
+						}
 						$this->snapshots->put(
 							'pre-' . $context['request_id'],
 							array(
-								'action'  => 'site.identity.update' === $action ? 'site.identity.restore' : 'custom_css.update',
-								'payload' => 'site.identity.update' === $action
-									? array(
-										'fields'                     => $probe['before'],
-										'expected_after_fingerprint' => Fingerprint::make( $probe['after'] ),
-									)
-									: array(
-										'css'        => $probe['before']['css'],
-										'stylesheet' => $probe['before']['stylesheet'],
-									),
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
 							),
 							array(
 								'source_action' => $action,
