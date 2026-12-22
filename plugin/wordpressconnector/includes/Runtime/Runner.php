@@ -114,7 +114,7 @@ final class Runner {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function run( Request $request, array $context = array() ): array {
-		$lock_token          = '';
+		$lock_token           = '';
 		$management_audit_key = '';
 		try {
 			$management_audit_key = $this->begin_management_audit( $request, $context );
