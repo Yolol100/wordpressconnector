@@ -83,8 +83,8 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',
  OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:site,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:site};
  const aud=new URL(STAGING.resource).origin,ts=Math.floor(Date.now()/1000);
- function send(kind,signAs=kind){
-  const body=JSON.stringify({aud,site,grant:binding,nonce:'b'.repeat(32),ts,epoch,...(kind==='revoke'?{}:{actions:['connector.batch','site.identity.update'],consent_exp:ts+600})});
+ function send(kind,signAs=kind,consentEpoch=epoch,stamp=ts){
+  const body=JSON.stringify({aud,site,grant:binding,nonce:'b'.repeat(32),ts:stamp,epoch:consentEpoch,...(kind==='revoke'?{}:{actions:['connector.batch','site.identity.update'],consent_exp:ts+600})});
   const sig=sign(null,Buffer.from('webactueel/wordpress-outbound-management-read/v1\n'+signAs+'\n'+body),key).toString('base64url');
   return handleManagementReadHttp(new Request(aud+'/wordpress/outbound/management-read/'+kind,{method:'POST',body,
    headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':sig}}),runtime);
@@ -105,6 +105,18 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  assert.throws(()=>insert.run('3'.repeat(32),binding,epoch,site,tenant,'apply','req-three',ts+90,'queued',null,null,ts),/UNIQUE/);
  assert.equal(grant(),0);
  assert.equal((await send('connect')).status,403);
+ assert.equal((await send('poll')).status,403);
  assert.equal(grant(),0);
+ // A new read session cannot grant writes. A fresh explicit connect may,
+ // but neither it nor an old signed poll may resurrect unresolved jobs.
+ const freshEpoch='d'.repeat(64);
+ assert.equal((await send('announce','announce',freshEpoch)).status,204);
+ assert.equal((await send('poll','poll',freshEpoch,ts+1)).status,204);
+ assert.equal(grant(),0);
+ assert.equal((await send('connect','connect',freshEpoch,ts+2)).status,204);
+ assert.equal(grant(),1);
+ assert.equal((await send('poll','poll',freshEpoch,ts+3)).status,204);
+ assert.equal((await send('poll')).status,403);
+ assert.deepEqual(db.prepare('SELECT state FROM outbound_management_execution_jobs ORDER BY id').all().map(row=>row.state),['cancelled','unknown']);
  db.close();
 });
