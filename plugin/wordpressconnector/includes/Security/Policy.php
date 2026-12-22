@@ -20,7 +20,7 @@ final class Policy {
 	/** Exact write-to-restore bindings supported by the signed central queue. */
 	public const MANAGEMENT_RESTORE_ACTIONS = array(
 		'site.identity.update'             => 'site.identity.restore',
-		'yoast.snippet.update'              => 'yoast.snippet.restore',
+		'yoast.snippet.update'             => 'yoast.snippet.restore',
 		'yoast.site_representation.update' => 'yoast.site_representation.restore',
 	);
 
