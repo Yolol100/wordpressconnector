@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/fixtures/wordpress-escape-fixture.php';
 
-final class YoastPostFixture
+final class WP_Post
 {
     public $ID;
     public $post_type = 'post';
@@ -26,7 +26,7 @@ $GLOBALS['yoast_post_fail_once'] = false;
 
 function get_post($id)
 {
-    return 51 === (int) $id ? new YoastPostFixture(51) : null;
+    return 51 === (int) $id ? new WP_Post(51) : null;
 }
 function get_post_meta($post_id, $key, $single = true)
 {
