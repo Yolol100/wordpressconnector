@@ -81,7 +81,9 @@ namespace {
             }
             $new = $request->get_param('content');
             $GLOBALS['site_editor_test']['record']['content']['raw'] =
-                $GLOBALS['site_editor_test']['normalize_write'] ? (string) $new . ' trimmed' : $new;
+                $GLOBALS['site_editor_test']['normalize_write'] || ! empty($GLOBALS['site_editor_test']['normalize_once'])
+                    ? (string) $new . ' trimmed' : $new;
+            $GLOBALS['site_editor_test']['normalize_once'] = false;
             $GLOBALS['site_editor_test']['record']['modified'] = '2026-10-18T11:00:00';
         }
         return new WP_REST_Response($GLOBALS['site_editor_test']['record']);
@@ -126,8 +128,11 @@ namespace {
     $calls = $GLOBALS['site_editor_test']['rest_calls'];
     $preview = $adapter->update($request, array('dry_run' => true));
     $assert($preview['would_change'] && $GLOBALS['site_editor_test']['rest_calls'] > $calls
-        && $GLOBALS['site_editor_test']['record']['content']['raw'] === $before['content'],
-        'Dry run must not mutate Site Editor content.');
+        && $GLOBALS['site_editor_test']['record']['content']['raw'] === $before['content']
+        && 'site_editor.template.restore' === ($preview['_rollback']['action'] ?? null)
+        && $preview['_rollback']['payload']['content'] === $before['content']
+        && hash('sha256', $before['content']) === ($preview['_rollback']['payload']['expected_restored_content_sha256'] ?? null),
+        'Dry run must expose an exact Site Editor rollback snapshot without mutating content.');
     $fails(static function () use ($adapter, $request): void {
         $adapter->update($request, array('dry_run' => false));
     }, 'server opt-in missing');
@@ -145,6 +150,21 @@ namespace {
         $adapter->update($request, array('dry_run' => false));
     }, 'WordPress edit_post missing');
     $GLOBALS['site_editor_test']['post'] = true;
+
+    // A rejected Core write is pre-confirmation: preserve its exact error and do not retry.
+    $GLOBALS['site_editor_test']['failure_post'] = true;
+    $calls = $GLOBALS['site_editor_test']['rest_calls'];
+    try {
+        $adapter->update($request, array('dry_run' => false));
+        throw new RuntimeException('Rejected Site Editor write was accepted.');
+    } catch (RuntimeException $error) {
+        $assert('Native WordPress Site Editor API denied or could not complete the request.' === $error->getMessage(),
+            'Pre-confirmation Site Editor provider errors must retain their exact message.');
+    }
+    $assert($GLOBALS['site_editor_test']['rest_calls'] === $calls + 1
+        && $GLOBALS['site_editor_test']['record']['content']['raw'] === $before['content'],
+        'Pre-confirmation Site Editor failure must not trigger a recovery write.');
+    $GLOBALS['site_editor_test']['failure_post'] = false;
 
     foreach (array(
         array('kind' => 'template', 'id' => 'othertheme//header'),
@@ -190,19 +210,36 @@ namespace {
         && $GLOBALS['site_editor_test']['record']['content']['raw'] === $before['content'],
         'Site Editor explicit rollback did not restore exact previous bytes.');
 
-    // A provider that silently alters saved content must trigger recovery.
+    // A confirmed write with a one-time transformed readback must restore exact original bytes.
+    $before = $adapter->inspect($payload);
+    $changed = $payload + array('content' => $newContent,
+        'expected_before_fingerprint' => $before['fingerprint']);
+    $GLOBALS['site_editor_test']['normalize_once'] = true;
+    try {
+        $adapter->update($changed, array('dry_run' => false));
+        throw new RuntimeException('Transformed Site Editor write was accepted.');
+    } catch (RuntimeException $error) {
+        $assert('Site Editor template update failed; original content was restored and independently verified.' === $error->getMessage(),
+            'Confirmed Site Editor readback mismatch must report verified recovery.');
+    }
+    $assert($GLOBALS['site_editor_test']['record']['content']['raw'] === $before['content'],
+        'Site Editor mismatch recovery did not restore the original bytes.');
+
+    // If Core keeps transforming both the write and the recovery, report unknown.
     $before = $adapter->inspect($payload);
     $changed = $payload + array('content' => $newContent,
         'expected_before_fingerprint' => $before['fingerprint']);
     $GLOBALS['site_editor_test']['normalize_write'] = true;
-    $fails(static function () use ($adapter, $changed): void {
+    try {
         $adapter->update($changed, array('dry_run' => false));
-    }, 'mismatched provider readback');
+        throw new RuntimeException('Persistently transformed Site Editor write was accepted.');
+    } catch (RuntimeException $error) {
+        $assert('Site Editor template update outcome is unknown; original content could not be independently verified.' === $error->getMessage(),
+            'Failed Site Editor recovery must fail closed with the unknown-outcome message.');
+    }
     $GLOBALS['site_editor_test']['normalize_write'] = false;
-    // The test double alters rollback too; this must be reported as failure,
-    // rather than claiming a rollback that was not byte-verified.
     $assert($GLOBALS['site_editor_test']['record']['content']['raw'] !== $before['content'],
-        'Fixture must exercise a detectable failed restoration.');
+        'Persistent provider transformation fixture did not retain its mismatched state.');
 
     echo "Site Editor Core REST, permission, opt-in, dry-run, rollback contract OK\n";
 }
