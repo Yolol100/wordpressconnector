@@ -435,7 +435,8 @@ final class MediaAdapter {
 	/**
 	 * Process the apply update operation in the Media adapter.
 	 *
-	 * @param array $payload Requested action payload.
+	 * @param array     $payload          Requested action payload.
+	 * @param bool|null $write_confirmed  Whether a provider write was confirmed.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
@@ -470,7 +471,7 @@ final class MediaAdapter {
 			$alt_value  = sanitize_text_field( (string) $payload['alt'] );
 			$meta_write = update_post_meta( $id, '_wp_attachment_image_alt', $alt_value );
 			if ( null !== $write_confirmed ) {
-				if ( $alt_value !== (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) ) {
+				if ( (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) !== $alt_value ) {
 					if ( false !== $meta_write ) {
 						$write_confirmed = true;
 					}
