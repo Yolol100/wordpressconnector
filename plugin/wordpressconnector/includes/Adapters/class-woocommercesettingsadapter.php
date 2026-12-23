@@ -110,6 +110,14 @@ final class WooCommerceSettingsAdapter {
 			)
 		);
 		$registry->register(
+			'woocommerce.settings.value.inspect',
+			array( $this, 'inspect_value' ),
+			array_merge(
+				$read,
+				array( 'description' => 'Read one approved nonsecret WooCommerce setting for independent recovery verification.' )
+			)
+		);
+		$registry->register(
 			'woocommerce.settings.update',
 			array( $this, 'update' ),
 			array_merge(
@@ -251,6 +259,36 @@ final class WooCommerceSettingsAdapter {
 	}
 
 	/**
+	 * Independently inspect one approved, nonsecret WooCommerce setting.
+	 *
+	 * @param array $payload Requested setting identifier.
+	 * @param array $context Authorized execution context.
+	 * @return array Exact provider value and fingerprint.
+	 * @throws RuntimeException When the setting is not safely readable.
+	 */
+	public function inspect_value( array $payload, array $context = array() ): array {
+		unset( $context );
+		$this->reject_extra( $payload, array( 'group', 'id' ) );
+		$group = $this->group_id( $payload );
+		$id    = $this->setting_id( $payload );
+		if ( ! $this->editable( $group, $id ) || $this->is_private( $id, '' ) ) {
+			throw new RuntimeException( 'WooCommerce setting is not in the safe recovery allowlist.' );
+		}
+		$this->assert_group_exists( $group );
+		$item = $this->item( $group, $id );
+		if ( $this->is_private( $id, (string) ( $item['type'] ?? '' ) ) ) {
+			throw new RuntimeException( 'Private WooCommerce setting cannot be inspected.' );
+		}
+		$value = $item['value'] ?? null;
+		return array(
+			'group'       => $group,
+			'id'          => $id,
+			'value'       => $this->safe_value( $value ),
+			'fingerprint' => $this->value_fingerprint( $group, $id, $value ),
+		);
+	}
+
+	/**
 	 * Process the update operation in the WooCommerceSettings adapter.
 	 *
 	 * @param array $payload Requested action payload.
@@ -301,6 +339,17 @@ final class WooCommerceSettingsAdapter {
 			'_current_fingerprint' => $fingerprint,
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
+			if ( $low_risk ) {
+				$result['_rollback'] = array(
+					'action'  => 'woocommerce.settings.restore',
+					'payload' => array(
+						'group'                      => $group,
+						'id'                         => $id,
+						'value'                      => $previous,
+						'expected_after_fingerprint' => $this->value_fingerprint( $group, $id, $desired ),
+					),
+				);
+			}
 			return $result;
 		}
 
@@ -321,8 +370,9 @@ final class WooCommerceSettingsAdapter {
 			throw new RuntimeException( 'WooCommerce setting was not accepted; previous state restored.' );
 		}
 
-		$result['after']     = $this->safe_value( $readback['value'] );
-		$result['_rollback'] = array(
+		$result['after']             = $this->safe_value( $readback['value'] );
+		$result['readback_verified'] = true;
+		$result['_rollback']         = array(
 			'action'  => 'woocommerce.settings.restore',
 			'payload' => array(
 				'group'                      => $group,
