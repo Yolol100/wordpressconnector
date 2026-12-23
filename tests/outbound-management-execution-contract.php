@@ -149,7 +149,7 @@ $contains($compactWooPolicy, "'woocommerce.product.update'=>'woocommerce.product
 $contains($compactWooActions, "'_rollback'=>array('action'=>'woocommerce.product.update','payload'=>\$this->product_rollback_payload(\$before),)", 'Product preview and execution must carry the complete original product rollback snapshot.');
 $contains($compactWooActions, "\$result['readback_verified']=hash_equals(Fingerprint::make(\$after),\$result['fingerprint']);", 'Product writes must compare the actual saved product readback to the proposed state.');
 
-$contains($compactWooActions, "catch(\\Throwable\\$write_error)", 'WooCommerce product writes must recover from provider write and readback exceptions.');
+$contains($compactWooActions, "catch(\\Throwable\$write_error)", 'WooCommerce product writes must recover from provider write and readback exceptions.');
 $contains($compactWooActions, "WooCommerce product update failed; original product state was restored and independently verified.", 'WooCommerce product writes must distinguish verified restoration.');
 $contains($compactWooActions, "WooCommerce product update outcome is unknown; original product state could not be independently verified.", 'WooCommerce product writes must fail closed when restoration cannot be verified.');
 $contains($compactWooRunner, "WooCommerce product update failed; original product state was restored and independently verified.", 'Runner failure audit must independently verify restored product and stock state.');
