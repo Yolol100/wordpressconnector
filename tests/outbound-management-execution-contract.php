@@ -68,7 +68,7 @@ $contains($runner, "'yoast.templates.update' ), true )", 'Yoast template updates
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
 $contains($runner, "'yoast.templates.inspect'", 'Yoast template recovery must be independently read back through inspect.');
 $contains($runner, "'yoast.templates.update' === \$action", 'Runner must recognize Yoast template recovery failures.');
-$contains($yoastTemplates, "'expected_restored_fingerprint' => $before_hash", 'Yoast template rollback must bind the original-state fingerprint.');
+$contains($yoastTemplates, "'expected_restored_fingerprint' => \$before_hash", 'Yoast template rollback must bind the original-state fingerprint.');
 $contains($yoastTemplates, "'readback_verified'] = true", 'Yoast template writes must report verified provider readback.');
 $contains($yoastTemplates, 'Yoast template update outcome is unknown; recovery could not be independently verified.', 'Yoast template recovery must fail closed when compensation cannot be verified.');
 $contains($yoastTemplates, 'Yoast template update failed; original options restored and independently verified.', 'Yoast template recovery must distinguish verified restoration from unknown outcome.');
