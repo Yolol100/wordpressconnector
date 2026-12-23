@@ -524,7 +524,7 @@ trait AcfAdapterActions {
 		$fields              = $this->normalize_schema_fields( array_values( $expected['fields'] ), 0, $total, $keys );
 		$normalized_expected = array( 'group' => $group, 'fields' => $fields );
 		$current             = $this->field_group_snapshot( $group_key );
-		$state               = array( 'group_key' => $group_key, 'current' => $current );
+		$state               = array( 'group_key' => $group_key, 'schema' => $normalized_expected );
 		$current_hash        = Fingerprint::make( array( 'group_key' => $group_key, 'schema' => $normalized_expected ) );
 		if ( ! is_array( $current ) || ! $this->schema_contains( $normalized_expected, $current ) ) {
 			throw new RuntimeException( 'Refusing to delete an ACF field group that no longer matches the expected schema: ' . esc_html( $group_key ) );
