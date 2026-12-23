@@ -606,7 +606,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$elementor_probe_invalid       = in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) && (
+						$elementor_probe_invalid         = in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'elementor.replace_document' !== ( $probe['_rollback']['action'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload'] ?? null ) ||

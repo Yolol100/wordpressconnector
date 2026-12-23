@@ -128,7 +128,7 @@ trait ElementorAdapterActions {
 			return $result;
 		}
 
-		$result['after']     = $this->apply_existing_document_mutation(
+		$result['after']             = $this->apply_existing_document_mutation(
 			(int) $post->ID,
 			$payload,
 			$data,

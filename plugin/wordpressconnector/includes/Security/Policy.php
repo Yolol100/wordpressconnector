@@ -26,7 +26,7 @@ final class Policy {
 		'acf.schema.delete_field_group'    => 'acf.schema.create_field_group',
 		'elementor.patch_element'          => 'elementor.replace_document',
 		'elementor.replace_document'       => 'elementor.replace_document',
-		'elementor.form_upsert'             => 'elementor.replace_document',
+		'elementor.form_upsert'            => 'elementor.replace_document',
 		'yoast.update'                     => 'yoast.update',
 		'yoast.site_representation.update' => 'yoast.site_representation.restore',
 		'gtranslate.settings.update'       => 'gtranslate.settings.restore',
