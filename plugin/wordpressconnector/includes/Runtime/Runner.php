@@ -566,7 +566,7 @@ final class Runner {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
-						if ( ! is_array( $probe['before'] ?? null ) ||
+						if ( ( 'woocommerce.settings.update' !== $action && ! is_array( $probe['before'] ?? null ) ) ||
 							( 'woocommerce.settings.update' === $action
 								? ( ! is_array( $probe['_rollback'] ?? null ) ||
 									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
