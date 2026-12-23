@@ -623,7 +623,7 @@ final class Runner {
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
 									: ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ||
+										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
