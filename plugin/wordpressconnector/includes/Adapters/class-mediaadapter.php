@@ -439,7 +439,10 @@ final class MediaAdapter {
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	private function apply_update( array $payload ): void {
+	private function apply_update( array $payload, ?bool &$write_confirmed = null ): void {
+		if ( null !== $write_confirmed ) {
+			$write_confirmed = false;
+		}
 		$id          = $this->attachment_id( $payload );
 		$post_fields = array( 'ID' => $id );
 		if ( array_key_exists( 'title', $payload ) ) {
@@ -459,9 +462,22 @@ final class MediaAdapter {
 			if ( is_wp_error( $updated ) || $id !== $updated ) {
 				throw new RuntimeException( 'WordPress media attachment update failed.' );
 			}
+			if ( null !== $write_confirmed ) {
+				$write_confirmed = true;
+			}
 		}
 		if ( array_key_exists( 'alt', $payload ) ) {
-			update_post_meta( $id, '_wp_attachment_image_alt', sanitize_text_field( (string) $payload['alt'] ) );
+			$alt_value  = sanitize_text_field( (string) $payload['alt'] );
+			$meta_write = update_post_meta( $id, '_wp_attachment_image_alt', $alt_value );
+			if ( $alt_value !== (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) ) {
+				if ( null !== $write_confirmed && false !== $meta_write ) {
+					$write_confirmed = true;
+				}
+				throw new RuntimeException( 'WordPress media attachment update failed.' );
+			}
+			if ( null !== $write_confirmed && false !== $meta_write ) {
+				$write_confirmed = true;
+			}
 		}
 	}
 }
