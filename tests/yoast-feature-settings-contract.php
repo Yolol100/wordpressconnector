@@ -170,6 +170,7 @@ $fail(static function () use ($registry, $staleRollback): void {
 $reversed = $registry->execute('yoast.features.update', array(
     'fields' => array('slack_sharing_enabled' => false, 'seo_analysis_enabled' => false),
 ), array('dry_run' => false));
+unset($reversed['_rollback']['payload']['expected_restored_fingerprint']);
 $registry->execute('yoast.features.restore', $reversed['_rollback']['payload'], array('rollback_mode' => true));
 if ($registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
     throw new \RuntimeException('Yoast feature rollback depends incorrectly on field order.');
