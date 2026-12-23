@@ -478,6 +478,9 @@ trait AcfAdapterActions {
 		$result['after']             = $after;
 		$result['created']           = true;
 		$result['readback_verified'] = true;
+		if ( ! $rollback_mode ) {
+			$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( array( 'group_key' => $group_key, 'current' => $after ) );
+		}
 		if ( $rollback_mode ) {
 			return array(
 				'restored'          => true,
