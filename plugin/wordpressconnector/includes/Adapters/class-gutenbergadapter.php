@@ -95,6 +95,7 @@ final class GutenbergAdapter {
 		}
 
 		$before_fingerprint = Fingerprint::make( $before_blocks );
+		$after_fingerprint  = Fingerprint::make( parse_blocks( $after_content ) );
 		$result            = array(
 			'post_id'              => (int) $post->ID,
 			'before_blocks'        => $before_blocks,
@@ -105,6 +106,7 @@ final class GutenbergAdapter {
 				'payload' => array(
 					'id'                             => (int) $post->ID,
 					'content'                        => $before_content,
+					'expected_after_fingerprint'    => $after_fingerprint,
 					'expected_restored_fingerprint' => $before_fingerprint,
 				),
 			),
@@ -126,8 +128,6 @@ final class GutenbergAdapter {
 		$result['readback_verified'] = true;
 		if ( ! empty( $context['rollback_mode'] ) ) {
 			unset( $result['_rollback'] );
-		} else {
-			$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( parse_blocks( $after_content ) );
 		}
 		return $result;
 	}
@@ -192,6 +192,7 @@ final class GutenbergAdapter {
 
 		$after_content = serialize_blocks( $patched );
 		$before_fingerprint = Fingerprint::make( $blocks );
+		$after_fingerprint  = Fingerprint::make( parse_blocks( $after_content ) );
 		$result             = array(
 			'post_id'              => (int) $post->ID,
 			'path'                 => $path,
@@ -203,6 +204,7 @@ final class GutenbergAdapter {
 				'payload' => array(
 					'id'                             => (int) $post->ID,
 					'content'                        => $before_content,
+					'expected_after_fingerprint'    => $after_fingerprint,
 					'expected_restored_fingerprint' => $before_fingerprint,
 				),
 			),
@@ -223,8 +225,6 @@ final class GutenbergAdapter {
 		$result['readback_verified'] = true;
 		if ( ! empty( $context['rollback_mode'] ) ) {
 			unset( $result['_rollback'] );
-		} else {
-			$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( parse_blocks( $after_content ) );
 		}
 		return $result;
 	}
