@@ -560,9 +560,9 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|acf\.update|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                         = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -589,6 +589,16 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
+						$acf_probe_invalid = 'acf.update' === $action && (
+							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
+							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
+							! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! is_array( $probe['_rollback'] ?? null ) || 'acf.update' !== ( $probe['_rollback']['action'] ?? null ) ||
+							( $probe['_rollback']['payload']['target'] ?? null ) !== $probe['target'] ||
+							! is_array( $probe['_rollback']['payload']['fields'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
+						);
 						$yoast_post_probe_invalid      = 'yoast.update' === $action && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
@@ -598,7 +608,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						if ( $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || ( 'woocommerce.settings.update' !== $action && ! is_array( $probe['before'] ?? null ) ) ||
+						if ( $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || ( 'woocommerce.settings.update' !== $action && ! is_array( $probe['before'] ?? null ) ) ||
 							( 'woocommerce.settings.update' === $action
 								? ( ! is_array( $probe['_rollback'] ?? null ) ||
 									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -622,12 +632,15 @@ final class Runner {
 								: ( 'yoast.snippet.update' === $action
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
-									: ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
+									: ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
 										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
-						if ( 'yoast.update' === $action ) {
+						if ( 'acf.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'yoast.update' === $action ) {
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
 						} elseif ( 'yoast.templates.update' === $action ) {
@@ -796,6 +809,19 @@ final class Runner {
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
 				}
+				if ( 'acf.update' === $action ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
+						'ACF update failed; original fields restored and independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
+				}
 				if ( 'yoast.update' === $action ) {
 					$event['recovery'] = 'unknown';
 					if ( isset( $restore_action, $restore_payload ) &&
@@ -895,6 +921,22 @@ final class Runner {
 					( $observed['value'] ?? null ) === $expected['value'] &&
 					is_string( $observed['fingerprint'] ?? null ) &&
 					preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
+			}
+			if ( 'acf.update' === ( $rollback['action'] ?? null ) &&
+				( is_int( $expected['target'] ?? null ) || ( is_string( $expected['target'] ?? null ) && '' !== trim( $expected['target'] ) ) ) &&
+				is_array( $expected['fields'] ?? null ) && is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
+				$observed = $this->registry->execute( 'acf.get', array( 'target' => $expected['target'], 'fields' => array_keys( $expected['fields'] ) ), $read_context );
+				$fields   = $observed['fields'] ?? null;
+				if ( ! is_array( $fields ) || ! is_string( $observed['fingerprint'] ?? null ) ||
+					! hash_equals( $expected['expected_restored_fingerprint'], $observed['fingerprint'] ) ) {
+					return false;
+				}
+				foreach ( $expected['fields'] as $key => $value ) {
+					if ( ! array_key_exists( $key, $fields ) || $fields[ $key ] !== $value ) {
+						return false;
+					}
+				}
+				return true;
 			}
 			if ( 'yoast.update' === ( $rollback['action'] ?? null ) &&
 				is_int( $expected['id'] ?? null ) && is_array( $expected['fields'] ?? null ) &&
