@@ -201,6 +201,12 @@ trait MediaAdapterActions {
 		if ( array_key_exists( 'alt', $payload ) ) {
 			$after['alt'] = sanitize_text_field( (string) $payload['alt'] );
 		}
+		if ( array_key_exists( 'caption', $payload ) ) {
+			$after['caption'] = (string) $payload['caption'];
+		}
+		if ( array_key_exists( 'description', $payload ) ) {
+			$after['description'] = (string) $payload['description'];
+		}
 		if ( array_key_exists( 'parent', $payload ) ) {
 			$after['parent'] = $this->validated_parent_id( $payload['parent'], false );
 		}
@@ -212,12 +218,16 @@ trait MediaAdapterActions {
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
+		if ( empty( $context['rollback_mode'] ) ) {
+			Fingerprint::assert_prewrite_state( $before, $context );
+		}
 
 		$write_confirmed = false;
 		try {
 			$this->apply_update( $payload, $write_confirmed );
 			$readback = $this->snapshot( $id );
-			if ( ! hash_equals( Fingerprint::make( $after ), Fingerprint::make( $readback ) ) ) {
+			if ( ! hash_equals( Fingerprint::make( $after ), Fingerprint::make( $readback ) ) ||
+				( ! empty( $context['rollback_mode'] ) && ! hash_equals( (string) ( $payload['expected_restored_fingerprint'] ?? '' ), Fingerprint::make( $readback ) ) ) ) {
 				if ( ! $write_confirmed ) {
 					throw new RuntimeException( 'WordPress media attachment update failed.' );
 				}
@@ -323,6 +333,9 @@ trait MediaAdapterActions {
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
+				if ( empty( $context['rollback_mode'] ) ) {
+					Fingerprint::assert_prewrite_state( $before, $context );
+				}
 				if ( $before === $after ) {
 					$result['unchanged']         = true;
 					$result['readback_verified'] = true;
@@ -408,6 +421,9 @@ trait MediaAdapterActions {
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
+				if ( empty( $context['rollback_mode'] ) ) {
+					Fingerprint::assert_prewrite_state( $before, $context );
+				}
 				if ( $before === $after ) {
 					$result['unchanged']         = true;
 					$result['readback_verified'] = true;
@@ -474,6 +490,9 @@ trait MediaAdapterActions {
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
+				if ( empty( $context['rollback_mode'] ) ) {
+					Fingerprint::assert_prewrite_state( $before, $context );
+				}
 				if ( $before !== $attachment_id ) {
 					set_theme_mod( 'custom_logo', $attachment_id );
 					$readback = (int) get_theme_mod( 'custom_logo', 0 );
@@ -517,6 +536,9 @@ trait MediaAdapterActions {
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
+				}
+				if ( empty( $context['rollback_mode'] ) ) {
+					Fingerprint::assert_prewrite_state( $before, $context );
 				}
 				if ( $before !== $attachment_id ) {
 					$updated = update_option( 'site_icon', $attachment_id, false );
