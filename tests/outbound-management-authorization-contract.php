@@ -272,6 +272,21 @@ namespace {
 	$batch['payload'] = array( 'operations' => array( array( 'action' => 'post.update', 'payload' => array( 'content' => str_repeat( 'x', 3000 ) ) ) ) );
 	$batch_grants = array( 'connector.batch' => $allowed['site.identity.update'], 'post.update' => $allowed['site.identity.update'] );
 	check_grant( $batch === $verify( $batch, $batch_grants ), 'Signed preview over 2 KiB with explicit false confirmation accepted' );
+	foreach ( array( 'term.assign', 'menu.location_set', 'theme_mod.update', 'comment.update' ) as $action ) {
+		$native = $batch;
+		$native['mode'] = 'apply';
+		$native['confirm'] = true;
+		$native['payload']['operations'] = array( array(
+			'action' => $action, 'payload' => array(), 'expected_fingerprint' => str_repeat( 'e', 64 ),
+		) );
+		$native_grants = array( 'connector.batch' => $batch_grants['connector.batch'], $action => $batch_grants['connector.batch'] );
+		check_grant( $native === $verify( $native, $native_grants ), 'Existing action accepts only its exact synthetic signed grant' );
+		check_grant( null === $verify( $native, array( 'connector.batch' => $native_grants['connector.batch'] ) ), 'No action grant: signed apply denied' );
+		$native['rollback_of'] = str_repeat( 'f', 32 );
+		unset( $native['payload']['operations'][0]['expected_fingerprint'] );
+		check_grant( null === $verify( $native, $native_grants ), 'Internal compensation does not add a public signed undo' );
+	}
+
 	$unicode = $batch;
 	$unicode['payload']['operations'][0]['payload']['content'] = str_repeat( "\xc3\xa9", 50000 );
 	check_grant( $unicode === $verify( $unicode, $batch_grants ), 'UTF-8 transport size allows Unicode-heavy native payload' );
