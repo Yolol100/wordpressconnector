@@ -135,12 +135,21 @@ if ($preview['_current_fingerprint'] !== $before['fingerprint']
     || $GLOBALS['feature_opts']['wpseo']['keyword_analysis_active'] !== true) {
     throw new \RuntimeException('Yoast feature dry-run unexpectedly mutated site state.');
 }
+if (($preview['_rollback']['action'] ?? null) !== 'yoast.features.restore'
+    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== Fingerprint::make($preview['after'])
+    || ($preview['_rollback']['payload']['expected_restored_fingerprint'] ?? null) !== $before['fingerprint']
+    || ($preview['_rollback']['payload']['fields'] ?? null) !== array_intersect_key($before['fields'], $noncritical['fields'])) {
+    throw new \RuntimeException('Yoast feature pre-write recovery snapshot is incomplete.');
+}
 $applied = $registry->execute('yoast.features.update', $noncritical, array('dry_run' => false));
 if ($GLOBALS['feature_opts']['wpseo']['keyword_analysis_active'] !== false
     || $GLOBALS['feature_opts']['wpseo']['semrush_tokens']['secret'] !== 'never-export-this-secret'
     || $GLOBALS['feature_opts']['wpseo']['workouts_data']['configuration']['finishedSteps'] !== array(12)
     || $GLOBALS['feature_opts']['wpseo']['integration_private_setting'] !== 'preserve') {
     throw new \RuntimeException('Yoast feature update affected another provider-owned option.');
+}
+if (true !== ($applied['readback_verified'] ?? false)) {
+    throw new \RuntimeException('Yoast feature update did not certify provider readback.');
 }
 $fail(static function () use ($registry, $applied): void {
     $registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array());
@@ -211,7 +220,7 @@ $GLOBALS['simulate_feature_rejection'] = true;
 $schemaChange = array('fields' => array('schema_enabled' => false), 'risk_acknowledged' => true);
 $fail(static function () use ($registry, $schemaChange): void {
     $registry->execute('yoast.features.update', $schemaChange, array('dry_run' => false));
-}, 'readback mismatch; original options restored');
+}, 'Yoast feature update failed; original options restored and independently verified');
 if ($registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
     throw new \RuntimeException('Yoast feature provider rejection left residual changes.');
 }
