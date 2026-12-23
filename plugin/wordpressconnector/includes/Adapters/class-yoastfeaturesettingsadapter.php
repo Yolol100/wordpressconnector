@@ -201,7 +201,7 @@ final class YoastFeatureSettingsAdapter {
 	 *
 	 * @return array Operation result.
 	 *
-	 * @throws \\RuntimeException If the operation cannot be completed safely.
+	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function restore( array $payload, array $context ): array {
 		$this->assert_private_provider();
