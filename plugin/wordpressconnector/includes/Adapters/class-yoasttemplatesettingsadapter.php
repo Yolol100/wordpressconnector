@@ -198,8 +198,8 @@ final class YoastTemplateSettingsAdapter {
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array( 'would_restore' => array_keys( $previous ) );
 		}
-		$options  = $this->options();
-		$updated  = $options;
+		$options = $this->options();
+		$updated = $options;
 		foreach ( $previous as $key => $value ) {
 			if ( null === $value ) {
 				unset( $updated[ self::KEYS[ $key ] ] );
