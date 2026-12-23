@@ -560,14 +560,20 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.site_representation|gtranslate\.settings|optimizer\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|yoast\.site_representation|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
 						if ( ! is_array( $probe['before'] ?? null ) ||
-							( 'optimizer.settings.update' === $action
+							( 'woocommerce.settings.update' === $action
+								? ( ! is_array( $probe['_rollback'] ?? null ) ||
+									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
+									! is_array( $probe['_rollback']['payload'] ?? null ) ||
+									! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
+									! is_string( $probe['group'] ?? null ) || ! is_string( $probe['id'] ?? null ) )
+								: ( 'optimizer.settings.update' === $action
 								? ( 'ewww' !== ( $operation['payload']['provider'] ?? null ) || ! is_array( $probe['_rollback'] ?? null ) ||
 									'optimizer.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
 									! is_array( $probe['_rollback']['payload'] ?? null ) || ! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) )
@@ -585,11 +591,14 @@ final class Runner {
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
 									: ( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
-										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ||
+										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
-						if ( 'optimizer.settings.update' === $action ) {
+						if ( 'woocommerce.settings.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'optimizer.settings.update' === $action ) {
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
 						} elseif ( 'gtranslate.settings.update' === $action ) {
@@ -777,6 +786,20 @@ final class Runner {
 					'confirm' => false,
 				)
 			);
+			if ( 'woocommerce.settings.restore' === ( $rollback['action'] ?? null ) &&
+				is_string( $expected['group'] ?? null ) && is_string( $expected['id'] ?? null ) &&
+				array_key_exists( 'value', $expected ) ) {
+				$observed = $this->registry->execute(
+					'woocommerce.settings.value.inspect',
+					array( 'group' => $expected['group'], 'id' => $expected['id'] ),
+					$read_context
+				);
+				return ( $observed['group'] ?? null ) === $expected['group'] &&
+					( $observed['id'] ?? null ) === $expected['id'] &&
+					( $observed['value'] ?? null ) === $expected['value'] &&
+					is_string( $observed['fingerprint'] ?? null ) &&
+					preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
+			}
 			if ( 'optimizer.settings.restore' === ( $rollback['action'] ?? null ) && 'ewww' === ( $expected['provider'] ?? null ) &&
 				is_string( $expected['field'] ?? null ) && is_bool( $expected['exists'] ?? null ) ) {
 				$observed = $this->registry->execute( 'optimizer.settings.inspect', array( 'provider' => 'ewww' ), $read_context );
