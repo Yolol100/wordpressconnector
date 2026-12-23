@@ -547,6 +547,9 @@ function wp_set_object_terms($id,$ids,$tax,$append) {
 $core = new \Webactueel\WordPressConnector\Adapters\CoreAdapter();
 $core->register($registry);
 $management_reader = new ReflectionMethod(\Webactueel\WordPressConnector\Security\OutboundManagementRead::class, 'valid_execution_payload');
+if (PHP_VERSION_ID < 80100) {
+    $management_reader->setAccessible(true);
+}
 $term_operation = array('action'=>'term.assign','payload'=>array('object_id'=>101,'taxonomy'=>'category','terms'=>array(13),'append'=>false));
 $term_body = array('operations'=>array($term_operation));
 durableAssert(false === $management_reader->invoke(null,$term_body,'apply',array()), 'Unprovisioned central assignment was accepted.');
