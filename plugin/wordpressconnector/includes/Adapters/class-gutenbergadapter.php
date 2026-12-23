@@ -12,6 +12,7 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Security\Policy;
+use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 use Webactueel\WordPressConnector\Support\Input;
 
@@ -31,6 +32,8 @@ final class GutenbergAdapter {
 			array( $this, 'replace' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_posts',
 				'description' => 'Replace the entire serialized block document.',
 			)
 		);
@@ -39,6 +42,8 @@ final class GutenbergAdapter {
 			array( $this, 'patch' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_posts',
 				'description' => 'Patch one block by nested numeric path.',
 			)
 		);
@@ -89,26 +94,41 @@ final class GutenbergAdapter {
 			throw new RuntimeException( 'gutenberg.replace requires payload.blocks or payload.content.' );
 		}
 
-		$result = array(
+		$before_fingerprint = Fingerprint::make( $before_blocks );
+		$result            = array(
 			'post_id'              => (int) $post->ID,
 			'before_blocks'        => $before_blocks,
 			'after_blocks'         => parse_blocks( $after_content ),
-			'_current_fingerprint' => Fingerprint::make( $before_blocks ),
+			'_current_fingerprint' => $before_fingerprint,
+			'_rollback'            => array(
+				'action'  => 'gutenberg.replace',
+				'payload' => array(
+					'id'                             => (int) $post->ID,
+					'content'                        => $before_content,
+					'expected_restored_fingerprint' => $before_fingerprint,
+				),
+			),
 		);
 
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
 
-		$this->save_verified_content( (int) $post->ID, $after_content );
-		$result['readback_verified'] = true;
-		$result['_rollback']         = array(
-			'action'  => 'gutenberg.replace',
-			'payload' => array(
-				'id'      => (int) $post->ID,
-				'content' => $before_content,
-			),
+		$this->write_content_with_recovery(
+			(int) $post->ID,
+			$after_content,
+			$before_content,
+			! empty( $context['rollback_mode'] ),
+			$payload['expected_after_fingerprint'] ?? null,
+			$before_fingerprint,
+			$context
 		);
+		$result['readback_verified'] = true;
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			unset( $result['_rollback'] );
+		} else {
+			$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( parse_blocks( $after_content ) );
+		}
 		return $result;
 	}
 
@@ -171,38 +191,53 @@ final class GutenbergAdapter {
 		}
 
 		$after_content = serialize_blocks( $patched );
-		$result        = array(
+		$before_fingerprint = Fingerprint::make( $blocks );
+		$result             = array(
 			'post_id'              => (int) $post->ID,
 			'path'                 => $path,
 			'before_block'         => $before_block,
 			'after_block'          => $block,
-			'_current_fingerprint' => Fingerprint::make( $blocks ),
+			'_current_fingerprint' => $before_fingerprint,
+			'_rollback'            => array(
+				'action'  => 'gutenberg.replace',
+				'payload' => array(
+					'id'                             => (int) $post->ID,
+					'content'                        => $before_content,
+					'expected_restored_fingerprint' => $before_fingerprint,
+				),
+			),
 		);
 
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
 
-		$this->save_verified_content( (int) $post->ID, $after_content );
-		$result['readback_verified'] = true;
-		$result['_rollback']         = array(
-			'action'  => 'gutenberg.replace',
-			'payload' => array(
-				'id'      => (int) $post->ID,
-				'content' => $before_content,
-			),
+		$this->write_content_with_recovery(
+			(int) $post->ID,
+			$after_content,
+			$before_content,
+			! empty( $context['rollback_mode'] ),
+			$payload['expected_after_fingerprint'] ?? null,
+			$before_fingerprint
 		);
+		$result['readback_verified'] = true;
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			unset( $result['_rollback'] );
+		} else {
+			$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( parse_blocks( $after_content ) );
+		}
 		return $result;
 	}
 
 	/**
-	 * Save through Core and verify the exact persisted document before reporting success.
+	 * Save one serialized Gutenberg document through WordPress Core.
 	 *
 	 * @param int    $post_id Exact target post ID.
 	 * @param string $content Requested serialized document.
-	 * @throws \RuntimeException If the provider rejects or changes the requested content.
+	 *
+	 * @throws \RuntimeException If Core does not confirm the write.
 	 */
-	private function save_verified_content( int $post_id, string $content ): void {
+	private function persist_content( int $post_id, string $content ): void {
 		$updated = wp_update_post(
 			wp_slash(
 				array(
@@ -215,13 +250,57 @@ final class GutenbergAdapter {
 		if ( is_wp_error( $updated ) || $post_id !== $updated ) {
 			throw new RuntimeException( 'WordPress Gutenberg document update failed.' );
 		}
+	}
 
-		$actual = get_post( $post_id );
-		if ( ! $actual instanceof \WP_Post || $post_id !== (int) $actual->ID || $content !== (string) $actual->post_content ) {
-			// Core filters may transform a write. Do not blindly overwrite the
-			// resulting state or promise a rollback for an unverified mutation.
-			throw new RuntimeException( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' );
+	/**
+	 * Write and independently read back one Gutenberg document, restoring only
+	 * after Core confirmed the write but the persisted content did not match.
+	 *
+	 * @param int         $post_id Exact target post ID.
+	 * @param string      $content Requested serialized document.
+	 * @param string      $before_content Exact original serialized document.
+	 * @param bool        $rollback_mode Whether this is a stored rollback.
+	 * @param mixed       $expected_after Expected post-write block fingerprint.
+	 * @param string      $before_fingerprint Original block fingerprint.
+	 *
+	 * @throws \RuntimeException If the write or recovery cannot be verified.
+	 */
+	private function write_content_with_recovery(
+		int $post_id,
+		string $content,
+		string $before_content,
+		bool $rollback_mode,
+		$expected_after,
+		string $before_fingerprint,
+	array $context
+	): void {
+		if ( $rollback_mode && ( ! is_string( $expected_after ) || ! hash_equals( $expected_after, $before_fingerprint ) ) ) {
+			throw new RuntimeException( 'Gutenberg document changed after the write; rollback refused.' );
 		}
+		if ( ! $rollback_mode ) {
+			Fingerprint::assert_prewrite_state( parse_blocks( $before_content ), $context );
+		}
+		$this->persist_content( $post_id, $content );
+		$actual = get_post( $post_id );
+		if ( $actual instanceof \WP_Post && $post_id === (int) $actual->ID && $content === (string) $actual->post_content ) {
+			return;
+		}
+		if ( $rollback_mode ) {
+			throw new RuntimeException( 'Gutenberg rollback readback failed.' );
+		}
+		try {
+			$this->persist_content( $post_id, $before_content );
+			$restored = get_post( $post_id );
+			if ( ! $restored instanceof \WP_Post || $post_id !== (int) $restored->ID ||
+				$before_content !== (string) $restored->post_content ) {
+				throw new RuntimeException( 'Gutenberg recovery readback did not match the original document.' );
+			}
+		} catch ( \Throwable $restore_error ) {
+			$failure = ChainedFailure::create( 'Gutenberg update outcome is unknown; original block content could not be independently verified.', $restore_error );
+			throw $failure;
+		}
+		$failure = ChainedFailure::create( 'Gutenberg update failed; original block content was restored and independently verified.', new RuntimeException( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' ) );
+		throw $failure;
 	}
 
 	/**
