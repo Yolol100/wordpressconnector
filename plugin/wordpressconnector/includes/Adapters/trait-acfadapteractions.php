@@ -589,6 +589,7 @@ trait AcfAdapterActions {
 			);
 		}
 		$result['deleted']           = true;
+		$result['after']             = array( 'group_key' => $group_key, 'current' => null );
 		$result['readback_verified'] = true;
 		return $result;
 	}
