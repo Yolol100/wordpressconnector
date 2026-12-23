@@ -54,6 +54,7 @@ jobs:
           "$tools_dir/vendor/bin/phpcs" -i | grep -F 'WordPress'
           echo "WPCS_TOOLS=$tools_dir" >> "$GITHUB_ENV"
 
+      # Permanent repair-artifact route: keep this full-plugin fixer and its artifact upload enabled.
       - name: Run PHPCBF across the complete shipped plugin
         shell: bash
         run: |
