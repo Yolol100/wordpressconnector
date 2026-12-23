@@ -105,14 +105,14 @@ $logoPreview = $adapter->mediaAssign(array(
 ), array('dry_run' => true));
 if (($logoPreview['before'] ?? null) !== array('value' => 0)
     || ($logoPreview['after'] ?? null) !== array('value' => 101)
-    || ($logoPreview['_current_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0))) {
+    || ($logoPreview['_current_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0))) {
     throw new RuntimeException('Custom-logo dry-run must expose the wrapped scalar snapshot and fingerprint.');
 }
 $logoWrite = $adapter->mediaAssign(array(
     'id' => 101, 'target_type' => 'custom_logo',
 ), array(
     'dry_run' => false,
-    'expected_prewrite_fingerprint' => \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0)),
+    'expected_prewrite_fingerprint' => \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0)),
 ));
 if (101 !== get_theme_mod('custom_logo', 0)
     || ($logoWrite['after'] ?? null) !== array('value' => 101)
@@ -130,14 +130,14 @@ $iconPreview = $adapter->mediaAssign(array(
 ), array('dry_run' => true));
 if (($iconPreview['before'] ?? null) !== array('value' => 0)
     || ($iconPreview['after'] ?? null) !== array('value' => 101)
-    || ($iconPreview['_current_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0))) {
+    || ($iconPreview['_current_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0))) {
     throw new RuntimeException('Site-icon dry-run must expose the wrapped scalar snapshot and fingerprint.');
 }
 $iconWrite = $adapter->mediaAssign(array(
     'id' => 101, 'target_type' => 'site_icon',
 ), array(
     'dry_run' => false,
-    'expected_prewrite_fingerprint' => \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0)),
+    'expected_prewrite_fingerprint' => \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0)),
 ));
 if (101 !== get_option('site_icon', 0)
     || ($iconWrite['after'] ?? null) !== array('value' => 101)
