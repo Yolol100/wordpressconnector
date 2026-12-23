@@ -308,9 +308,11 @@ trait WooCommerceAdapterActions {
 					throw new RuntimeException( 'WooCommerce product recovery readback did not match the original state.' );
 				}
 			} catch ( \Throwable $restore_error ) {
-				throw ChainedFailure::create( 'WooCommerce product update outcome is unknown; original product state could not be independently verified.', $restore_error );
+				$failure = ChainedFailure::create( 'WooCommerce product update outcome is unknown; original product state could not be independently verified.', $restore_error );
+				throw $failure;
 			}
-			throw ChainedFailure::create( 'WooCommerce product update failed; original product state was restored and independently verified.', $write_error );
+			$failure = ChainedFailure::create( 'WooCommerce product update failed; original product state was restored and independently verified.', $write_error );
+			throw $failure;
 		}
 		return $result;
 	}
