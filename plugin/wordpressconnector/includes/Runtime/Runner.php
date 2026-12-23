@@ -661,6 +661,7 @@ final class Runner {
 							! is_array( $probe['_rollback']['payload'] ?? null ) ||
 							( $probe['_rollback']['payload']['id'] ?? null ) !== $probe['post_id'] ||
 							! is_string( $probe['_rollback']['payload']['content'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
 						$site_editor_template_probe_invalid = 'site_editor.template.update' === $action && (
@@ -673,6 +674,7 @@ final class Runner {
 							( $probe['_rollback']['payload']['kind'] ?? null ) !== $probe['kind'] ||
 							( $probe['_rollback']['payload']['id'] ?? null ) !== $probe['id'] ||
 							! is_string( $probe['_rollback']['payload']['content'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_after_content_sha256'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_content_sha256'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
