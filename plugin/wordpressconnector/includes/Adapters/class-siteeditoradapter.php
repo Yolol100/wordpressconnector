@@ -15,6 +15,8 @@ use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 
+require_once __DIR__ . '/../Support/class-chainedfailure.php';
+
 require_once __DIR__ . '/trait-siteeditoractions.php';
 
 /**
