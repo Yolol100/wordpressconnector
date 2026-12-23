@@ -69,6 +69,9 @@ $contains($runner, "yoast\\.templates", 'Yoast template writes must be classifie
 $contains($runner, "yoast|", 'Per-post Yoast writes must be classified as protected management writes.');
 $contains($runner, "'yoast.update',", 'Per-post Yoast update must be explicitly admitted by the central recovery allowlist.');
 $contains($runner, "'yoast.update' === \$action", 'Runner must capture per-post Yoast rollback state before execution.');
+$contains($runner, "\$yoast_post_probe_invalid = 'yoast.update' === \$action", 'Yoast post preflight must validate the complete recovery snapshot.');
+$contains($runner, "'yoast.update' === \$action ? false", 'Yoast post preflight must bypass the unrelated CSS snapshot branch.');
+$contains($runner, "'yoast.update' === ( \$rollback['action'] ?? null )", 'Yoast post recovery must use an independent inspect and fingerprint check.');
 $contains($runner, "'yoast.inspect'", 'Per-post Yoast recovery must be independently read back through inspect.');
 $contains($runner, "Yoast post update failed; original metadata restored and independently verified.", 'Runner must verify and health-check failed per-post Yoast writes.');
 $contains($yoastAdapter, "'expected_restored_fingerprint' => \$before_hash", 'Per-post Yoast rollback must retain the original-state fingerprint.');
