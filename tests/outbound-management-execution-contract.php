@@ -48,7 +48,7 @@ $contains($runner, 'Nested batch, rollback or cleanup operations are not allowed
 $contains($runner, "'custom_css.update', 'custom_css.patch'", 'Protected management preflight must explicitly admit only the approved CSS actions.');
 $contains($runner, "'custom_css.update' === ( \$rollback['action'] ?? null )", 'CSS recovery lacks an independent restore inspection route.');
 $contains($runner, "'custom_css.inspect'", 'CSS recovery must read the restored state through the independent inspect action.');
-$contains($runner, "'recovery' => 'pending'", 'Protected writes must remain uncertified until recovery and health checks finish.');
+$contains($runner, "\$event['recovery'] = 'pending';", 'Protected writes must remain uncertified until recovery and health checks finish.');
 $contains($runner, "! \$recovery_supported || ! \$readback_verified || ! \$this->management_health()", 'CSS management writes must require rollback evidence, verified readback and site health.');
 $contains($runner, "'preflight'     => true", 'CSS recovery checkpoint must be persisted before provider mutation.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
