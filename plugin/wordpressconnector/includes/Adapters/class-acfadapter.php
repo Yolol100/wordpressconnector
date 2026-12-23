@@ -284,21 +284,24 @@ final class AcfAdapter {
 			return $result;
 		}
 		Fingerprint::assert_prewrite_state( $before, $context );
-		$provider_write_failed = false;
+		$successful_writes     = 0;
+		$provider_failed_first = false;
 		try {
 			foreach ( $fields as $field => $value ) {
 				try {
 					$updated = update_field( (string) $field, $value, $target );
 				} catch ( \Throwable $provider_error ) {
-					$provider_write_failed = true;
+					$provider_failed_first = 0 === $successful_writes;
 					throw new RuntimeException( 'ACF update failed for a requested field.', 0, $provider_error );
 				}
 				if ( false === $updated ) {
 					$current = get_field( (string) $field, $target, false );
 					if ( $current !== $value ) {
-						$provider_write_failed = true;
+						$provider_failed_first = 0 === $successful_writes;
 						throw new RuntimeException( 'ACF update failed for a requested field.' );
 					}
+				} else {
+					++$successful_writes;
 				}
 			}
 			$readback = array();
