@@ -78,7 +78,6 @@ final class GutenbergAdapter {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
-	 * @throws \Throwable If the underlying content provider fails.
 	 */
 	public function replace( array $payload, array $context ): array {
 		$post           = $this->editable_post( $payload );
@@ -269,6 +268,7 @@ final class GutenbergAdapter {
 	 * @param array       $context Authorized execution context.
 	 *
 	 * @throws \RuntimeException If the write or recovery cannot be verified.
+	 * @throws \Throwable If the underlying content provider fails.
 	 */
 	private function write_content_with_recovery(
 		int $post_id,
