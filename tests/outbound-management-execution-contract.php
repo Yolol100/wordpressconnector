@@ -183,8 +183,8 @@ $contains($compactMediaRunner, "woocommerce.product.get", 'Product-gallery recov
 $contains($compactMediaRunner, "theme_mod.get", 'Custom-logo recovery must independently inspect the theme modification.');
 $contains($compactMediaRunner, "option.get", 'Site-icon recovery must independently inspect the WordPress option.');
 $contains($compactMediaActions, "\$result['readback_verified']=true;", 'Media metadata writes must report verified attachment readback.');
-$contains($compactMediaActions, "'_rollback'=>array('action'=>'media.update'", 'Media metadata updates must carry an exact original attachment rollback snapshot.');
-$contains($compactMediaActions, "'_rollback'=>array('action'=>'media.assign'", 'Media assignments must carry an exact original target rollback snapshot.');
+$contains($compactMediaActions, "\$result['_rollback']=array('action'=>'media.update'", 'Media metadata updates must carry an exact original attachment rollback snapshot.');
+$contains($compactMediaActions, "\$result['_rollback']=array('action'=>'media.assign'", 'Media assignments must carry an exact original target rollback snapshot.');
 
 $contains($compactMediaActions, "'attachment_id'=>\$before_value", 'Featured-image snapshots must wrap the scalar attachment ID before fingerprinting.');
 $contains($compactMediaActions, "'value'=>\$before_value", 'Logo and site-icon snapshots must wrap scalar settings before fingerprinting.');
