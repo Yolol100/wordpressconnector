@@ -662,7 +662,8 @@ final class Runner {
 							( $probe['_rollback']['payload']['id'] ?? null ) !== $probe['post_id'] ||
 							! is_string( $probe['_rollback']['payload']['content'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
-							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
+							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null ) ||
+							! hash_equals( $probe['_current_fingerprint'], $probe['_rollback']['payload']['expected_restored_fingerprint'] )
 						);
 						$site_editor_template_probe_invalid = 'site_editor.template.update' === $action && (
 							! in_array( $probe['kind'] ?? null, array( 'template', 'template_part' ), true ) ||
@@ -676,7 +677,9 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['content'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_after_content_sha256'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_content_sha256'] ?? null ) ||
-							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
+							! hash_equals( $probe['before']['content_sha256'], $probe['_rollback']['payload']['expected_restored_content_sha256'] ) ||
+							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null ) ||
+							! hash_equals( $probe['_current_fingerprint'], $probe['_rollback']['payload']['expected_restored_fingerprint'] )
 						);
 						$acf_probe_invalid                 = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
