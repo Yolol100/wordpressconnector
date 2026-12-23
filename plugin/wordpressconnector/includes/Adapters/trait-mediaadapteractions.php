@@ -182,6 +182,7 @@ trait MediaAdapterActions {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 * @throws \Throwable If the underlying provider fails before a confirmed write.
 	 */
 	public function media_update( array $payload, array $context ): array {
 		$id = $this->attachment_id( $payload );
