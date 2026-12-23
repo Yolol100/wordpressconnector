@@ -980,7 +980,12 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_update( array $payload, array $context ): array {
-		$id     = $this->require_menu_id( $payload );
+		$id = $this->require_menu_id( $payload );
+		if ( ! empty( $context['management_execution'] ) ||
+			( ! empty( $context['rollback_mode'] ) && array_key_exists( '_menu_restore', $payload ) )
+		) {
+			return $this->managed_menu_update( $id, $payload, $context );
+		}
 		$menu   = $this->require_exact_menu( $id );
 		$name   = isset( $payload['name'] ) ? sanitize_text_field( (string) $payload['name'] ) : (string) $menu->name;
 		$before = array(
@@ -1008,6 +1013,193 @@ trait CoreAdapterActions {
 				'payload' => $before,
 			),
 		);
+	}
+
+	/**
+	 * Read the complete bounded nav-menu term state without slug or name fallback.
+	 *
+	 * @param int $id Exact menu ID.
+	 * @return array Native term state.
+	 * @throws RuntimeException When the target or its identity cannot be verified.
+	 */
+	private function managed_menu_state( int $id ): array {
+		$term = get_term( $id, 'nav_menu' );
+		if ( ! $term instanceof \WP_Term || $id !== (int) $term->term_id ||
+			'nav_menu' !== $term->taxonomy || wp_term_is_shared( $id ) ||
+			! is_string( $term->name ) || '' === $term->name ||
+			! is_string( $term->slug ) || '' === $term->slug ||
+			! is_string( $term->description ) ||
+			sanitize_text_field( $term->name ) !== $term->name ||
+			sanitize_title( $term->slug ) !== $term->slug
+		) {
+			throw new RuntimeException( 'WordPress menu term state cannot be safely restored.' );
+		}
+		return array(
+			'id'               => $id,
+			'term_taxonomy_id' => Input::positive_id( $term->term_taxonomy_id ),
+			'taxonomy'         => $term->taxonomy,
+			'name'             => $term->name,
+			'slug'             => $term->slug,
+			'description'      => $term->description,
+			'parent'           => Input::non_negative_id( $term->parent ),
+			'term_group'       => Input::non_negative_id( $term->term_group ),
+			'count'            => Input::non_negative_id( $term->count ),
+		);
+	}
+
+	/**
+	 * Reject a duplicate name or slug rather than asking WordPress to uniquify it.
+	 *
+	 * @param array $state Proposed native menu state.
+	 * @throws RuntimeException When the requested name or slug is not available.
+	 */
+	private function assert_managed_menu_available( array $state ): void {
+		foreach ( array( 'name', 'slug' ) as $field ) {
+			$existing = get_term_by( $field, $state[ $field ], 'nav_menu' );
+			if ( false !== $existing && ( ! $existing instanceof \WP_Term ||
+				'nav_menu' !== $existing->taxonomy || $state['id'] !== (int) $existing->term_id )
+			) {
+				throw new RuntimeException( 'WordPress menu name or slug conflicts with another term.' );
+			}
+		}
+	}
+
+	/**
+	 * Rename a known unshared term without implicit term creation or slug generation.
+	 *
+	 * A central rollback uses the saved original slug, not a recomputed slug.
+	 * The direct legacy menu API remains unchanged.
+	 *
+	 * @param int   $id Exact menu ID.
+	 * @param array $payload Authorized rename or internal rollback payload.
+	 * @param array $context Authorized execution context.
+	 * @return array Preview or readback-verified result.
+	 * @throws RuntimeException When state, authorization or readback cannot be verified.
+	 */
+	private function managed_menu_update( int $id, array $payload, array $context ): array {
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_menu_restore'] ?? null;
+		$allowed   = $restoring ? array( 'id', 'name', '_menu_restore' ) : array( 'id', 'name' );
+		if ( array_diff( array_keys( $payload ), $allowed ) || ! is_string( $payload['name'] ?? null ) ||
+			! current_user_can( 'edit_theme_options' ) || ! current_user_can( 'edit_term', $id )
+		) {
+			throw new RuntimeException( 'WordPress menu rename target is not authorized.' );
+		}
+		$before = $this->managed_menu_state( $id );
+		$hash   = Fingerprint::make( $before );
+		$this->assert_managed_native_prewrite( $context, $hash );
+		$name = $restoring ? $payload['name'] : sanitize_text_field( $payload['name'] );
+		$slug = $restoring ? ( $restore['slug'] ?? null ) :
+			( $name === $before['name'] ? $before['slug'] : sanitize_title( $name ) );
+		if ( '' === $name || ! is_string( $slug ) || '' === $slug ||
+			sanitize_text_field( $name ) !== $name || sanitize_title( $slug ) !== $slug
+		) {
+			throw new RuntimeException( 'WordPress menu name or slug cannot be safely restored.' );
+		}
+		$after         = array_merge(
+			$before,
+			array(
+				'name' => $name,
+				'slug' => $slug,
+			)
+		);
+		$expected_hash = Fingerprint::make( $after );
+		if ( $restoring && ( ! is_array( $restore ) ||
+			! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+			! hash_equals( $hash, $restore['expected_current_fingerprint'] ) ||
+			! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+			! hash_equals( $expected_hash, $restore['expected_restored_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'WordPress menu rename rollback state changed.' );
+		}
+		$this->assert_managed_menu_available( $before );
+		$this->assert_managed_menu_available( $after );
+		$rollback = array(
+			'action'  => 'menu.update',
+			'payload' => array(
+				'id'            => $id,
+				'name'          => $before['name'],
+				'_menu_restore' => array(
+					'slug'                          => $before['slug'],
+					'expected_current_fingerprint'  => $expected_hash,
+					'expected_restored_fingerprint' => $hash,
+				),
+			),
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array(
+				'before'               => $before,
+				'after'                => $after,
+				'_current_fingerprint' => $hash,
+				'_rollback'            => $rollback,
+			);
+		}
+		if ( ! hash_equals( $hash, Fingerprint::make( $this->managed_menu_state( $id ) ) ) ) {
+			throw new RuntimeException( 'WordPress menu rename preflight state changed.' );
+		}
+		try {
+			if ( $before !== $after ) {
+				$updated = wp_update_term(
+					$id,
+					'nav_menu',
+					wp_slash(
+						array(
+							'name' => $name,
+							'slug' => $slug,
+						)
+					)
+				);
+				if ( is_wp_error( $updated ) || ! is_array( $updated ) ||
+					array( $id, $before['term_taxonomy_id'] ) !== array( $updated['term_id'] ?? null, $updated['term_taxonomy_id'] ?? null )
+				) {
+					throw new RuntimeException( 'WordPress menu rename provider outcome could not be verified.' );
+				}
+			}
+			$observed = $this->managed_menu_state( $id );
+			if ( ! hash_equals( $expected_hash, Fingerprint::make( $observed ) ) ) {
+				throw new RuntimeException( 'WordPress menu rename readback failed.' );
+			}
+		} catch ( \Throwable $error ) {
+			if ( ! $restoring ) {
+				$this->recover_managed_menu_failure( $id, $rollback['payload'], $context, $hash, $expected_hash );
+			}
+			throw new RuntimeException( 'WordPress menu rename outcome is unknown; manual review required.' );
+		}
+		return array(
+			'menu_id'           => $id,
+			'after'             => $observed,
+			'readback_verified' => true,
+			'_rollback'         => $rollback,
+			'restored'          => $restoring,
+		);
+	}
+
+	/**
+	 * Compensate for a provider exception only against the exact written candidate.
+	 *
+	 * A third state may be a concurrent edit or hook effect and must not be replaced.
+	 * This proves the bounded term state only, never reversal of arbitrary hooks.
+	 *
+	 * @param int    $id Exact menu ID.
+	 * @param array  $payload Recorded original term identity and fingerprints.
+	 * @param array  $context Authorized execution context.
+	 * @param string $before Saved original state fingerprint.
+	 * @param string $after Exact proposed state fingerprint.
+	 * @throws RuntimeException Always reports the failed mutation, even if recovered.
+	 */
+	private function recover_managed_menu_failure( int $id, array $payload, array $context, string $before, string $after ): void {
+		try {
+			$observed = Fingerprint::make( $this->managed_menu_state( $id ) );
+			if ( ! hash_equals( $before, $observed ) && hash_equals( $after, $observed ) ) {
+				$this->managed_menu_update( $id, $payload, array_merge( $context, array( 'rollback_mode' => true ) ) );
+				$observed = Fingerprint::make( $this->managed_menu_state( $id ) );
+			}
+		} catch ( \Throwable $error ) {
+			throw new RuntimeException( 'WordPress menu rename outcome is unknown; manual review required.' );
+		}
+		if ( hash_equals( $before, $observed ) ) {
+			throw new RuntimeException( 'WordPress menu rename failed; original term state independently verified.' );
+		}
+		throw new RuntimeException( 'WordPress menu rename outcome is unknown; manual review required.' );
 	}
 
 	/**
@@ -1266,8 +1458,14 @@ trait CoreAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 * @throws RuntimeException When managed recovery cannot be verified.
 	 */
 	public function option_update( array $payload, array $context ): array {
+		// The native Options API does not expose the exact stored autoload
+		// token. A value/effective-autoload preview cannot prove exact undo.
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			throw new RuntimeException( 'Managed option update cannot verify exact stored autoload recovery.' );
+		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
 		$before = get_option( $name, null );

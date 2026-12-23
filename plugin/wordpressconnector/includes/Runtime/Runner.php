@@ -31,7 +31,7 @@ require_once __DIR__ . '/trait-runnermethods.php';
 final class Runner {
 
 	/** Existing actions with adapter-provided, independently checked recovery. */
-	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'theme_mod.update', 'comment.update' );
+	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update' );
 	use RunnerMethods {
 		read_batch_compat as public readBatch;
 		mutation_status as mutationStatus;
@@ -565,7 +565,7 @@ final class Runner {
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
 						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|term(?=\.assign)|menu(?=\.location_set|\.update)|comment(?=\.update)|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|woocommerce(?=\.product\.update)|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'term.assign', 'menu.location_set', 'theme_mod.update', 'comment.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                              = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -575,7 +575,8 @@ final class Runner {
 						$native_restore_invalid             = $native_restore_candidate && (
 							( $probe['_rollback']['action'] ?? null ) !== $action ||
 							null === $native_restore_hash || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
-							! hash_equals( $probe['_current_fingerprint'], $native_restore_hash )
+							! hash_equals( $probe['_current_fingerprint'], $native_restore_hash ) ||
+							null === $this->native_restore_fingerprint( $action, $probe['_rollback']['payload'], false )
 						);
 						$plugin_settings_probe_invalid      = 'plugin.settings.update' === $action && (
 							! is_string( $probe['plugin'] ?? null ) || ! in_array( $probe['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) ||
@@ -850,7 +851,29 @@ final class Runner {
 					preg_match( '/^[a-f0-9]{64}\\z/', $result['_current_fingerprint'] )
 					? $result['_current_fingerprint'] : null;
 				$readback_verified   = true === ( $result['readback_verified'] ?? false );
-				if ( $recovery_supported ) {
+				if ( $protected_write && 'menu.update' === $action ) {
+					$recorded_restore = array(
+						'action'  => $restore_action,
+						'payload' => $restore_payload,
+					);
+					// Compensate only with the durable original, not a provider-supplied replacement.
+					array_unshift( $rollbacks, $recorded_restore );
+					$recovery_supported = $recovery_supported && hash_equals( Fingerprint::make( $recorded_restore ), Fingerprint::make( $result['_rollback'] ) );
+					$after_hash         = $this->native_restore_fingerprint( $action, $restore_payload, false );
+					$observed           = $this->registry->execute(
+						$action,
+						$operation['payload'],
+						array_merge(
+							$context,
+							array(
+								'dry_run' => true,
+								'confirm' => false,
+							)
+						)
+					);
+					$readback_verified  = $readback_verified && null !== $after_hash && is_string( $observed['_current_fingerprint'] ?? null ) &&
+						hash_equals( $after_hash, $observed['_current_fingerprint'] );
+				} elseif ( $recovery_supported ) {
 					array_unshift( $rollbacks, $result['_rollback'] );
 				}
 				if ( '' !== $audit_key ) {
@@ -922,6 +945,16 @@ final class Runner {
 				if ( in_array( $action, self::NATIVE_RESTORE_CANDIDATES, true ) && $execution_started ) {
 					$event['recovery'] = 1 === count( $compensation ) && true === ( $compensation[0]['ok'] ?? null ) &&
 						( $compensation[0]['action'] ?? null ) === $action && $this->management_health() ? 'restored' : 'unknown';
+					if ( 'menu.update' === $action && ! $compensation && isset( $restore_action, $restore_payload ) &&
+						'WordPress menu rename failed; original term state independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
 				}
 				if ( 'plugin.settings.update' === $action ) {
 					$event['recovery'] = 'unknown';
@@ -1135,16 +1168,21 @@ final class Runner {
 	 *
 	 * @param string $action Confirmed managed action.
 	 * @param array  $payload Recorded native restore fields.
+	 * @param bool   $restored Select the original rather than the projected after-state.
 	 * @return string|null The verified hash shape, if present.
 	 */
-	private function native_restore_fingerprint( string $action, array $payload ): ?string {
+	private function native_restore_fingerprint( string $action, array $payload, bool $restored = true ): ?string {
 		$fields = array(
 			'menu.location_set' => '_location_restore',
+			'menu.update'       => '_menu_restore',
 			'theme_mod.update'  => '_theme_mod_restore',
 			'comment.update'    => '_comment_restore',
 		);
-		$hash   = 'term.assign' === $action ? ( $payload['_expected_restored_assignment_fingerprint'] ?? null ) :
-			( $payload[ $fields[ $action ] ?? '' ]['expected_restored_fingerprint'] ?? null );
+		if ( 'term.assign' === $action ) {
+			$hash = $payload[ $restored ? '_expected_restored_assignment_fingerprint' : '_expected_assignment_fingerprint' ] ?? null;
+		} else {
+			$hash = $payload[ $fields[ $action ] ?? '' ][ $restored ? 'expected_restored_fingerprint' : 'expected_current_fingerprint' ] ?? null;
+		}
 		return is_string( $hash ) && 1 === preg_match( '/^[a-f0-9]{64}\\z/', $hash ) ? $hash : null;
 	}
 
@@ -1175,6 +1213,7 @@ final class Runner {
 				$keys  = array(
 					'term.assign'       => array( 'object_id', 'taxonomy', 'terms', 'append' ),
 					'menu.location_set' => array( 'location', 'menu_id' ),
+					'menu.update'       => array( 'id', 'name' ),
 					'theme_mod.update'  => array( 'name' ),
 					'comment.update'    => array( 'id', 'content' ),
 				);

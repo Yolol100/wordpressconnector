@@ -113,13 +113,15 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function user_update( array $payload, array $context ): array {
-		$user   = $this->user( $payload );
-		$before = $this->user_snapshot( $user );
-		if ( ( isset( $payload['role'] ) || isset( $payload['add_roles'] ) || isset( $payload['remove_roles'] ) ) && ! current_user_can( 'promote_users' ) ) {
+		$user          = $this->user( $payload );
+		$before        = $this->user_snapshot( $user );
+		$changes_roles = isset( $payload['role'] ) || isset( $payload['add_roles'] ) || isset( $payload['remove_roles'] );
+		if ( $changes_roles && ! current_user_can( 'promote_users' ) ) {
 			throw new RuntimeException( 'Current user is not allowed to change user roles.' );
 		}
-		if ( ( isset( $payload['role'] ) && 'administrator' !== sanitize_key( (string) $payload['role'] ) ) ||
-			in_array( 'administrator', array_map( 'sanitize_key', (array) ( $payload['remove_roles'] ?? array() ) ), true ) ) {
+		$removes_administrator = ( isset( $payload['role'] ) && 'administrator' !== sanitize_key( (string) $payload['role'] ) ) ||
+			in_array( 'administrator', array_map( 'sanitize_key', (array) ( $payload['remove_roles'] ?? array() ) ), true );
+		if ( $removes_administrator ) {
 			$this->require_other_administrator( $user );
 		}
 		$after = $before;
@@ -140,6 +142,11 @@ trait SystemAdapterActions {
 			return $result;
 		}
 		$this->apply_user_fields( (int) $user->ID, $payload );
+		if ( $removes_administrator ) {
+			// Profile update hooks may have changed the role or the other administrator.
+			$user = $this->user( $payload );
+			$this->require_other_administrator( $user );
+		}
 		if ( isset( $payload['role'] ) ) {
 			$user->set_role( sanitize_key( (string) $payload['role'] ) );
 		}
@@ -153,19 +160,22 @@ trait SystemAdapterActions {
 				$user->remove_role( sanitize_key( (string) $role ) );
 			}
 		}
-		$result['after']     = $this->user_snapshot( get_user_by( 'id', $user->ID ) );
+		$result['after'] = $this->user_snapshot( get_user_by( 'id', $user->ID ) );
+		if ( $changes_roles ) {
+			// A single role does not restore a user's complete role/capability set or hooks.
+			$result['rollback_supported'] = false;
+			return $result;
+		}
+		$restore = array( 'id' => (int) $user->ID );
+		foreach ( array( 'email', 'display_name', 'first_name', 'last_name', 'description', 'url' ) as $key ) {
+			if ( array_key_exists( $key, $payload ) ) {
+				$restore[ $key ] = $before[ $key ];
+			}
+		}
+		// A profile-only compensating operation must not change any role.
 		$result['_rollback'] = array(
 			'action'  => 'user.update',
-			'payload' => array(
-				'id'           => (int) $user->ID,
-				'email'        => $before['email'],
-				'display_name' => $before['display_name'],
-				'first_name'   => $before['first_name'],
-				'last_name'    => $before['last_name'],
-				'description'  => $before['description'],
-				'url'          => $before['url'],
-				'role'         => $before['roles'][0] ?? 'subscriber',
-			),
+			'payload' => $restore,
 		);
 		return $result;
 	}
@@ -1478,7 +1488,15 @@ trait SystemAdapterActions {
 				'fields'  => 'ID',
 			)
 		);
-		if ( empty( $others ) || (int) $others[0] === (int) $user->ID ) {
+		try {
+			$other_id = Input::positive_id( $others[0] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'The last site administrator must remain an administrator.' );
+		}
+		$other = get_user_by( 'id', $other_id );
+		if ( (int) $user->ID === $other_id || ! $other instanceof \WP_User || (int) $other->ID !== $other_id ||
+			! in_array( 'administrator', (array) $other->roles, true ) ||
+			! user_can( $other, 'manage_options' ) || ! user_can( $other, 'promote_users' ) ) {
 			throw new RuntimeException( 'The last site administrator must remain an administrator.' );
 		}
 	}

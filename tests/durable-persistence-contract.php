@@ -16,7 +16,9 @@ $GLOBALS['durable_fail_scan'] = false;
 
 function current_user_can($capability): bool
 {
-    return in_array($capability, array('manage_options', 'edit_post', 'assign_categories', 'edit_theme_options', 'edit_comment'), true) && $GLOBALS['durable_admin_allowed'];
+    return (in_array($capability, array('manage_options', 'edit_post', 'assign_categories', 'edit_theme_options', 'edit_term', 'edit_comment'), true)
+        || (!empty($GLOBALS['durable_lifecycle_caps']) && in_array($capability, array('activate_plugins', 'switch_themes'), true)))
+        && $GLOBALS['durable_admin_allowed'];
 }
 
 function durableAssert(bool $condition, string $message): void
@@ -505,6 +507,13 @@ class WP_Post {
 class WP_Term {
     public int $term_id;
     public string $taxonomy = 'category';
+    public int $term_taxonomy_id = 901;
+    public string $name = 'Original Menu';
+    public string $slug = 'custom-original-slug';
+    public string $description = 'Unchanged menu description';
+    public int $parent = 0;
+    public int $term_group = 0;
+    public int $count = 3;
     public function __construct(int $id) { $this->term_id = $id; }
 }
 function get_current_blog_id(): int { return 1; }
@@ -512,7 +521,12 @@ function get_post($id) { return 101 === $id ? new WP_Post() : null; }
 function taxonomy_exists($id): bool { return 'category' === $id; }
 function get_taxonomy($id) { return 'category' === $id ? (object)array('cap'=>(object)array('assign_terms'=>'assign_categories')) : null; }
 function is_object_in_taxonomy($type,$tax): bool { return 'post' === $type && 'category' === $tax; }
-function get_term($id,$tax) { return 'category' === $tax && in_array($id,array(12,13,14),true) ? new WP_Term($id) : null; }
+function get_term($id,$tax) {
+    if ('nav_menu' === $tax && 200 === $id && isset($GLOBALS['durable_menu_term'])) {
+        return clone $GLOBALS['durable_menu_term'];
+    }
+    return 'category' === $tax && in_array($id,array(12,13,14),true) ? new WP_Term($id) : null;
+}
 function sanitize_key($in) { return strtolower((string)$in); }
 function esc_html($input) { return htmlspecialchars((string)$input, ENT_QUOTES, 'UTF-8'); }
 class WP_Error {}
@@ -714,7 +728,7 @@ durableAssert(ManagementGrant::revoke(), 'Synthetic safe grants could not be rev
 echo "PASS: exact synthetic native menu location, logo and comment grants; durable state, stale rejection and independently verified automatic restore\n";
 
 $restricted_calls = 0;
-foreach (array('menu.update','user.update','role.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
+foreach (array('option.update','user.update','role.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
     if (!isset($registry->catalog()[$blocked])) {
         $registry->register($blocked, static function () use (&$restricted_calls): array {
             ++$restricted_calls;
@@ -726,4 +740,7 @@ foreach (array('menu.update','user.update','role.update','network_option.update'
         'Central uncertified user, network or lifecycle mutation not denied at the recovery boundary: '.json_encode($r));
 }
 durableAssert(0 === $restricted_calls,'Uncertified central mutation entered its provider.');
-echo "PASS: uncertified menu rename, user, role, network settings and plugin/theme lifecycle denied before provider\n";
+echo "PASS: uncertified option, user, role, network settings and plugin/theme lifecycle denied before provider\n";
+
+require __DIR__ . '/fixtures/management-menu-rename-fixture.php';
+require __DIR__ . '/fixtures/management-lifecycle-denial-fixture.php';

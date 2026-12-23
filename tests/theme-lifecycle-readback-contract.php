@@ -34,6 +34,7 @@ namespace {
         'delete_calls' => 0,
         'cache_clears' => 0,
         'switch_effect' => false,
+        'switch_hook_effects' => array(),
         'update_offer' => '2.5',
         'offer_after_refresh' => null,
         'upgrade_result' => true,
@@ -105,6 +106,8 @@ namespace {
         $GLOBALS['theme_fixture']['switch_calls'] = ($GLOBALS['theme_fixture']['switch_calls'] ?? 0) + 1;
         if ($GLOBALS['theme_fixture']['switch_effect']) {
             $GLOBALS['theme_fixture']['active'] = $name;
+            // Representative persisted or externally emitted theme-switch effect.
+            $GLOBALS['theme_fixture']['switch_hook_effects'][] = $name;
         }
     }
     function get_site_transient(string $key) {
@@ -197,12 +200,22 @@ namespace {
         $adapter->themeSwitch(array('stylesheet' => 'candidate-theme'), array('dry_run' => false));
     }, 'theme switch did not persist');
     $GLOBALS['theme_fixture']['switch_effect'] = true;
+    $effectsBefore = $GLOBALS['theme_fixture']['switch_hook_effects'];
     $switched = $adapter->themeSwitch(array('stylesheet' => 'candidate-theme'), array('dry_run' => false));
     if (($switched['active'] ?? null) !== 'candidate-theme'
         || ($switched['readback_verified'] ?? false) !== true
         || ($switched['_rollback']['payload']['stylesheet'] ?? null) !== 'active-theme') {
         throw new \RuntimeException('Verified theme activation or rollback contract failed.');
     }
+    // The inverse native switch restores the stylesheet only. A hook effect
+    // may survive both switches; this must not be called full recovery.
+    $switchedBack = $adapter->themeSwitch($switched['_rollback']['payload'], array('dry_run' => false));
+    if (true !== ($switchedBack['readback_verified'] ?? null) || 'active-theme' !== get_stylesheet()
+        || array_merge($effectsBefore, array('candidate-theme', 'active-theme')) !== $GLOBALS['theme_fixture']['switch_hook_effects']) {
+        throw new \RuntimeException('Inverse stylesheet switch obscured irreversible theme hook side effects.');
+    }
+    $adapter->themeSwitch(array('stylesheet' => 'candidate-theme'), array('dry_run' => false));
+    echo "PASS: native inverse theme switch restores stylesheet, not hook effects\n";
 
     $inventory = $adapter->themeList();
     $themes = array();

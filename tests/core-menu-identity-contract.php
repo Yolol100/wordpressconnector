@@ -582,3 +582,134 @@ if (404 !== ($adapter->menuCreate(array('name' => 'New'), array('dry_run' => fal
     throw new RuntimeException('Valid menu creation changed.');
 }
 echo "Classic-menu exact ID and rollback contract OK\n";
+
+// Managed rename: WordPress's legacy menu API cannot restore an arbitrary original
+// slug; the bounded managed path must use the exact term API and verify state.
+class WP_Term {
+    public int $term_id = 101;
+    public int $term_taxonomy_id = 301;
+    public string $taxonomy = 'nav_menu';
+    public string $name = 'Primary Menu';
+    public string $slug = 'custom-original-slug';
+    public string $description = 'Keep this description';
+    public int $parent = 0;
+    public int $term_group = 0;
+    public int $count = 3;
+}
+$GLOBALS['managed_menu'] = new WP_Term();
+$GLOBALS['managed_menu_writes'] = 0;
+$GLOBALS['managed_menu_capability'] = true;
+$GLOBALS['managed_menu_shared'] = false;
+$GLOBALS['managed_menu_conflict'] = null;
+$GLOBALS['managed_menu_fault'] = '';
+function get_term($id, $tax) {
+    return 101 === $id && 'nav_menu' === $tax ? clone $GLOBALS['managed_menu'] : false;
+}
+function wp_term_is_shared($id): bool { return $GLOBALS['managed_menu_shared']; }
+function current_user_can($cap, ...$args): bool {
+    return $GLOBALS['managed_menu_capability'] && in_array($cap, array('edit_theme_options', 'edit_term'), true);
+}
+function sanitize_title($value): string { return strtolower(preg_replace('/[^A-Za-z0-9-]+/', '-', trim($value))); }
+function get_term_by($field, $value, $tax) {
+    if ('nav_menu' !== $tax) throw new LogicException('Wrong taxonomy lookup.');
+    if ($GLOBALS['managed_menu_conflict'] === $value) {
+        $other = new WP_Term();
+        $other->term_id = 102;
+        return $other;
+    }
+    $term = $GLOBALS['managed_menu'];
+    return $term->$field === $value ? clone $term : false;
+}
+function wp_slash($value) { return $value; }
+function wp_update_term($id, $tax, $args) {
+    if (101 !== $id || 'nav_menu' !== $tax || array('name','slug') !== array_keys($args)) {
+        throw new LogicException('Managed menu provider received unbounded fields.');
+    }
+    ++$GLOBALS['managed_menu_writes'];
+    $fault = $GLOBALS['managed_menu_fault'];
+    $GLOBALS['managed_menu_fault'] = '';
+    if ('drop' !== $fault) {
+        $GLOBALS['managed_menu']->name = $args['name'];
+        $GLOBALS['managed_menu']->slug = 'third-state' === $fault ? 'concurrent-slug' : $args['slug'];
+    }
+    if ('throw-after' === $fault) throw new RuntimeException('Synthetic provider failure.');
+    return array('term_id' => 101, 'term_taxonomy_id' => 301);
+}
+$managedContext = array('management_execution'=>true, 'dry_run'=>true);
+$originalManaged = (array)$GLOBALS['managed_menu'];
+$rename = array('id'=>101,'name'=>'Renamed Menu');
+$managedPreview = $adapter->menuUpdate($rename,$managedContext);
+$managedFingerprint = $managedPreview['_current_fingerprint'];
+$managedRollback = $managedPreview['_rollback']['payload'];
+if ('custom-original-slug' !== ($managedPreview['before']['slug'] ?? null)
+    || 'renamed-menu' !== ($managedPreview['after']['slug'] ?? null)
+    || 'custom-original-slug' !== ($managedRollback['_menu_restore']['slug'] ?? null)
+    || $managedFingerprint !== ($managedRollback['_menu_restore']['expected_restored_fingerprint'] ?? null)
+    || 0 !== $GLOBALS['managed_menu_writes']) {
+    throw new LogicException('Managed menu preview did not bind exact original and proposed slug.');
+}
+$managedWrite = array('management_execution'=>true, 'expected_prewrite_fingerprint'=>$managedFingerprint);
+$expectManagedFailure = static function(array $payload,array $context,string $message) use ($adapter): void {
+    try {
+        $adapter->menuUpdate($payload,$context);
+        throw new LogicException('Managed menu unsafe action accepted.');
+    } catch (RuntimeException $error) {
+        if ($message !== $error->getMessage()) throw $error;
+    }
+};
+$expectManagedFailure($rename,array_merge($managedWrite,array('expected_prewrite_fingerprint'=>str_repeat('0',64))),
+    'WordPress native management pre-write state changed.');
+foreach (array('name'=>'Renamed Menu','slug'=>'renamed-menu') as $field=>$value) {
+    $GLOBALS['managed_menu_conflict'] = $value;
+    $expectManagedFailure($rename,$managedWrite,'WordPress menu name or slug conflicts with another term.');
+}
+$GLOBALS['managed_menu_conflict'] = null;
+$GLOBALS['managed_menu_shared'] = true;
+$expectManagedFailure($rename,$managedWrite,'WordPress menu term state cannot be safely restored.');
+$GLOBALS['managed_menu_shared'] = false;
+$GLOBALS['managed_menu_capability'] = false;
+$expectManagedFailure($rename,$managedWrite,'WordPress menu rename target is not authorized.');
+$GLOBALS['managed_menu_capability'] = true;
+$expectManagedFailure(array_merge($rename,array('slug'=>'arbitrary')), $managedWrite,
+    'WordPress menu rename target is not authorized.');
+if (0 !== $GLOBALS['managed_menu_writes']) throw new LogicException('Unsafe menu reached provider.');
+$managedResult = $adapter->menuUpdate($rename,$managedWrite);
+if (true !== ($managedResult['readback_verified'] ?? false)
+    || $managedPreview['after'] !== ($managedResult['after'] ?? null)
+    || 'renamed-menu' !== $GLOBALS['managed_menu']->slug
+    || 'Keep this description' !== $GLOBALS['managed_menu']->description
+    || $managedRollback !== ($managedResult['_rollback']['payload'] ?? null)
+    || 1 !== $GLOBALS['managed_menu_writes']) {
+    throw new LogicException('Managed menu verified rename failed or changed unrelated state.');
+}
+$managedRestore = array('management_execution'=>true,'rollback_mode'=>true);
+$GLOBALS['managed_menu']->slug = 'concurrent-slug';
+$expectManagedFailure($managedRollback,$managedRestore,'WordPress menu rename rollback state changed.');
+if (1 !== $GLOBALS['managed_menu_writes']) throw new LogicException('Stale restore reached provider.');
+$GLOBALS['managed_menu']->slug = 'renamed-menu';
+$GLOBALS['managed_menu_conflict'] = 'custom-original-slug';
+$expectManagedFailure($managedRollback,$managedRestore,'WordPress menu name or slug conflicts with another term.');
+$GLOBALS['managed_menu_conflict'] = null;
+$restoredManaged = $adapter->menuUpdate($managedRollback,$managedRestore);
+$observedManaged = $adapter->menuUpdate(array('id'=>101,'name'=>'Primary Menu'),$managedContext);
+if (true !== ($restoredManaged['restored'] ?? false) || 2 !== $GLOBALS['managed_menu_writes']
+    || $originalManaged !== (array)$GLOBALS['managed_menu']
+    || $managedFingerprint !== $observedManaged['_current_fingerprint']) {
+    throw new LogicException('Managed menu restore did not recover exact original slug and term state.');
+}
+foreach (array('drop','throw-after') as $fault) {
+    $GLOBALS['managed_menu_fault'] = $fault;
+    $beforeWrites = $GLOBALS['managed_menu_writes'];
+    $expectManagedFailure($rename,$managedWrite,'WordPress menu rename failed; original term state independently verified.');
+    if ($originalManaged !== (array)$GLOBALS['managed_menu']
+        || $beforeWrites + ('drop' === $fault ? 1 : 2) !== $GLOBALS['managed_menu_writes']) {
+        throw new LogicException('Failed menu mutation was not correctly bounded or restored.');
+    }
+}
+$GLOBALS['managed_menu_fault'] = 'third-state';
+$beforeWrites = $GLOBALS['managed_menu_writes'];
+$expectManagedFailure($rename,$managedWrite,'WordPress menu rename outcome is unknown; manual review required.');
+if ($beforeWrites + 1 !== $GLOBALS['managed_menu_writes'] || 'concurrent-slug' !== $GLOBALS['managed_menu']->slug) {
+    throw new LogicException('Unrecognized concurrent menu state was overwritten.');
+}
+echo "PASS: managed menu exact name/slug preview, grant capability, collision and stale guards, independent readback, exact rollback, provider-failure recovery and third-state denial\n";

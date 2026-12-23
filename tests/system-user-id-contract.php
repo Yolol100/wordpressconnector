@@ -17,28 +17,37 @@ class WP_User {
     public $allcaps = array('read' => true);
 
     public function __construct(int $id) { $this->ID = $id; }
-    public function set_role(string $role): void { $this->roles = array($role); }
+    public function set_role(string $role): void {
+        ++$GLOBALS['role_writes'];
+        $this->roles = array($role);
+    }
     public function add_role(string $role): void {
+        ++$GLOBALS['role_writes'];
         if (! in_array($role, $this->roles, true)) { $this->roles[] = $role; }
     }
     public function remove_role(string $role): void {
+        ++$GLOBALS['role_writes'];
         $this->roles = array_values(array_diff($this->roles, array($role)));
     }
 }
 $GLOBALS['user_fixture'] = new WP_User(99);
+$GLOBALS['other_admin_fixture'] = new WP_User(77);
 $GLOBALS['user_lookups'] = 0;
 $GLOBALS['user_updates'] = 0;
 $GLOBALS['user_deletes'] = array();
 $GLOBALS['user_resets'] = 0;
+$GLOBALS['role_writes'] = 0;
 
 function get_user_by($field, $id) {
     ++$GLOBALS['user_lookups'];
     if ('id' !== $field || ! is_int($id)) {
         throw new RuntimeException('User lookup received a coerced ID.');
     }
-    return 99 === $id ? $GLOBALS['user_fixture'] : false;
+    if (99 === $id) { return $GLOBALS['user_fixture']; }
+    return 77 === $id ? $GLOBALS['other_admin_fixture'] : false;
 }
 function current_user_can($capability, $id = null): bool { return true; }
+function user_can($user, $capability): bool { return true === ($user->allcaps[$capability] ?? false); }
 function get_current_blog_id(): int { return 42; }
 function get_users($args): array {
     if (42 !== ($args['blog_id'] ?? null) || 'administrator' !== ($args['role'] ?? '') || array(99) !== ($args['exclude'] ?? null)) {
@@ -66,6 +75,9 @@ function wp_update_user($fields) {
         if (array_key_exists($field, $fields)) {
             $GLOBALS['user_fixture']->$property = $fields[$field];
         }
+    }
+    if (! empty($GLOBALS['remove_other_admin_during_profile_hook'])) {
+        $GLOBALS['other_admins'] = array();
     }
     return 99;
 }
@@ -243,34 +255,101 @@ foreach (array(new WP_Error(), false, 0, 100, '99') as $failure) {
     }
 }
 unset($GLOBALS['user_provider_result']);
-$GLOBALS['user_fixture']->roles = array('administrator');
+$GLOBALS['user_fixture']->roles = array('editor','administrator');
+$originalRoles = $GLOBALS['user_fixture']->roles;
 $updates = $GLOBALS['user_updates'];
-foreach (array(true, false) as $dryRun) {
-    foreach (array(
-        static fn() => $adapter->userUpdate(array('id'=>99,'role'=>'editor'),array('dry_run'=>$dryRun)),
-        static fn() => $adapter->userUpdate(array('id'=>99,'remove_roles'=>array('administrator')),array('dry_run'=>$dryRun)),
-        static fn() => $adapter->userDelete(array('id'=>99),array('dry_run'=>$dryRun)),
-    ) as $remove) {
+$deletes = count($GLOBALS['user_deletes']);
+$roleWrites = $GLOBALS['role_writes'];
+$other = $GLOBALS['other_admin_fixture'];
+
+// WordPress can return filtered IDs; only a distinct, read-back-verified current-site
+// administrator with effective administrative capabilities may permit demotion.
+$blockedOthers = array(
+    array('ids'=>array(), 'candidate'=>$other),
+    array('ids'=>array('99'), 'candidate'=>$other),
+    array('ids'=>array(true), 'candidate'=>$other),
+    array('ids'=>array('77junk'), 'candidate'=>$other),
+    array('ids'=>array('78'), 'candidate'=>$other),
+    array('ids'=>array('77'), 'candidate'=>false),
+    array('ids'=>array('77'), 'candidate'=>new WP_User(78)),
+    array('ids'=>array('77'), 'candidate'=>new WP_User(77)),
+);
+$weakAdmin = new WP_User(77);
+$weakAdmin->roles = array('administrator');
+$weakAdmin->allcaps = array('manage_options'=>true, 'promote_users'=>false);
+$blockedOthers[] = array('ids'=>array('77'), 'candidate'=>$weakAdmin);
+foreach ($blockedOthers as $case) {
+    $GLOBALS['other_admins'] = $case['ids'];
+    $GLOBALS['other_admin_fixture'] = $case['candidate'];
+    foreach (array(true, false) as $dryRun) {
+        foreach (array(
+            static fn() => $adapter->userUpdate(array('id'=>99,'role'=>'editor'),array('dry_run'=>$dryRun)),
+            static fn() => $adapter->userUpdate(array('id'=>99,'role'=>'administrator','remove_roles'=>array('administrator')),array('dry_run'=>$dryRun)),
+            static fn() => $adapter->userUpdate(array('id'=>99,'remove_roles'=>array('administrator')),array('dry_run'=>$dryRun)),
+            static fn() => $adapter->userDelete(array('id'=>99),array('dry_run'=>$dryRun)),
+        ) as $remove) {
+            try {
+                $remove();
+                throw new RuntimeException('The last administrator was not protected.');
+            } catch (RuntimeException $error) {
+                if ('The last site administrator must remain an administrator.' !== $error->getMessage()) throw $error;
+            }
+        }
         try {
-            $remove();
-            throw new RuntimeException('The last administrator was not protected.');
+            $adapter->role_update(array('role'=>'administrator','remove'=>array('manage_options')),array('dry_run'=>$dryRun));
+            throw new RuntimeException('Administrator role mutation was not blocked.');
         } catch (RuntimeException $error) {
-            if ('The last site administrator must remain an administrator.' !== $error->getMessage()) throw $error;
+            if ('Refusing to change the WordPress administrator role through the connector.' !== $error->getMessage()) throw $error;
         }
     }
-    try {
-        $adapter->role_update(array('role'=>'administrator','remove'=>array('manage_options')),array('dry_run'=>$dryRun));
-        throw new RuntimeException('Administrator role mutation was not blocked.');
-    } catch (RuntimeException $error) {
-        if ('Refusing to change the WordPress administrator role through the connector.' !== $error->getMessage()) throw $error;
+    if ($updates !== $GLOBALS['user_updates'] || $roleWrites !== $GLOBALS['role_writes']
+        || $deletes !== count($GLOBALS['user_deletes']) || $originalRoles !== $GLOBALS['user_fixture']->roles) {
+        throw new RuntimeException('A rejected administrator action reached a write or changed native state.');
     }
 }
-if ($updates !== $GLOBALS['user_updates'] || array('administrator') !== $GLOBALS['user_fixture']->roles) {
-    throw new RuntimeException('A rejected administrator action changed native state.');
+echo "PASS: 9 unverified alternate-admin states; 72 demotion/deletion denials and 18 administrator capability denials before provider writes\n";
+
+// A profile-only rollback must not silently discard the last administrator role.
+$originalName = $GLOBALS['user_fixture']->display_name;
+$profile = $adapter->userUpdate(array('id'=>99,'display_name'=>'Temporary'),array('dry_run'=>false));
+if (array('id'=>99,'display_name'=>$originalName) !== ($profile['_rollback']['payload'] ?? null)) {
+    throw new RuntimeException('Profile rollback claims unrelated roles or untouched profile fields.');
 }
+$restored = $adapter->userUpdate($profile['_rollback']['payload'],array('dry_run'=>false));
+if ($originalName !== $restored['after']['display_name'] || $originalRoles !== $restored['after']['roles']
+    || $roleWrites !== $GLOBALS['role_writes']) {
+    throw new RuntimeException('Profile compensation failed or changed the last administrator role.');
+}
+echo "PASS: multi-role last administrator profile compensation restores touched field without a role write\n";
+
+$other->roles = array('administrator');
+$other->allcaps = array('manage_options'=>true,'promote_users'=>true);
+$GLOBALS['other_admin_fixture'] = $other;
 $GLOBALS['other_admins'] = array('77');
 $preview = $adapter->userUpdate(array('id'=>99,'role'=>'editor'),array('dry_run'=>true));
-if (array('editor') !== $preview['after']['roles'] || array('administrator') !== $GLOBALS['user_fixture']->roles) {
-    throw new RuntimeException('A separate site administrator should allow a harmless demotion preview.');
+if (array('editor') !== $preview['after']['roles'] || $originalRoles !== $GLOBALS['user_fixture']->roles) {
+    throw new RuntimeException('A verified separate site administrator should allow a harmless demotion preview.');
 }
+
+// A profile update hook can make previously valid role preconditions stale.
+$GLOBALS['remove_other_admin_during_profile_hook'] = true;
+try {
+    $adapter->userUpdate(array('id'=>99,'display_name'=>'Hook fixture','role'=>'editor'),array('dry_run'=>false));
+    throw new RuntimeException('Stale alternate administrator accepted after profile hook.');
+} catch (RuntimeException $error) {
+    if ('The last site administrator must remain an administrator.' !== $error->getMessage()) throw $error;
+}
+unset($GLOBALS['remove_other_admin_during_profile_hook']);
+if ($originalRoles !== $GLOBALS['user_fixture']->roles || $roleWrites !== $GLOBALS['role_writes']) {
+    throw new RuntimeException('The hook race reached a role write.');
+}
+$GLOBALS['user_fixture']->display_name = $originalName;
+$GLOBALS['other_admins'] = array('77');
+$demoted = $adapter->userUpdate(array('id'=>99,'role'=>'editor'),array('dry_run'=>false));
+if (array('editor') !== ($demoted['after']['roles'] ?? null)
+    || false !== ($demoted['rollback_supported'] ?? null)
+    || array_key_exists('_rollback',$demoted) || $roleWrites + 1 !== $GLOBALS['role_writes']) {
+    throw new RuntimeException('A role mutation falsely advertises exact rollback metadata.');
+}
+echo "PASS: alternate-admin readback and recheck after profile hook; role changes explicitly non-rollbackable\n";
 echo "System user exact ID, reassignment, rollback and dry-run contract OK\n";

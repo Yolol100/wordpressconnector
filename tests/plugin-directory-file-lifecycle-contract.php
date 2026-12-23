@@ -111,6 +111,8 @@ $GLOBALS['wpconn_plugins'] = array(
 );
 $GLOBALS['wpconn_active'] = array('wordpressconnector/wordpressconnector.php' => true);
 $GLOBALS['wpconn_activation_hooks'] = array();
+// Representative hook side effects outside WordPress's activation flag.
+$GLOBALS['wpconn_lifecycle_hook_effects'] = array();
 $GLOBALS['wpconn_plugin_download_link'] = 'https://downloads.wordpress.org/plugin/new-plugin.2.4.zip';
 function is_plugin_active($file): bool { return ! empty($GLOBALS['wpconn_active'][$file]); }
 function is_plugin_active_for_network($file): bool { return false; }
@@ -118,11 +120,15 @@ function get_plugins(): array { return $GLOBALS['wpconn_plugins']; }
 function wp_clean_plugins_cache($clear = false): void {}
 function activate_plugin($file, $redirect = '', $network = false, $silent = false) {
     if (array_key_exists('wpconn_activation_result', $GLOBALS)) return $GLOBALS['wpconn_activation_result'];
-    if (! $silent) $GLOBALS['wpconn_activation_hooks'][] = $file;
+    if (! $silent) {
+        $GLOBALS['wpconn_activation_hooks'][] = $file;
+        $GLOBALS['wpconn_lifecycle_hook_effects'][] = array('activation', $file);
+    }
     $GLOBALS['wpconn_active'][$file] = true;
     return null;
 }
 function deactivate_plugins($file, $silent = false, $network = false): void {
+    if (!$silent && is_plugin_active($file)) $GLOBALS['wpconn_lifecycle_hook_effects'][] = array('deactivation', $file);
     unset($GLOBALS['wpconn_active'][$file]);
 }
 function delete_plugins($files) {
@@ -244,6 +250,7 @@ foreach (array(new WP_Error(), null, 0, 'true', array()) as $badResult) {
 }
 unset($GLOBALS['wpconn_upgrade_result']);
 
+$hook_effects_before = $GLOBALS['wpconn_lifecycle_hook_effects'];
 $activate = $system->pluginActivate(array('file'=>'hello-dolly/hello.php'),array('dry_run'=>false));
 if (!in_array('hello-dolly/hello.php', $GLOBALS['wpconn_activation_hooks'], true)) {
     throw new RuntimeException('Normal plugin activation skipped WordPress activation hooks.');
@@ -257,10 +264,34 @@ if (false !== ($noop_activation['changed'] ?? null) || isset($noop_activation['_
     || $hooks_before_noop !== $GLOBALS['wpconn_activation_hooks']) {
     throw new LogicException('An already-active plugin ran activation hooks or advertised unsafe deactivation rollback.');
 }
-$deactivate = $system->pluginDeactivate(array('file'=>'hello-dolly/hello.php'),array('dry_run'=>false));
+if ('plugin.deactivate' !== ($activate['_rollback']['action'] ?? null)) {
+    throw new LogicException('Native activation did not describe its inverse operation.');
+}
+$deactivate = $system->pluginDeactivate($activate['_rollback']['payload'],array('dry_run'=>false));
 if (is_plugin_active('hello-dolly/hello.php') || empty($deactivate['readback_verified'])) {
     throw new RuntimeException('Plugin deactivation lacked readback proof.');
 }
+// A successful inverse operation restores the boolean but cannot undo effects
+// emitted by either hook. It is not a sufficient central recovery checkpoint.
+if (array_merge($hook_effects_before, array(
+    array('activation', 'hello-dolly/hello.php'),
+    array('deactivation', 'hello-dolly/hello.php'),
+)) !== $GLOBALS['wpconn_lifecycle_hook_effects']
+    || 'plugin.activate' !== ($deactivate['_rollback']['action'] ?? null)) {
+    throw new LogicException('The inverse activation flag obscured irreversible hook side effects.');
+}
+$restored_active = $system->pluginActivate($deactivate['_rollback']['payload'],array('dry_run'=>false));
+if (true !== ($restored_active['readback_verified'] ?? null) || !is_plugin_active('hello-dolly/hello.php')
+    || array_merge($hook_effects_before, array(
+        array('activation', 'hello-dolly/hello.php'),
+        array('deactivation', 'hello-dolly/hello.php'),
+        array('activation', 'hello-dolly/hello.php'),
+    )) !== $GLOBALS['wpconn_lifecycle_hook_effects']) {
+    throw new LogicException('Reactivating a deactivated plugin did not prove the hook side effects were reversed.');
+}
+// Preserve the original inactive fixture state for the subsequent native tests.
+$system->pluginDeactivate($restored_active['_rollback']['payload'],array('dry_run'=>false));
+echo "PASS: native plugin inverse actions restore activation flags, not activation/deactivation hook effects\n";
 $fail(static function() use($system) {
     $system->pluginDeactivate(array('file'=>'wordpressconnector/wordpressconnector.php'),array('dry_run'=>false));
 },'remote connector self-deactivation');

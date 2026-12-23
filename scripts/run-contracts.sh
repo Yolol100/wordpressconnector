@@ -144,6 +144,9 @@ run_php tests/system-multisite-id-contract.php
 run_php tests/core-term-assignment-contract.php
 run_php tests/core-term-target-identity-contract.php
 run_php tests/core-menu-identity-contract.php
+run_php tests/core-option-autoload-boundary-contract.php
+run_php tests/core-option-autoload-boundary-contract.php legacy
+run_php tests/core-option-autoload-boundary-contract.php unavailable
 run_php tests/core-theme-mod-recovery-contract.php
 run_php tests/core-comment-identity-contract.php
 run_php tests/public-post-literal-replace-contract.php
