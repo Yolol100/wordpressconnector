@@ -560,9 +560,9 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|woocommerce(?=\.product\.update)|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                           = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -620,6 +620,19 @@ final class Runner {
 							) ) ||
 							( 'elementor.replace_document' === $action && ! is_array( $probe['before'] ?? null ) )
 						);
+						$woocommerce_product_probe_invalid = 'woocommerce.product.update' === $action && (
+							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
+							! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! is_array( $probe['_rollback'] ?? null ) || 'woocommerce.product.update' !== ( $probe['_rollback']['action'] ?? null ) ||
+							! is_array( $probe['_rollback']['payload'] ?? null ) ||
+							( $probe['_rollback']['payload']['id'] ?? null ) !== ( $probe['before']['id'] ?? null ) ||
+							( $probe['_rollback']['payload'] ?? null ) !== $probe['before'] ||
+							! is_string( $probe['before']['type'] ?? null ) ||
+							! is_bool( $probe['before']['manage_stock'] ?? null ) ||
+							( ! is_int( $probe['before']['stock_quantity'] ?? null ) && null !== ( $probe['before']['stock_quantity'] ?? null ) ) ||
+							! is_string( $probe['before']['stock_status'] ?? null ) ||
+							! is_string( $probe['before']['backorders'] ?? null )
+						);
 						$acf_probe_invalid               = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
@@ -639,7 +652,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						if ( $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || ( ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
+						if ( $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || $woocommerce_product_probe_invalid || ( ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert', 'woocommerce.product.update' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
 							( 'woocommerce.settings.update' === $action
 								? ( ! is_array( $probe['_rollback'] ?? null ) ||
 									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -669,7 +682,10 @@ final class Runner {
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
-						if ( in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) ) {
+						if ( 'woocommerce.product.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) ) {
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
 						} elseif ( 'acf.schema.create_field_group' === $action || 'acf.schema.delete_field_group' === $action ) {
@@ -886,6 +902,19 @@ final class Runner {
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
 				}
+				if ( 'woocommerce.product.update' === $action ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
+						'WooCommerce product update failed; original product state was restored and independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
+				}
 				if ( in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) ) {
 					$event['recovery'] = isset( $restore_action, $restore_payload ) &&
 						$this->verify_management_restore_readback(
@@ -1001,6 +1030,18 @@ final class Runner {
 					}
 				}
 				return true;
+			}
+			if ( 'woocommerce.product.update' === ( $rollback['action'] ?? null ) &&
+				is_int( $expected['id'] ?? null ) && is_string( $expected['type'] ?? null ) &&
+				is_bool( $expected['manage_stock'] ?? null ) &&
+				( ! array_key_exists( 'stock_quantity', $expected ) || is_int( $expected['stock_quantity'] ) || null === $expected['stock_quantity'] ) &&
+				is_string( $expected['stock_status'] ?? null ) && is_string( $expected['backorders'] ?? null ) ) {
+				$observed = $this->registry->execute( 'woocommerce.product.get', array( 'id' => $expected['id'] ), $read_context );
+				$product  = $observed['product'] ?? null;
+				return is_array( $product ) && ( $product['id'] ?? null ) === $expected['id'] &&
+					is_string( $observed['fingerprint'] ?? null ) &&
+					hash_equals( Fingerprint::make( $expected ), $observed['fingerprint'] ) &&
+					hash_equals( Fingerprint::make( $expected ), Fingerprint::make( $product ) );
 			}
 			if ( 'woocommerce.settings.restore' === ( $rollback['action'] ?? null ) &&
 				is_string( $expected['group'] ?? null ) && is_string( $expected['id'] ?? null ) &&
