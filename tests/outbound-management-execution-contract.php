@@ -90,7 +90,12 @@ $contains($runner, "'acf.update' === \$action ? false", 'ACF preflight must bypa
 $contains($runner, "'acf.update' === ( \$rollback['action'] ?? null )", 'ACF recovery must use an independent field readback and fingerprint check.');
 $contains($runner, "'acf.get'", 'ACF recovery must independently read back field values.');
 $contains($runner, "ACF update failed; original fields restored and independently verified.", 'Runner must verify and health-check failed ACF field writes.');
-$contains($acfAdapter, "'expected_restored_fingerprint' => $before_hash", 'ACF rollback must retain the exact original-state fingerprint.');
+$contains($runner, "ACF update failed; original fields restored and independently verified.' === \$error->getMessage()", 'Runner must recognize only the independently verified ACF recovery result.');
+$contains($runner, "\$this->management_health() ? 'restored' : 'unknown'", 'ACF recovery may be certified only after the site health check.');
+$contains($acfAdapter, "Fingerprint::assert_prewrite_state( \$before, \$context )", 'ACF field writes must recheck the exact pre-write fingerprint.');
+$contains($acfAdapter, "'ACF rollback readback fingerprint mismatch.'", 'ACF rollback must verify the restored field fingerprint.');
+$contains($acfAdapter, 'ACF rollback outcome is unknown; manual reconciliation is required.', 'ACF rollback must fail closed when compensation cannot be verified.');
+$contains($acfAdapter, "'expected_restored_fingerprint' => \$before_hash", 'ACF rollback must retain the exact original-state fingerprint.');
 $contains($acfAdapter, "'readback_verified'] = true", 'ACF writes must report verified field readback.');
 $contains($acfAdapter, "if ( ! empty( \$context['rollback_mode'] ) )", 'ACF update must support the guarded rollback mode.');
 $contains($acfAdapter, 'ACF update outcome is unknown; recovery could not be independently verified.', 'ACF recovery must fail closed when compensation cannot be verified.');
