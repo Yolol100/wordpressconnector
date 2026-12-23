@@ -72,6 +72,7 @@ $expected = array(
     'woocommerce.shipping_zone.list' => 'privileged',
     'woocommerce.tax_class.list' => 'privileged',
     'woocommerce.tax_rate.list' => 'privileged',
+    'woocommerce.settings.value.inspect' => 'privileged',
     'acf.portfolio_stats_update' => 'mutation, privileged',
     'acf.schema.ensure_text_fields' => 'mutation, privileged',
     'acf.schema.remove_text_fields' => 'mutation, privileged',
