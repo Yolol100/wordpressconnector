@@ -289,7 +289,7 @@ final class AcfAdapter {
 			foreach ( $fields as $field => $value ) {
 				try {
 					$updated = update_field( (string) $field, $value, $target );
-				} catch ( \\Throwable $provider_error ) {
+				} catch ( \Throwable $provider_error ) {
 					$provider_write_failed = true;
 					throw new RuntimeException( 'ACF update failed for a requested field.', 0, $provider_error );
 				}
