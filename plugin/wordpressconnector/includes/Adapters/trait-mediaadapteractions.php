@@ -234,7 +234,7 @@ trait MediaAdapterActions {
 				throw new RuntimeException( 'Media attachment update readback did not match the requested state.' );
 			}
 		} catch ( \Throwable $write_error ) {
-			if ( ! $write_confirmed ) {
+			if ( ! $write_confirmed || ! empty( $context['rollback_mode'] ) ) {
 				throw $write_error;
 			}
 			try {
@@ -497,6 +497,9 @@ trait MediaAdapterActions {
 					set_theme_mod( 'custom_logo', $attachment_id );
 					$readback = (int) get_theme_mod( 'custom_logo', 0 );
 					if ( $readback !== $attachment_id ) {
+						if ( $rollback ) {
+							throw new RuntimeException( 'Custom logo assignment readback failed.' );
+						}
 						try {
 							set_theme_mod( 'custom_logo', $before );
 							if ( (int) get_theme_mod( 'custom_logo', 0 ) !== $before ) {
@@ -544,7 +547,7 @@ trait MediaAdapterActions {
 					$updated = update_option( 'site_icon', $attachment_id, false );
 					$readback = (int) get_option( 'site_icon', 0 );
 					if ( $readback !== $attachment_id ) {
-						if ( false === $updated ) {
+						if ( $rollback || false === $updated ) {
 							throw new RuntimeException( 'Could not update site icon.' );
 						}
 						try {
