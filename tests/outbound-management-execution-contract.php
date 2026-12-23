@@ -24,6 +24,7 @@ $authorization = $read('plugin/wordpressconnector/includes/Security/class-outbou
 $managementRead = $read('plugin/wordpressconnector/includes/Security/class-outboundmanagementread.php');
 $runner = $read('plugin/wordpressconnector/includes/Runtime/Runner.php');
 $identity = $read('plugin/wordpressconnector/includes/Adapters/class-siteidentityadapter.php');
+$pluginSettings = $read('plugin/wordpressconnector/includes/Adapters/class-pluginsettingsadapter.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
@@ -51,6 +52,14 @@ $contains($runner, "'custom_css.inspect'", 'CSS recovery must read the restored 
 $contains($runner, "\$event['recovery'] = 'pending';", 'Protected writes must remain uncertified until recovery and health checks finish.');
 $contains($runner, "! \$recovery_supported || ! \$readback_verified || ! \$this->management_health()", 'CSS management writes must require rollback evidence, verified readback and site health.');
 $contains($runner, "'preflight'     => true", 'CSS recovery checkpoint must be persisted before provider mutation.');
+$contains($pluginSettings, "'expected_after_fingerprint' => Fingerprint::make( $after_safe )", 'Plugin settings preview must bind the recovery to the proposed after-state fingerprint.');
+$contains($pluginSettings, "'expected_restored_fingerprint' => $before_hash", 'Plugin settings rollback must retain the exact original-state fingerprint.');
+$contains($pluginSettings, "'readback_verified'] = true", 'Plugin settings writes must report verified provider readback.');
+$contains($pluginSettings, 'Plugin settings update outcome is unknown; recovery could not be independently verified.', 'Plugin settings must fail closed when compensation cannot be verified.');
+$contains($pluginSettings, 'Plugin settings update failed; the original settings were restored and independently verified.', 'Plugin settings must distinguish verified recovery from an unknown outcome.');
+$contains($runner, "'plugin.settings.update' === ( $rollback['action'] ?? null )", 'Runner must independently inspect plugin settings after restoration.');
+$contains($runner, "Plugin settings update failed; the original settings were restored and independently verified.", 'Runner must run health verification after plugin settings compensation.');
+$contains($runner, "'plugin.settings.update' === $action", 'Central Runner must recognize the plugin settings recovery contract.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
 $contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
