@@ -212,13 +212,13 @@ final class YoastFeatureSettingsAdapter {
 			throw new RuntimeException( 'Unexpected Yoast feature rollback fields.' );
 		}
 		$before      = $this->snapshot();
-		$fingerprint = $payload['expected_after_fingerprint'] ?? '';
-		$restored_fingerprint = $payload['expected_restored_fingerprint'] ?? '';
+		$fingerprint          = $payload['expected_after_fingerprint'] ?? '';
+		$restored_fingerprint = $payload['expected_restored_fingerprint'] ?? null;
 		if ( ! is_string( $fingerprint ) || ! hash_equals( Fingerprint::make( $before ), $fingerprint ) ) {
 			throw new RuntimeException( 'Yoast features changed since the original write.' );
 		}
-		if ( ! is_string( $restored_fingerprint ) ) {
-			throw new RuntimeException( 'Yoast feature rollback is missing its original-state fingerprint.' );
+		if ( null !== $restored_fingerprint && ! is_string( $restored_fingerprint ) ) {
+			throw new RuntimeException( 'Yoast feature rollback has an invalid original-state fingerprint.' );
 		}
 		$previous = $this->validate_fields( $payload['fields'] ?? null, true );
 		$group    = $this->single_group( $previous );
@@ -241,7 +241,8 @@ final class YoastFeatureSettingsAdapter {
 		try {
 			update_option( $group, $options );
 			$restored = $this->snapshot();
-			if ( ! hash_equals( $restored_fingerprint, Fingerprint::make( $restored ) ) ) {
+			if ( is_string( $restored_fingerprint ) &&
+				! hash_equals( $restored_fingerprint, Fingerprint::make( $restored ) ) ) {
 				throw new RuntimeException( 'Yoast feature rollback readback fingerprint mismatch.' );
 			}
 			foreach ( $previous as $name => $value ) {
@@ -279,50 +280,6 @@ final class YoastFeatureSettingsAdapter {
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	public function restore( array $payload, array $context ): array {
-		$this->assert_private_provider();
-		if ( empty( $context['rollback_mode'] ) ) {
-			throw new RuntimeException( 'Yoast feature restore is rollback-only.' );
-		}
-		if ( array_diff( array_keys( $payload ), array( 'fields', 'expected_after_fingerprint' ) ) ) {
-			throw new RuntimeException( 'Unexpected Yoast feature rollback fields.' );
-		}
-		$before      = $this->snapshot();
-		$fingerprint = $payload['expected_after_fingerprint'] ?? '';
-		if ( ! is_string( $fingerprint ) || ! hash_equals( Fingerprint::make( $before ), $fingerprint ) ) {
-			throw new RuntimeException( 'Yoast features changed since the original write.' );
-		}
-		$previous = $this->validate_fields( $payload['fields'] ?? null, true );
-		$group    = $this->single_group( $previous );
-		if ( ! empty( $context['dry_run'] ) ) {
-			return array(
-				'would_restore'        => array_keys( $previous ),
-				'_current_fingerprint' => Fingerprint::make( $before ),
-			);
-		}
-		$old_options = $this->options( $group );
-		$options     = $old_options;
-		foreach ( $previous as $name => $value ) {
-			$key = self::FIELDS[ $name ][1];
-			if ( null === $value ) {
-				unset( $options[ $key ] );
-			} else {
-				$options[ $key ] = $value;
-			}
-		}
-		update_option( $group, $options );
-		$restored = $this->snapshot();
-		foreach ( $previous as $name => $value ) {
-			if ( $restored[ $name ] !== $value ) {
-				update_option( $group, $old_options );
-				throw new RuntimeException( 'Yoast feature rollback readback mismatch.' );
-			}
-		}
-		return array(
-			'restored' => true,
-			'fields'   => array_keys( $previous ),
-		);
-	}
 
 	/**
 	 * Feature toggles are only meaningful when the installed Yoast version
