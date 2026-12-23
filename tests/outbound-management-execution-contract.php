@@ -281,6 +281,11 @@ $contains($compactGutenbergRunner, "gutenberg.inspect", 'Gutenberg recovery must
 $contains($compactSiteEditorRunner, "site_editor.template.inspect", 'Site Editor recovery must independently inspect restored template bytes.');
 $contains($compactGutenbergAdapter, "Fingerprint::assert_prewrite_state(parse_blocks(\$before_content),\$context)", 'Gutenberg writes must compare the current block fingerprint immediately before mutation.');
 $contains($compactGutenbergAdapter, "expected_after_fingerprint", 'Gutenberg rollback must bind to the exact post-write block fingerprint.');
+
+$contains($compactGutenbergAdapter, "'expected_after_fingerprint'=>\$after_fingerprint", 'Gutenberg preview rollback must bind to the exact requested post-write block fingerprint.');
+$contains($compactSiteEditorAdapter, "'expected_after_content_sha256'=>hash('sha256',\$content)", 'Site Editor preview rollback must bind to the requested post-write content hash.');
+$contains($compactSiteEditorAdapter, "\$result['readback_verified']=true;", 'Site Editor writes must return an independently verified readback receipt.');
+
 $contains($compactSiteEditorAdapter, "Fingerprint::assert_prewrite_state(\$before,\$context)", 'Site Editor writes must compare the complete template state immediately before mutation.');
 $contains($compactSiteEditorAdapter, "expected_after_content_sha256", 'Site Editor rollback must bind to the exact post-write content hash.');
 $contains($gutenbergAdapter, 'Gutenberg update failed; original block content was restored and independently verified.', 'Gutenberg content mismatch recovery must distinguish verified restoration.');
