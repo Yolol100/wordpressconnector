@@ -143,15 +143,15 @@ final class YoastAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function update( array $payload, array $context ): array {
-		$post = $this->post( $payload );
+		$post    = $this->post( $payload );
 		$post_id = (int) $post->ID;
 
 		if ( ! empty( $context['rollback_mode'] ) ) {
 			if ( array_diff( array_keys( $payload ), array( 'id', 'fields', 'expected_after_fingerprint', 'expected_restored_fingerprint' ) ) ) {
 				throw new RuntimeException( 'Unexpected Yoast post rollback fields.' );
 			}
-			$before = $this->snapshot( $post_id );
-			$expected_after = $payload['expected_after_fingerprint'] ?? '';
+			$before            = $this->snapshot( $post_id );
+			$expected_after    = $payload['expected_after_fingerprint'] ?? '';
 			$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
 			if ( ! is_string( $expected_after ) || ! hash_equals( Fingerprint::make( $before ), $expected_after ) ) {
 				throw new RuntimeException( 'Yoast post metadata changed since write.' );
@@ -244,7 +244,7 @@ final class YoastAdapter {
 			$after[ $field ] = null === $value || '' === (string) $value ? null : $this->sanitize_field( (string) $field, $value );
 		}
 		$rollback_fields = array_intersect_key( $before, $updates );
-		$result = array(
+		$result          = array(
 			'post_id'              => $post_id,
 			'before'               => $before,
 			'after'                => $after,
@@ -252,9 +252,9 @@ final class YoastAdapter {
 			'_rollback'            => array(
 				'action'  => 'yoast.update',
 				'payload' => array(
-					'id'                          => $post_id,
-					'fields'                      => $rollback_fields,
-					'expected_after_fingerprint'  => Fingerprint::make( $after ),
+					'id'                            => $post_id,
+					'fields'                        => $rollback_fields,
+					'expected_after_fingerprint'    => Fingerprint::make( $after ),
 					'expected_restored_fingerprint' => $before_hash,
 				),
 			),
