@@ -185,6 +185,12 @@ $contains($compactMediaRunner, "option.get", 'Site-icon recovery must independen
 $contains($compactMediaActions, "\\$result['readback_verified']=true;", 'Media metadata writes must report verified attachment readback.');
 $contains($compactMediaActions, "'_rollback'=>array('action'=>'media.update'", 'Media metadata updates must carry an exact original attachment rollback snapshot.');
 $contains($compactMediaActions, "'_rollback'=>array('action'=>'media.assign'", 'Media assignments must carry an exact original target rollback snapshot.');
+
+$contains($compactMediaActions, "Fingerprint::assert_prewrite_state(\$before,\$context)", 'Media writes must compare the current target fingerprint immediately before mutation.');
+$contains($compactMediaAdapter, "privatefunctionapply_update(array\$payload,?bool&\$write_confirmed=null):void", 'Media metadata writes must track confirmed provider storage before deciding whether recovery is allowed.');
+$contains($compactMediaAdapter, "'mime_type'=>(string)\$post->post_mime_type", 'Media rollback snapshots must preserve attachment identity and original file metadata.');
+$contains($compactMediaAdapter, "'metadata'=>wp_get_attachment_metadata(\$id)", 'Media rollback snapshots must include the original attachment metadata.');
+
 $contains($mediaActions, "Media update failed; original attachment metadata was restored and independently verified.", 'Media metadata mismatch recovery must distinguish verified restoration.');
 $contains($mediaActions, "Media update outcome is unknown; original attachment state could not be independently verified.", 'Media metadata recovery must fail closed when restoration cannot be verified.');
 $contains($mediaActions, "Media assignment failed; original assignment was restored and independently verified.", 'Media assignment mismatch recovery must distinguish verified restoration.');
