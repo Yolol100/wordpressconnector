@@ -501,9 +501,7 @@ trait AcfAdapterActions {
 	public function delete_field_group( array $payload, array $context ): array {
 		$this->assert_acf_complex_schema();
 		$rollback_mode = ! empty( $context['rollback_mode'] );
-		$allowed_keys   = $rollback_mode
-			? array( 'group_key', 'expected_schema', 'expected_after_fingerprint', 'expected_restored_fingerprint' )
-			: array( 'group_key', 'expected_schema' );
+		$allowed_keys   = array( 'group_key', 'expected_schema', 'expected_after_fingerprint', 'expected_restored_fingerprint' );
 		foreach ( array_keys( $payload ) as $key ) {
 			if ( ! in_array( (string) $key, $allowed_keys, true ) ) {
 				throw new RuntimeException( 'Unknown ACF field-group deletion payload property.' );
@@ -529,12 +527,17 @@ trait AcfAdapterActions {
 		if ( ! is_array( $current ) || ! $this->schema_contains( $normalized_expected, $current ) ) {
 			throw new RuntimeException( 'Refusing to delete an ACF field group that no longer matches the expected schema: ' . esc_html( $group_key ) );
 		}
-		if ( $rollback_mode ) {
+		$has_recovery_fingerprints = array_key_exists( 'expected_after_fingerprint', $payload ) || array_key_exists( 'expected_restored_fingerprint', $payload );
+		if ( $has_recovery_fingerprints ) {
 			$expected_after    = $payload['expected_after_fingerprint'] ?? '';
 			$expected_restored = $payload['expected_restored_fingerprint'] ?? '';
-			if ( ! is_string( $expected_after ) || ! hash_equals( $expected_after, $current_hash ) || ! is_string( $expected_restored ) ) {
+			if ( ! is_string( $expected_after ) || ! hash_equals( $expected_after, $current_hash ) ||
+				! is_string( $expected_restored ) || ! hash_equals( $expected_restored, Fingerprint::make( array( 'group_key' => $group_key, 'current' => null ) ) ) ) {
 				throw new RuntimeException( 'ACF field-group delete recovery state changed or is missing its fingerprint.' );
 			}
+		}
+		if ( $rollback_mode && ! $has_recovery_fingerprints ) {
+			throw new RuntimeException( 'ACF field-group delete recovery state changed or is missing its fingerprint.' );
 		}
 		$result = array(
 			'group_key'            => $group_key,
@@ -561,7 +564,7 @@ trait AcfAdapterActions {
 				is_array( $this->field_group_snapshot( $group_key ) ) ) {
 				throw new RuntimeException( 'ACF field group deletion readback failed: ' . esc_html( $group_key ) );
 			}
-			if ( $rollback_mode && ! hash_equals( $payload['expected_restored_fingerprint'], Fingerprint::make( array( 'group_key' => $group_key, 'current' => null ) ) ) ) {
+			if ( $has_recovery_fingerprints && ! hash_equals( $payload['expected_restored_fingerprint'], Fingerprint::make( array( 'group_key' => $group_key, 'current' => null ) ) ) ) {
 				throw new RuntimeException( 'ACF field-group delete restore fingerprint mismatch.' );
 			}
 		} catch ( \Throwable $error ) {
