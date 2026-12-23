@@ -24,6 +24,15 @@ environment label as a substitute for consent. The central service still
 requires the approved deployment profile and real staging acceptance before
 any write enablement.
 
+The read-only `wordpress_sites_list` output deliberately reports
+`access: read` for site identity enrollment, even while the separate central
+site write grant is active. It neither grants nor denies management access.
+Inspect the exact site's authenticated owner management screen to determine
+its central write-grant status, then use the supported action's management
+preview to check current OAuth, native authorization and rollback eligibility.
+No write is authorized by either the list or the preview alone.
+
+
 Reuse the existing signed outbound connection, Registry, Runner, native
 adapters and durable management intent/recovery machinery. Keep the existing
 read-only protocol and scope unchanged; management needs a separately

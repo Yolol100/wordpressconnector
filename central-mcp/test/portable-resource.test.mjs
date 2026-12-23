@@ -138,6 +138,9 @@ test('one real SDK endpoint: two authorized sites, explicit selection and tenant
   const tools=result(await rpc(f.hub,'tools/list')).tools;
   assert.deepEqual(tools.map(x=>x.name).sort(),['wordpress_site_read_plan','wordpress_sites_list']);
   assert.ok(tools.every(x=>x.annotations.readOnlyHint===true && x.annotations.destructiveHint===false));
+  const siteList=tools.find(x=>x.name==='wordpress_sites_list');
+  assert.match(siteList.description,/access: read describes only site-identity read enrollment/);
+  assert.match(siteList.description,/does not indicate whether separate central management or write grants are active/);
   assert.deepEqual(payload(await list(f.hub)).sites.map(x=>x.site_id),['alpha-site','bravo-site']);
   assert.deepEqual(payload(await list(f.hub,{token:TOKEN2})).sites.map(x=>x.site_id),['other-user']);
   for(const id of ['alpha-site','bravo-site']){
