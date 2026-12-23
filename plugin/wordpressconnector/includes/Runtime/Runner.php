@@ -560,9 +560,9 @@ final class Runner {
 					}
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|woocommerce(?=\.product\.update)|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|woocommerce(?=\.product\.update)|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                             = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -654,6 +654,28 @@ final class Runner {
 								: ( ! is_int( $probe['before'] ) || ! is_int( $probe['after'] ) ||
 									( in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery' ), true ) && ( ! is_int( $operation['payload']['target_id'] ?? null ) && ! is_string( $operation['payload']['target_id'] ?? null ) ) ) ) )
 						);
+						$gutenberg_probe_invalid           = in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) && (
+							! is_int( $probe['post_id'] ?? null ) || ! is_array( $probe['before_blocks'] ?? null ) ||
+							! is_array( $probe['after_blocks'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! is_array( $probe['_rollback'] ?? null ) || 'gutenberg.replace' !== ( $probe['_rollback']['action'] ?? null ) ||
+							! is_array( $probe['_rollback']['payload'] ?? null ) ||
+							( $probe['_rollback']['payload']['id'] ?? null ) !== $probe['post_id'] ||
+							! is_string( $probe['_rollback']['payload']['content'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
+						);
+						$site_editor_template_probe_invalid = 'site_editor.template.update' === $action && (
+							! in_array( $probe['kind'] ?? null, array( 'template', 'template_part' ), true ) ||
+							! is_string( $probe['id'] ?? null ) || ! is_string( $probe['theme'] ?? null ) ||
+							! is_array( $probe['before'] ?? null ) || ! is_string( $probe['before']['content_sha256'] ?? null ) ||
+							! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! is_array( $probe['_rollback'] ?? null ) || 'site_editor.template.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
+							! is_array( $probe['_rollback']['payload'] ?? null ) ||
+							( $probe['_rollback']['payload']['kind'] ?? null ) !== $probe['kind'] ||
+							( $probe['_rollback']['payload']['id'] ?? null ) !== $probe['id'] ||
+							! is_string( $probe['_rollback']['payload']['content'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_restored_content_sha256'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
+						);
 						$acf_probe_invalid                 = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
@@ -673,7 +695,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						if ( $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || $woocommerce_product_probe_invalid || $media_update_probe_invalid || $media_assign_probe_invalid || ( ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
+						if ( $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || $woocommerce_product_probe_invalid || $media_update_probe_invalid || $media_assign_probe_invalid || $gutenberg_probe_invalid || $site_editor_template_probe_invalid || ( ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign', 'gutenberg.patch', 'gutenberg.replace' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
 							( 'woocommerce.settings.update' === $action
 								? ( ! is_array( $probe['_rollback'] ?? null ) ||
 									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -697,13 +719,19 @@ final class Runner {
 								: ( 'yoast.snippet.update' === $action
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
-									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign' ), true ) &&
+									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update' ), true ) &&
 										( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
 										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
-						if ( 'media.update' === $action ) {
+						if ( in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'site_editor.template.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'media.update' === $action ) {
 							$restore_action  = 'media.update';
 							$restore_payload = array(
 								'id'          => $probe['before']['id'],
@@ -948,6 +976,32 @@ final class Runner {
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
 				}
+				if ( in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
+						'Gutenberg update failed; original block content was restored and independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
+				}
+				if ( 'site_editor.template.update' === $action ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
+						'Site Editor template update failed; original content was restored and independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
+				}
 				if ( 'media.update' === $action || 'media.assign' === $action ) {
 					$event['recovery'] = 'unknown';
 					if ( isset( $restore_action, $restore_payload ) && in_array(
@@ -1095,6 +1149,28 @@ final class Runner {
 					}
 				}
 				return true;
+			}
+			if ( 'gutenberg.replace' === ( $rollback['action'] ?? null ) &&
+				is_int( $expected['id'] ?? null ) && is_string( $expected['content'] ?? null ) &&
+				is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
+				$observed = $this->registry->execute( 'gutenberg.inspect', array( 'id' => $expected['id'] ), $read_context );
+				return ( $observed['post_id'] ?? null ) === $expected['id'] &&
+					is_string( $observed['fingerprint'] ?? null ) &&
+					hash_equals( $expected['expected_restored_fingerprint'], $observed['fingerprint'] );
+			}
+			if ( 'site_editor.template.restore' === ( $rollback['action'] ?? null ) &&
+				is_string( $expected['kind'] ?? null ) && is_string( $expected['id'] ?? null ) &&
+				is_string( $expected['content'] ?? null ) && is_string( $expected['expected_restored_content_sha256'] ?? null ) ) {
+				$observed = $this->registry->execute(
+					'site_editor.template.inspect',
+					array( 'kind' => $expected['kind'], 'id' => $expected['id'] ),
+					$read_context
+				);
+				return ( $observed['id'] ?? null ) === $expected['id'] &&
+					( $observed['theme'] ?? null ) === get_stylesheet() &&
+					is_string( $observed['content'] ?? null ) &&
+					hash_equals( $expected['expected_restored_content_sha256'], hash( 'sha256', $observed['content'] ) ) &&
+					hash_equals( $expected['expected_restored_content_sha256'], hash( 'sha256', $expected['content'] ) );
 			}
 			if ( 'media.update' === ( $rollback['action'] ?? null ) &&
 				is_int( $expected['id'] ?? null ) && is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
