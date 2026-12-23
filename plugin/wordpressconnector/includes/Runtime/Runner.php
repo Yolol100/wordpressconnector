@@ -723,7 +723,7 @@ final class Runner {
 								'expected_restored_fingerprint' => Fingerprint::make( $probe['before'] ),
 							);
 							if ( in_array( $target_type, array( 'featured_image', 'product_gallery' ), true ) ) {
-								$restore_payload['target_id'] = $operation['payload']['target_id'];
+								$restore_payload['target_id'] = (int) $operation['payload']['target_id'];
 							}
 							if ( 'product_gallery' === $target_type ) {
 								$restore_payload['gallery_image_ids'] = $probe['before'];
