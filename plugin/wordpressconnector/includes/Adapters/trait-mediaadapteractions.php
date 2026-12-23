@@ -325,18 +325,18 @@ trait MediaAdapterActions {
 				}
 				$before_value = (int) get_post_thumbnail_id( $target_id );
 				$after_value  = $attachment_id;
-				$before = array( 'attachment_id' => $before_value );
-				$after  = array( 'attachment_id' => $after_value );
+				$before = $before_value;
+				$after  = $after_value;
 				$result = array(
 					'before'               => $before,
 					'after'                => $after,
-					'_current_fingerprint' => Fingerprint::make( $before ),
+					'_current_fingerprint' => Fingerprint::make( array( 'attachment_id' => $before ) ),
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
 				if ( empty( $context['rollback_mode'] ) ) {
-					Fingerprint::assert_prewrite_state( $before, $context );
+					Fingerprint::assert_prewrite_state( array( 'attachment_id' => $before ), $context );
 				}
 				if ( $before_value === $after_value ) {
 					$result['unchanged']         = true;
@@ -371,9 +371,9 @@ trait MediaAdapterActions {
 						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Featured-image assignment readback failed.' ) );
 						throw $failure;
 					}
-					$result['after']                = array( 'attachment_id' => $readback );
+					$result['after']                = $readback;
 					$result['readback_verified']    = true;
-					$result['fingerprint']          = Fingerprint::make( $result['after'] );
+					$result['fingerprint']          = Fingerprint::make( array( 'attachment_id' => $readback ) );
 				}
 				if ( empty( $context['rollback_mode'] ) ) {
 					$result['_rollback'] = array(
@@ -484,18 +484,18 @@ trait MediaAdapterActions {
 					throw new RuntimeException( 'Changing the custom logo requires edit_theme_options permission.' );
 				}
 				$before_value = (int) get_theme_mod( 'custom_logo', 0 );
-				$before = array( 'value' => $before_value );
-				$after  = array( 'value' => $attachment_id );
+				$before = $before_value;
+				$after  = $attachment_id;
 				$result = array(
 					'before'               => $before,
 					'after'                => $after,
-					'_current_fingerprint' => Fingerprint::make( $before ),
+					'_current_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
 				if ( empty( $context['rollback_mode'] ) ) {
-					Fingerprint::assert_prewrite_state( $before, $context );
+					Fingerprint::assert_prewrite_state( array( 'value' => $before ), $context );
 				}
 				if ( $before_value !== $attachment_id ) {
 					set_theme_mod( 'custom_logo', $attachment_id );
@@ -517,7 +517,7 @@ trait MediaAdapterActions {
 						throw $failure;
 					}
 				}
-				$result['after']             = array( 'value' => (int) get_theme_mod( 'custom_logo', 0 ) );
+				$result['after']             = (int) get_theme_mod( 'custom_logo', 0 );
 				$result['readback_verified'] = true;
 				if ( ! $rollback ) {
 					$result['_rollback'] = array(
@@ -536,18 +536,18 @@ trait MediaAdapterActions {
 					throw new RuntimeException( 'Changing the site icon requires manage_options permission.' );
 				}
 				$before_value = (int) get_option( 'site_icon', 0 );
-				$before = array( 'value' => $before_value );
-				$after  = array( 'value' => $attachment_id );
+				$before = $before_value;
+				$after  = $attachment_id;
 				$result = array(
 					'before'               => $before,
 					'after'                => $after,
-					'_current_fingerprint' => Fingerprint::make( $before ),
+					'_current_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
 				if ( empty( $context['rollback_mode'] ) ) {
-					Fingerprint::assert_prewrite_state( $before, $context );
+					Fingerprint::assert_prewrite_state( array( 'value' => $before ), $context );
 				}
 				if ( $before_value !== $attachment_id ) {
 					$updated = update_option( 'site_icon', $attachment_id, false );
@@ -569,7 +569,7 @@ trait MediaAdapterActions {
 						throw $failure;
 					}
 				}
-				$result['after']             = array( 'value' => (int) get_option( 'site_icon', 0 ) );
+				$result['after']             = (int) get_option( 'site_icon', 0 );
 				$result['readback_verified'] = true;
 				if ( ! $rollback ) {
 					$result['_rollback'] = array(
