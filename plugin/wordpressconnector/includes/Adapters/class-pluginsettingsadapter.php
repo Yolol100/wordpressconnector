@@ -853,7 +853,7 @@ final class PluginSettingsAdapter {
 					throw new RuntimeException( 'Plugin settings readback verification failed for ' . esc_html( $plugin ) . ':' . esc_html( $key ) . '.' );
 				}
 			}
-		} catch ( \\Throwable $write_error ) {
+		} catch ( \Throwable $write_error ) {
 			$restore_fields = array_intersect_key( $before, $clean );
 			try {
 				$this->write_profile( $plugin, $restore_fields );
@@ -867,7 +867,7 @@ final class PluginSettingsAdapter {
 				if ( ! hash_equals( $before_hash, Fingerprint::make( Policy::redact( $restored ) ) ) ) {
 					throw new RuntimeException( 'Plugin settings recovery fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'Plugin settings update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'Plugin settings update failed; the original settings were restored and independently verified.' );
