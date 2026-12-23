@@ -166,9 +166,13 @@ $compactMediaRunner = preg_replace('/\s+/', '', $runner);
 $compactMediaPolicy = preg_replace('/\s+/', '', $securityPolicy);
 $compactMediaAdapter = preg_replace('/\s+/', '', $mediaAdapter);
 $compactMediaActions = preg_replace('/\s+/', '', $mediaActions);
-$contains($compactMediaRunner, "media(?=\\.update|\\.assign)", 'Media metadata updates and assignments must be classified as protected management writes.');
+$contains($compactMediaRunner, "media(?=\\.update|\\.assign|\\.import|\\.rename|\\.regenerate)", 'All media write routes must enter the protected management boundary.');
 $contains($allowlist, "'media.update'", 'Media metadata updates must be explicitly admitted by the central recovery allowlist.');
 $contains($allowlist, "'media.assign'", 'Media assignments must be explicitly admitted by the central recovery allowlist.');
+if (strpos($allowlist, "'media.import'") !== false || strpos($allowlist, "'media.rename'") !== false
+    || strpos($allowlist, "'media.regenerate'") !== false) {
+    throw new RuntimeException('Media file lifecycle actions without complete central rollback snapshots must remain blocked from signed management execution.');
+}
 $contains($compactMediaRunner, '$media_update_probe_invalid=\'media.update\'===$action', 'Media metadata preflight must validate the complete attachment snapshot.');
 $contains($compactMediaRunner, '$media_assign_probe_invalid=\'media.assign\'===$action', 'Media assignment preflight must validate the target and before-image.');
 $contains($compactMediaPolicy, "'media.update'=>'media.update'", 'Signed management recovery must bind media metadata updates to their exact restore handler.');
