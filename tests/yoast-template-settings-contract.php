@@ -30,8 +30,16 @@ $GLOBALS['tps_options']=array('wpseo_titles'=>array(
     'breadcrumbs-home'=>'Home', 'breadcrumbs-sep'=>'»',
     'social-description-tax-post_tag'=>'Prior tag social summary','company_name'=>'Tape Solutions','other_key'=>'preserve'));
 $GLOBALS['tps_caps']=array();
+$GLOBALS['tps_reject_once']=false;
 function get_option($key,$default=null){return $GLOBALS['tps_options'][$key]??$default;}
-function update_option($key,$value){$GLOBALS['tps_options'][$key]=$value;return true;}
+function update_option($key,$value){
+    if ('wpseo_titles' === $key && $GLOBALS['tps_reject_once']) {
+        $GLOBALS['tps_reject_once']=false;
+        $value['title-page']='Old %%title%%';
+    }
+    $GLOBALS['tps_options'][$key]=$value;
+    return true;
+}
 function sanitize_text_field($text){return trim(strip_tags((string)$text));}
 function current_user_can($cap){return in_array($cap,$GLOBALS['tps_caps'],true);}
 $root=dirname(__DIR__).'/plugin/wordpressconnector/includes/';
@@ -98,7 +106,16 @@ $preview=$registry->execute('yoast.templates.update',array('fields'=>$changes),a
 if($preview['after']['page_title']!==$changes['page_title']||
     $GLOBALS['tps_options']['wpseo_titles']['title-page']!=='Old %%title%%')
     throw new RuntimeException('Dry-run changed state.');
+if (($preview['_rollback']['action'] ?? null) !== 'yoast.templates.restore'
+    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make($preview['after'])
+    || ($preview['_rollback']['payload']['expected_restored_fingerprint'] ?? null) !== $before['fingerprint']
+    || ($preview['_rollback']['payload']['fields'] ?? null) !== array_intersect_key($before['fields'], $changes)) {
+    throw new RuntimeException('Yoast template pre-write recovery snapshot is incomplete.');
+}
 $apply=$registry->execute('yoast.templates.update',array('fields'=>$changes),array('dry_run'=>false));
+if (true !== ($apply['readback_verified'] ?? false)) {
+    throw new RuntimeException('Yoast template update did not certify provider readback.');
+}
 if($GLOBALS['tps_options']['wpseo_titles']['other_key']!=='preserve'||
     $registry->execute('yoast.templates.inspect',array())['fields']['category_description']!==$changes['category_description']||
     $registry->execute('yoast.templates.inspect',array())['fields']['date_archive_title']!==$changes['date_archive_title']||
@@ -111,7 +128,10 @@ if($GLOBALS['tps_options']['wpseo_titles']['other_key']!=='preserve'||
 $expectFail(static function()use($registry,$apply){
     $registry->execute('yoast.templates.restore',$apply['_rollback']['payload']);
 },'Rollback only');
-$registry->execute('yoast.templates.restore',$apply['_rollback']['payload'],array('rollback_mode'=>true));
+$restored=$registry->execute('yoast.templates.restore',$apply['_rollback']['payload'],array('rollback_mode'=>true));
+if (true !== ($restored['readback_verified'] ?? false)) {
+    throw new RuntimeException('Yoast template restore did not certify provider readback.');
+}
 $after=$registry->execute('yoast.templates.inspect',array());
 if($after['fields']!==$before['fields']||
     $GLOBALS['tps_options']['wpseo_titles']['other_key']!=='preserve')
@@ -119,6 +139,14 @@ if($after['fields']!==$before['fields']||
 $expectFail(static function()use($registry,$apply){
     $registry->execute('yoast.templates.restore',$apply['_rollback']['payload'],array('rollback_mode'=>true));
 },'changed since write');
+
+$GLOBALS['tps_reject_once']=true;
+$expectFail(static function()use($registry,$changes){
+    $registry->execute('yoast.templates.update',array('fields'=>$changes),array('dry_run'=>false));
+},'Yoast template update failed; original options restored and independently verified');
+if ($registry->execute('yoast.templates.inspect',array())['fingerprint'] !== $before['fingerprint']) {
+    throw new RuntimeException('Yoast template provider rejection left residual changes.');
+}
 $expectFail(static function()use($registry){
     $registry->execute('yoast.templates.update',array('fields'=>array('tag_description'=>'Unsupported in fixture')),array('dry_run'=>true));
 },'does not recognize the requested template field');
