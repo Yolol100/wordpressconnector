@@ -78,6 +78,7 @@ final class GutenbergAdapter {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 * @throws \Throwable If the underlying content provider fails.
 	 */
 	public function replace( array $payload, array $context ): array {
 		$post           = $this->editable_post( $payload );
