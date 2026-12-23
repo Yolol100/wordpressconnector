@@ -107,43 +107,65 @@ final class YoastTemplateSettingsAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function update( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'fields' ) ) ) {
+			throw new RuntimeException( 'Yoast template update accepts only fields.' );
+		}
 		$changes = $this->validate_fields( $payload['fields'] ?? null, false );
 		$this->assert_provider_supports_fields( $changes );
-		$before = $this->snapshot();
-		$after  = array_replace( $before, $changes );
-		$result = array(
+		$before          = $this->snapshot();
+		$before_hash     = Fingerprint::make( $before );
+		$after           = array_replace( $before, $changes );
+		$rollback_fields = array_intersect_key( $before, $changes );
+		$result          = array(
 			'before'               => $before,
 			'after'                => $after,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_current_fingerprint' => $before_hash,
+			'_rollback'            => array(
+				'action'  => 'yoast.templates.restore',
+				'payload' => array(
+					'fields'                        => $rollback_fields,
+					'expected_after_fingerprint'    => Fingerprint::make( $after ),
+					'expected_restored_fingerprint' => $before_hash,
+				),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
+		if ( $before === $after ) {
+			$result['no_change']         = true;
+			$result['readback_verified'] = true;
+			return $result;
+		}
 		$options = $this->options();
+		$updated = $options;
 		foreach ( $changes as $key => $value ) {
-			$options[ self::KEYS[ $key ] ] = $value;
-		}
-		update_option( 'wpseo_titles', $options );
-		$verified = $this->snapshot();
-		if ( $verified !== $after ) {
-			foreach ( $changes as $key => $value ) {
-				if ( null === $before[ $key ] ) {
-					unset( $options[ self::KEYS[ $key ] ] );
-				} else {
-					$options[ self::KEYS[ $key ] ] = $before[ $key ];
-				}
+			if ( null === $value ) {
+				unset( $updated[ self::KEYS[ $key ] ] );
+			} else {
+				$updated[ self::KEYS[ $key ] ] = $value;
 			}
-			update_option( 'wpseo_titles', $options );
-			throw new RuntimeException( 'Yoast template readback mismatch; requested fields restored.' );
 		}
-		$result['after']     = $verified;
-		$result['_rollback'] = array(
-			'action'  => 'yoast.templates.restore',
-			'payload' => array(
-				'fields'                     => array_intersect_key( $before, $changes ),
-				'expected_after_fingerprint' => Fingerprint::make( $verified ),
-			),
-		);
+		try {
+			update_option( 'wpseo_titles', $updated );
+			$verified = $this->snapshot();
+			if ( $verified !== $after ) {
+				throw new RuntimeException( 'Yoast template readback mismatch.' );
+			}
+		} catch ( \\Throwable $write_error ) {
+			try {
+				update_option( 'wpseo_titles', $options );
+				$restored = $this->snapshot();
+				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
+					throw new RuntimeException( 'Yoast template recovery fingerprint mismatch.' );
+				}
+			} catch ( \\Throwable $restore_error ) {
+				throw new RuntimeException( 'Yoast template update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Yoast template update failed; original options restored and independently verified.' );
+		}
+		$result['after']             = $verified;
+		$result['readback_verified'] = true;
 		return $result;
 	}
 	/**
@@ -160,28 +182,55 @@ final class YoastTemplateSettingsAdapter {
 		if ( empty( $context['rollback_mode'] ) ) {
 			throw new RuntimeException( 'Rollback only.' );
 		}
-		$current  = $this->snapshot();
-		$expected = $payload['expected_after_fingerprint'] ?? '';
+		if ( array_diff( array_keys( $payload ), array( 'fields', 'expected_after_fingerprint', 'expected_restored_fingerprint' ) ) ) {
+			throw new RuntimeException( 'Unexpected Yoast template rollback fields.' );
+		}
+		$current              = $this->snapshot();
+		$expected             = $payload['expected_after_fingerprint'] ?? '';
+		$restored_fingerprint = $payload['expected_restored_fingerprint'] ?? null;
 		if ( ! is_string( $expected ) || ! hash_equals( Fingerprint::make( $current ), $expected ) ) {
 			throw new RuntimeException( 'Yoast templates changed since write.' );
+		}
+		if ( null !== $restored_fingerprint && ! is_string( $restored_fingerprint ) ) {
+			throw new RuntimeException( 'Invalid Yoast template original-state fingerprint.' );
 		}
 		$previous = $this->validate_fields( $payload['fields'] ?? null, true );
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array( 'would_restore' => array_keys( $previous ) );
 		}
-		$options = $this->options();
+		$options  = $this->options();
+		$updated  = $options;
 		foreach ( $previous as $key => $value ) {
 			if ( null === $value ) {
-				unset( $options[ self::KEYS[ $key ] ] );
+				unset( $updated[ self::KEYS[ $key ] ] );
 			} else {
-				$options[ self::KEYS[ $key ] ] = $value;
+				$updated[ self::KEYS[ $key ] ] = $value;
 			}
 		}
-		update_option( 'wpseo_titles', $options );
-		if ( array_intersect_key( $this->snapshot(), $previous ) !== $previous ) {
-			throw new RuntimeException( 'Yoast template rollback readback mismatch.' );
+		try {
+			update_option( 'wpseo_titles', $updated );
+			$restored = $this->snapshot();
+			if ( array_intersect_key( $restored, $previous ) !== $previous ||
+				( is_string( $restored_fingerprint ) && ! hash_equals( $restored_fingerprint, Fingerprint::make( $restored ) ) ) ) {
+				throw new RuntimeException( 'Yoast template rollback readback mismatch.' );
+			}
+		} catch ( \\Throwable $restore_error ) {
+			try {
+				update_option( 'wpseo_titles', $options );
+				$recovered = $this->snapshot();
+				if ( ! hash_equals( $expected, Fingerprint::make( $recovered ) ) ) {
+					throw new RuntimeException( 'Yoast template rollback compensation fingerprint mismatch.' );
+				}
+			} catch ( \\Throwable $compensation_error ) {
+				throw new RuntimeException( 'Yoast template rollback outcome is unknown; manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Yoast template rollback failed; updated options restored and independently verified.' );
 		}
-		return array( 'restored' => true );
+		return array(
+			'restored'          => true,
+			'readback_verified' => true,
+			'fingerprint'       => Fingerprint::make( $restored ),
+		);
 	}
 	/**
 	 * Validate fields for the YoastTemplateSettings adapter.
