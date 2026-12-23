@@ -27,6 +27,7 @@ $identity = $read('plugin/wordpressconnector/includes/Adapters/class-siteidentit
 $pluginSettings = $read('plugin/wordpressconnector/includes/Adapters/class-pluginsettingsadapter.php');
 $yoastFeatures = $read('plugin/wordpressconnector/includes/Adapters/class-yoastfeaturesettingsadapter.php');
 $yoastTemplates = $read('plugin/wordpressconnector/includes/Adapters/class-yoasttemplatesettingsadapter.php');
+$yoastAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-yoastadapter.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
@@ -64,6 +65,15 @@ $contains($runner, "Plugin settings update failed; the original settings were re
 $contains($runner, "'plugin.settings.update' === \$action", 'Central Runner must recognize the plugin settings recovery contract.');
 $contains($runner, "yoast\\.features", 'Yoast feature writes must be classified as protected management writes.');
 $contains($runner, "yoast\\.templates", 'Yoast template writes must be classified as protected management writes.');
+$contains($runner, "yoast|", 'Per-post Yoast writes must be classified as protected management writes.');
+$contains($runner, "'yoast.update',", 'Per-post Yoast update must be explicitly admitted by the central recovery allowlist.');
+$contains($runner, "'yoast.update' === \$action", 'Runner must capture per-post Yoast rollback state before execution.');
+$contains($runner, "'yoast.inspect'", 'Per-post Yoast recovery must be independently read back through inspect.');
+$contains($runner, "Yoast post update failed; original metadata restored and independently verified.", 'Runner must verify and health-check failed per-post Yoast writes.');
+$contains($yoastAdapter, "'expected_restored_fingerprint' => $before_hash", 'Per-post Yoast rollback must retain the original-state fingerprint.');
+$contains($yoastAdapter, "'readback_verified'] = true", 'Per-post Yoast writes must report verified metadata readback.');
+$contains($yoastAdapter, "if ( ! empty( \$context['rollback_mode'] ) )", 'Per-post Yoast update action must support the guarded rollback mode.');
+$contains($yoastAdapter, 'Yoast post update outcome is unknown; recovery could not be independently verified.', 'Per-post Yoast recovery must fail closed when compensation cannot be verified.');
 $contains($runner, "'yoast.templates.update' ), true )", 'Yoast template updates must be admitted only through verified recovery preflight.');
 $contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
