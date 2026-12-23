@@ -54,27 +54,6 @@ jobs:
           "$tools_dir/vendor/bin/phpcs" -i | grep -F 'WordPress'
           echo "WPCS_TOOLS=$tools_dir" >> "$GITHUB_ENV"
 
-      - name: Run PHPCBF across the complete shipped plugin
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +e
-          "$WPCS_TOOLS/vendor/bin/phpcbf" --standard=phpcs.xml.dist plugin/wordpressconnector
-          fixer_status=$?
-          set -e
-          echo "Full-plugin PHPCBF exit status: $fixer_status" >> "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$RUNNER_TEMP/phpcbf-plugin"
-          git diff --binary -- plugin/wordpressconnector > "$RUNNER_TEMP/phpcbf-plugin/full-plugin.patch"
-          cp -a plugin/wordpressconnector "$RUNNER_TEMP/phpcbf-plugin/wordpressconnector"
-
-      - name: Preserve full-plugin PHPCBF result
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
-        with:
-          name: phpcbf-full-plugin-output
-          path: ${{ runner.temp }}/phpcbf-plugin
-          if-no-files-found: error
-
       - name: Scan every shipped PHP file with the full WordPress ruleset
         shell: bash
         run: |
