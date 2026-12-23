@@ -963,7 +963,8 @@ final class Runner {
 					preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
 			}
 			if ( 'acf.schema.delete_field_group' === ( $rollback['action'] ?? null ) &&
-				is_string( $expected['group_key'] ?? null ) && is_array( $expected['expected_schema'] ?? null ) ) {
+				is_string( $expected['group_key'] ?? null ) && is_array( $expected['expected_schema'] ?? null ) &&
+				is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
 				$observed = $this->registry->execute(
 					'acf.schema.create_field_group',
 					array(
@@ -972,10 +973,12 @@ final class Runner {
 					),
 					$read_context
 				);
-				return true === ( $observed['would_create'] ?? false ) && is_string( $observed['_current_fingerprint'] ?? null );
+				return true === ( $observed['would_create'] ?? false ) && is_string( $observed['_current_fingerprint'] ?? null ) &&
+					hash_equals( $expected['expected_restored_fingerprint'], $observed['_current_fingerprint'] );
 			}
 			if ( 'acf.schema.create_field_group' === ( $rollback['action'] ?? null ) &&
-				is_array( $expected['group'] ?? null ) && is_array( $expected['fields'] ?? null ) ) {
+				is_array( $expected['group'] ?? null ) && is_array( $expected['fields'] ?? null ) &&
+				is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
 				$observed = $this->registry->execute(
 					'acf.schema.delete_field_group',
 					array(
@@ -987,7 +990,8 @@ final class Runner {
 					),
 					$read_context
 				);
-				return is_array( $observed['before'] ?? null ) && is_string( $observed['_current_fingerprint'] ?? null );
+				return is_array( $observed['before'] ?? null ) && is_string( $observed['_current_fingerprint'] ?? null ) &&
+					hash_equals( $expected['expected_restored_fingerprint'], $observed['_current_fingerprint'] );
 			}
 			if ( 'acf.update' === ( $rollback['action'] ?? null ) &&
 				( is_int( $expected['target'] ?? null ) || ( is_string( $expected['target'] ?? null ) && '' !== trim( $expected['target'] ) ) ) &&
