@@ -148,4 +148,4 @@ if ($registry->execute('yoast.inspect', array('id' => 51))['fingerprint'] !== $b
     throw new RuntimeException('Failed Yoast post write left residual metadata after recovery.');
 }
 
-echo "Yoast per-post update, dry-run, fingerprint, readback, rollback and recovery OK\\n";
+echo "Yoast per-post update, dry-run, fingerprint, readback, rollback and recovery OK\n";
