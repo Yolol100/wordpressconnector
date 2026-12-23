@@ -136,6 +136,13 @@ $after=$registry->execute('yoast.templates.inspect',array());
 if($after['fields']!==$before['fields']||
     $GLOBALS['tps_options']['wpseo_titles']['other_key']!=='preserve')
     throw new RuntimeException('Rollback failed.');
+$legacyApply=$registry->execute('yoast.templates.update',array('fields'=>$changes),array('dry_run'=>false));
+unset($legacyApply['_rollback']['payload']['expected_restored_fingerprint']);
+$legacyRestore=$registry->execute('yoast.templates.restore',$legacyApply['_rollback']['payload'],array('rollback_mode'=>true));
+if (true !== ($legacyRestore['readback_verified'] ?? false)
+    || $registry->execute('yoast.templates.inspect',array())['fingerprint'] !== $before['fingerprint']) {
+    throw new RuntimeException('Legacy direct Yoast template restore payload is no longer supported.');
+}
 $expectFail(static function()use($registry,$apply){
     $registry->execute('yoast.templates.restore',$apply['_rollback']['payload'],array('rollback_mode'=>true));
 },'changed since write');
