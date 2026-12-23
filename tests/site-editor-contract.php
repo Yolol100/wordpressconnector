@@ -199,8 +199,11 @@ namespace {
 
     $result = $adapter->update($request, array('dry_run' => false));
     $assert($result['updated'] === true
+        && true === ($result['readback_verified'] ?? false)
         && $GLOBALS['site_editor_test']['record']['content']['raw'] === $newContent
-        && $result['_rollback']['action'] === 'site_editor.template.restore',
+        && $result['_rollback']['action'] === 'site_editor.template.restore'
+        && hash('sha256', $newContent) === ($result['_rollback']['payload']['expected_after_content_sha256'] ?? null)
+        && hash('sha256', $before['content']) === ($result['_rollback']['payload']['expected_restored_content_sha256'] ?? null),
         'Site Editor confirmed mutation failed.');
     $rollback = $result['_rollback']['payload'];
     $fails(static function () use ($adapter, $rollback): void {
