@@ -267,6 +267,10 @@ trait WooCommerceAdapterActions {
 			'before'               => $before,
 			'after'                => $after,
 			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_rollback'             => array(
+				'action'  => 'woocommerce.product.update',
+				'payload' => $this->product_rollback_payload( $before ),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
@@ -274,22 +278,39 @@ trait WooCommerceAdapterActions {
 
 		Fingerprint::assert_prewrite_state( $before, $context );
 
-		$this->apply_product( $product, $payload );
-		$saved_id = $product->save();
-		if ( $id !== $saved_id || $id !== $product->get_id() ) {
-			throw new RuntimeException( 'WooCommerce product save failed.' );
+		try {
+			$this->apply_product( $product, $payload );
+			$saved_id = $product->save();
+			if ( $id !== $saved_id || $id !== $product->get_id() ) {
+				throw new RuntimeException( 'WooCommerce product save failed.' );
+			}
+			$saved = wc_get_product( $id );
+			if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $before['type'] !== $saved->get_type() ) {
+				throw new RuntimeException( 'Updated WooCommerce product identity could not be verified.' );
+			}
+			$result['after']             = $this->product_snapshot( $saved );
+			$result['fingerprint']       = Fingerprint::make( $result['after'] );
+			$result['readback_verified'] = hash_equals( Fingerprint::make( $after ), $result['fingerprint'] );
+			if ( ! $result['readback_verified'] ) {
+				throw new RuntimeException( 'WooCommerce product update readback did not match the requested state.' );
+			}
+		} catch ( \Throwable $write_error ) {
+			try {
+				$this->apply_product( $product, $before );
+				$restored_id = $product->save();
+				if ( $id !== $restored_id ) {
+					throw new RuntimeException( 'WooCommerce product recovery save failed.' );
+				}
+				$restored = wc_get_product( $id );
+				if ( ! $restored instanceof \WC_Product ||
+					! hash_equals( Fingerprint::make( $before ), Fingerprint::make( $this->product_snapshot( $restored ) ) ) ) {
+					throw new RuntimeException( 'WooCommerce product recovery readback did not match the original state.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				throw new RuntimeException( 'WooCommerce product update outcome is unknown; original product state could not be independently verified.', 0, $restore_error );
+			}
+			throw new RuntimeException( 'WooCommerce product update failed; original product state was restored and independently verified.', 0, $write_error );
 		}
-		$saved = wc_get_product( $id );
-		if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $before['type'] !== $saved->get_type() ) {
-			throw new RuntimeException( 'Updated WooCommerce product identity could not be verified.' );
-		}
-		$result['after']             = $this->product_snapshot( $saved );
-		$result['fingerprint']       = Fingerprint::make( $result['after'] );
-		$result['readback_verified'] = hash_equals( Fingerprint::make( $after ), $result['fingerprint'] );
-		$result['_rollback']         = array(
-			'action'  => 'woocommerce.product.update',
-			'payload' => $this->product_rollback_payload( $before ),
-		);
 		return $result;
 	}
 
