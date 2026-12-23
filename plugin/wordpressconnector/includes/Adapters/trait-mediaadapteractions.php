@@ -323,8 +323,10 @@ trait MediaAdapterActions {
 				if ( $target_id <= 0 || ! get_post( $target_id ) || ! current_user_can( 'edit_post', $target_id ) ) {
 					throw new RuntimeException( 'You cannot edit the featured-image target.' );
 				}
-				$before = (int) get_post_thumbnail_id( $target_id );
-				$after  = $attachment_id;
+				$before_value = (int) get_post_thumbnail_id( $target_id );
+				$after_value  = $attachment_id;
+				$before = array( 'attachment_id' => $before_value );
+				$after  = array( 'attachment_id' => $after_value );
 				$result = array(
 					'before'               => $before,
 					'after'                => $after,
@@ -336,30 +338,30 @@ trait MediaAdapterActions {
 				if ( empty( $context['rollback_mode'] ) ) {
 					Fingerprint::assert_prewrite_state( $before, $context );
 				}
-				if ( $before === $after ) {
+				if ( $before_value === $after_value ) {
 					$result['unchanged']         = true;
 					$result['readback_verified'] = true;
 				} else {
 					if ( $clear_featured ) {
-						$changed = 0 === $after
+						$changed = 0 === $after_value
 							? delete_post_thumbnail( $target_id )
-							: set_post_thumbnail( $target_id, $after );
+							: set_post_thumbnail( $target_id, $after_value );
 						if ( ! $changed ) {
-							throw new RuntimeException( 0 === $after ? 'Could not clear featured image during rollback.' : 'Could not assign featured image.' );
+							throw new RuntimeException( 0 === $after_value ? 'Could not clear featured image during rollback.' : 'Could not assign featured image.' );
 						}
-					} elseif ( ! set_post_thumbnail( $target_id, $after ) ) {
+					} elseif ( ! set_post_thumbnail( $target_id, $after_value ) ) {
 						throw new RuntimeException( 'Could not assign featured image.' );
 					}
 					$readback = (int) get_post_thumbnail_id( $target_id );
-					if ( $readback !== $after ) {
+					if ( $readback !== $after_value ) {
 						if ( $rollback ) {
 							throw new RuntimeException( 'Featured-image rollback readback failed.' );
 						}
 						try {
-							$restored = 0 === $before
+							$restored = 0 === $before_value
 								? delete_post_thumbnail( $target_id )
-								: set_post_thumbnail( $target_id, $before );
-							if ( ! $restored || (int) get_post_thumbnail_id( $target_id ) !== $before ) {
+								: set_post_thumbnail( $target_id, $before_value );
+							if ( ! $restored || (int) get_post_thumbnail_id( $target_id ) !== $before_value ) {
 								throw new RuntimeException( 'Featured-image recovery readback failed.' );
 							}
 						} catch ( \Throwable $restore_error ) {
@@ -369,15 +371,15 @@ trait MediaAdapterActions {
 						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Featured-image assignment readback failed.' ) );
 						throw $failure;
 					}
-					$result['after']                = $readback;
+					$result['after']                = array( 'attachment_id' => $readback );
 					$result['readback_verified']    = true;
-					$result['fingerprint']          = Fingerprint::make( $readback );
+					$result['fingerprint']          = Fingerprint::make( $result['after'] );
 				}
 				if ( empty( $context['rollback_mode'] ) ) {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => $before,
+							'id'                             => $before_value,
 							'target_type'                    => 'featured_image',
 							'target_id'                      => $target_id,
 							'expected_restored_fingerprint' => Fingerprint::make( $before ),
@@ -481,10 +483,12 @@ trait MediaAdapterActions {
 				if ( ! current_user_can( 'edit_theme_options' ) ) {
 					throw new RuntimeException( 'Changing the custom logo requires edit_theme_options permission.' );
 				}
-				$before = (int) get_theme_mod( 'custom_logo', 0 );
+				$before_value = (int) get_theme_mod( 'custom_logo', 0 );
+				$before = array( 'value' => $before_value );
+				$after  = array( 'value' => $attachment_id );
 				$result = array(
 					'before'               => $before,
-					'after'                => $attachment_id,
+					'after'                => $after,
 					'_current_fingerprint' => Fingerprint::make( $before ),
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
@@ -493,7 +497,7 @@ trait MediaAdapterActions {
 				if ( empty( $context['rollback_mode'] ) ) {
 					Fingerprint::assert_prewrite_state( $before, $context );
 				}
-				if ( $before !== $attachment_id ) {
+				if ( $before_value !== $attachment_id ) {
 					set_theme_mod( 'custom_logo', $attachment_id );
 					$readback = (int) get_theme_mod( 'custom_logo', 0 );
 					if ( $readback !== $attachment_id ) {
@@ -501,8 +505,8 @@ trait MediaAdapterActions {
 							throw new RuntimeException( 'Custom logo assignment readback failed.' );
 						}
 						try {
-							set_theme_mod( 'custom_logo', $before );
-							if ( (int) get_theme_mod( 'custom_logo', 0 ) !== $before ) {
+							set_theme_mod( 'custom_logo', $before_value );
+							if ( (int) get_theme_mod( 'custom_logo', 0 ) !== $before_value ) {
 								throw new RuntimeException( 'Custom logo recovery readback failed.' );
 							}
 						} catch ( \Throwable $restore_error ) {
@@ -513,13 +517,13 @@ trait MediaAdapterActions {
 						throw $failure;
 					}
 				}
-				$result['after']             = (int) get_theme_mod( 'custom_logo', 0 );
+				$result['after']             = array( 'value' => (int) get_theme_mod( 'custom_logo', 0 ) );
 				$result['readback_verified'] = true;
 				if ( ! $rollback ) {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => $before,
+							'id'                             => $before_value,
 							'target_type'                    => 'custom_logo',
 							'expected_restored_fingerprint' => Fingerprint::make( $before ),
 						),
@@ -531,10 +535,12 @@ trait MediaAdapterActions {
 				if ( ! current_user_can( 'manage_options' ) ) {
 					throw new RuntimeException( 'Changing the site icon requires manage_options permission.' );
 				}
-				$before = (int) get_option( 'site_icon', 0 );
+				$before_value = (int) get_option( 'site_icon', 0 );
+				$before = array( 'value' => $before_value );
+				$after  = array( 'value' => $attachment_id );
 				$result = array(
 					'before'               => $before,
-					'after'                => $attachment_id,
+					'after'                => $after,
 					'_current_fingerprint' => Fingerprint::make( $before ),
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
@@ -543,7 +549,7 @@ trait MediaAdapterActions {
 				if ( empty( $context['rollback_mode'] ) ) {
 					Fingerprint::assert_prewrite_state( $before, $context );
 				}
-				if ( $before !== $attachment_id ) {
+				if ( $before_value !== $attachment_id ) {
 					$updated = update_option( 'site_icon', $attachment_id, false );
 					$readback = (int) get_option( 'site_icon', 0 );
 					if ( $readback !== $attachment_id ) {
@@ -551,8 +557,8 @@ trait MediaAdapterActions {
 							throw new RuntimeException( 'Could not update site icon.' );
 						}
 						try {
-							update_option( 'site_icon', $before, false );
-							if ( (int) get_option( 'site_icon', 0 ) !== $before ) {
+							update_option( 'site_icon', $before_value, false );
+							if ( (int) get_option( 'site_icon', 0 ) !== $before_value ) {
 								throw new RuntimeException( 'Site icon recovery readback failed.' );
 							}
 						} catch ( \Throwable $restore_error ) {
@@ -563,13 +569,13 @@ trait MediaAdapterActions {
 						throw $failure;
 					}
 				}
-				$result['after']             = (int) get_option( 'site_icon', 0 );
+				$result['after']             = array( 'value' => (int) get_option( 'site_icon', 0 ) );
 				$result['readback_verified'] = true;
 				if ( ! $rollback ) {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => $before,
+							'id'                             => $before_value,
 							'target_type'                    => 'site_icon',
 							'expected_restored_fingerprint' => Fingerprint::make( $before ),
 						),
