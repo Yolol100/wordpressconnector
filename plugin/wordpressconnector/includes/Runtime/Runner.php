@@ -650,9 +650,9 @@ final class Runner {
 							! array_key_exists( 'before', $probe ) || ! array_key_exists( 'after', $probe ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							( 'product_gallery' === ( $operation['payload']['target_type'] ?? null )
-								? ( ! is_array( $probe['before'] ) || ! is_array( $probe['after'] ) || ! is_int( $operation['payload']['target_id'] ?? null ) )
+								? ( ! is_array( $probe['before'] ) || ! is_array( $probe['after'] ) || ( ! is_int( $operation['payload']['target_id'] ?? null ) && ! is_string( $operation['payload']['target_id'] ?? null ) ) )
 								: ( ! is_int( $probe['before'] ) || ! is_int( $probe['after'] ) ||
-									( in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery' ), true ) && ! is_int( $operation['payload']['target_id'] ?? null ) ) ) )
+									( in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery' ), true ) && ( ! is_int( $operation['payload']['target_id'] ?? null ) && ! is_string( $operation['payload']['target_id'] ?? null ) ) ) ) )
 						);
 						$acf_probe_invalid                 = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
