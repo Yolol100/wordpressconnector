@@ -202,9 +202,13 @@ final class AcfAdapter {
 			foreach ( $fields as $field => $value ) {
 				$before[ (string) $field ] = get_field( (string) $field, $target, false );
 			}
-			$expected_after    = $payload['expected_after_fingerprint'] ?? '';
-			$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
-			if ( ! is_string( $expected_after ) || ! hash_equals( Fingerprint::make( $before ), $expected_after ) ) {
+			$legacy_rollback    = ! array_key_exists( 'expected_after_fingerprint', $payload );
+			$expected_after     = $payload['expected_after_fingerprint'] ?? null;
+			$expected_restored  = $payload['expected_restored_fingerprint'] ?? null;
+			if ( $legacy_rollback && ! empty( $context['management_execution'] ) ) {
+				throw new RuntimeException( 'Central ACF recovery requires the fingerprint-bound rollback snapshot.' );
+			}
+			if ( ! $legacy_rollback && ( ! is_string( $expected_after ) || ! hash_equals( Fingerprint::make( $before ), $expected_after ) ) ) {
 				throw new RuntimeException( 'ACF field values changed since the original write.' );
 			}
 			if ( null !== $expected_restored && ! is_string( $expected_restored ) ) {
