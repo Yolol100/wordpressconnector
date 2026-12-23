@@ -327,7 +327,7 @@ trait MediaAdapterActions {
 					$result['unchanged']         = true;
 					$result['readback_verified'] = true;
 				} else {
-					if ( $rollback_id ) {
+					if ( $clear_featured ) {
 						$changed = 0 === $after
 							? delete_post_thumbnail( $target_id )
 							: set_post_thumbnail( $target_id, $after );
