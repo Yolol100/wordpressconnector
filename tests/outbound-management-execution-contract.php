@@ -171,8 +171,8 @@ $contains($allowlist, "'media.update'", 'Media metadata updates must be explicit
 $contains($allowlist, "'media.assign'", 'Media assignments must be explicitly admitted by the central recovery allowlist.');
 $contains($compactMediaRunner, '$media_update_probe_invalid=\'media.update\'===$action', 'Media metadata preflight must validate the complete attachment snapshot.');
 $contains($compactMediaRunner, '$media_assign_probe_invalid=\'media.assign\'===$action', 'Media assignment preflight must validate the target and before-image.');
-$contains($compactMediaRunner, "'media.update'=>'media.update'", 'Signed management recovery must bind media metadata updates to their exact restore handler.');
-$contains($compactMediaRunner, "'media.assign'=>'media.assign'", 'Signed management recovery must bind media assignments to their exact restore handler.');
+$contains($compactMediaPolicy, "'media.update'=>'media.update'", 'Signed management recovery must bind media metadata updates to their exact restore handler.');
+$contains($compactMediaPolicy, "'media.assign'=>'media.assign'", 'Signed management recovery must bind media assignments to their exact restore handler.');
 $contains($compactMediaRunner, "media.get", 'Media metadata recovery must independently read back the attachment snapshot.');
 $contains($compactMediaRunner, "post.get", 'Featured-image recovery must independently inspect the post thumbnail assignment.');
 $contains($compactMediaRunner, "woocommerce.product.get", 'Product-gallery recovery must independently inspect the WooCommerce gallery assignment.');
