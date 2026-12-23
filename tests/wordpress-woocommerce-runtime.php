@@ -84,8 +84,8 @@ try {
     $stockPreview = $crudAdapter->productUpdate(array(
         'id' => (string) $crudId, 'stock_quantity' => 3,
     ), array('dry_run' => true));
-    if (8.0 !== (float) ($stockPreview['_rollback']['payload']['stock_quantity'] ?? null)
-        || true !== ($stockPreview['_rollback']['payload']['manage_stock'] ?? null)) {
+    if (8.0 !== (float) ($stockPreview['before']['stock_quantity'] ?? null)
+        || true !== ($stockPreview['before']['manage_stock'] ?? null)) {
         throw new RuntimeException('WooCommerce stock dry-run did not include the exact original stock snapshot.');
     }
     $updated = $crudAdapter->productUpdate(array(
