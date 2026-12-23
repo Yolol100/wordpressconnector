@@ -98,7 +98,9 @@ final class SiteEditorAdapter {
 		$kind    = $this->kind( $payload );
 		$id      = $this->id( $payload );
 		$content = $this->content( $payload );
-		$before  = $this->state( $kind, $id, $this->record( $kind, $id ) );
+		$before_record = $this->record( $kind, $id );
+		$previous      = $this->raw_content( $before_record );
+		$before        = $this->state( $kind, $id, $before_record );
 		$this->writable( $before );
 		$this->expected( $payload['expected_before_fingerprint'] ?? null, $before['fingerprint'] );
 
@@ -117,7 +119,7 @@ final class SiteEditorAdapter {
 				'payload' => array(
 					'kind'                              => $kind,
 					'id'                                => $id,
-					'content'                           => $this->raw_content( $this->record( $kind, $id ) ),
+					'content'                           => $previous,
 					'expected_restored_content_sha256' => $before['content_sha256'],
 					'expected_restored_fingerprint'    => $before['fingerprint'],
 				),
@@ -135,7 +137,6 @@ final class SiteEditorAdapter {
 			throw new RuntimeException( 'Site Editor template changed immediately before the write.' );
 		}
 		Fingerprint::assert_prewrite_state( $before, $context );
-		$previous        = $this->raw_content( $current );
 		$write_confirmed = false;
 		try {
 			$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $content ) );
