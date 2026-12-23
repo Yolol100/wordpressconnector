@@ -1111,7 +1111,7 @@ final class Runner {
 					$post     = $observed['post'] ?? null;
 					return is_array( $post ) && ( $post['featured_media'] ?? null ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) $post['featured_media'] ) ) &&
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( array( 'attachment_id' => (int) $post['featured_media'] ) ) ) &&
 						is_string( $observed['fingerprint'] ?? null ) && preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
 				}
 				if ( 'product_gallery' === $target_type && is_int( $expected['target_id'] ?? null ) && is_array( $expected['gallery_image_ids'] ?? null ) ) {
@@ -1127,13 +1127,13 @@ final class Runner {
 					$observed = $this->registry->execute( 'theme_mod.get', array( 'name' => 'custom_logo' ), $read_context );
 					return (int) ( $observed['value'] ?? 0 ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) ( $observed['value'] ?? 0 ) ) );
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( array( 'value' => (int) ( $observed['value'] ?? 0 ) ) ) );
 				}
 				if ( 'site_icon' === $target_type && is_int( $expected['id'] ?? null ) ) {
 					$observed = $this->registry->execute( 'option.get', array( 'name' => 'site_icon' ), $read_context );
 					return (int) ( $observed['value'] ?? 0 ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) ( $observed['value'] ?? 0 ) ) );
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( array( 'value' => (int) ( $observed['value'] ?? 0 ) ) ) );
 				}
 			}
 			if ( 'woocommerce.product.update' === ( $rollback['action'] ?? null ) &&
