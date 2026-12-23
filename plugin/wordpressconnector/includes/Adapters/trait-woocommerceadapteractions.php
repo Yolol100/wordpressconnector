@@ -268,14 +268,15 @@ trait WooCommerceAdapterActions {
 			'before'               => $before,
 			'after'                => $after,
 			'_current_fingerprint' => Fingerprint::make( $before ),
-			'_rollback'             => array(
-				'action'  => 'woocommerce.product.update',
-				'payload' => $this->product_rollback_payload( $before ),
-			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
+
+		$result['_rollback'] = array(
+			'action'  => 'woocommerce.product.update',
+			'payload' => $this->product_rollback_payload( $before ),
+		);
 
 		Fingerprint::assert_prewrite_state( $before, $context );
 
