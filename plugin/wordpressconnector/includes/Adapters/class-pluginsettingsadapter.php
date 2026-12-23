@@ -809,11 +809,11 @@ final class PluginSettingsAdapter {
 			throw new RuntimeException( 'plugin.settings.update requires payload.fields.' );
 		}
 
-		$before          = $this->read_profile( $plugin );
-		$before_safe     = Policy::redact( $before );
-		$before_hash     = Fingerprint::make( $before_safe );
-		$clean           = $this->validate_updates( $plugin, $updates, $before );
-		$after           = $before;
+		$before      = $this->read_profile( $plugin );
+		$before_safe = Policy::redact( $before );
+		$before_hash = Fingerprint::make( $before_safe );
+		$clean       = $this->validate_updates( $plugin, $updates, $before );
+		$after       = $before;
 		foreach ( $clean as $key => $value ) {
 			$after[ $key ] = $value;
 		}
@@ -823,9 +823,9 @@ final class PluginSettingsAdapter {
 			throw new RuntimeException( 'Plugin settings rollback fingerprint is stale.' );
 		}
 
-		$after_safe = Policy::redact( $after );
+		$after_safe      = Policy::redact( $after );
 		$rollback_fields = array_intersect_key( $before, $clean );
-		$result = array(
+		$result          = array(
 			'plugin'               => $plugin,
 			'before'               => $before_safe,
 			'after'                => $after_safe,
@@ -833,9 +833,9 @@ final class PluginSettingsAdapter {
 			'_rollback'            => array(
 				'action'  => 'plugin.settings.update',
 				'payload' => array(
-					'plugin' => $plugin,
-					'fields' => $rollback_fields,
-					'expected_after_fingerprint' => Fingerprint::make( $after_safe ),
+					'plugin'                        => $plugin,
+					'fields'                        => $rollback_fields,
+					'expected_after_fingerprint'    => Fingerprint::make( $after_safe ),
 					'expected_restored_fingerprint' => $before_hash,
 				),
 			),
@@ -873,8 +873,8 @@ final class PluginSettingsAdapter {
 			throw new RuntimeException( 'Plugin settings update failed; the original settings were restored and independently verified.' );
 		}
 
-		$after_safe = Policy::redact( $readback );
-		$result['after'] = $after_safe;
+		$after_safe                  = Policy::redact( $readback );
+		$result['after']             = $after_safe;
 		$result['readback_verified'] = true;
 		return $result;
 	}
