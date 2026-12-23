@@ -271,17 +271,6 @@ final class YoastFeatureSettingsAdapter {
 	}
 
 	/**
-	 * Process the restore operation in the YoastFeatureSettings adapter.
-	 *
-	 * @param array $payload Requested action payload.
-	 * @param array $context Authorized execution context.
-	 *
-	 * @return array Operation result.
-	 *
-	 * @throws \RuntimeException If the operation cannot be completed safely.
-	 */
-
-	/**
 	 * Feature toggles are only meaningful when the installed Yoast version
 	 * recognizes their exact option keys. Never create phantom settings.
 	 *
