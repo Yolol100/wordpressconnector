@@ -318,8 +318,11 @@ foreach (array(new WP_Error(), 0, false, 102, '101') as $providerResult) {
 }
 $GLOBALS['media_test_update_result'] = 101;
 $updated = $adapter->mediaUpdate(array('id'=>101, 'title'=>'New title', 'alt'=>'New alt'), array('dry_run'=>false));
-if (1 !== $GLOBALS['media_test_alt_calls'] || ($updated['_rollback']['action'] ?? '') !== 'media.update') {
-    throw new RuntimeException('Successful native media update no longer preserves alt and rollback contract.');
+if (1 !== $GLOBALS['media_test_alt_calls'] || ($updated['_rollback']['action'] ?? '') !== 'media.update'
+    || true !== ($updated['readback_verified'] ?? null)
+    || 'New title' !== ($updated['after']['title'] ?? null)
+    || 'New alt' !== ($updated['after']['alt'] ?? null)) {
+    throw new RuntimeException('Successful native media update no longer preserves verified readback and rollback contract.');
 }
 
 echo "Media assignment, guarded rollback and rename safety contract OK\n";
