@@ -573,7 +573,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_features_probe_invalid = 'yoast.features.update' === $action && (
+						$yoast_features_probe_invalid  = 'yoast.features.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.features.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
