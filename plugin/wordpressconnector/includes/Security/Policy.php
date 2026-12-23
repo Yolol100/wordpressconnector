@@ -32,6 +32,7 @@ final class Policy {
 		'gtranslate.settings.update'       => 'gtranslate.settings.restore',
 		'optimizer.settings.update'        => 'optimizer.settings.restore',
 		'woocommerce.settings.update'      => 'woocommerce.settings.restore',
+		'woocommerce.product.update'       => 'woocommerce.product.update',
 	);
 
 	use PolicyMethods {
