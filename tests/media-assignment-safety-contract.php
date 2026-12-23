@@ -50,9 +50,14 @@ class WP_Post {
     }
 }
 $GLOBALS['media_test_lookups'] = array();
+$GLOBALS['media_test_posts'] = array(
+    101 => new WP_Post(101),
+    102 => new WP_Post(102, 'page'),
+);
+$GLOBALS['media_test_meta'] = array();
 function get_post($id) {
     $GLOBALS['media_test_lookups'][] = $id;
-    return 101 === $id ? new WP_Post(101) : (102 === $id ? new WP_Post(102, 'page') : null);
+    return $GLOBALS['media_test_posts'][$id] ?? null;
 }
 require_once $root . '/plugin/wordpressconnector/includes/Support/Input.php';
 require_once $root . '/plugin/wordpressconnector/includes/Adapters/class-mediaadapter.php';
@@ -190,7 +195,7 @@ if (count($GLOBALS['media_test_lookups']) !== $lookups + 1) {
 }
 // Existing snapshot fields are still returned, but malformed parents are
 // rejected before preview can promise an unsafe future media write.
-function get_post_meta($id, $key, $single): string { return ''; }
+function get_post_meta($id, $key, $single): string { return (string) ($GLOBALS['media_test_meta'][$id][$key] ?? ''); }
 function wp_get_attachment_url($id): string { return 'https://example.test/image.jpg'; }
 function get_attached_file($id): string { return '/tmp/image.jpg'; }
 function wp_get_attachment_metadata($id): array { return array(); }
@@ -221,11 +226,20 @@ function sanitize_text_field($value): string { return trim((string)$value); }
 function wp_slash($value) { return $value; }
 function wp_update_post($fields, $return_error = false) {
     ++$GLOBALS['media_test_update_calls'];
+    if (101 === $GLOBALS['media_test_update_result'] && is_array($fields)) {
+        foreach (array('post_title' => 'post_title', 'post_excerpt' => 'post_excerpt', 'post_content' => 'post_content', 'post_parent' => 'post_parent') as $key => $property) {
+            if (array_key_exists($key, $fields)) {
+                $GLOBALS['media_test_posts'][101]->{$property} = $fields[$key];
+            }
+        }
+    }
     return $GLOBALS['media_test_update_result'];
 }
 function update_post_meta($id, $key, $value) {
     ++$GLOBALS['media_test_alt_calls'];
-    return true;
+    $before = $GLOBALS['media_test_meta'][$id][$key] ?? '';
+    $GLOBALS['media_test_meta'][$id][$key] = $value;
+    return $before === $value ? false : 1;
 }
 $GLOBALS['media_test_update_calls'] = 0;
 $GLOBALS['media_test_alt_calls'] = 0;
