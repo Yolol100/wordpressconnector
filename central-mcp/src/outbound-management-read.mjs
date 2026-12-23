@@ -1,3 +1,4 @@
+import {wakeEnabled,WAKE_ORIGIN} from './outbound-wake.mjs';
 import {managementEnvironment} from './management-environment.mjs';
 // Shared opt-in management transport on the existing signed site binding,
 // encryption key, rate limiter and native cron. Inventory and bounded writes
@@ -145,7 +146,9 @@ export async function handleManagementReadHttp(request,env){
  try{
   if((await env.OUTBOUND_READ_LIMIT.limit({key:'wordpress-outbound-read'}))?.success!==true)return empty(429);
   const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:(['poll','announce','connect'].includes(kind)?32768:2048)),v=JSON.parse(body),t=now(),db=env.REGISTRY;
-  const keys=['aud','site','grant','nonce','ts','epoch',...(['poll','announce','connect'].includes(kind)?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
+  const wake=kind==='poll'&&Object.hasOwn(v,'wake_job');
+  if(wake&&(!wakeEnabled(env)||v.site!==WAKE_ORIGIN||!hex(v.wake_job)))return empty(403);
+  const keys=['aud','site','grant','nonce','ts','epoch',...(wake?['wake_job']:[]),...(['poll','announce','connect'].includes(kind)?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
   if(!exact(v,keys)||v.aud!==OUTBOUND_AUDIENCE||v.grant!==binding||!hex(v.epoch,64)||!hex(v.nonce)||
    !Number.isSafeInteger(v.ts)||v.ts<t-30||v.ts>t+5)return empty(403);
   const b=await db.prepare('SELECT public_key FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=?').bind(binding,v.site,managementEnvironment(env).tenant).first();
@@ -189,8 +192,8 @@ export async function handleManagementReadHttp(request,env){
      .bind(binding,stamp,v.epoch,attempt),
     db.prepare("UPDATE central_site_grants SET write_granted=? WHERE site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND read_granted=1 AND revoked_at IS NULL AND ?=1 AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=?) RETURNING write_granted")
      .bind(autoWrite?1:0,binding,v.site,managementEnvironment(env).tenant,managementEnvironment(env).tenant,binding,v.site,managementEnvironment(env).tenant,updateGrant?1:0,binding,v.epoch,stamp,stamp-FRESH,attempt),
-    ...(kind==='poll'?[db.prepare("UPDATE outbound_management_read_jobs AS j SET state='leased',lease=?,lease_until=MIN(expires_at,?) WHERE binding_id=? AND epoch=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND "+currentJob+" AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=?) RETURNING id,action,lease_until")
-     .bind(lease,deadline,binding,v.epoch,stamp,stamp,stamp,stamp-FRESH,attempt)]:[])
+    ...(kind==='poll'?[db.prepare("UPDATE outbound_management_read_jobs AS j SET state='leased',lease=?,lease_until=MIN(expires_at,?) WHERE binding_id=? AND epoch=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND (? IS NULL OR id=?) AND "+currentJob+" AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=?) RETURNING id,action,lease_until")
+     .bind(lease,deadline,binding,v.epoch,stamp,stamp,v.wake_job??null,v.wake_job??null,stamp,stamp-FRESH,attempt)]:[])
    ]);
    if(out[1]?.results?.[0]?.epoch!==v.epoch)return empty(403);
    if(connect){

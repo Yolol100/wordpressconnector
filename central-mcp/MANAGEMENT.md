@@ -679,27 +679,40 @@ do not accelerate the fleet indiscriminately. An external system scheduler
 must invoke due WordPress cron events at the appropriate cadence. This setting
 does not promise immediate execution or bypass a required preview/approval.
 
-### On-demand processing (not yet enabled)
+### On-demand staging candidate (default off)
 
-A queued request does not currently wake WordPress. Both the identity and
-management workers require native WordPress cron; a quiet staging site may
-delay the next due event. Shortening the interval is not an on-demand
-transport. The current signed queue, owner grant, action scopes, fingerprint,
-one-use lease, unknown-write lock and rollback receipts must remain authoritative.
+A queued request without wake enabled still waits for native WordPress cron.
+A quiet staging site can delay the next due event. Shortening that interval
+is not an on-demand transport.
 
-For a future owner-approved on-demand pilot, the central service may signal
-only its exact already-enrolled HTTPS origin using a short-lived signed,
-purpose-separated wake message. The site must validate binding, origin,
-audience, signature, expiry and replay before a bounded poll; the wake itself
-must carry neither a native action nor authorization to write. Refresh the
-signed local grant before enqueue if freshness expired; verify the existing
-grant and scopes again before dispatch. The timer remains only a recovery
-mechanism, never proof of dispatch. No arbitrary URL, generic cron trigger,
-new credentials, automatic retries, production enablement, or widened scopes.
-A staging acceptance test must prove immediate collection without a visitor
-or cron tick, denial on invalid/replayed/cross-site/revoked wake, no concurrent
-double dispatch, and apply/rollback readback under the unchanged owner gates.
-Until implemented and tested, processing remains scheduled.
+The staging candidate adds an opt-in, signed wake at the existing WordPress
+REST namespace. The central service sends it only after a committed exact
+queued job, to the fixed independently enrolled origin
+`https://test.vroomrijscholen.nl`, with no redirects. The envelope contains
+only the current binding, audience, purpose, nonce, timestamp and queued ID.
+The PHP endpoint verifies the pinned Ed25519 signature, exact origin,
+current local consent, expiry and atomic replay reservation; it requests the
+exact native signed poll, with no caller-provided action or payload. A
+permitted stale-grant refresh sends only the existing local announcement;
+it cannot claim a job or grant writes. The signed poll restricts its lease
+to the requested existing job. All existing scopes, grants, preview,
+fingerprint, lease, unknown-write and recovery checks remain authoritative.
+The wake's 204 means only that the signal was accepted; collect the original
+job by ID. A failed signal does not undo enqueue or authorize a retry.
+WordPress cron remains a recovery mechanism. The file canary retains its
+separate local approval and scheduled path.
+
+Enable only after explicit staging review: central resource build
+`CENTRAL_OUTBOUND_WAKE_ENABLED=true` on the exact isolated staging execution
+profile; on the exact staging installation define
+`WPCONNECTOR_OUTBOUND_WAKE_ENABLED` to boolean true. Default off on both
+sides; production and every other origin are denied even if opted in.
+No app scope, credential, site grant or WordPress action is added.
+The candidate has local signed-envelope, exact-target, replay, false-ack,
+stale-grant refresh and no-cron Runner contracts. A live staging acceptance
+still requires a reviewed matching plugin/Worker installation and proof
+of immediate read, preview, authorized apply and independently verified
+rollback. Candidate code and green tests alone do not mean live activation.
 
 ### Migration and default-off staging configuration
 

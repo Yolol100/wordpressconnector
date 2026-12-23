@@ -142,6 +142,12 @@ final class OutboundReadProtocol {
 		}
 		if ( in_array( $kind, array( 'poll', 'revoke' ), true ) ) {
 			$expected = array( 'nonce' );
+			if ( 'poll' === $kind && array_key_exists( 'wake_job', $data ) ) {
+				$expected[] = 'wake_job';
+				if ( ! self::hex( $data['wake_job'] ) ) {
+					return null;
+				}
+			}
 		} elseif ( 'result' === $kind ) {
 			$expected = array( 'nonce', 'job', 'lease', 'identity' );
 		} else {

@@ -10,6 +10,10 @@ export default defineConfig(({ mode, isPreview }) => {
   const pilot = outboundPilot(process.env,staging,productionRegistry,vpc);
   const management = outboundManagement(process.env,staging,pilot);
   const fileCanary = outboundFileCanary(process.env,staging,pilot);
+  const wake = process.env.CENTRAL_OUTBOUND_WAKE_ENABLED ?? 'false';
+  if (!['true','false'].includes(wake) || (wake==='true'&&(!staging||!pilot||!management.executionRead||
+      management.executionOrigin!=='https://test.vroomrijscholen.nl'||management.productionOrigin!==undefined)))
+    throw new Error('Outbound wake requires the exact isolated staging execution profile');
   return {
   worker: {
     name: staging ? STAGING.resourceName : "webactueel-central-mcp",
@@ -47,6 +51,7 @@ export default defineConfig(({ mode, isPreview }) => {
         OUTBOUND_READ_JOB_SIGNER:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.signer}),
         OUTBOUND_READ_RESULT_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.result}),
       }:{}),
+      ...(wake==='true'?{OUTBOUND_WAKE_ENABLED:bindings.text('1')}:{}),
       ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1')}:{}),
       ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1')}:{}),
       ...(management.executionRead?{OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:bindings.text(management.executionOrigin)}:{}),

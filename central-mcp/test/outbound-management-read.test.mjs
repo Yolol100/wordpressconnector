@@ -229,7 +229,7 @@ for(const production of [false,true])test('signed generic execution binds confir
  const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
   REGISTRY:registry,OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
   OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
-  ...(production?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin}:{}),
+  ...(production?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin}:{OUTBOUND_WAKE_ENABLED:'1'}),
   OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin,OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
   OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},OUTBOUND_READ_RESULT_KEY:{get:async()=>cipher}};
  run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",siteId,STAGING.tenant,origin);
@@ -289,9 +289,21 @@ for(const production of [false,true])test('signed generic execution binds confir
  assert.equal(get("SELECT count(*) AS n FROM outbound_management_execution_jobs WHERE request_id='fixture-preview-pending-002'").n,0);
  // A different domain cannot use a duplicate enqueue to discover the active request.
  await assert.rejects(call('settings',[{action:'site.identity.update',payload:{fields:{blogdescription:'test'}}}],'preview',{request_id:'fixture-preview-other-003',operations:[{action:'site.identity.update',payload:{fields:{blogdescription:'test'}}}]}));
- const signedPreview=await pollNow();
+ // An exact wake must not claim a different queued inventory or preview.
+ const wakePoll=job=>sendPromise(signed('poll',{epoch,consent_exp:exp,actions,wake_job:job}));
+ let waitingInventory=null;
+ if(production){
+  assert.equal((await wakePoll(preview.job_id)).status,403);
+ }else{
+  waitingInventory=await managementReadTool(env,scoped('content',ops,'preview'),origin,'connector.actions');
+  assert.equal((await wakePoll('0'.repeat(32))).status,204);
+  assert.equal(row(preview.job_id).state,'queued');
+  assert.equal(get('SELECT state FROM outbound_management_read_jobs WHERE id=?',waitingInventory.job_id).state,'queued');
+ }
+ const signedPreview=await (production?pollNow():wakePoll(preview.job_id));
  assert.equal(signedPreview.status,200);
  const previewBody=await signedPreview.text(),pj=JSON.parse(previewBody);
+ if(waitingInventory)assert.equal(get('SELECT state FROM outbound_management_read_jobs WHERE id=?',waitingInventory.job_id).state,'queued');
  assert.ok(Buffer.byteLength(previewBody)>2048);
  assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(signedPreview.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+previewBody)));
  assert.equal(pj.job,preview.job_id);assert.equal(pj.confirm,false);
@@ -299,6 +311,15 @@ for(const production of [false,true])test('signed generic execution binds confir
  const previewItem={action:'post.update',mutation:true,expected_fingerprint:fingerprint,recovery_supported:true,readback_verified:false,result:{}};
  assert.equal((await receipt(pj,native(pj,[previewItem]))).status,204);
  assert.equal(row(preview.job_id).state,'ready');assert.equal(row(preview.job_id).receipt,null);
+ if(waitingInventory){
+  const inventoryLease=await wakePoll(waitingInventory.job_id);
+  assert.equal(inventoryLease.status,200);
+  const inventoryJob=await inventoryLease.json();
+  assert.equal(inventoryJob.job,waitingInventory.job_id);
+  assert.equal((await receipt(inventoryJob,{items:[]})).status,204);
+  const inventoryResult=await managementReadTool(env,scoped('content',ops,'preview'),origin,'connector.actions',waitingInventory.job_id);
+  assert.equal(inventoryResult.status,'complete');
+ }
  assert.ok(row(preview.job_id).expires_at>clock+300);
  assert.ok(row(preview.job_id).expires_at<=clock+900);
  clock+=301; // Approval remains possible after the former five-minute result window.

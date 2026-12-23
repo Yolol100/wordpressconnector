@@ -105,8 +105,8 @@ export async function managementWriteTool(env,actor,input){
 export async function dispatchManagementWrite(env,v,attempt,lease,resultKey){
  if(!managementWriteReady(env)||!writeOriginAllowed(env,v.site)||!v.actions.includes(MANAGEMENT_WRITE_ACTION))return null;
  const db=env.REGISTRY,t=now();
- const r=await db.prepare("SELECT w.* FROM outbound_management_write_jobs w WHERE w.binding_id=? AND w.epoch=? AND w.origin=? AND w.state='queued' AND w.expires_at>? AND "+permission+" AND "+pollAttempt)
-  .bind(v.grant,v.epoch,v.site,t,t,t-FRESH,attempt).first();
+ const r=await db.prepare("SELECT w.* FROM outbound_management_write_jobs w WHERE w.binding_id=? AND w.epoch=? AND w.origin=? AND w.state='queued' AND w.expires_at>? AND (? IS NULL OR w.id=?) AND "+permission+" AND "+pollAttempt)
+  .bind(v.grant,v.epoch,v.site,t,v.wake_job??null,v.wake_job??null,t,t-FRESH,attempt).first();
  if(!r)return null;
  const payload=await decrypt(resultKey,r),stamp=now(),deadline=Math.min(stamp+25,v.consent_exp,r.expires_at);
  if(deadline<=stamp||v.ts<stamp-30)return null;

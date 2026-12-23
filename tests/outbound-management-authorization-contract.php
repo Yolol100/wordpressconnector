@@ -16,6 +16,9 @@ namespace Webactueel\WordPressConnector\Security {
 		public static function origin(): string { return $GLOBALS['origin']; }
 		public static function current( $a, $b ): string { return $GLOBALS['read']; }
 	}
+	final class OutboundWake {
+		public static function register( callable $callback ): void { $GLOBALS['fixture_wake_callback'] = $callback; }
+	}
 	final class OutboundReadProtocol {
 		public static function audience(): string { return 'https://central.example.org'; }
 	}
@@ -234,6 +237,19 @@ namespace {
 	ManagementRead::tick( $registry, $runner );
 	$receipt = end( $GLOBALS['fixture_messages'] );
 	check_grant( 'result' === $receipt['kind'] && 'fixture/fixture.php' === $receipt['data']['items'][0]['id'] && ! isset( $receipt['data']['items'][0]['private'] ), 'Native inventory projection contains no extra adapter fields' );
+	// A verified wake selector reaches the same bounded Runner without native cron.
+	ManagementRead::register_wake( $registry, $runner );
+	$GLOBALS['fixture_cron'] = false;
+	ManagementRead::tick( $registry, $runner );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'Ordinary non-cron invocation remains denied' );
+	( $GLOBALS['fixture_wake_callback'] )( 'refresh', null );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2 && 'announce' === end( $GLOBALS['fixture_messages'] )['kind'], 'Refresh cannot invoke Runner' );
+	( $GLOBALS['fixture_wake_callback'] )( 'management', str_repeat( '1', 32 ) );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'A different signed job may not reach Runner' );
+	( $GLOBALS['fixture_wake_callback'] )( 'management', str_repeat( 'e', 32 ) );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 3 && 'result' === end( $GLOBALS['fixture_messages'] )['kind'] && 0 === get_current_user_id(), 'Verified wake completes a signed native inventory cycle without cron' );
+	array_pop( $GLOBALS['fixture_calls'] );
+	$GLOBALS['fixture_cron'] = true;
 	$GLOBALS['fixture_action'] = 'post.update';
 	ManagementRead::tick( $registry, $runner );
 	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'Even signed mutation is refused' );

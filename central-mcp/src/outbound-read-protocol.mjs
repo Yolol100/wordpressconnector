@@ -44,7 +44,9 @@ export async function verifySiteMessage(key,kind,body,signature,scope,now) {
   if(!Number.isSafeInteger(now)||!['poll','result','revoke'].includes(kind))throw new Error('Invalid message kind');
   const result=kind==='result';
   const v=parse(body,result?12288:1024);
-  const fields=['aud','site','grant','nonce','ts',...(result?['job','lease','identity']:[])];
+  const wake=kind==='poll'&&Object.hasOwn(v,'wake_job');
+  const fields=['aud','site','grant','nonce','ts',...(wake?['wake_job']:[]),...(result?['job','lease','identity']:[])];
+  if(wake&&(typeof v.wake_job!=='string'||!hex.test(v.wake_job)))throw new Error('Invalid wake job');
   if(!equalKeys(v,fields)||!matches(v,scope)||typeof v.nonce!=='string'||!hex.test(v.nonce))throw new Error('Invalid site message');
   assertTime(v.ts,now-30,now+5);
   if(result&&(![v.job,v.lease].every(x=>typeof x==='string'&&hex.test(x))||

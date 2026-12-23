@@ -426,13 +426,14 @@ final class OutboundReadClient {
 	/**
 	 * Run a single, synchronous poll/read/submit cycle.
 	 *
-	 * @param string $local_grant Local outbound-only authorization identifier (never sent).
-	 * @param string $binding Site-scoped central enrollment identifier.
-	 * @param string $site_key Site signing secret bytes.
-	 * @param string $server_key Pinned central signing public key bytes.
+	 * @param string      $local_grant Local outbound-only authorization identifier (never sent).
+	 * @param string      $binding Site-scoped central enrollment identifier.
+	 * @param string      $site_key Site signing secret bytes.
+	 * @param string      $server_key Pinned central signing public key bytes.
+	 * @param string|null $wake_job Exact authorized queued job, if signaled.
 	 * @return string A non-sensitive status only.
 	 */
-	public static function run( string $local_grant, string $binding, string $site_key, string $server_key ): string {
+	public static function run( string $local_grant, string $binding, string $site_key, string $server_key, ?string $wake_job = null ): string {
 		if ( ! self::keys_enabled( $site_key, $server_key ) ||
 			strlen( $site_key ) !== 64 || strlen( $server_key ) !== 32 || 1 !== preg_match( '/^[a-f0-9]{32}$/D', $binding ) ||
 			! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
@@ -449,7 +450,7 @@ final class OutboundReadClient {
 		);
 		try {
 			$nonce = bin2hex( random_bytes( 16 ) );
-			$poll  = OutboundReadProtocol::sign_site_message( $scope, 'poll', array( 'nonce' => $nonce ), $site_key, time() );
+			$poll  = OutboundReadProtocol::sign_site_message( $scope, 'poll', array( 'nonce' => $nonce ) + ( null === $wake_job ? array() : array( 'wake_job' => $wake_job ) ), $site_key, time() );
 			if ( null === $poll ) {
 				return 'unavailable';
 			}
@@ -470,7 +471,7 @@ final class OutboundReadClient {
 				return 'unavailable';
 			}
 			$job = OutboundReadProtocol::verify_job( $scope, $nonce, $body, $proof, $server_key, time() );
-			if ( null === $job || ! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
+			if ( null === $job || ( null !== $wake_job && $job['job'] !== $wake_job ) || ! OutboundLocalAuthorization::active( $local_grant, $site_key, $server_key ) ) {
 				return 'unavailable';
 			}
 			// Reuse only the registered semantics for this empty-payload read.

@@ -279,8 +279,8 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  const db=env.REGISTRY,t=now();
  await retireExpired(db,v.grant,v.epoch,v.site,t);
  const row=await db.prepare(
-  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='queued' AND j.expires_at>? AND (j.mode='preview' OR ?=1) AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) ORDER BY j.created_at LIMIT 1"
- ).bind(v.grant,v.epoch,v.site,t,managementExecutionWriteReady(env)?1:0,t,t-FRESH,attempt).first();
+  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='queued' AND j.expires_at>? AND (? IS NULL OR j.id=?) AND (j.mode='preview' OR ?=1) AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) ORDER BY j.created_at LIMIT 1"
+ ).bind(v.grant,v.epoch,v.site,t,v.wake_job??null,v.wake_job??null,managementExecutionWriteReady(env)?1:0,t,t-FRESH,attempt).first();
  if(!row||(row.mode==='apply'&&!managementExecutionWriteReady(env)))return null;
  const payload=await decryptPayload(resultKey,row);
  if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||

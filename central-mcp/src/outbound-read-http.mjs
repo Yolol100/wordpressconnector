@@ -1,3 +1,4 @@
+import {wakeEnabled,WAKE_ORIGIN} from './outbound-wake.mjs';
 // Opt-in WordPress sender boundary. OAuth actor tokens are never accepted here.
 import { OUTBOUND_ACTION, OUTBOUND_AUDIENCE, OUTBOUND_CONFIGURE_PATH } from './outbound-read-protocol.mjs';
 import { createOutboundReadQueue, OUTBOUND_JOB_TTL } from './outbound-read-queue.mjs';
@@ -54,7 +55,7 @@ export async function loadOutboundKeys(env,verifySigner=false) {
 export async function outwardQueue(env,verifySigner=false) {
   const {jobKey,resultKey}=await loadOutboundKeys(env,verifySigner);
   return createOutboundReadQueue({db:env.REGISTRY,jobKey,resultKey,now:()=>Math.floor(Date.now()/1000),
-    serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY});
+    serverPublicKey:env.OUTBOUND_FIRST_SERVER_PUBLIC_KEY,wakeOrigin:wakeEnabled(env)?WAKE_ORIGIN:null});
 }
 
 export function isOutboundReadRoute(request) {

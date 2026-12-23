@@ -40,6 +40,7 @@ $wpconnector_files = array(
 	'includes/Security/class-outboundmanagementwrite.php',
 	'includes/Security/class-outboundmanagementread.php',
 	'includes/Security/class-outboundreadclient.php',
+	'includes/Security/class-outboundwake.php',
 	'includes/Security/class-outboundfilecanary.php',
 	'includes/Security/class-outboundreadenrollment.php',
 	'includes/Security/ReleaseApproval.php',

@@ -34,6 +34,7 @@ run_php tests/central-draft-title-transaction-contract.php
 run_php tests/outbound-read-protocol-contract.php
 run_php tests/outbound-file-canary-contract.php
 run_php tests/outbound-management-authorization-contract.php
+run_php tests/outbound-wake-contract.php
 run_php tests/outbound-management-execution-contract.php
 run_php tests/management-audit-contract.php
 run_php tests/outbound-read-enrollment-contract.php
