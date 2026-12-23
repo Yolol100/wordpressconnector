@@ -264,6 +264,7 @@ final class GutenbergAdapter {
 	 * @param bool        $rollback_mode Whether this is a stored rollback.
 	 * @param mixed       $expected_after Expected post-write block fingerprint.
 	 * @param string      $before_fingerprint Original block fingerprint.
+	 * @param array       $context Authorized execution context.
 	 *
 	 * @throws \RuntimeException If the write or recovery cannot be verified.
 	 */
@@ -274,7 +275,7 @@ final class GutenbergAdapter {
 		bool $rollback_mode,
 		$expected_after,
 		string $before_fingerprint,
-	array $context
+		array $context
 	): void {
 		if ( $rollback_mode && ( ! is_string( $expected_after ) || ! hash_equals( $expected_after, $before_fingerprint ) ) ) {
 			throw new RuntimeException( 'Gutenberg document changed after the write; rollback refused.' );
