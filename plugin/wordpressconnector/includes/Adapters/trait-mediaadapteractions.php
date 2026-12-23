@@ -382,7 +382,7 @@ trait MediaAdapterActions {
 							'id'                             => $before_value,
 							'target_type'                    => 'featured_image',
 							'target_id'                      => $target_id,
-							'expected_restored_fingerprint' => Fingerprint::make( $before ),
+							'expected_restored_fingerprint' => Fingerprint::make( array( 'attachment_id' => $before ) ),
 						),
 					);
 				}
@@ -525,7 +525,7 @@ trait MediaAdapterActions {
 						'payload' => array(
 							'id'                             => $before_value,
 							'target_type'                    => 'custom_logo',
-							'expected_restored_fingerprint' => Fingerprint::make( $before ),
+							'expected_restored_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
 						),
 					);
 				}
@@ -577,7 +577,7 @@ trait MediaAdapterActions {
 						'payload' => array(
 							'id'                             => $before_value,
 							'target_type'                    => 'site_icon',
-							'expected_restored_fingerprint' => Fingerprint::make( $before ),
+							'expected_restored_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
 						),
 					);
 				}
