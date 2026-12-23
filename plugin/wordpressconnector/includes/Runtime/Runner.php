@@ -791,7 +791,10 @@ final class Runner {
 				array_key_exists( 'value', $expected ) ) {
 				$observed = $this->registry->execute(
 					'woocommerce.settings.value.inspect',
-					array( 'group' => $expected['group'], 'id' => $expected['id'] ),
+					array(
+						'group' => $expected['group'],
+						'id'    => $expected['id'],
+					),
 					$read_context
 				);
 				return ( $observed['group'] ?? null ) === $expected['group'] &&
