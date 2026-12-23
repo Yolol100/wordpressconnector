@@ -163,6 +163,7 @@ run_php tests/public-receipt-self-contained-contract.php
 run_php tests/acf-schema-parent-contract.php
 run_php tests/acf-complex-schema-contract.php
 run_php tests/acf-complex-schema-runtime.php
+run_php tests/acf-management-contract.php
 run_php tests/workflow-security-contract.php
 run_php tests/mutation-lock-contract.php
 run_php tests/durable-persistence-contract.php
