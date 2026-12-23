@@ -490,6 +490,15 @@ trait SystemAdapterActions {
 		if ( $network_wide && ( ! is_multisite() || ! current_user_can( 'manage_network_plugins' ) ) ) {
 			throw new RuntimeException( 'Network-wide plugin activation requires network plugin administrator permission.' );
 		}
+		$already_active = $network_wide ? is_plugin_active_for_network( $file ) : $before;
+		if ( $already_active ) {
+			return array(
+				'file'              => $file,
+				'active'            => true,
+				'readback_verified' => true,
+				'changed'           => false,
+			);
+		}
 		// Normal activation must execute register_activation_hook callbacks.
 		// Silent activation is appropriate for Core upgrades, not user-requested activation.
 		$result = activate_plugin( $file, '', $network_wide, false );
@@ -789,6 +798,13 @@ trait SystemAdapterActions {
 				'before'               => $before,
 				'after'                => $stylesheet,
 				'_current_fingerprint' => Fingerprint::make( $before ),
+			);
+		}
+		if ( $before === $stylesheet ) {
+			return array(
+				'active'            => $stylesheet,
+				'readback_verified' => true,
+				'changed'           => false,
 			);
 		}
 		switch_theme( $stylesheet );

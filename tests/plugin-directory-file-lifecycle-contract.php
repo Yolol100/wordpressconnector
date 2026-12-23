@@ -251,6 +251,12 @@ if (!in_array('hello-dolly/hello.php', $GLOBALS['wpconn_activation_hooks'], true
 if (!is_plugin_active('hello-dolly/hello.php') || empty($activate['readback_verified'])) {
     throw new RuntimeException('Plugin activation lacked readback proof.');
 }
+$hooks_before_noop = $GLOBALS['wpconn_activation_hooks'];
+$noop_activation = $system->pluginActivate(array('file'=>'hello-dolly/hello.php'),array('dry_run'=>false));
+if (false !== ($noop_activation['changed'] ?? null) || isset($noop_activation['_rollback'])
+    || $hooks_before_noop !== $GLOBALS['wpconn_activation_hooks']) {
+    throw new LogicException('An already-active plugin ran activation hooks or advertised unsafe deactivation rollback.');
+}
 $deactivate = $system->pluginDeactivate(array('file'=>'hello-dolly/hello.php'),array('dry_run'=>false));
 if (is_plugin_active('hello-dolly/hello.php') || empty($deactivate['readback_verified'])) {
     throw new RuntimeException('Plugin deactivation lacked readback proof.');

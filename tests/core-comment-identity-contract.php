@@ -171,4 +171,30 @@ $GLOBALS['comment_provider_result'] = 0;
 $unchanged = $adapter->commentUpdate(array('id'=>101,'content'=>$before),array('dry_run'=>false));
 if (($unchanged['comment']['content'] ?? null) !== $before) throw new RuntimeException('Valid no-op comment update rejected.');
 unset($GLOBALS['comment_provider_result']);
+$rollback = $updated['_rollback']['payload'];
+$GLOBALS['comment_fixture']->comment_content = 'newer unrelated edit';
+$baseline_writes = $GLOBALS['comment_writes'];
+try {
+    $adapter->commentUpdate($rollback, array('rollback_mode'=>true));
+    throw new LogicException('A stale comment recovery was allowed.');
+} catch (RuntimeException $error) {
+    if ('WordPress comment rollback state changed.' !== $error->getMessage()) { throw $error; }
+}
+if ($baseline_writes !== $GLOBALS['comment_writes']) {
+    throw new LogicException('Stale comment restore reached the provider.');
+}
+$GLOBALS['comment_fixture']->comment_content = 'Updated comment';
+$restored = $adapter->commentUpdate($rollback, array('rollback_mode'=>true));
+if (true !== ($restored['readback_verified'] ?? false) || 'Original comment' !== $GLOBALS['comment_fixture']->comment_content) {
+    throw new LogicException('Exact comment recovery was not independently verified.');
+}
+$GLOBALS['comment_provider_result'] = 1;
+try {
+    $adapter->commentUpdate($valid, array('dry_run'=>false));
+    throw new LogicException('A dropped comment write was certified.');
+} catch (RuntimeException $error) {
+    if ('WordPress comment update readback failed.' !== $error->getMessage()) { throw $error; }
+}
+unset($GLOBALS['comment_provider_result']);
+
 echo "Core comment exact-ID read, update and trash contract OK\n";

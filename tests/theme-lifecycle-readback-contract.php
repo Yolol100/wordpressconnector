@@ -102,6 +102,7 @@ namespace {
     }
     function switch_theme(string $name): void
     {
+        $GLOBALS['theme_fixture']['switch_calls'] = ($GLOBALS['theme_fixture']['switch_calls'] ?? 0) + 1;
         if ($GLOBALS['theme_fixture']['switch_effect']) {
             $GLOBALS['theme_fixture']['active'] = $name;
         }
@@ -241,6 +242,13 @@ namespace {
     }
     unset($GLOBALS['theme_fixture']['inventory_file_mod_allowed']);
     $GLOBALS['theme_fixture']['updates_checked'] = false;
+    $switch_calls = $GLOBALS['theme_fixture']['switch_calls'];
+    $already = $adapter->themeSwitch(array('stylesheet'=>'candidate-theme'), array('dry_run'=>false));
+    if (false !== ($already['changed'] ?? null) || isset($already['_rollback'])
+        || $switch_calls !== $GLOBALS['theme_fixture']['switch_calls']) {
+        throw new \RuntimeException('Already active theme invoked provider or advertised a rollback.');
+    }
+
     $inventory = $adapter->themeList();
     if (($inventory['update_state'] ?? null) !== 'not_checked'
         || ! array_key_exists('update_available', $inventory['themes'][0])

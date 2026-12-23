@@ -38,6 +38,7 @@ function get_registered_nav_menus(): array {
     ++$GLOBALS['menu_location_reads'];
     return array('primary' => 'Primary navigation');
 }
+function get_stylesheet(): string { return $GLOBALS['menu_location_theme'] ?? 'test-theme'; }
 function get_nav_menu_locations(): array {
     ++$GLOBALS['menu_location_reads'];
     return $GLOBALS['menu_location_data'];
@@ -519,6 +520,41 @@ foreach (array(true, false) as $dryRun) {
         throw new RuntimeException('Malformed existing location changed state.');
     }
 }
+$GLOBALS['menu_location_data'] = array('secondary' => 101);
+$assignAbsent = $adapter->menuLocationSet(array('location'=>'primary','menu_id'=>101), array('dry_run'=>false));
+$rollbackLocation = $assignAbsent['_rollback']['payload'];
+$GLOBALS['menu_location_data']['secondary'] = 0;
+$writes = $GLOBALS['menu_location_writes'];
+try {
+    $adapter->menuLocationSet($rollbackLocation, array('rollback_mode'=>true));
+    throw new LogicException('A stale menu assignment rollback was accepted.');
+} catch (RuntimeException $error) {
+    if ('WordPress menu location rollback state changed.' !== $error->getMessage()) { throw $error; }
+}
+if ($writes !== $GLOBALS['menu_location_writes'] || 0 !== $GLOBALS['menu_location_data']['secondary']) {
+    throw new LogicException('A stale restore changed an unrelated location.');
+}
+$GLOBALS['menu_location_data']['secondary'] = 101;
+$GLOBALS['menu_location_theme'] = 'other-theme';
+try {
+    $adapter->menuLocationSet($rollbackLocation, array('rollback_mode'=>true));
+    throw new LogicException('A rollback against another theme was accepted.');
+} catch (RuntimeException $error) {
+    if ('WordPress menu location rollback state changed.' !== $error->getMessage()) { throw $error; }
+}
+unset($GLOBALS['menu_location_theme']);
+$restoredAbsent = $adapter->menuLocationSet($rollbackLocation, array('rollback_mode'=>true));
+if (true !== ($restoredAbsent['readback_verified'] ?? false)
+    || array('secondary'=>101) !== $GLOBALS['menu_location_data']) {
+    throw new LogicException('Location recovery did not restore absence and the existing sibling.');
+}
+$GLOBALS['menu_location_data'] = array('primary'=>'0','secondary'=>101);
+$assignZero = $adapter->menuLocationSet(array('location'=>'primary','menu_id'=>101), array('dry_run'=>false));
+$adapter->menuLocationSet($assignZero['_rollback']['payload'], array('rollback_mode'=>true));
+if (array('primary'=>'0','secondary'=>101) !== $GLOBALS['menu_location_data']) {
+    throw new LogicException('Location recovery did not preserve the exact explicit zero.');
+}
+
 $GLOBALS['menu_location_data'] = array('primary' => 101);
 $providerCases = array(
     array('menuCreate', array('name' => 'New'), 'create', 'WordPress menu creation failed.', array(new WP_Error(), false, 0, -1, '404')),
