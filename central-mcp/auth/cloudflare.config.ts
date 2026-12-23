@@ -66,6 +66,7 @@ export default defineConfig(({mode, isPreview}) => {
       ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_READ_CLIENT_ID:bindings.text(management.client)}:{}),
       ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:bindings.text(management.client)}:{}),
       ...(management.executionRead?{OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID:bindings.text(management.client),OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:bindings.text(management.executionOrigin)}:{}),
+      ...(management.additionalOrigins?{OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:bindings.text(management.additionalOrigins)}:{}),
       ...(management.productionOrigin?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:bindings.text(management.productionOrigin)}:{}),
       ...(management.executionWrite?{OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:bindings.text('1')}:{}),
       ...(fileCanary.enabled?{OUTBOUND_FILE_CANARY_ENABLED:bindings.text('1'),OUTBOUND_FILE_CANARY_CLIENT_ID:bindings.text(fileCanary.client)}:{}),

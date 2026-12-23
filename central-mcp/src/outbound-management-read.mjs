@@ -3,7 +3,7 @@ import {managementEnvironment} from './management-environment.mjs';
 // Shared opt-in management transport on the existing signed site binding,
 // encryption key, rate limiter and native cron. Inventory and bounded writes
 // retain separate permissions, feature flags and durable job contracts.
-import {managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {managementExecutionOriginAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys,limitedBody} from './outbound-read-http.mjs';
@@ -162,7 +162,7 @@ export async function handleManagementReadHttp(request,env){
    const out=await db.batch([
     db.prepare("INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) SELECT id,?,?,0,'[]',?,? FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=? ON CONFLICT(binding_id,epoch) DO UPDATE SET active=0,last_ts=MAX(last_ts,excluded.last_ts) RETURNING epoch")
      .bind(v.epoch,at,v.ts,id(),binding,v.site,managementEnvironment(env).tenant),
-    db.prepare("UPDATE central_site_grants SET write_granted=0 WHERE site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND revoked_at IS NULL AND write_granted=1 RETURNING site_id")
+    db.prepare(`UPDATE central_site_grants SET write_granted=0${managementExplicitApprovalRequired(env,v.site)?",manual_write_binding_epoch=NULL":""} WHERE site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND revoked_at IS NULL AND write_granted=1 RETURNING site_id`)
      .bind(binding,v.site,managementEnvironment(env).tenant,managementEnvironment(env).tenant,binding,v.site,managementEnvironment(env).tenant)
    ]);
    return empty(out[0]?.results?.[0]?.epoch===v.epoch?204:403);

@@ -1,7 +1,7 @@
 // First bounded native mutation, sharing the existing signed management poll.
 // The current registry write grant, local standing action grant, dedicated
 // OAuth scope and explicit confirmed fingerprint are all independently needed.
-import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {STAGING,managementExecutionOriginAllowed,managementExecutionTargets,managementExplicitApprovalRequired} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
@@ -23,6 +23,7 @@ const permission="EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound
 const pollAttempt="EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=w.binding_id AND g.epoch=w.epoch AND g.attempt=?)";
 
 function writeOriginAllowed(env,origin){
+ if(env.OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS!==undefined&&(!managementExecutionTargets(env)||managementExplicitApprovalRequired(env,origin)))return false;
  return env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===undefined||
   (env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&origin===env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN&&managementExecutionOriginAllowed(origin,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN));
 }

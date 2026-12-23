@@ -799,3 +799,30 @@ records, epochs or expiry. Native
 action implementations remain unchanged and descriptor, owner, capability and
 policy checks still apply. Unreviewed version transitions fail closed. Failed announcement does not undo the local grant; ordinary cron
 continues under the existing approved profile.
+
+### Existing shared staging compatibility (version 28)
+
+The existing deployed staging resource also serves the individually enrolled
+`https://andrewbaeten.nl` via the explicitly configured additional origin.
+A candidate replacement must not silently drop that existing site or change
+its independently approved write authorization. The compatibility profile
+accepts only the exact prior value `CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS=https://andrewbaeten.nl`
+with the existing exact Vroom staging primary, no production pin and no
+owner-v1 profile. Both Worker configs retain this existing value only when
+explicitly provided. No other origin, list, wildcard, credential or scope is
+enabled. The additional site's legacy direct-write route remains denied.
+Generic management writes to that site still require the exact existing
+`manual_write_binding_epoch = binding_id || ':' || epoch` at preview/apply,
+dispatch, native result, rollback and explicit central owner approval.
+Revocation clears that pin. No automatic grant is created by refresh or wake.
+
+The optional schema file `schema-outbound-management-manual-consent.sql` is
+for an isolated registry where the column is proven absent; the current shared
+registry already contains it. Never reapply it to that registry. Both sites are
+tested in one disposable registry, including wrong-job denial, stable
+additional-site manual grant and the Vroom-only wake path. The live shared
+Worker version and its additional site's actual grant remain untouched by
+the candidate code. Shared Worker activation still requires separate owner
+authorization and version-pinned rollback, because the existing additional
+site is a production website. The new wake remains off by default, and cannot
+signal the additional site even when the shared compatibility flag is enabled.
