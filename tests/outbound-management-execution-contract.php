@@ -151,9 +151,9 @@ $contains($compactWooActions, "'_rollback'=>array('action'=>'woocommerce.product
 $contains($compactWooActions, "\$result['readback_verified']=hash_equals(Fingerprint::make(\$after),\$result['fingerprint']);", 'Product writes must compare the actual saved product readback to the proposed state.');
 
 $contains($compactWooActions, "catch(\\Throwable\$write_error)", 'WooCommerce product writes must recover from provider write and readback exceptions.');
-$contains($compactWooActions, "WooCommerce product update failed; original product state was restored and independently verified.", 'WooCommerce product writes must distinguish verified restoration.');
-$contains($compactWooActions, "WooCommerce product update outcome is unknown; original product state could not be independently verified.", 'WooCommerce product writes must fail closed when restoration cannot be verified.');
-$contains($compactWooRunner, "WooCommerce product update failed; original product state was restored and independently verified.", 'Runner failure audit must independently verify restored product and stock state.');
+$contains($woocommerceActions, "WooCommerce product update failed; original product state was restored and independently verified.", 'WooCommerce product writes must distinguish verified restoration.');
+$contains($woocommerceActions, "WooCommerce product update outcome is unknown; original product state could not be independently verified.", 'WooCommerce product writes must fail closed when restoration cannot be verified.');
+$contains($runner, "WooCommerce product update failed; original product state was restored and independently verified.", 'Runner failure audit must independently verify restored product and stock state.');
 
 $contains($compactWooAdapter, "'manage_stock'=>(bool)\$product->get_manage_stock()", 'Product snapshots must include stock-management state.');
 $contains($compactWooAdapter, "'stock_quantity'=>\$product->get_stock_quantity()", 'Product snapshots must include stock quantity.');
