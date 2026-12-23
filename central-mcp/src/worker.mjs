@@ -134,7 +134,7 @@ function createServer() {
     }).strict();
     for(const domain of MANAGEMENT_EXECUTION_DOMAINS){
       server.registerTool('wordpress_management_'+domain.key+'_preview',{
-        description:'Prepare a bounded 1-25 action preview for the exact approved WordPress site and domain. No mutation occurs. Every leaf must have an active local owner grant. Sensitive or system-update previews require explicit confirmation of this request (confirm=true). A mutation can be applied only if its native preview supplies a stale-state fingerprint and a verified rollback contract. Use job_id to collect the preview result.',
+        description:'Prepare a bounded 1-25 action preview for the exact approved WordPress site and domain. No mutation occurs. Every leaf must have an active local owner grant. Sensitive or system-update previews require explicit confirmation of this request (confirm=true). A mutation can be applied only if its native preview supplies a stale-state fingerprint and a verified rollback contract. Use job_id to collect the preview result. If preview_already_pending is returned, no new preview was created: collect the existing authorized request using existing_request_id and existing_job_id, rather than retrying.',
         annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
         _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,domain.readScope]),
         inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),

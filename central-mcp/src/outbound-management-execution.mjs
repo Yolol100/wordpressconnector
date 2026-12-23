@@ -149,7 +149,21 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
  const inserted=await db.prepare(
   "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id"
  ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(operations.map(x=>x.action)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
- if(inserted?.id!==job)throw deny();
+ if(inserted?.id!==job){
+  // A guarded insert can lose the site-wide queue slot. Expose only an
+  // already authorized same-actor/same-binding/same-domain preview, never
+  // another tenant's identifiers or another domain's pending work.
+  if(mode==='preview'){
+   const pending=await db.prepare("SELECT j.* FROM outbound_management_execution_jobs j JOIN outbound_current_bindings b ON b.id=j.binding_id JOIN outbound_management_read_grants g ON g.binding_id=b.id AND g.epoch=j.epoch JOIN central_site_grants s ON s.site_id=b.site_id AND s.tenant_id=b.tenant_id AND s.subject=b.subject WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode='preview' AND j.state IN ('queued','dispatched') AND j.expires_at>? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL LIMIT 1")
+    .bind(selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,t,t,t-FRESH).first();
+   if(pending&&hex(pending.id)&&typeof pending.request_id==='string'){
+    const priorChallenge=await authorizeJob(env,actor,siteUrl,domainKey,pending,'preview');
+    if(priorChallenge)throw deny();
+    return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,status:'preview_already_pending',executed:false,existing_request_id:pending.request_id,existing_job_id:pending.id,existing_status:pending.state};
+   }
+  }
+  throw deny();
+ }
  return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,job_id:job,status:'queued',executed:false,expires_in_seconds:expiresAt-t};
 }
 async function loadJob(env,actor,siteUrl,domainKey,jobId,requestId,mode){

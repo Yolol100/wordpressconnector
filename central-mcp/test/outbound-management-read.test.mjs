@@ -248,7 +248,7 @@ for(const production of [false,true])test('signed generic execution binds confir
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
  const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
- const actions=['connector.actions','connector.batch','post.update','user.list','site.identity.update','yoast.snippet.update'];
+ const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update'];
  const pollNow=()=>sendPromise(poll(epoch,actions));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
@@ -261,6 +261,10 @@ for(const production of [false,true])test('signed generic execution binds confir
  await assert.rejects(call('users',sensitive,'preview',sensitiveInput));
  assert.equal(get('SELECT count(*) AS n FROM outbound_management_execution_jobs').n,0);
  const sp=await call('users',sensitive,'preview',{...sensitiveInput,confirm:true});
+ // A token with the same domain scope but without the original sensitive scope
+ // may not discover the ID or state of the outstanding sensitive preview.
+ const ordinaryUsers=[{action:'role.list',payload:{}}];
+ await assert.rejects(call('users',ordinaryUsers,'preview',{request_id:'fixture-no-sensitive-002',operations:ordinaryUsers}));
  const queuedScope=await call('users',sensitive,'preview',{request_id:sensitiveInput.request_id,job_id:sp.job_id},baseActor);
  assert.equal(queuedScope.isError,true);
  await assert.rejects(call('users',sensitive,'preview',{request_id:'different-request-001',job_id:sp.job_id}));
@@ -280,6 +284,11 @@ for(const production of [false,true])test('signed generic execution binds confir
  run('UPDATE outbound_management_execution_jobs SET expires_at=? WHERE id=?',stamp()-1,stale.job_id);
  const preview=await read('fixture-preview-001');
  assert.equal(row(stale.job_id).state,'cancelled');
+ const pending=await read('fixture-preview-pending-002');
+ assert.deepEqual(pending,{site_id:siteId,domain:'content',request_id:'fixture-preview-pending-002',status:'preview_already_pending',executed:false,existing_request_id:'fixture-preview-001',existing_job_id:preview.job_id,existing_status:'queued'});
+ assert.equal(get("SELECT count(*) AS n FROM outbound_management_execution_jobs WHERE request_id='fixture-preview-pending-002'").n,0);
+ // A different domain cannot use a duplicate enqueue to discover the active request.
+ await assert.rejects(call('settings',[{action:'site.identity.update',payload:{fields:{blogdescription:'test'}}}],'preview',{request_id:'fixture-preview-other-003',operations:[{action:'site.identity.update',payload:{fields:{blogdescription:'test'}}}]}));
  const signedPreview=await pollNow();
  assert.equal(signedPreview.status,200);
  const previewBody=await signedPreview.text(),pj=JSON.parse(previewBody);

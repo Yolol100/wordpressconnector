@@ -602,6 +602,13 @@ The request flow is:
 
 1. `wordpress_management_<domain>_preview` creates a short-lived,
    encrypted preview intent. It does not write WordPress data.
+   Only one queued/dispatched preview is allowed per origin. If the exact
+   current principal also has all original action scopes and the same active
+   grant, a conflicting preview returns `preview_already_pending` with the
+   existing request/job identifiers. The new request was not queued. Collect
+   that original job; do not retry or remove the unique queue guard.
+   Cross-domain, cross-principal and insufficient-scope failures disclose no
+   pending job identifiers.
 2. The existing cron poll claims one queued intent with a signed, one-use
    lease and calls `connector.batch` through Runner under the approved
    WordPress owner.
@@ -671,6 +678,28 @@ guards are unchanged. Only opt in after measuring site and account capacity;
 do not accelerate the fleet indiscriminately. An external system scheduler
 must invoke due WordPress cron events at the appropriate cadence. This setting
 does not promise immediate execution or bypass a required preview/approval.
+
+### On-demand processing (not yet enabled)
+
+A queued request does not currently wake WordPress. Both the identity and
+management workers require native WordPress cron; a quiet staging site may
+delay the next due event. Shortening the interval is not an on-demand
+transport. The current signed queue, owner grant, action scopes, fingerprint,
+one-use lease, unknown-write lock and rollback receipts must remain authoritative.
+
+For a future owner-approved on-demand pilot, the central service may signal
+only its exact already-enrolled HTTPS origin using a short-lived signed,
+purpose-separated wake message. The site must validate binding, origin,
+audience, signature, expiry and replay before a bounded poll; the wake itself
+must carry neither a native action nor authorization to write. Refresh the
+signed local grant before enqueue if freshness expired; verify the existing
+grant and scopes again before dispatch. The timer remains only a recovery
+mechanism, never proof of dispatch. No arbitrary URL, generic cron trigger,
+new credentials, automatic retries, production enablement, or widened scopes.
+A staging acceptance test must prove immediate collection without a visitor
+or cron tick, denial on invalid/replayed/cross-site/revoked wake, no concurrent
+double dispatch, and apply/rollback readback under the unchanged owner gates.
+Until implemented and tested, processing remains scheduled.
 
 ### Migration and default-off staging configuration
 
