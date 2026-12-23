@@ -230,7 +230,7 @@ final class AcfAdapter {
 					( is_string( $expected_restored ) && ! hash_equals( $expected_restored, Fingerprint::make( $restored ) ) ) ) {
 					throw new RuntimeException( 'ACF rollback readback fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				try {
 					foreach ( $before as $field => $value ) {
 						update_field( (string) $field, $value, $target );
@@ -242,7 +242,7 @@ final class AcfAdapter {
 					if ( ! hash_equals( Fingerprint::make( $before ), Fingerprint::make( $recovered ) ) ) {
 						throw new RuntimeException( 'ACF rollback compensation fingerprint mismatch.' );
 					}
-				} catch ( \\Throwable $compensation_error ) {
+				} catch ( \Throwable $compensation_error ) {
 					throw new RuntimeException( 'ACF rollback outcome is unknown; manual reconciliation is required.' );
 				}
 				throw new RuntimeException( 'ACF rollback failed; updated fields restored and independently verified.' );
@@ -296,7 +296,7 @@ final class AcfAdapter {
 			if ( ! hash_equals( Fingerprint::make( $fields ), Fingerprint::make( $readback ) ) ) {
 				throw new RuntimeException( 'ACF update readback verification failed.' );
 			}
-		} catch ( \\Throwable $write_error ) {
+		} catch ( \Throwable $write_error ) {
 			try {
 				foreach ( $before as $field => $value ) {
 					update_field( (string) $field, $value, $target );
@@ -308,7 +308,7 @@ final class AcfAdapter {
 				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
 					throw new RuntimeException( 'ACF recovery fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'ACF update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'ACF update failed; original fields restored and independently verified.' );
