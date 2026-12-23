@@ -436,7 +436,9 @@ if (empty($groupRestored['restored']) || true !== ($groupRestored['readback_veri
     fwrite(STDERR, "ACF field-group delete rollback did not recreate and verify the original schema.\n");
     exit(1);
 }
-$finalDelete = $adapter->deleteFieldGroup($groupCreatedAgain['_rollback']['payload'], array('dry_run' => false, 'rollback_mode' => true));
+$cleanupRollback = $groupCreatedAgain['_rollback']['payload'];
+$cleanupRollback['expected_after_fingerprint'] = $groupRestored['fingerprint'];
+$finalDelete = $adapter->deleteFieldGroup($cleanupRollback, array('dry_run' => false, 'rollback_mode' => true));
 if (empty($finalDelete['restored']) || is_array(acf_get_field_group('group_landing123'))) {
     fwrite(STDERR, "ACF field-group fixture cleanup failed.\n");
     exit(1);
