@@ -45,6 +45,12 @@ $contains($runner, 'Central management writes require the exact fingerprint retu
 $contains($runner, '\'recovery_supported\'   => $recovery_supported', 'Runner does not report the recovery contract.');
 $contains($runner, '\'readback_verified\'    => $readback_verified', 'Runner does not report adapter readback verification.');
 $contains($runner, 'Nested batch, rollback or cleanup operations are not allowed.', 'Nested Runner controls must remain outside the generic management batch.');
+$contains($runner, "'custom_css.update', 'custom_css.patch'", 'Protected management preflight must explicitly admit only the approved CSS actions.');
+$contains($runner, "'custom_css.update' === ( $rollback['action'] ?? null )", 'CSS recovery lacks an independent restore inspection route.');
+$contains($runner, "'custom_css.inspect'", 'CSS recovery must read the restored state through the independent inspect action.');
+$contains($runner, "'recovery' => 'pending'", 'Protected writes must remain uncertified until recovery and health checks finish.');
+$contains($runner, "! $recovery_supported || ! $readback_verified || ! $this->management_health()", 'CSS management writes must require rollback evidence, verified readback and site health.');
+$contains($runner, "'preflight'     => true", 'CSS recovery checkpoint must be persisted before provider mutation.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
 $contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
