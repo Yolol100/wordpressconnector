@@ -152,14 +152,14 @@ final class YoastTemplateSettingsAdapter {
 			if ( $verified !== $after ) {
 				throw new RuntimeException( 'Yoast template readback mismatch.' );
 			}
-		} catch ( \\Throwable $write_error ) {
+		} catch ( \Throwable $write_error ) {
 			try {
 				update_option( 'wpseo_titles', $options );
 				$restored = $this->snapshot();
 				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
 					throw new RuntimeException( 'Yoast template recovery fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'Yoast template update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'Yoast template update failed; original options restored and independently verified.' );
@@ -214,14 +214,14 @@ final class YoastTemplateSettingsAdapter {
 				( is_string( $restored_fingerprint ) && ! hash_equals( $restored_fingerprint, Fingerprint::make( $restored ) ) ) ) {
 				throw new RuntimeException( 'Yoast template rollback readback mismatch.' );
 			}
-		} catch ( \\Throwable $restore_error ) {
+		} catch ( \Throwable $restore_error ) {
 			try {
 				update_option( 'wpseo_titles', $options );
 				$recovered = $this->snapshot();
 				if ( ! hash_equals( $expected, Fingerprint::make( $recovered ) ) ) {
 					throw new RuntimeException( 'Yoast template rollback compensation fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $compensation_error ) {
+			} catch ( \Throwable $compensation_error ) {
 				throw new RuntimeException( 'Yoast template rollback outcome is unknown; manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'Yoast template rollback failed; updated options restored and independently verified.' );
