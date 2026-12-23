@@ -97,7 +97,20 @@ try {
 // product-gallery target IDs before fetching or changing another post.
 function current_user_can($capability, ...$args): bool { return true; }
 function sanitize_key($value): string { return is_string($value) ? strtolower($value) : ''; }
-function get_post_thumbnail_id($id): int { return 0; }
+$GLOBALS['media_test_thumbnails'] = array(102 => 0);
+$GLOBALS['media_test_thumbnail_mode'] = 'save';
+function get_post_thumbnail_id($id): int { return (int) ($GLOBALS['media_test_thumbnails'][$id] ?? 0); }
+function set_post_thumbnail($id, $attachmentId): bool {
+    if ('reject' === $GLOBALS['media_test_thumbnail_mode']) { return false; }
+    if ('ignore' !== $GLOBALS['media_test_thumbnail_mode']) {
+        $GLOBALS['media_test_thumbnails'][$id] = $attachmentId;
+    }
+    return true;
+}
+function delete_post_thumbnail($id): bool {
+    $GLOBALS['media_test_thumbnails'][$id] = 0;
+    return true;
+}
 require_once $root . '/plugin/wordpressconnector/includes/Support/Json.php';
 require_once $root . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
 $badTargets = array(true, 102.5, '102junk', '1.02e2', ' 102', -102,
@@ -135,6 +148,51 @@ $rollbackPreview = $adapter->mediaAssign(array(
 if (($rollbackPreview['before'] ?? null) !== 0 || ($rollbackPreview['after'] ?? null) !== 0) {
     throw new RuntimeException('Featured-image rollback zero-ID contract regressed.');
 }
+
+$assignedFeatured = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
+), array('dry_run' => false));
+if (101 !== get_post_thumbnail_id(102)
+    || 101 !== ($assignedFeatured['after'] ?? null)
+    || true !== ($assignedFeatured['readback_verified'] ?? null)
+    || 'media.assign' !== ($assignedFeatured['_rollback']['action'] ?? null)
+    || 0 !== ($assignedFeatured['_rollback']['payload']['id'] ?? null)) {
+    throw new RuntimeException('Featured-image assignment did not return its verified original-state rollback snapshot.');
+}
+$restoredFeatured = $adapter->mediaAssign($assignedFeatured['_rollback']['payload'], array(
+    'dry_run' => false, 'rollback_mode' => true,
+));
+if (0 !== get_post_thumbnail_id(102) || true !== ($restoredFeatured['readback_verified'] ?? null)) {
+    throw new RuntimeException('Featured-image rollback did not independently restore the original assignment.');
+}
+$GLOBALS['media_test_thumbnail_mode'] = 'reject';
+try {
+    $adapter->mediaAssign(array(
+        'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
+    ), array('dry_run' => false));
+    throw new RuntimeException('Rejected featured-image write was accepted.');
+} catch (RuntimeException $error) {
+    if ('Could not assign featured image.' !== $error->getMessage()) { throw $error; }
+}
+if (0 !== get_post_thumbnail_id(102)) {
+    throw new RuntimeException('Rejected featured-image write changed the original assignment.');
+}
+$GLOBALS['media_test_thumbnail_mode'] = 'ignore';
+try {
+    $adapter->mediaAssign(array(
+        'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
+    ), array('dry_run' => false));
+    throw new RuntimeException('Ignored featured-image write was accepted.');
+} catch (RuntimeException $error) {
+    if ('Media assignment failed; original assignment was restored and independently verified.' !== $error->getMessage()) {
+        throw $error;
+    }
+}
+if (0 !== get_post_thumbnail_id(102)) {
+    throw new RuntimeException('Ignored featured-image write did not restore the original assignment.');
+}
+$GLOBALS['media_test_thumbnail_mode'] = 'save';
+
 
 
 // Exact media parent IDs must be checked before a dry-run or real write.
