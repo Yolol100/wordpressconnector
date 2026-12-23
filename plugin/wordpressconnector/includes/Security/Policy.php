@@ -35,6 +35,9 @@ final class Policy {
 		'woocommerce.product.update'       => 'woocommerce.product.update',
 		'media.update'                     => 'media.update',
 		'media.assign'                     => 'media.assign',
+		'gutenberg.patch'                  => 'gutenberg.replace',
+		'gutenberg.replace'                => 'gutenberg.replace',
+		'site_editor.template.update'      => 'site_editor.template.restore',
 	);
 
 	use PolicyMethods {
