@@ -107,7 +107,7 @@ if($preview['after']['page_title']!==$changes['page_title']||
     $GLOBALS['tps_options']['wpseo_titles']['title-page']!=='Old %%title%%')
     throw new RuntimeException('Dry-run changed state.');
 if (($preview['_rollback']['action'] ?? null) !== 'yoast.templates.restore'
-    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make($preview['after'])
+    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make($preview['after'])
     || ($preview['_rollback']['payload']['expected_restored_fingerprint'] ?? null) !== $before['fingerprint']
     || ($preview['_rollback']['payload']['fields'] ?? null) !== array_intersect_key($before['fields'], $changes)) {
     throw new RuntimeException('Yoast template pre-write recovery snapshot is incomplete.');
