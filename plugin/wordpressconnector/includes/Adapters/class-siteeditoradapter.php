@@ -161,8 +161,9 @@ final class SiteEditorAdapter {
 			$restored = ChainedFailure::create( 'Site Editor template update failed; original content was restored and independently verified.', $failure );
 			throw $restored;
 		}
-		$result['updated']   = true;
-		$result['after']     = array(
+		$result['updated']          = true;
+		$result['readback_verified'] = true;
+		$result['after']             = array(
 			'content_sha256' => $after['content_sha256'],
 			'modified'       => $after['modified'],
 		);
