@@ -73,7 +73,7 @@ $contains($yoastTemplates, "'expected_restored_fingerprint' => \$before_hash", '
 $contains($yoastTemplates, "'readback_verified'] = true", 'Yoast template writes must report verified provider readback.');
 $contains($yoastTemplates, 'Yoast template update outcome is unknown; recovery could not be independently verified.', 'Yoast template recovery must fail closed when compensation cannot be verified.');
 $contains($yoastTemplates, 'Yoast template update failed; original options restored and independently verified.', 'Yoast template recovery must distinguish verified restoration from unknown outcome.');
-$contains($runner, "'yoast.features.update' ), true )", 'Yoast feature updates must be admitted only through the verified recovery preflight.');
+$contains($runner, "'plugin.settings.update', 'yoast.features.update',", 'Yoast feature updates must be admitted only through the verified recovery preflight.');
 $contains($runner, "'yoast.features.restore' === ( \$rollback['action'] ?? null )", 'Yoast feature recovery must have an independent restore inspection route.');
 $contains($runner, "'yoast.features.inspect'", 'Yoast feature recovery must be independently read back through its inspect action.');
 $contains($runner, "'yoast.features.update' === \$action", 'Central Runner must recognize Yoast feature recovery failures.');
