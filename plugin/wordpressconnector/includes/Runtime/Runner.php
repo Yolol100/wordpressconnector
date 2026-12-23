@@ -884,7 +884,6 @@ final class Runner {
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
 				}
-				if ( 'yoast.update' === $action ) {
 				if ( in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) ) {
 					$event['recovery'] = isset( $restore_action, $restore_payload ) &&
 						$this->verify_management_restore_readback(
@@ -895,7 +894,7 @@ final class Runner {
 							$context
 						) && $this->management_health() ? 'restored' : 'unknown';
 				}
-
+				if ( 'yoast.update' === $action ) {
 					$event['recovery'] = 'unknown';
 					if ( isset( $restore_action, $restore_payload ) &&
 						'Yoast post update failed; original metadata restored and independently verified.' === $error->getMessage() ) {
