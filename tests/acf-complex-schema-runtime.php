@@ -27,6 +27,7 @@ $GLOBALS['acf_test_groups'] = array(
     ),
 );
 $GLOBALS['acf_test_fields'] = array();
+$GLOBALS['acf_test_values'] = array();
 $GLOBALS['acf_test_next_id'] = 1000;
 $GLOBALS['acf_test_fail_key'] = '';
 $GLOBALS['acf_value_calls'] = array();
@@ -51,11 +52,24 @@ function get_fields($target, $format = false): array
 function update_field($key, $value, $target): bool
 {
     $GLOBALS['acf_value_calls'][] = array('update_field', $target);
-    return empty($GLOBALS['acf_test_update_failure']);
+    if (! empty($GLOBALS['acf_test_update_failure'])) {
+        return false;
+    }
+    $targetKey = (string) $target;
+    if (! isset($GLOBALS['acf_test_values'][$targetKey])) {
+        $GLOBALS['acf_test_values'][$targetKey] = array();
+    }
+    $GLOBALS['acf_test_values'][$targetKey][(string) $key] = $value;
+    return true;
 }
 function delete_field($key, $target): bool
 {
     $GLOBALS['acf_value_calls'][] = array('delete_field', $target);
+    $targetKey = (string) $target;
+    unset($GLOBALS['acf_test_values'][$targetKey][(string) $key]);
+    if (isset($GLOBALS['acf_test_values'][$targetKey]) && array() === $GLOBALS['acf_test_values'][$targetKey]) {
+        unset($GLOBALS['acf_test_values'][$targetKey]);
+    }
     return true;
 }
 function esc_html($value): string
@@ -65,7 +79,8 @@ function esc_html($value): string
 function get_field($key, $target, $format = false)
 {
     $GLOBALS['acf_value_calls'][] = array('get_field', $target);
-    return null;
+    $targetKey = (string) $target;
+    return $GLOBALS['acf_test_values'][$targetKey][(string) $key] ?? null;
 }
 function wp_json_encode($value): string
 {
