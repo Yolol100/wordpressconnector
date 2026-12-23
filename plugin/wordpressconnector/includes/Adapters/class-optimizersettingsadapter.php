@@ -136,7 +136,7 @@ final class OptimizerSettingsAdapter {
 					'field'                      => $key,
 					'exists'                     => true,
 					'value'                      => $old[ $key ],
-					'expected_after_fingerprint' => Fingerprint::make( $after_raw ),
+					'expected_after_fingerprint' => Fingerprint::make( array_replace( $old, array( $key => $value ) ) ),
 				),
 			);
 			return $out;
