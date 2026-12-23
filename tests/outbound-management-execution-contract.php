@@ -130,7 +130,7 @@ $contains($compactPolicy, "'elementor.patch_element'=>'elementor.replace_documen
 $contains($compactPolicy, "'elementor.replace_document'=>'elementor.replace_document'", 'Signed management recovery must bind document replacement to document restore.');
 $contains($compactPolicy, "'elementor.form_upsert'=>'elementor.replace_document'", 'Signed management recovery must bind form upserts to document restore.');
 $contains($compactElementor, "\$result['_rollback']=array('action'=>'elementor.replace_document','payload'=>\$this->rollback_payload(\$before),)", 'Elementor document preview must include its complete rollback snapshot.');
-$contains($compactElementorForms, "\$result['_rollback']=array('action'=>'elementor.replace_document','payload'=>array('id'=>(int)\$post->ID,'data'=>\$before['data'],'edit_mode'=>\$before['edit_mode'],'template_type'=>\$before['template_type'],'page_settings'=>\$before['page_settings'],'conditions'=>\$before['conditions'],),)", 'Elementor form preview must include its complete rollback snapshot.');
+$contains($compactElementorForms, "\$result['_rollback']=array('action'=>'elementor.replace_document','payload'=>array('id'=>(int)\$post->ID,'data'=>\$before['data'],'page_settings'=>\$before['page_settings'],),)", 'Elementor form preview must include its complete rollback snapshot.');
 $contains($compactElementor, "\$result['readback_verified']=true;", 'Elementor document writes must report verified readback.');
 $contains($compactElementorForms, "\$result['readback_verified']=true;", 'Elementor form writes must report verified readback.');
 

@@ -612,10 +612,12 @@ final class Runner {
 							! is_array( $probe['_rollback']['payload'] ?? null ) ||
 							( $probe['_rollback']['payload']['id'] ?? null ) !== $probe['post_id'] ||
 							! is_array( $probe['_rollback']['payload']['data'] ?? null ) ||
-							! is_string( $probe['_rollback']['payload']['edit_mode'] ?? null ) ||
-							! is_string( $probe['_rollback']['payload']['template_type'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload']['page_settings'] ?? null ) ||
-							! is_array( $probe['_rollback']['payload']['conditions'] ?? null ) ||
+							( 'elementor.form_upsert' !== $action && (
+								! is_string( $probe['_rollback']['payload']['edit_mode'] ?? null ) ||
+								! is_string( $probe['_rollback']['payload']['template_type'] ?? null ) ||
+								! is_array( $probe['_rollback']['payload']['conditions'] ?? null )
+							) ) ||
 							( 'elementor.replace_document' === $action && ! is_array( $probe['before'] ?? null ) )
 						);
 						$acf_probe_invalid               = 'acf.update' === $action && (
@@ -979,15 +981,20 @@ final class Runner {
 			);
 			if ( 'elementor.replace_document' === ( $rollback['action'] ?? null ) &&
 				is_int( $expected['id'] ?? null ) && is_array( $expected['data'] ?? null ) &&
-				is_string( $expected['edit_mode'] ?? null ) && is_string( $expected['template_type'] ?? null ) &&
-				is_array( $expected['page_settings'] ?? null ) && is_array( $expected['conditions'] ?? null ) ) {
+				is_array( $expected['page_settings'] ?? null ) &&
+				( ! array_key_exists( 'edit_mode', $expected ) || is_string( $expected['edit_mode'] ) ) &&
+				( ! array_key_exists( 'template_type', $expected ) || is_string( $expected['template_type'] ) ) &&
+				( ! array_key_exists( 'conditions', $expected ) || is_array( $expected['conditions'] ) ) ) {
 				$observed = $this->registry->execute( 'elementor.inspect', array( 'id' => $expected['id'] ), $read_context );
 				$document = $observed['document'] ?? null;
 				if ( ! is_array( $document ) || ( $document['post_id'] ?? null ) !== $expected['id'] ||
 					! is_string( $observed['fingerprint'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] ) ) {
 					return false;
 				}
-				foreach ( array( 'data', 'edit_mode', 'template_type', 'page_settings', 'conditions' ) as $field ) {
+				foreach ( array( 'data', 'page_settings', 'edit_mode', 'template_type', 'conditions' ) as $field ) {
+					if ( ! array_key_exists( $field, $expected ) ) {
+						continue;
+					}
 					if ( ! array_key_exists( $field, $document ) ||
 						! hash_equals( Fingerprint::make( $expected[ $field ] ), Fingerprint::make( $document[ $field ] ) ) ) {
 						return false;

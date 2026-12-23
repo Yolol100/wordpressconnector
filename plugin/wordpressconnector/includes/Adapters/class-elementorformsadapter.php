@@ -245,10 +245,7 @@ final class ElementorFormsAdapter {
 			'payload' => array(
 				'id'            => (int) $post->ID,
 				'data'          => $before['data'],
-				'edit_mode'     => $before['edit_mode'],
-				'template_type' => $before['template_type'],
 				'page_settings' => $before['page_settings'],
-				'conditions'    => $before['conditions'],
 			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
