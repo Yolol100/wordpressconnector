@@ -11,8 +11,8 @@ namespace {
     require_once $root . '/plugin/wordpressconnector/includes/Adapters/class-siteeditoradapter.php';
 
     $GLOBALS['site_editor_test'] = array(
-        'admin' => true, 'post' => true, 'rest_calls' => 0,
-        'allow_rest' => true, 'normalize_write' => false, 'failure_post' => false,
+        'admin' => true, 'post' => true, 'rest_calls' => 0, 'post_calls' => 0,
+        'allow_rest' => true, 'normalize_write' => false, 'normalize_once' => false, 'failure_post' => false,
         'record' => array('id' => 'testtheme//header', 'theme' => 'testtheme',
             'wp_id' => 44, 'slug' => 'header', 'title' => array('raw' => 'Header'),
             'source' => 'custom', 'modified' => '2026-10-18T10:00:00',
@@ -76,6 +76,7 @@ namespace {
             return new WP_REST_Response(array('code' => 'rest_no_route'), 404);
         }
         if ('POST' === $request->get_method()) {
+            ++$GLOBALS['site_editor_test']['post_calls'];
             if ($GLOBALS['site_editor_test']['failure_post']) {
                 return new WP_REST_Response(array('code' => 'rest_forbidden'), 403);
             }
@@ -153,7 +154,7 @@ namespace {
 
     // A rejected Core write is pre-confirmation: preserve its exact error and do not retry.
     $GLOBALS['site_editor_test']['failure_post'] = true;
-    $calls = $GLOBALS['site_editor_test']['rest_calls'];
+    $post_calls = $GLOBALS['site_editor_test']['post_calls'];
     try {
         $adapter->update($request, array('dry_run' => false));
         throw new RuntimeException('Rejected Site Editor write was accepted.');
@@ -161,7 +162,7 @@ namespace {
         $assert('Native WordPress Site Editor API denied or could not complete the request.' === $error->getMessage(),
             'Pre-confirmation Site Editor provider errors must retain their exact message.');
     }
-    $assert($GLOBALS['site_editor_test']['rest_calls'] === $calls + 1
+    $assert($GLOBALS['site_editor_test']['post_calls'] === $post_calls + 1
         && $GLOBALS['site_editor_test']['record']['content']['raw'] === $before['content'],
         'Pre-confirmation Site Editor failure must not trigger a recovery write.');
     $GLOBALS['site_editor_test']['failure_post'] = false;
