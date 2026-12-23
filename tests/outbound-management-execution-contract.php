@@ -248,6 +248,10 @@ $contains($policy, 'MANAGEMENT_EXECUTION_DOMAINS', 'Domain-scoped action policy 
 $contains($policy, 'MANAGEMENT_EXECUTION_SENSITIVE_SCOPE', 'Sensitive action scope is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SYSTEM_SCOPE', 'System-update scope is missing.');
 $contains($execution, 'managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)', 'Execution queue is not pinned to the approved staging origin.');
+$contains($execution, 'managementExecutionTargetAllowed(env,siteUrl)', 'Every execution origin must pass the exact configured target gate.');
+$contains($execution, 'managementExplicitApprovalRequired(env,siteUrl)', 'Only the exact previous shared origin may use its explicit approval gate.');
+$contains($read('central-mcp/src/management-site-consent.mjs'), "s.manual_write_binding_epoch=b.id||':'||g.epoch", 'Shared-site writes require the matching manually approved binding and epoch.');
+$contains($read('central-mcp/staging-config.mjs'), "extra!==EXISTING_SHARED_STAGING_ORIGIN", 'Shared compatibility must reject any other configured origin.');
 $contains($execution, "state='dispatched'", 'Durable execution lease state is missing.');
 $contains($execution, "Dispatch deadline expired; reconcile before retry", 'Ambiguous jobs are not marked unknown before retry.');
 $contains($resource, "wordpress_management_'+domain.key+'_preview", 'Domain preview MCP tools are missing.');

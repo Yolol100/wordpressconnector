@@ -3,7 +3,7 @@ import {managementEnvironment} from './management-environment.mjs';
 // ChatGPT never sends a native action directly to WordPress: the resource validates
 // domain scopes and grants, encrypts a bounded intent, then signs a one-use job for
 // the WordPress cron Runner. Unknown writes are never re-leased or retried.
-import {managementExecutionTargets,managementExecutionTargetAllowed} from '../staging-config.mjs';
+import {managementExecutionTargets,managementExecutionTargetAllowed,managementExecutionOriginAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
 import {managementWriteGrantedSql} from './management-site-consent.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
@@ -70,7 +70,8 @@ function scopeChallenge(env,scopes){
   _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',managementEnvironment(env).resource).href+'", error="insufficient_scope", scope="'+required+'"']}};
 }
 async function selected(env,actor,siteUrl,domainKey,mode,operations){
- if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,siteUrl)||!record(actor)||actor.tenantId!==managementEnvironment(env).tenant)throw deny();
+ if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,siteUrl)||
+  (!managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&!managementExplicitApprovalRequired(env,siteUrl))||!record(actor)||actor.tenantId!==managementEnvironment(env).tenant)throw deny();
  assertReadPrincipal(actor);
  const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
  if(!domain)throw deny();
