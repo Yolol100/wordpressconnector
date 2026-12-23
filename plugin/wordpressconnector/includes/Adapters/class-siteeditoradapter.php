@@ -94,6 +94,7 @@ final class SiteEditorAdapter {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 * @throws \Throwable If the underlying Site Editor provider fails.
 	 */
 	public function update( array $payload, array $context ): array {
 		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_before_fingerprint' ) );
