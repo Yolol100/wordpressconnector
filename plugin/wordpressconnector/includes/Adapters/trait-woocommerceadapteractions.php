@@ -279,23 +279,20 @@ trait WooCommerceAdapterActions {
 
 		Fingerprint::assert_prewrite_state( $before, $context );
 
-		try {
-			$this->apply_product( $product, $payload );
-			$saved_id = $product->save();
-			if ( $id !== $saved_id || $id !== $product->get_id() ) {
-				throw new RuntimeException( 'WooCommerce product save failed.' );
-			}
-			$saved = wc_get_product( $id );
-			if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $before['type'] !== $saved->get_type() ) {
-				throw new RuntimeException( 'Updated WooCommerce product identity could not be verified.' );
-			}
-			$result['after']             = $this->product_snapshot( $saved );
-			$result['fingerprint']       = Fingerprint::make( $result['after'] );
-			$result['readback_verified'] = hash_equals( Fingerprint::make( $after ), $result['fingerprint'] );
-			if ( ! $result['readback_verified'] ) {
-				throw new RuntimeException( 'WooCommerce product update readback did not match the requested state.' );
-			}
-		} catch ( \Throwable $write_error ) {
+		$this->apply_product( $product, $payload );
+		$saved_id = $product->save();
+		if ( $id !== $saved_id || $id !== $product->get_id() ) {
+			throw new RuntimeException( 'WooCommerce product save failed.' );
+		}
+		$saved = wc_get_product( $id );
+		if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $before['type'] !== $saved->get_type() ) {
+			throw new RuntimeException( 'Updated WooCommerce product identity could not be verified.' );
+		}
+		$result['after']             = $this->product_snapshot( $saved );
+		$result['fingerprint']       = Fingerprint::make( $result['after'] );
+		$result['readback_verified'] = hash_equals( Fingerprint::make( $after ), $result['fingerprint'] );
+		if ( ! $result['readback_verified'] ) {
+			$write_error = new RuntimeException( 'WooCommerce product update readback did not match the requested state.' );
 			try {
 				$this->apply_product( $product, $before );
 				$restored_id = $product->save();
