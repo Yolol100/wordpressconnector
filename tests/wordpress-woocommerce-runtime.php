@@ -84,7 +84,7 @@ try {
     $stockPreview = $crudAdapter->productUpdate(array(
         'id' => (string) $crudId, 'stock_quantity' => 3,
     ), array('dry_run' => true));
-    if (8 !== ($stockPreview['_rollback']['payload']['stock_quantity'] ?? null)
+    if (8.0 !== (float) ($stockPreview['_rollback']['payload']['stock_quantity'] ?? null)
         || true !== ($stockPreview['_rollback']['payload']['manage_stock'] ?? null)) {
         throw new RuntimeException('WooCommerce stock dry-run did not include the exact original stock snapshot.');
     }
@@ -95,7 +95,7 @@ try {
     if (!$freshProduct instanceof WC_Product_Simple || $crudId !== ($updated['after']['id'] ?? null)
         || 'simple' !== ($updated['after']['type'] ?? null)
         || 'Connector identity updated' !== $freshProduct->get_name()
-        || 3 !== $freshProduct->get_stock_quantity()
+        || 3.0 !== (float) $freshProduct->get_stock_quantity()
         || true !== ($updated['readback_verified'] ?? false)) {
         throw new RuntimeException('Native WooCommerce product and stock update readback failed.');
     }
@@ -103,7 +103,7 @@ try {
     $freshProduct = wc_get_product($crudId);
     if (!$freshProduct instanceof WC_Product_Simple || $crudId !== ($restoredProduct['after']['id'] ?? null)
         || 'Connector identity fixture' !== $freshProduct->get_name()
-        || 8 !== $freshProduct->get_stock_quantity()
+        || 8.0 !== (float) $freshProduct->get_stock_quantity()
         || true !== ($restoredProduct['readback_verified'] ?? false)) {
         throw new RuntimeException('Native WooCommerce product and stock rollback failed.');
     }
