@@ -285,10 +285,14 @@ final class GutenbergAdapter {
 			Fingerprint::assert_prewrite_state( parse_blocks( $before_content ), $context );
 		}
 		$this->persist_content( $post_id, $content );
+		$observed_content = null;
 		try {
 			$actual = get_post( $post_id );
-			if ( $actual instanceof \WP_Post && $post_id === (int) $actual->ID && $content === (string) $actual->post_content ) {
-				return;
+			if ( $actual instanceof \WP_Post && $post_id === (int) $actual->ID ) {
+				$observed_content = (string) $actual->post_content;
+				if ( $content === $observed_content ) {
+					return;
+				}
 			}
 			if ( $rollback_mode ) {
 				throw new RuntimeException( 'Gutenberg rollback readback failed.' );
@@ -301,6 +305,11 @@ final class GutenbergAdapter {
 			$write_error = $readback_error;
 		}
 		try {
+			$current = get_post( $post_id );
+			if ( ! $current instanceof \WP_Post || $post_id !== (int) $current->ID ||
+				( null !== $observed_content && $observed_content !== (string) $current->post_content ) ) {
+				throw new RuntimeException( 'Gutenberg document changed before recovery; restore refused.' );
+			}
 			$this->persist_content( $post_id, $before_content );
 			$restored = get_post( $post_id );
 			if ( ! $restored instanceof \WP_Post || $post_id !== (int) $restored->ID ||
