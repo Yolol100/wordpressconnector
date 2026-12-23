@@ -74,7 +74,7 @@ $allowlist_end   = false === $allowlist_start ? false : strpos($runner, "), true
 $allowlist       = false === $allowlist_end ? '' : substr($runner, $allowlist_start, $allowlist_end - $allowlist_start);
 $contains($allowlist, "'yoast.update'", 'Per-post Yoast update must be explicitly admitted by the central recovery allowlist.');
 $contains($runner, "'yoast.update' === \$action", 'Runner must capture per-post Yoast rollback state before execution.');
-$contains($runner, "\$yoast_post_probe_invalid        = 'yoast.update' === \$action", 'Yoast post preflight must validate the complete recovery snapshot.');
+$contains($runner, "\$yoast_post_probe_invalid          = 'yoast.update' === \$action", 'Yoast post preflight must validate the complete recovery snapshot.');
 $contains($runner, "'yoast.update' === \$action ? false", 'Yoast post preflight must bypass the unrelated CSS snapshot branch.');
 $contains($runner, "'yoast.update' === ( \$rollback['action'] ?? null )", 'Yoast post recovery must use an independent inspect and fingerprint check.');
 $contains($runner, "'yoast.inspect'", 'Per-post Yoast recovery must be independently read back through inspect.');
@@ -86,7 +86,7 @@ $contains($yoastAdapter, 'Yoast post update outcome is unknown; recovery could n
 $contains($securityPolicy, "'yoast.update'                     => 'yoast.update'", 'Signed management recovery must bind Yoast post writes to their exact rollback handler.');
 $contains($runner, "acf(?=\\.update", 'ACF field writes must be classified as protected management writes.');
 $contains($allowlist, "'acf.update'", 'ACF field updates must be explicitly admitted by the central recovery allowlist.');
-$contains($runner, "\$acf_probe_invalid               = 'acf.update' === \$action", 'ACF preflight must validate the full field recovery snapshot.');
+$contains($runner, "\$acf_probe_invalid                 = 'acf.update' === \$action", 'ACF preflight must validate the full field recovery snapshot.');
 $contains($runner, "'acf.update' === \$action ? false", 'ACF preflight must bypass the unrelated CSS snapshot branch.');
 $contains($runner, "'acf.update' === ( \$rollback['action'] ?? null )", 'ACF recovery must use an independent field readback and fingerprint check.');
 $contains($runner, "'acf.get'", 'ACF recovery must independently read back field values.');
@@ -104,8 +104,8 @@ $contains($securityPolicy, "'acf.update'                       => 'acf.update'",
 $contains($runner, "acf(?=\\.update|\\.schema\\.(create_field_group|delete_field_group))", 'Only approved ACF field and field-group mutations may enter protected management recovery.');
 $contains($allowlist, "'acf.schema.create_field_group'", 'ACF field-group creation must be admitted by exact central recovery allowlist membership.');
 $contains($allowlist, "'acf.schema.delete_field_group'", 'ACF field-group deletion must be admitted by exact central recovery allowlist membership.');
-$contains($runner, "\$acf_schema_create_probe_invalid = 'acf.schema.create_field_group' === \$action", 'ACF field-group creation preflight must validate the recovery snapshot.');
-$contains($runner, "\$acf_schema_delete_probe_invalid = 'acf.schema.delete_field_group' === \$action", 'ACF field-group deletion preflight must validate the recovery snapshot.');
+$contains($runner, "\$acf_schema_create_probe_invalid   = 'acf.schema.create_field_group' === \$action", 'ACF field-group creation preflight must validate the recovery snapshot.');
+$contains($runner, "\$acf_schema_delete_probe_invalid   = 'acf.schema.delete_field_group' === \$action", 'ACF field-group deletion preflight must validate the recovery snapshot.');
 $contains($runner, "0 === strpos( \$action, 'acf.schema.' ) ? false", 'ACF schema actions must bypass unrelated CSS snapshot validation.');
 $contains($runner, "'acf.schema.create_field_group' === \$action || 'acf.schema.delete_field_group' === \$action", 'Runner must capture field-group recovery snapshots before writes.');
 $contains($runner, "'acf.schema.delete_field_group' === ( \$rollback['action'] ?? null )", 'ACF create recovery must independently verify group absence.');

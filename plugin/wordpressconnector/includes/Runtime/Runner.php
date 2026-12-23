@@ -566,14 +566,14 @@ final class Runner {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                           = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
-						$plugin_settings_probe_invalid   = 'plugin.settings.update' === $action && (
+						$plugin_settings_probe_invalid     = 'plugin.settings.update' === $action && (
 							! is_string( $probe['plugin'] ?? null ) || ! in_array( $probe['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'plugin.settings.update' !== ( $probe['_rollback']['action'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload']['fields'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_features_probe_invalid    = 'yoast.features.update' === $action && (
+						$yoast_features_probe_invalid      = 'yoast.features.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.features.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -581,7 +581,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_templates_probe_invalid   = 'yoast.templates.update' === $action && (
+						$yoast_templates_probe_invalid     = 'yoast.templates.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.templates.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -589,7 +589,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$acf_schema_create_probe_invalid = 'acf.schema.create_field_group' === $action && (
+						$acf_schema_create_probe_invalid   = 'acf.schema.create_field_group' === $action && (
 							! is_array( $probe['requested_schema']['group'] ?? null ) || ! is_array( $probe['requested_schema']['fields'] ?? null ) ||
 							! is_string( $probe['group_key'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'acf.schema.delete_field_group' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -597,7 +597,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$acf_schema_delete_probe_invalid = 'acf.schema.delete_field_group' === $action && (
+						$acf_schema_delete_probe_invalid   = 'acf.schema.delete_field_group' === $action && (
 							! is_string( $probe['group_key'] ?? null ) || ! is_array( $probe['before'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'acf.schema.create_field_group' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -606,7 +606,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$elementor_probe_invalid         = in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) && (
+						$elementor_probe_invalid           = in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'elementor.replace_document' !== ( $probe['_rollback']['action'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload'] ?? null ) ||
@@ -633,7 +633,7 @@ final class Runner {
 							! is_string( $probe['before']['stock_status'] ?? null ) ||
 							! is_string( $probe['before']['backorders'] ?? null )
 						);
-						$acf_probe_invalid               = 'acf.update' === $action && (
+						$acf_probe_invalid                 = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
@@ -643,7 +643,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_post_probe_invalid        = 'yoast.update' === $action && (
+						$yoast_post_probe_invalid          = 'yoast.update' === $action && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.update' !== ( $probe['_rollback']['action'] ?? null ) ||
