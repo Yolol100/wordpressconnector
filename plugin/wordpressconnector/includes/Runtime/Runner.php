@@ -651,10 +651,7 @@ final class Runner {
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							( 'product_gallery' === ( $operation['payload']['target_type'] ?? null )
 								? ( ! is_array( $probe['before'] ) || ! is_array( $probe['after'] ) || ( ! is_int( $operation['payload']['target_id'] ?? null ) && ! is_string( $operation['payload']['target_id'] ?? null ) ) )
-								: ( ! is_array( $probe['before'] ) || ! is_array( $probe['after'] ) ||
-									( 'featured_image' === $operation['payload']['target_type']
-										? ( ! is_int( $probe['before']['attachment_id'] ?? null ) || ! is_int( $probe['after']['attachment_id'] ?? null ) )
-										: ( ! is_int( $probe['before']['value'] ?? null ) || ! is_int( $probe['after']['value'] ?? null ) ) ) ||
+								: ( ! is_int( $probe['before'] ) || ! is_int( $probe['after'] ) ||
 									( in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery' ), true ) && ( ! is_int( $operation['payload']['target_id'] ?? null ) && ! is_string( $operation['payload']['target_id'] ?? null ) ) ) ) )
 						);
 						$acf_probe_invalid                 = 'acf.update' === $action && (
@@ -723,7 +720,7 @@ final class Runner {
 							$restore_payload = array(
 								'id'                             => 'product_gallery' === $target_type ? 0 : $probe['before'],
 								'target_type'                    => $target_type,
-								'expected_restored_fingerprint' => Fingerprint::make( $probe['before'] ),
+								'expected_restored_fingerprint' => Fingerprint::make( 'featured_image' === $target_type ? array( 'attachment_id' => $probe['before'] ) : ( in_array( $target_type, array( 'custom_logo', 'site_icon' ), true ) ? array( 'value' => $probe['before'] ) : $probe['before'] ) ),
 							);
 							if ( in_array( $target_type, array( 'featured_image', 'product_gallery' ), true ) ) {
 								$restore_payload['target_id'] = (int) $operation['payload']['target_id'];
@@ -1114,7 +1111,7 @@ final class Runner {
 					$post     = $observed['post'] ?? null;
 					return is_array( $post ) && ( $post['featured_media'] ?? null ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( array( 'attachment_id' => (int) $post['featured_media'] ) ) ) &&
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) $post['featured_media'] ) ) &&
 						is_string( $observed['fingerprint'] ?? null ) && preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
 				}
 				if ( 'product_gallery' === $target_type && is_int( $expected['target_id'] ?? null ) && is_array( $expected['gallery_image_ids'] ?? null ) ) {
@@ -1130,13 +1127,13 @@ final class Runner {
 					$observed = $this->registry->execute( 'theme_mod.get', array( 'name' => 'custom_logo' ), $read_context );
 					return (int) ( $observed['value'] ?? 0 ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( array( 'value' => (int) ( $observed['value'] ?? 0 ) ) ) );
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) ( $observed['value'] ?? 0 ) ) );
 				}
 				if ( 'site_icon' === $target_type && is_int( $expected['id'] ?? null ) ) {
 					$observed = $this->registry->execute( 'option.get', array( 'name' => 'site_icon' ), $read_context );
 					return (int) ( $observed['value'] ?? 0 ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( array( 'value' => (int) ( $observed['value'] ?? 0 ) ) ) );
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) ( $observed['value'] ?? 0 ) ) );
 				}
 			}
 			if ( 'woocommerce.product.update' === ( $rollback['action'] ?? null ) &&
