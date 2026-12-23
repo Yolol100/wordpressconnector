@@ -1110,6 +1110,8 @@ final class Runner {
 					$observed = $this->registry->execute( 'post.get', array( 'id' => $expected['target_id'] ), $read_context );
 					$post     = $observed['post'] ?? null;
 					return is_array( $post ) && ( $post['featured_media'] ?? null ) === $expected['id'] &&
+						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( $post['featured_media'] ) ) &&
 						is_string( $observed['fingerprint'] ?? null ) && preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
 				}
 				if ( 'product_gallery' === $target_type && is_int( $expected['target_id'] ?? null ) && is_array( $expected['gallery_image_ids'] ?? null ) ) {
@@ -1117,15 +1119,21 @@ final class Runner {
 					$product  = $observed['product'] ?? null;
 					return is_array( $product ) && ( $product['id'] ?? null ) === $expected['target_id'] &&
 						array_map( 'intval', $product['gallery_image_ids'] ?? array() ) === $expected['gallery_image_ids'] &&
+						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( $product['gallery_image_ids'] ?? array() ) ) &&
 						is_string( $observed['fingerprint'] ?? null ) && preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
 				}
 				if ( 'custom_logo' === $target_type && is_int( $expected['id'] ?? null ) ) {
 					$observed = $this->registry->execute( 'theme_mod.get', array( 'name' => 'custom_logo' ), $read_context );
-					return ( $observed['value'] ?? null ) === $expected['id'];
+					return ( $observed['value'] ?? null ) === $expected['id'] &&
+						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( $observed['value'] ) );
 				}
 				if ( 'site_icon' === $target_type && is_int( $expected['id'] ?? null ) ) {
 					$observed = $this->registry->execute( 'option.get', array( 'name' => 'site_icon' ), $read_context );
-					return ( $observed['value'] ?? null ) === $expected['id'];
+					return ( $observed['value'] ?? null ) === $expected['id'] &&
+						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( $observed['value'] ) );
 				}
 			}
 			if ( 'woocommerce.product.update' === ( $rollback['action'] ?? null ) &&
