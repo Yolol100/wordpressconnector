@@ -99,6 +99,58 @@ function current_user_can($capability, ...$args): bool { return true; }
 function sanitize_key($value): string { return is_string($value) ? strtolower($value) : ''; }
 $GLOBALS['media_test_thumbnails'] = array(102 => 0);
 $GLOBALS['media_test_thumbnail_mode'] = 'save';
+
+$logoPreview = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'custom_logo',
+), array('dry_run' => true));
+if (($logoPreview['before'] ?? null) !== array('value' => 0)
+    || ($logoPreview['after'] ?? null) !== array('value' => 101)
+    || ($logoPreview['_current_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0))) {
+    throw new RuntimeException('Custom-logo dry-run must expose the wrapped scalar snapshot and fingerprint.');
+}
+$logoWrite = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'custom_logo',
+), array(
+    'dry_run' => false,
+    'expected_prewrite_fingerprint' => \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0)),
+));
+if (101 !== get_theme_mod('custom_logo', 0)
+    || ($logoWrite['after'] ?? null) !== array('value' => 101)
+    || true !== ($logoWrite['readback_verified'] ?? null)) {
+    throw new RuntimeException('Custom-logo assignment must write and verify the wrapped state.');
+}
+$logoRestore = $adapter->mediaAssign($logoWrite['_rollback']['payload'], array(
+    'dry_run' => false, 'rollback_mode' => true,
+));
+if (0 !== get_theme_mod('custom_logo', 0) || true !== ($logoRestore['readback_verified'] ?? null)) {
+    throw new RuntimeException('Custom-logo rollback must restore the original wrapped state.');
+}
+$iconPreview = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'site_icon',
+), array('dry_run' => true));
+if (($iconPreview['before'] ?? null) !== array('value' => 0)
+    || ($iconPreview['after'] ?? null) !== array('value' => 101)
+    || ($iconPreview['_current_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0))) {
+    throw new RuntimeException('Site-icon dry-run must expose the wrapped scalar snapshot and fingerprint.');
+}
+$iconWrite = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'site_icon',
+), array(
+    'dry_run' => false,
+    'expected_prewrite_fingerprint' => \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make(array('value' => 0)),
+));
+if (101 !== get_option('site_icon', 0)
+    || ($iconWrite['after'] ?? null) !== array('value' => 101)
+    || true !== ($iconWrite['readback_verified'] ?? null)) {
+    throw new RuntimeException('Site-icon assignment must write and verify the wrapped state.');
+}
+$iconRestore = $adapter->mediaAssign($iconWrite['_rollback']['payload'], array(
+    'dry_run' => false, 'rollback_mode' => true,
+));
+if (0 !== get_option('site_icon', 0) || true !== ($iconRestore['readback_verified'] ?? null)) {
+    throw new RuntimeException('Site-icon rollback must restore the original wrapped state.');
+}
+
 function get_post_thumbnail_id($id): int { return (int) ($GLOBALS['media_test_thumbnails'][$id] ?? 0); }
 function set_post_thumbnail($id, $attachmentId): bool {
     if ('reject' === $GLOBALS['media_test_thumbnail_mode']) { return false; }
@@ -110,6 +162,22 @@ function set_post_thumbnail($id, $attachmentId): bool {
 function delete_post_thumbnail($id): bool {
     $GLOBALS['media_test_thumbnails'][$id] = 0;
     return true;
+}
+$GLOBALS['media_test_theme_mods'] = array('custom_logo' => 0);
+$GLOBALS['media_test_options'] = array('site_icon' => 0);
+function get_theme_mod($name, $default = false) {
+    return $GLOBALS['media_test_theme_mods'][$name] ?? $default;
+}
+function set_theme_mod($name, $value) {
+    $GLOBALS['media_test_theme_mods'][$name] = $value;
+}
+function get_option($name, $default = false) {
+    return $GLOBALS['media_test_options'][$name] ?? $default;
+}
+function update_option($name, $value, $autoload = null): bool {
+    $before = $GLOBALS['media_test_options'][$name] ?? null;
+    $GLOBALS['media_test_options'][$name] = $value;
+    return $before !== $value;
 }
 require_once $root . '/plugin/wordpressconnector/includes/Support/Json.php';
 require_once $root . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
