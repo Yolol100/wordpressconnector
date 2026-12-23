@@ -293,10 +293,13 @@ function wp_update_post($fields, $return_error = false) {
     }
     return $GLOBALS['media_test_update_result'];
 }
+$GLOBALS['media_test_meta_mode'] = 'save';
 function update_post_meta($id, $key, $value) {
     ++$GLOBALS['media_test_alt_calls'];
     $before = $GLOBALS['media_test_meta'][$id][$key] ?? '';
-    $GLOBALS['media_test_meta'][$id][$key] = $value;
+    if ('ignore' !== $GLOBALS['media_test_meta_mode']) {
+        $GLOBALS['media_test_meta'][$id][$key] = $value;
+    }
     return $before === $value ? false : 1;
 }
 $GLOBALS['media_test_update_calls'] = 0;
@@ -324,5 +327,21 @@ if (1 !== $GLOBALS['media_test_alt_calls'] || ($updated['_rollback']['action'] ?
     || 'New alt' !== ($updated['after']['alt'] ?? null)) {
     throw new RuntimeException('Successful native media update no longer preserves verified readback and rollback contract.');
 }
+
+$GLOBALS['media_test_meta_mode'] = 'ignore';
+try {
+    $adapter->mediaUpdate(array('id'=>101, 'title'=>'Partially changed title', 'alt'=>'Ignored alt'), array('dry_run'=>false));
+    throw new RuntimeException('Silently ignored media alt-text write was accepted.');
+} catch (RuntimeException $error) {
+    if ('Media update failed; original attachment metadata was restored and independently verified.' !== $error->getMessage()) {
+        throw $error;
+    }
+}
+if ('New title' !== get_post(101)->post_title
+    || 'New alt' !== get_post_meta(101, '_wp_attachment_image_alt', true)) {
+    throw new RuntimeException('Media metadata mismatch did not restore the original attachment snapshot.');
+}
+$GLOBALS['media_test_meta_mode'] = 'save';
+
 
 echo "Media assignment, guarded rollback and rename safety contract OK\n";
