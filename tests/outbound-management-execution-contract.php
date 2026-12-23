@@ -57,9 +57,9 @@ $contains($pluginSettings, "'expected_restored_fingerprint' => $before_hash", 'P
 $contains($pluginSettings, "'readback_verified'] = true", 'Plugin settings writes must report verified provider readback.');
 $contains($pluginSettings, 'Plugin settings update outcome is unknown; recovery could not be independently verified.', 'Plugin settings must fail closed when compensation cannot be verified.');
 $contains($pluginSettings, 'Plugin settings update failed; the original settings were restored and independently verified.', 'Plugin settings must distinguish verified recovery from an unknown outcome.');
-$contains($runner, "'plugin.settings.update' === ( $rollback['action'] ?? null )", 'Runner must independently inspect plugin settings after restoration.');
+$contains($runner, "'plugin.settings.update' === ( \$rollback['action'] ?? null )", 'Runner must independently inspect plugin settings after restoration.');
 $contains($runner, "Plugin settings update failed; the original settings were restored and independently verified.", 'Runner must run health verification after plugin settings compensation.');
-$contains($runner, "'plugin.settings.update' === $action", 'Central Runner must recognize the plugin settings recovery contract.');
+$contains($runner, "'plugin.settings.update' === \$action", 'Central Runner must recognize the plugin settings recovery contract.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
 $contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
