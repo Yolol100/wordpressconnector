@@ -29,6 +29,7 @@ $yoastFeatures = $read('plugin/wordpressconnector/includes/Adapters/class-yoastf
 $yoastTemplates = $read('plugin/wordpressconnector/includes/Adapters/class-yoasttemplatesettingsadapter.php');
 $yoastAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-yoastadapter.php');
 $securityPolicy = $read('plugin/wordpressconnector/includes/Security/Policy.php');
+$acfAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-acfadapter.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
@@ -82,6 +83,18 @@ $contains($yoastAdapter, "'readback_verified'] = true", 'Per-post Yoast writes m
 $contains($yoastAdapter, "if ( ! empty( \$context['rollback_mode'] ) )", 'Per-post Yoast update action must support the guarded rollback mode.');
 $contains($yoastAdapter, 'Yoast post update outcome is unknown; recovery could not be independently verified.', 'Per-post Yoast recovery must fail closed when compensation cannot be verified.');
 $contains($securityPolicy, "'yoast.update'                     => 'yoast.update'", 'Signed management recovery must bind Yoast post writes to their exact rollback handler.');
+$contains($runner, "acf\\.update", 'ACF field writes must be classified as protected management writes.');
+$contains($allowlist, "'acf.update'", 'ACF field updates must be explicitly admitted by the central recovery allowlist.');
+$contains($runner, "\$acf_probe_invalid = 'acf.update' === \$action", 'ACF preflight must validate the full field recovery snapshot.');
+$contains($runner, "'acf.update' === \$action ? false", 'ACF preflight must bypass the unrelated CSS snapshot branch.');
+$contains($runner, "'acf.update' === ( \$rollback['action'] ?? null )", 'ACF recovery must use an independent field readback and fingerprint check.');
+$contains($runner, "'acf.get'", 'ACF recovery must independently read back field values.');
+$contains($runner, "ACF update failed; original fields restored and independently verified.", 'Runner must verify and health-check failed ACF field writes.');
+$contains($acfAdapter, "'expected_restored_fingerprint' => $before_hash", 'ACF rollback must retain the exact original-state fingerprint.');
+$contains($acfAdapter, "'readback_verified'] = true", 'ACF writes must report verified field readback.');
+$contains($acfAdapter, "if ( ! empty( \$context['rollback_mode'] ) )", 'ACF update must support the guarded rollback mode.');
+$contains($acfAdapter, 'ACF update outcome is unknown; recovery could not be independently verified.', 'ACF recovery must fail closed when compensation cannot be verified.');
+$contains($securityPolicy, "'acf.update'                        => 'acf.update'", 'Signed management recovery must bind ACF field updates to their exact rollback handler.');
 $contains($runner, "'yoast.features.update', 'yoast.templates.update',", 'Yoast template updates must be admitted only through verified recovery preflight.');
 $contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
