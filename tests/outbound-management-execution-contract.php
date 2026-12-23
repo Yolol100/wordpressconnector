@@ -65,6 +65,7 @@ $contains($runner, "'plugin.settings.update' === \$action", 'Central Runner must
 $contains($runner, "yoast\\.features", 'Yoast feature writes must be classified as protected management writes.');
 $contains($runner, "yoast\\.templates", 'Yoast template writes must be classified as protected management writes.');
 $contains($runner, "'yoast.templates.update' ), true )", 'Yoast template updates must be admitted only through verified recovery preflight.');
+$contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
 $contains($runner, "'yoast.templates.inspect'", 'Yoast template recovery must be independently read back through inspect.');
 $contains($runner, "'yoast.templates.update' === \$action", 'Runner must recognize Yoast template recovery failures.');
