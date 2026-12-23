@@ -471,7 +471,7 @@ trait AcfAdapterActions {
 							'schema'    => $schema,
 						)
 					)
-				) ) ) ) {
+				) ) ) {
 				throw new RuntimeException( 'ACF field group creation readback did not match the requested schema: ' . esc_html( $group_key ) );
 			}
 		} catch ( \Throwable $error ) {
