@@ -66,7 +66,7 @@ $contains($runner, "Plugin settings update failed; the original settings were re
 $contains($runner, "'plugin.settings.update' === \$action", 'Central Runner must recognize the plugin settings recovery contract.');
 $contains($runner, "yoast\\.features", 'Yoast feature writes must be classified as protected management writes.');
 $contains($runner, "yoast\\.templates", 'Yoast template writes must be classified as protected management writes.');
-$contains($runner, "yoast|", 'Per-post Yoast writes must be classified as protected management writes.');
+$contains($runner, "yoast(?=\\.update)", 'Per-post Yoast writes must be classified as protected management writes.');
 $allowlist_start = strpos($runner, "if ( ! in_array( \$action, array(");
 $allowlist_end   = false === $allowlist_start ? false : strpos($runner, "), true )", $allowlist_start);
 $allowlist       = false === $allowlist_end ? '' : substr($runner, $allowlist_start, $allowlist_end - $allowlist_start);
@@ -82,7 +82,7 @@ $contains($yoastAdapter, "'readback_verified'] = true", 'Per-post Yoast writes m
 $contains($yoastAdapter, "if ( ! empty( \$context['rollback_mode'] ) )", 'Per-post Yoast update action must support the guarded rollback mode.');
 $contains($yoastAdapter, 'Yoast post update outcome is unknown; recovery could not be independently verified.', 'Per-post Yoast recovery must fail closed when compensation cannot be verified.');
 $contains($securityPolicy, "'yoast.update'                     => 'yoast.update'", 'Signed management recovery must bind Yoast post writes to their exact rollback handler.');
-$contains($runner, "'yoast.templates.update' ), true )", 'Yoast template updates must be admitted only through verified recovery preflight.');
+$contains($runner, "'yoast.features.update', 'yoast.templates.update',", 'Yoast template updates must be admitted only through verified recovery preflight.');
 $contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
 $contains($runner, "'yoast.templates.inspect'", 'Yoast template recovery must be independently read back through inspect.');
