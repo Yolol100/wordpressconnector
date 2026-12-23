@@ -72,7 +72,7 @@ $allowlist_end   = false === $allowlist_start ? false : strpos($runner, "), true
 $allowlist       = false === $allowlist_end ? '' : substr($runner, $allowlist_start, $allowlist_end - $allowlist_start);
 $contains($allowlist, "'yoast.update'", 'Per-post Yoast update must be explicitly admitted by the central recovery allowlist.');
 $contains($runner, "'yoast.update' === \$action", 'Runner must capture per-post Yoast rollback state before execution.');
-$contains($runner, "\$yoast_post_probe_invalid = 'yoast.update' === \$action", 'Yoast post preflight must validate the complete recovery snapshot.');
+$contains($runner, "\$yoast_post_probe_invalid      = 'yoast.update' === \$action", 'Yoast post preflight must validate the complete recovery snapshot.');
 $contains($runner, "'yoast.update' === \$action ? false", 'Yoast post preflight must bypass the unrelated CSS snapshot branch.');
 $contains($runner, "'yoast.update' === ( \$rollback['action'] ?? null )", 'Yoast post recovery must use an independent inspect and fingerprint check.');
 $contains($runner, "'yoast.inspect'", 'Per-post Yoast recovery must be independently read back through inspect.');
