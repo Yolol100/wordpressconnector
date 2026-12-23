@@ -143,7 +143,7 @@ $compactWooActions = preg_replace('/\s+/', '', $woocommerceActions);
 $contains($compactWooRunner, "woocommerce(?=\\.product\\.update)", 'WooCommerce product updates must be classified as protected management writes.');
 $contains($allowlist, "'woocommerce.product.update'", 'WooCommerce product updates must be explicitly admitted by the central recovery allowlist.');
 $contains($compactWooRunner, '$woocommerce_product_probe_invalid=\'woocommerce.product.update\'===$action', 'WooCommerce product preflight must validate the complete product and stock before-image.');
-$contains($compactWooRunner, "'woocommerce.product.update'===($rollback['action']??null)", 'WooCommerce product rollback must have an independent restore inspection route.');
+$contains($compactWooRunner, "'woocommerce.product.update'===(\$rollback['action']??null)", 'WooCommerce product rollback must have an independent restore inspection route.');
 $contains($compactWooRunner, "woocommerce.product.get", 'WooCommerce product rollback verification must use an independent product read.');
 $contains($compactWooPolicy, "'woocommerce.product.update'=>'woocommerce.product.update'", 'Signed management recovery must bind product updates to their exact restore action.');
 $contains($compactWooActions, "'_rollback'=>array('action'=>'woocommerce.product.update','payload'=>\$this->product_rollback_payload(\$before),)", 'Product preview and execution must carry the complete original product rollback snapshot.');
