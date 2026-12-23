@@ -810,6 +810,22 @@ final class Runner {
 					is_string( $observed['fingerprint'] ?? null ) &&
 					preg_match( '/^[a-f0-9]{64}\\z/', $observed['fingerprint'] );
 			}
+			if ( 'plugin.settings.update' === ( $rollback['action'] ?? null ) &&
+				is_string( $expected['plugin'] ?? null ) && in_array( $expected['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) &&
+				is_array( $expected['fields'] ?? null ) && is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
+				$observed = $this->registry->execute( 'plugin.settings.inspect', array( 'plugin' => $expected['plugin'] ), $read_context );
+				$settings = $observed['settings'] ?? null;
+				if ( ! is_array( $settings ) || ! is_string( $observed['fingerprint'] ?? null ) ||
+					! hash_equals( $expected['expected_restored_fingerprint'], $observed['fingerprint'] ) ) {
+					return false;
+				}
+				foreach ( $expected['fields'] as $key => $value ) {
+					if ( ! array_key_exists( $key, $settings ) || $settings[ $key ] !== Policy::redact( array( $key => $value ) )[ $key ] ) {
+						return false;
+					}
+				}
+				return true;
+			}
 			if ( 'optimizer.settings.restore' === ( $rollback['action'] ?? null ) && 'ewww' === ( $expected['provider'] ?? null ) &&
 				is_string( $expected['field'] ?? null ) && is_bool( $expected['exists'] ?? null ) ) {
 				$observed = $this->registry->execute( 'optimizer.settings.inspect', array( 'provider' => 'ewww' ), $read_context );
