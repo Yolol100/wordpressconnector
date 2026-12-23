@@ -441,7 +441,7 @@ trait AcfAdapterActions {
 				'payload' => array(
 					'group_key'                    => $group_key,
 					'expected_schema'              => $schema,
-					'expected_after_fingerprint'    => Fingerprint::make( array( 'group_key' => $group_key, 'current' => $schema ) ),
+					'expected_after_fingerprint'    => Fingerprint::make( array( 'group_key' => $group_key, 'schema' => $schema ) ),
 					'expected_restored_fingerprint' => $before_hash,
 				),
 			);
@@ -459,7 +459,7 @@ trait AcfAdapterActions {
 			}
 			$after = $this->field_group_snapshot( $group_key );
 			if ( ! is_array( $after ) || ! $this->schema_contains( $schema, $after ) ||
-				( $rollback_mode && ! hash_equals( $expected_restored, Fingerprint::make( array( 'group_key' => $group_key, 'current' => $after ) ) ) ) ) {
+				( $rollback_mode && ! hash_equals( $expected_restored, Fingerprint::make( array( 'group_key' => $group_key, 'schema' => $schema ) ) ) ) ) {
 				throw new RuntimeException( 'ACF field group creation readback did not match the requested schema: ' . esc_html( $group_key ) );
 			}
 		} catch ( \\Throwable $error ) {
@@ -478,9 +478,6 @@ trait AcfAdapterActions {
 		$result['after']             = $after;
 		$result['created']           = true;
 		$result['readback_verified'] = true;
-		if ( ! $rollback_mode ) {
-			$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( array( 'group_key' => $group_key, 'current' => $after ) );
-		}
 		if ( $rollback_mode ) {
 			return array(
 				'restored'          => true,
@@ -528,7 +525,7 @@ trait AcfAdapterActions {
 		$normalized_expected = array( 'group' => $group, 'fields' => $fields );
 		$current             = $this->field_group_snapshot( $group_key );
 		$state               = array( 'group_key' => $group_key, 'current' => $current );
-		$current_hash        = Fingerprint::make( $state );
+		$current_hash        = Fingerprint::make( array( 'group_key' => $group_key, 'schema' => $normalized_expected ) );
 		if ( ! is_array( $current ) || ! $this->schema_contains( $normalized_expected, $current ) ) {
 			throw new RuntimeException( 'Refusing to delete an ACF field group that no longer matches the expected schema: ' . esc_html( $group_key ) );
 		}
