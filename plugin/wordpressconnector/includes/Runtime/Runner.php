@@ -723,6 +723,16 @@ final class Runner {
 			}
 			if ( ! empty( $audit_key ) && ! empty( $audit_created ) ) {
 				$event['result'] = $execution_started ? 'unknown' : 'blocked_before_execution';
+			if ( 'plugin.settings.update' === $action ) {
+				$event['recovery'] = 'unknown';
+				if ( isset( $restore_action, $restore_payload ) &&
+					'Plugin settings update failed; the original settings were restored and independently verified.' === $error->getMessage() ) {
+					$event['recovery'] = $this->verify_management_restore_readback(
+						array( 'action' => $restore_action, 'payload' => $restore_payload ),
+						$context
+					) && $this->management_health() ? 'restored' : 'unknown';
+				}
+			}
 				if ( 'pending' === $event['recovery'] ) {
 					// A rollback handler's self-reported success is not independent proof.
 					$event['recovery'] = 1 === count( $compensation ) && ! empty( $compensation[0]['ok'] ) &&
