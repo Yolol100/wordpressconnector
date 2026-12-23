@@ -222,7 +222,8 @@ final class GutenbergAdapter {
 			$before_content,
 			! empty( $context['rollback_mode'] ),
 			$payload['expected_after_fingerprint'] ?? null,
-			$before_fingerprint
+			$before_fingerprint,
+			$context
 		);
 		$result['readback_verified'] = true;
 		if ( ! empty( $context['rollback_mode'] ) ) {
