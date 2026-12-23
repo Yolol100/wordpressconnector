@@ -565,7 +565,7 @@ final class Runner {
 						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
-						$probe = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
+						$probe                         = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
 						$plugin_settings_probe_invalid = 'plugin.settings.update' === $action && (
 							! is_string( $probe['plugin'] ?? null ) || ! in_array( $probe['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'plugin.settings.update' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -723,16 +723,19 @@ final class Runner {
 			}
 			if ( ! empty( $audit_key ) && ! empty( $audit_created ) ) {
 				$event['result'] = $execution_started ? 'unknown' : 'blocked_before_execution';
-			if ( 'plugin.settings.update' === $action ) {
-				$event['recovery'] = 'unknown';
-				if ( isset( $restore_action, $restore_payload ) &&
+				if ( 'plugin.settings.update' === $action ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
 					'Plugin settings update failed; the original settings were restored and independently verified.' === $error->getMessage() ) {
-					$event['recovery'] = $this->verify_management_restore_readback(
-						array( 'action' => $restore_action, 'payload' => $restore_payload ),
-						$context
-					) && $this->management_health() ? 'restored' : 'unknown';
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
 				}
-			}
 				if ( 'pending' === $event['recovery'] ) {
 					// A rollback handler's self-reported success is not independent proof.
 					$event['recovery'] = 1 === count( $compensation ) && ! empty( $compensation[0]['ok'] ) &&
