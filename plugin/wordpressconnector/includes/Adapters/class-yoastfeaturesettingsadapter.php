@@ -145,9 +145,9 @@ final class YoastFeatureSettingsAdapter {
 			'_rollback'                     => array(
 				'action'  => 'yoast.features.restore',
 				'payload' => array(
-					'fields'                          => $rollback_fields,
-					'expected_after_fingerprint'      => Fingerprint::make( $after ),
-					'expected_restored_fingerprint'   => $before_hash,
+					'fields'                        => $rollback_fields,
+					'expected_after_fingerprint'    => Fingerprint::make( $after ),
+					'expected_restored_fingerprint' => $before_hash,
 				),
 			),
 		);
@@ -211,7 +211,7 @@ final class YoastFeatureSettingsAdapter {
 		if ( array_diff( array_keys( $payload ), array( 'fields', 'expected_after_fingerprint', 'expected_restored_fingerprint' ) ) ) {
 			throw new RuntimeException( 'Unexpected Yoast feature rollback fields.' );
 		}
-		$before      = $this->snapshot();
+		$before               = $this->snapshot();
 		$fingerprint          = $payload['expected_after_fingerprint'] ?? '';
 		$restored_fingerprint = $payload['expected_restored_fingerprint'] ?? null;
 		if ( ! is_string( $fingerprint ) || ! hash_equals( Fingerprint::make( $before ), $fingerprint ) ) {
