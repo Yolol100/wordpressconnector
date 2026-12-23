@@ -326,7 +326,7 @@ final class AcfAdapter {
 			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'ACF update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
 			}
-			if ( $provider_write_failed ) {
+			if ( $provider_failed_first ) {
 				throw new RuntimeException( 'ACF update failed for a requested field.' );
 			}
 			throw new RuntimeException( 'ACF update failed; original fields restored and independently verified.' );
