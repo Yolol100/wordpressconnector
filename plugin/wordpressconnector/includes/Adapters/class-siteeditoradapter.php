@@ -140,11 +140,13 @@ final class SiteEditorAdapter {
 			throw new RuntimeException( 'Site Editor template changed immediately before the write.' );
 		}
 		Fingerprint::assert_prewrite_state( $before, $context );
-		$write_confirmed = false;
+		$write_confirmed             = false;
+		$expected_failure_fingerprint = null;
 		try {
 			$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $content ) );
-			$write_confirmed = true;
-			$after           = $this->state( $kind, $id, $this->record( $kind, $id ) );
+			$write_confirmed              = true;
+			$after                        = $this->state( $kind, $id, $this->record( $kind, $id ) );
+			$expected_failure_fingerprint = $after['fingerprint'];
 			if ( hash( 'sha256', $content ) !== $after['content_sha256'] ) {
 				throw new RuntimeException( 'WordPress did not retain the requested template content.' );
 			}
@@ -153,7 +155,7 @@ final class SiteEditorAdapter {
 				throw $failure;
 			}
 			try {
-				$this->restore_after_failure( $kind, $id, $previous );
+				$this->restore_after_failure( $kind, $id, $previous, $expected_failure_fingerprint );
 			} catch ( \Throwable $restore_error ) {
 				$unknown = ChainedFailure::create( 'Site Editor template update outcome is unknown; original content could not be independently verified.', $restore_error );
 				throw $unknown;
@@ -233,12 +235,18 @@ final class SiteEditorAdapter {
 	 *
 	 * @param string $kind Input for the operation.
 	 * @param string $id Input for the operation.
-	 * @param string $previous Input for the operation.
+	 * @param string      $previous Input for the operation.
+	 * @param string|null $expected_current_fingerprint Expected failed-write readback.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	private function restore_after_failure( string $kind, string $id, string $previous ): void {
+	private function restore_after_failure( string $kind, string $id, string $previous, ?string $expected_current_fingerprint ): void {
 		try {
+			$current = $this->record( $kind, $id );
+			$state   = $this->state( $kind, $id, $current );
+			if ( is_string( $expected_current_fingerprint ) && ! hash_equals( $expected_current_fingerprint, $state['fingerprint'] ) ) {
+				throw new RuntimeException( 'Site Editor template changed before recovery; restore refused.' );
+			}
 			$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $previous ) );
 			$after = $this->record( $kind, $id );
 			if ( hash( 'sha256', $this->raw_content( $after ) ) !== hash( 'sha256', $previous ) ) {
