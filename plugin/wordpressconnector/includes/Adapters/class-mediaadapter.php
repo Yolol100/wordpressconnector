@@ -469,14 +469,16 @@ final class MediaAdapter {
 		if ( array_key_exists( 'alt', $payload ) ) {
 			$alt_value  = sanitize_text_field( (string) $payload['alt'] );
 			$meta_write = update_post_meta( $id, '_wp_attachment_image_alt', $alt_value );
-			if ( $alt_value !== (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) ) {
-				if ( null !== $write_confirmed && false !== $meta_write ) {
+			if ( null !== $write_confirmed ) {
+				if ( $alt_value !== (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) ) {
+					if ( false !== $meta_write ) {
+						$write_confirmed = true;
+					}
+					throw new RuntimeException( 'WordPress media attachment update failed.' );
+				}
+				if ( false !== $meta_write ) {
 					$write_confirmed = true;
 				}
-				throw new RuntimeException( 'WordPress media attachment update failed.' );
-			}
-			if ( null !== $write_confirmed && false !== $meta_write ) {
-				$write_confirmed = true;
 			}
 		}
 	}
