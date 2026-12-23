@@ -67,7 +67,10 @@ $contains($runner, "'plugin.settings.update' === \$action", 'Central Runner must
 $contains($runner, "yoast\\.features", 'Yoast feature writes must be classified as protected management writes.');
 $contains($runner, "yoast\\.templates", 'Yoast template writes must be classified as protected management writes.');
 $contains($runner, "yoast|", 'Per-post Yoast writes must be classified as protected management writes.');
-$contains($runner, "'yoast.update',", 'Per-post Yoast update must be explicitly admitted by the central recovery allowlist.');
+$allowlist_start = strpos($runner, "if ( ! in_array( \$action, array(");
+$allowlist_end   = false === $allowlist_start ? false : strpos($runner, "), true )", $allowlist_start);
+$allowlist       = false === $allowlist_end ? '' : substr($runner, $allowlist_start, $allowlist_end - $allowlist_start);
+$contains($allowlist, "'yoast.update'", 'Per-post Yoast update must be explicitly admitted by the central recovery allowlist.');
 $contains($runner, "'yoast.update' === \$action", 'Runner must capture per-post Yoast rollback state before execution.');
 $contains($runner, "\$yoast_post_probe_invalid = 'yoast.update' === \$action", 'Yoast post preflight must validate the complete recovery snapshot.');
 $contains($runner, "'yoast.update' === \$action ? false", 'Yoast post preflight must bypass the unrelated CSS snapshot branch.');
