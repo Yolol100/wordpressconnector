@@ -130,6 +130,11 @@ $legacyRestore = $registry->execute('yoast.update', $legacyApply['_rollback']['p
 if (true !== ($legacyRestore['readback_verified'] ?? false)) {
     throw new RuntimeException('Legacy direct Yoast rollback payload compatibility failed.');
 }
+$emptyApply = $registry->execute('yoast.update', array('id' => 51, 'fields' => array('title' => '')), array('dry_run' => false));
+if (null !== $emptyApply['after']['title']) {
+    throw new RuntimeException('Empty Yoast metadata value must normalize to a deleted field.');
+}
+$registry->execute('yoast.update', $emptyApply['_rollback']['payload'], array('rollback_mode' => true));
 
 $baseline = $registry->execute('yoast.inspect', array('id' => 51))['fingerprint'];
 $GLOBALS['yoast_post_fail_once'] = true;
