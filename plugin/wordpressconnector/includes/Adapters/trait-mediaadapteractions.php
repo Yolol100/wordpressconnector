@@ -284,21 +284,17 @@ trait MediaAdapterActions {
 	 */
 	public function media_assign( array $payload, array $context ): array {
 		$target_type = isset( $payload['target_type'] ) ? sanitize_key( (string) $payload['target_type'] ) : '';
-		$target_id   = 0;
-		// A zero attachment ID can only clear a featured image during a
-		// connector-owned rollback. Normal callers cannot bypass attachment checks.
-		$clear_featured = 'featured_image' === $target_type
-			&& ! empty( $context['rollback_mode'] )
-			&& isset( $payload['id'] ) && 0 === (int) $payload['id'];
-		$attachment_id  = $clear_featured ? 0 : $this->attachment_id( $payload );
+		$rollback    = ! empty( $context['rollback_mode'] );
+		$rollback_id = $rollback && array_key_exists( 'id', $payload ) && 0 === (int) $payload['id'];
+		$restore_gallery = $rollback && 'product_gallery' === $target_type && is_array( $payload['gallery_image_ids'] ?? null );
+		$attachment_id = ( $rollback_id || $restore_gallery ) ? 0 : $this->attachment_id( $payload );
+		$target_id     = 0;
 
 		if ( ! current_user_can( 'upload_files' )
 			|| ( $attachment_id > 0 && ! current_user_can( 'edit_post', $attachment_id ) ) ) {
 			throw new RuntimeException( 'You cannot assign this media attachment.' );
 		}
 
-		// Only featured images and galleries use a post/product target ID.
-		// Validate it without coercion after the existing media permission check.
 		if ( in_array( $target_type, array( 'featured_image', 'product_gallery' ), true ) ) {
 			try {
 				$target_id = Input::positive_id( $payload['target_id'] ?? null );
@@ -317,35 +313,60 @@ trait MediaAdapterActions {
 					throw new RuntimeException( 'You cannot edit the featured-image target.' );
 				}
 				$before = (int) get_post_thumbnail_id( $target_id );
+				$after  = $attachment_id;
 				$result = array(
 					'before'               => $before,
-					'after'                => $attachment_id,
+					'after'                => $after,
 					'_current_fingerprint' => Fingerprint::make( $before ),
 				);
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
-				if ( $before === $attachment_id ) {
-					$result['unchanged'] = true;
-					return $result;
-				}
-				if ( $clear_featured ) {
-					if ( ! delete_post_thumbnail( $target_id ) ) {
-						throw new RuntimeException( 'Could not clear featured image during rollback.' );
+				if ( $before === $after ) {
+					$result['unchanged']         = true;
+					$result['readback_verified'] = true;
+				} else {
+					if ( $rollback_id ) {
+						$changed = 0 === $after
+							? delete_post_thumbnail( $target_id )
+							: set_post_thumbnail( $target_id, $after );
+						if ( ! $changed ) {
+							throw new RuntimeException( 0 === $after ? 'Could not clear featured image during rollback.' : 'Could not assign featured image.' );
+						}
+					} elseif ( ! set_post_thumbnail( $target_id, $after ) ) {
+						throw new RuntimeException( 'Could not assign featured image.' );
 					}
-				} elseif ( ! set_post_thumbnail( $target_id, $attachment_id ) ) {
-					throw new RuntimeException( 'Could not assign featured image.' );
+					$readback = (int) get_post_thumbnail_id( $target_id );
+					if ( $readback !== $after ) {
+						if ( $rollback ) {
+							throw new RuntimeException( 'Featured-image rollback readback failed.' );
+						}
+						try {
+							$restored = 0 === $before
+								? delete_post_thumbnail( $target_id )
+								: set_post_thumbnail( $target_id, $before );
+							if ( ! $restored || (int) get_post_thumbnail_id( $target_id ) !== $before ) {
+								throw new RuntimeException( 'Featured-image recovery readback failed.' );
+							}
+						} catch ( \Throwable $restore_error ) {
+							$failure = ChainedFailure::create( 'Media assignment outcome is unknown; original featured-image assignment could not be independently verified.', $restore_error );
+							throw $failure;
+						}
+						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Featured-image assignment readback failed.' ) );
+						throw $failure;
+					}
+					$result['after']                = $readback;
+					$result['readback_verified']    = true;
+					$result['fingerprint']          = Fingerprint::make( $readback );
 				}
-				if ( (int) get_post_thumbnail_id( $target_id ) !== $attachment_id ) {
-					throw new RuntimeException( 'Featured-image assignment readback failed.' );
-				}
-				if ( empty( $context['rollback_mode'] ) ) {
+				if ( ! $rollback ) {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'          => $before,
-							'target_type' => 'featured_image',
-							'target_id'   => $target_id,
+							'id'                             => $before,
+							'target_type'                    => 'featured_image',
+							'target_id'                      => $target_id,
+							'expected_restored_fingerprint' => Fingerprint::make( $before ),
 						),
 					);
 				}
@@ -362,12 +383,22 @@ trait MediaAdapterActions {
 				if ( ! $product instanceof \WC_Product ) {
 					throw new RuntimeException( 'Product not found.' );
 				}
-				$before = array_map( 'intval', $product->get_gallery_image_ids() );
-				$mode   = isset( $payload['mode'] ) ? (string) $payload['mode'] : 'append';
-				if ( ! in_array( $mode, array( 'append', 'replace' ), true ) ) {
-					throw new RuntimeException( 'Gallery mode must be append or replace.' );
+				$product_type = $product->get_type();
+				$before       = array_map( 'intval', $product->get_gallery_image_ids() );
+				if ( $restore_gallery ) {
+					$after = array_values( $payload['gallery_image_ids'] );
+					foreach ( $after as $gallery_id ) {
+						if ( ! is_int( $gallery_id ) || $gallery_id <= 0 ) {
+							throw new RuntimeException( 'Invalid product gallery rollback snapshot.' );
+						}
+					}
+				} else {
+					$mode = isset( $payload['mode'] ) ? (string) $payload['mode'] : 'append';
+					if ( ! in_array( $mode, array( 'append', 'replace' ), true ) ) {
+						throw new RuntimeException( 'Gallery mode must be append or replace.' );
+					}
+					$after = 'replace' === $mode ? array( $attachment_id ) : array_values( array_unique( array_merge( $before, array( $attachment_id ) ) ) );
 				}
-				$after  = 'replace' === $mode ? array( $attachment_id ) : array_values( array_unique( array_merge( $before, array( $attachment_id ) ) ) );
 				$result = array(
 					'before'               => $before,
 					'after'                => $after,
@@ -376,18 +407,57 @@ trait MediaAdapterActions {
 				if ( ! empty( $context['dry_run'] ) ) {
 					return $result;
 				}
-				$product->set_gallery_image_ids( $after );
-				$product->save();
-				if ( array_map( 'intval', $product->get_gallery_image_ids() ) !== $after ) {
-					throw new RuntimeException( 'Product gallery assignment readback failed.' );
+				if ( $before === $after ) {
+					$result['unchanged']         = true;
+					$result['readback_verified'] = true;
+				} else {
+					$product->set_gallery_image_ids( $after );
+					$saved_id = $product->save();
+					if ( $target_id !== $saved_id ) {
+						throw new RuntimeException( 'Product gallery assignment save failed.' );
+					}
+					$saved = wc_get_product( $target_id );
+					if ( ! $saved instanceof \WC_Product || $target_id !== $saved->get_id() || $product_type !== $saved->get_type() ) {
+						throw new RuntimeException( 'Product gallery assignment identity could not be verified.' );
+					}
+					$readback = array_map( 'intval', $saved->get_gallery_image_ids() );
+					if ( $readback !== $after ) {
+						if ( $rollback ) {
+							throw new RuntimeException( 'Product gallery assignment readback failed.' );
+						}
+						try {
+							$saved->set_gallery_image_ids( $before );
+							if ( $target_id !== $saved->save() ) {
+								throw new RuntimeException( 'Product gallery recovery save failed.' );
+							}
+							$restored = wc_get_product( $target_id );
+							if ( ! $restored instanceof \WC_Product || $target_id !== $restored->get_id() ||
+								$product_type !== $restored->get_type() || array_map( 'intval', $restored->get_gallery_image_ids() ) !== $before ) {
+								throw new RuntimeException( 'Product gallery recovery readback failed.' );
+							}
+						} catch ( \Throwable $restore_error ) {
+							$failure = ChainedFailure::create( 'Media assignment outcome is unknown; original product gallery could not be independently verified.', $restore_error );
+							throw $failure;
+						}
+						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Product gallery assignment readback failed.' ) );
+						throw $failure;
+					}
+					$result['after']             = $readback;
+					$result['readback_verified'] = true;
+					$result['fingerprint']       = Fingerprint::make( $readback );
 				}
-				$result['_rollback'] = array(
-					'action'  => 'woocommerce.product.update',
-					'payload' => array(
-						'id'                => $target_id,
-						'gallery_image_ids' => $before,
-					),
-				);
+				if ( ! $rollback ) {
+					$result['_rollback'] = array(
+						'action'  => 'media.assign',
+						'payload' => array(
+							'id'                             => 0,
+							'target_type'                    => 'product_gallery',
+							'target_id'                      => $target_id,
+							'gallery_image_ids'              => $before,
+							'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						),
+					);
+				}
 				return $result;
 
 			case 'custom_logo':
@@ -395,54 +465,96 @@ trait MediaAdapterActions {
 					throw new RuntimeException( 'Changing the custom logo requires edit_theme_options permission.' );
 				}
 				$before = (int) get_theme_mod( 'custom_logo', 0 );
+				$result = array(
+					'before'               => $before,
+					'after'                => $attachment_id,
+					'_current_fingerprint' => Fingerprint::make( $before ),
+				);
 				if ( ! empty( $context['dry_run'] ) ) {
-					return array(
-						'before'               => $before,
-						'after'                => $attachment_id,
-						'_current_fingerprint' => Fingerprint::make( $before ),
+					return $result;
+				}
+				if ( $before !== $attachment_id ) {
+					set_theme_mod( 'custom_logo', $attachment_id );
+					$readback = (int) get_theme_mod( 'custom_logo', 0 );
+					if ( $readback !== $attachment_id ) {
+						try {
+							set_theme_mod( 'custom_logo', $before );
+							if ( (int) get_theme_mod( 'custom_logo', 0 ) !== $before ) {
+								throw new RuntimeException( 'Custom logo recovery readback failed.' );
+							}
+						} catch ( \Throwable $restore_error ) {
+							$failure = ChainedFailure::create( 'Media assignment outcome is unknown; original custom logo could not be independently verified.', $restore_error );
+							throw $failure;
+						}
+						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Custom logo assignment readback failed.' ) );
+						throw $failure;
+					}
+				}
+				$result['after']             = (int) get_theme_mod( 'custom_logo', 0 );
+				$result['readback_verified'] = true;
+				if ( ! $rollback ) {
+					$result['_rollback'] = array(
+						'action'  => 'media.assign',
+						'payload' => array(
+							'id'                             => $before,
+							'target_type'                    => 'custom_logo',
+							'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						),
 					);
 				}
-				set_theme_mod( 'custom_logo', $attachment_id );
-				return array(
-					'after'     => $attachment_id,
-					'_rollback' => array(
-						'action'  => 'theme_mod.update',
-						'payload' => array(
-							'name'  => 'custom_logo',
-							'value' => $before,
-						),
-					),
-				);
+				return $result;
 
 			case 'site_icon':
 				if ( ! current_user_can( 'manage_options' ) ) {
 					throw new RuntimeException( 'Changing the site icon requires manage_options permission.' );
 				}
 				$before = (int) get_option( 'site_icon', 0 );
+				$result = array(
+					'before'               => $before,
+					'after'                => $attachment_id,
+					'_current_fingerprint' => Fingerprint::make( $before ),
+				);
 				if ( ! empty( $context['dry_run'] ) ) {
-					return array(
-						'before'               => $before,
-						'after'                => $attachment_id,
-						'_current_fingerprint' => Fingerprint::make( $before ),
+					return $result;
+				}
+				if ( $before !== $attachment_id ) {
+					$updated = update_option( 'site_icon', $attachment_id, false );
+					$readback = (int) get_option( 'site_icon', 0 );
+					if ( $readback !== $attachment_id ) {
+						if ( false === $updated ) {
+							throw new RuntimeException( 'Could not update site icon.' );
+						}
+						try {
+							update_option( 'site_icon', $before, false );
+							if ( (int) get_option( 'site_icon', 0 ) !== $before ) {
+								throw new RuntimeException( 'Site icon recovery readback failed.' );
+							}
+						} catch ( \Throwable $restore_error ) {
+							$failure = ChainedFailure::create( 'Media assignment outcome is unknown; original site icon could not be independently verified.', $restore_error );
+							throw $failure;
+						}
+						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Site icon assignment readback failed.' ) );
+						throw $failure;
+					}
+				}
+				$result['after']             = (int) get_option( 'site_icon', 0 );
+				$result['readback_verified'] = true;
+				if ( ! $rollback ) {
+					$result['_rollback'] = array(
+						'action'  => 'media.assign',
+						'payload' => array(
+							'id'                             => $before,
+							'target_type'                    => 'site_icon',
+							'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						),
 					);
 				}
-				update_option( 'site_icon', $attachment_id, false );
-				return array(
-					'after'     => $attachment_id,
-					'_rollback' => array(
-						'action'  => 'option.update',
-						'payload' => array(
-							'name'  => 'site_icon',
-							'value' => $before,
-						),
-					),
-				);
+				return $result;
 
 			default:
 				throw new RuntimeException( 'target_type must be featured_image, product_gallery, custom_logo or site_icon. Use acf.update, elementor.patch_element or gutenberg.patch for builder-specific assignments.' );
 		}
 	}
-
 	/**
 	 * Process the media regenerate operation in the Media adapter.
 	 *
