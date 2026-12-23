@@ -565,15 +565,15 @@ final class Runner {
 						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'media.update', 'media.assign', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
-						$probe                             = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
-						$plugin_settings_probe_invalid     = 'plugin.settings.update' === $action && (
+						$probe                              = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
+						$plugin_settings_probe_invalid      = 'plugin.settings.update' === $action && (
 							! is_string( $probe['plugin'] ?? null ) || ! in_array( $probe['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'plugin.settings.update' !== ( $probe['_rollback']['action'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload']['fields'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_features_probe_invalid      = 'yoast.features.update' === $action && (
+						$yoast_features_probe_invalid       = 'yoast.features.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.features.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -581,7 +581,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_templates_probe_invalid     = 'yoast.templates.update' === $action && (
+						$yoast_templates_probe_invalid      = 'yoast.templates.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.templates.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -589,7 +589,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$acf_schema_create_probe_invalid   = 'acf.schema.create_field_group' === $action && (
+						$acf_schema_create_probe_invalid    = 'acf.schema.create_field_group' === $action && (
 							! is_array( $probe['requested_schema']['group'] ?? null ) || ! is_array( $probe['requested_schema']['fields'] ?? null ) ||
 							! is_string( $probe['group_key'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'acf.schema.delete_field_group' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -597,7 +597,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$acf_schema_delete_probe_invalid   = 'acf.schema.delete_field_group' === $action && (
+						$acf_schema_delete_probe_invalid    = 'acf.schema.delete_field_group' === $action && (
 							! is_string( $probe['group_key'] ?? null ) || ! is_array( $probe['before'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'acf.schema.create_field_group' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -606,7 +606,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$elementor_probe_invalid           = in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) && (
+						$elementor_probe_invalid            = in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'elementor.replace_document' !== ( $probe['_rollback']['action'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload'] ?? null ) ||
@@ -620,7 +620,7 @@ final class Runner {
 							) ) ||
 							( 'elementor.replace_document' === $action && ! is_array( $probe['before'] ?? null ) )
 						);
-						$woocommerce_product_probe_invalid = 'woocommerce.product.update' === $action && (
+						$woocommerce_product_probe_invalid  = 'woocommerce.product.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'woocommerce.product.update' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -633,7 +633,7 @@ final class Runner {
 							! is_string( $probe['before']['stock_status'] ?? null ) ||
 							! is_string( $probe['before']['backorders'] ?? null )
 						);
-						$media_update_probe_invalid        = 'media.update' === $action && (
+						$media_update_probe_invalid         = 'media.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_int( $probe['before']['id'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_string( $probe['before']['title'] ?? null ) || ! is_string( $probe['before']['alt'] ?? null ) ||
@@ -644,7 +644,7 @@ final class Runner {
 							! is_string( $probe['after']['caption'] ?? null ) || ! is_string( $probe['after']['description'] ?? null ) ||
 							! is_int( $probe['after']['parent'] ?? null )
 						);
-						$media_assign_probe_invalid        = 'media.assign' === $action && (
+						$media_assign_probe_invalid         = 'media.assign' === $action && (
 							! is_string( $operation['payload']['target_type'] ?? null ) ||
 							! in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery', 'custom_logo', 'site_icon' ), true ) ||
 							! array_key_exists( 'before', $probe ) || ! array_key_exists( 'after', $probe ) ||
@@ -654,7 +654,7 @@ final class Runner {
 								: ( ! is_int( $probe['before'] ) || ! is_int( $probe['after'] ) ||
 									( in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery' ), true ) && ( ! is_int( $operation['payload']['target_id'] ?? null ) && ! is_string( $operation['payload']['target_id'] ?? null ) ) ) ) )
 						);
-						$gutenberg_probe_invalid           = in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) && (
+						$gutenberg_probe_invalid            = in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_array( $probe['before_blocks'] ?? null ) ||
 							! is_array( $probe['after_blocks'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'gutenberg.replace' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -681,7 +681,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null ) ||
 							! hash_equals( $probe['_current_fingerprint'], $probe['_rollback']['payload']['expected_restored_fingerprint'] )
 						);
-						$acf_probe_invalid                 = 'acf.update' === $action && (
+						$acf_probe_invalid                  = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
@@ -691,7 +691,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_post_probe_invalid          = 'yoast.update' === $action && (
+						$yoast_post_probe_invalid           = 'yoast.update' === $action && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.update' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -1168,7 +1168,10 @@ final class Runner {
 				is_string( $expected['content'] ?? null ) && is_string( $expected['expected_restored_content_sha256'] ?? null ) ) {
 				$observed = $this->registry->execute(
 					'site_editor.template.inspect',
-					array( 'kind' => $expected['kind'], 'id' => $expected['id'] ),
+					array(
+						'kind' => $expected['kind'],
+						'id'   => $expected['id'],
+					),
 					$read_context
 				);
 				return ( $observed['id'] ?? null ) === $expected['id'] &&

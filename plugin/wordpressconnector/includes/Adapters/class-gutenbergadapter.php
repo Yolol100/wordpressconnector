@@ -98,7 +98,7 @@ final class GutenbergAdapter {
 
 		$before_fingerprint = Fingerprint::make( $before_blocks );
 		$after_fingerprint  = Fingerprint::make( parse_blocks( $after_content ) );
-		$result            = array(
+		$result             = array(
 			'post_id'              => (int) $post->ID,
 			'before_blocks'        => $before_blocks,
 			'after_blocks'         => parse_blocks( $after_content ),
@@ -106,8 +106,8 @@ final class GutenbergAdapter {
 			'_rollback'            => array(
 				'action'  => 'gutenberg.replace',
 				'payload' => array(
-					'id'                             => (int) $post->ID,
-					'content'                        => $before_content,
+					'id'                            => (int) $post->ID,
+					'content'                       => $before_content,
 					'expected_after_fingerprint'    => $after_fingerprint,
 					'expected_restored_fingerprint' => $before_fingerprint,
 				),
@@ -192,7 +192,7 @@ final class GutenbergAdapter {
 			}
 		}
 
-		$after_content = serialize_blocks( $patched );
+		$after_content      = serialize_blocks( $patched );
 		$before_fingerprint = Fingerprint::make( $blocks );
 		$after_fingerprint  = Fingerprint::make( parse_blocks( $after_content ) );
 		$result             = array(
@@ -204,8 +204,8 @@ final class GutenbergAdapter {
 			'_rollback'            => array(
 				'action'  => 'gutenberg.replace',
 				'payload' => array(
-					'id'                             => (int) $post->ID,
-					'content'                        => $before_content,
+					'id'                            => (int) $post->ID,
+					'content'                       => $before_content,
 					'expected_after_fingerprint'    => $after_fingerprint,
 					'expected_restored_fingerprint' => $before_fingerprint,
 				),
@@ -259,13 +259,13 @@ final class GutenbergAdapter {
 	 * Write and independently read back one Gutenberg document, restoring only
 	 * after Core confirmed the write but the persisted content did not match.
 	 *
-	 * @param int         $post_id Exact target post ID.
-	 * @param string      $content Requested serialized document.
-	 * @param string      $before_content Exact original serialized document.
-	 * @param bool        $rollback_mode Whether this is a stored rollback.
-	 * @param mixed       $expected_after Expected post-write block fingerprint.
-	 * @param string      $before_fingerprint Original block fingerprint.
-	 * @param array       $context Authorized execution context.
+	 * @param int    $post_id Exact target post ID.
+	 * @param string $content Requested serialized document.
+	 * @param string $before_content Exact original serialized document.
+	 * @param bool   $rollback_mode Whether this is a stored rollback.
+	 * @param mixed  $expected_after Expected post-write block fingerprint.
+	 * @param string $before_fingerprint Original block fingerprint.
+	 * @param array  $context Authorized execution context.
 	 *
 	 * @throws \RuntimeException If the write or recovery cannot be verified.
 	 * @throws \Throwable If the underlying content provider fails.

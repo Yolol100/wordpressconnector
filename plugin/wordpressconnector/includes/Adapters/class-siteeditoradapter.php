@@ -98,9 +98,9 @@ final class SiteEditorAdapter {
 	 */
 	public function update( array $payload, array $context ): array {
 		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_before_fingerprint' ) );
-		$kind    = $this->kind( $payload );
-		$id      = $this->id( $payload );
-		$content = $this->content( $payload );
+		$kind          = $this->kind( $payload );
+		$id            = $this->id( $payload );
+		$content       = $this->content( $payload );
 		$before_record = $this->record( $kind, $id );
 		$previous      = $this->raw_content( $before_record );
 		$before        = $this->state( $kind, $id, $before_record );
@@ -120,9 +120,9 @@ final class SiteEditorAdapter {
 			'_rollback'            => array(
 				'action'  => 'site_editor.template.restore',
 				'payload' => array(
-					'kind'                              => $kind,
-					'id'                                => $id,
-					'content'                           => $previous,
+					'kind'                             => $kind,
+					'id'                               => $id,
+					'content'                          => $previous,
 					'expected_after_content_sha256'    => hash( 'sha256', $content ),
 					'expected_restored_content_sha256' => $before['content_sha256'],
 					'expected_restored_fingerprint'    => $before['fingerprint'],
@@ -141,7 +141,7 @@ final class SiteEditorAdapter {
 			throw new RuntimeException( 'Site Editor template changed immediately before the write.' );
 		}
 		Fingerprint::assert_prewrite_state( $before, $context );
-		$write_confirmed             = false;
+		$write_confirmed              = false;
 		$expected_failure_fingerprint = null;
 		try {
 			$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $content ) );
@@ -164,19 +164,19 @@ final class SiteEditorAdapter {
 			$restored = ChainedFailure::create( 'Site Editor template update failed; original content was restored and independently verified.', $failure );
 			throw $restored;
 		}
-		$result['updated']          = true;
+		$result['updated']           = true;
 		$result['readback_verified'] = true;
 		$result['after']             = array(
 			'content_sha256' => $after['content_sha256'],
 			'modified'       => $after['modified'],
 		);
-		$result['_rollback'] = array(
+		$result['_rollback']         = array(
 			'action'  => 'site_editor.template.restore',
 			'payload' => array(
-				'kind'                              => $kind,
-				'id'                                => $id,
-				'content'                           => $previous,
-				'expected_after_fingerprint'        => $after['fingerprint'],
+				'kind'                             => $kind,
+				'id'                               => $id,
+				'content'                          => $previous,
+				'expected_after_fingerprint'       => $after['fingerprint'],
 				'expected_after_content_sha256'    => $after['content_sha256'],
 				'expected_restored_content_sha256' => hash( 'sha256', $previous ),
 				'expected_restored_fingerprint'    => $before['fingerprint'],
@@ -219,7 +219,7 @@ final class SiteEditorAdapter {
 		}
 		$this->write_allowed();
 		$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $content ) );
-		$after = $this->state( $kind, $id, $this->record( $kind, $id ) );
+		$after                 = $this->state( $kind, $id, $this->record( $kind, $id ) );
 		$expected_content_hash = $payload['expected_restored_content_sha256'] ?? hash( 'sha256', $content );
 		if ( ! is_string( $expected_content_hash ) || hash( 'sha256', $content ) !== $expected_content_hash ||
 			hash( 'sha256', $content ) !== $after['content_sha256'] ) {
@@ -234,8 +234,8 @@ final class SiteEditorAdapter {
 	/**
 	 * Restore after failure for the SiteEditor adapter.
 	 *
-	 * @param string $kind Input for the operation.
-	 * @param string $id Input for the operation.
+	 * @param string      $kind Input for the operation.
+	 * @param string      $id Input for the operation.
 	 * @param string      $previous Input for the operation.
 	 * @param string|null $expected_current_fingerprint Expected failed-write readback.
 	 *
