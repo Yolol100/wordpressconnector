@@ -629,7 +629,7 @@ final class Runner {
 							( $probe['_rollback']['payload'] ?? null ) !== $probe['before'] ||
 							! is_string( $probe['before']['type'] ?? null ) ||
 							! is_bool( $probe['before']['manage_stock'] ?? null ) ||
-							( ! is_int( $probe['before']['stock_quantity'] ?? null ) && null !== ( $probe['before']['stock_quantity'] ?? null ) ) ||
+							( ! is_int( $probe['before']['stock_quantity'] ?? null ) && ! is_float( $probe['before']['stock_quantity'] ?? null ) && null !== ( $probe['before']['stock_quantity'] ?? null ) ) || ( is_float( $probe['before']['stock_quantity'] ?? null ) && ! is_finite( $probe['before']['stock_quantity'] ) ) ||
 							! is_string( $probe['before']['stock_status'] ?? null ) ||
 							! is_string( $probe['before']['backorders'] ?? null )
 						);
@@ -1034,7 +1034,7 @@ final class Runner {
 			if ( 'woocommerce.product.update' === ( $rollback['action'] ?? null ) &&
 				is_int( $expected['id'] ?? null ) && is_string( $expected['type'] ?? null ) &&
 				is_bool( $expected['manage_stock'] ?? null ) &&
-				( ! array_key_exists( 'stock_quantity', $expected ) || is_int( $expected['stock_quantity'] ) || null === $expected['stock_quantity'] ) &&
+				( ! array_key_exists( 'stock_quantity', $expected ) || is_int( $expected['stock_quantity'] ) || ( is_float( $expected['stock_quantity'] ) && is_finite( $expected['stock_quantity'] ) ) || null === $expected['stock_quantity'] ) &&
 				is_string( $expected['stock_status'] ?? null ) && is_string( $expected['backorders'] ?? null ) ) {
 				$observed = $this->registry->execute( 'woocommerce.product.get', array( 'id' => $expected['id'] ), $read_context );
 				$product  = $observed['product'] ?? null;
