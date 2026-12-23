@@ -147,7 +147,7 @@ $contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element'
 $contains($compactWooRunner, "'woocommerce.product.update'===(\$rollback['action']??null)", 'WooCommerce product rollback must have an independent restore inspection route.');
 $contains($compactWooRunner, "woocommerce.product.get", 'WooCommerce product rollback verification must use an independent product read.');
 $contains($compactWooPolicy, "'woocommerce.product.update'=>'woocommerce.product.update'", 'Signed management recovery must bind product updates to their exact restore action.');
-$contains($compactWooActions, "'_rollback'=>array('action'=>'woocommerce.product.update','payload'=>\$this->product_rollback_payload(\$before),)", 'Product preview and execution must carry the complete original product rollback snapshot.');
+$contains($compactWooActions, "\$result['_rollback']=array('action'=>'woocommerce.product.update','payload'=>\$this->product_rollback_payload(\$before),)", 'Product preview and execution must carry the complete original product rollback snapshot.');
 $contains($compactWooActions, "\$result['readback_verified']=hash_equals(Fingerprint::make(\$after),\$result['fingerprint']);", 'Product writes must compare the actual saved product readback to the proposed state.');
 
 $contains($woocommerceActions, "\$write_error = new RuntimeException( 'WooCommerce product update readback did not match the requested state.' );", 'WooCommerce product writes must recover from readback mismatches.');
