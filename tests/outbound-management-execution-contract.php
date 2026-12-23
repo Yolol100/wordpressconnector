@@ -71,7 +71,7 @@ $contains($yoastFeatures, "'readback_verified'] = true", 'Yoast feature writes m
 $contains($yoastFeatures, 'Yoast feature update outcome is unknown; recovery could not be independently verified.', 'Yoast feature recovery must fail closed when compensation cannot be verified.');
 $contains($yoastFeatures, 'Yoast feature update failed; original options restored and independently verified.', 'Yoast feature recovery must distinguish verified restoration from an unknown outcome.');
 $contains($yoastFeatures, "'Yoast feature rollback readback fingerprint mismatch.'", 'Yoast feature restore must verify the complete restored-state fingerprint.');
-$contains($yoastFeatures, "'readback_verified' => true", 'Yoast feature restore must return a verified readback receipt.');
+$contains($yoastFeatures, "'readback_verified'] = true", 'Yoast feature restore must return a verified readback receipt.');
 $contains($runner, "Yoast feature update failed; original options restored and independently verified.", 'Runner must independently inspect and health-check failed Yoast feature writes.');
 $contains($runner, "\$this->management_health() ? 'restored' : 'unknown'", 'Yoast feature recovery may be certified only after the site health check.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
