@@ -175,14 +175,14 @@ final class YoastFeatureSettingsAdapter {
 			if ( $readback !== $after ) {
 				throw new RuntimeException( 'Yoast feature readback mismatch.' );
 			}
-		} catch ( \\Throwable $write_error ) {
+		} catch ( \Throwable $write_error ) {
 			try {
 				update_option( $group, $existing_options );
 				$restored = $this->snapshot();
 				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
 					throw new RuntimeException( 'Yoast feature recovery fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'Yoast feature update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'Yoast feature update failed; original options restored and independently verified.' );
@@ -249,14 +249,14 @@ final class YoastFeatureSettingsAdapter {
 					throw new RuntimeException( 'Yoast feature rollback readback mismatch.' );
 				}
 			}
-		} catch ( \\Throwable $restore_error ) {
+		} catch ( \Throwable $restore_error ) {
 			try {
 				update_option( $group, $old_options );
 				$recovered = $this->snapshot();
 				if ( ! hash_equals( $fingerprint, Fingerprint::make( $recovered ) ) ) {
 					throw new RuntimeException( 'Yoast feature rollback compensation fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $compensation_error ) {
+			} catch ( \Throwable $compensation_error ) {
 				throw new RuntimeException( 'Yoast feature rollback outcome is unknown; manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'Yoast feature rollback failed; updated options restored and independently verified.' );
