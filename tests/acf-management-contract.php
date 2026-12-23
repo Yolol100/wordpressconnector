@@ -79,6 +79,12 @@ if (true !== ($restored['restored'] ?? false)
     || $registry->execute('acf.get', array('target' => 501, 'fields' => array('headline', 'summary')))['fingerprint'] !== $before['fingerprint']) {
     throw new RuntimeException('ACF rollback did not restore and verify the original field values.');
 }
+$legacyApply = $registry->execute('acf.update', array('target' => 501, 'fields' => $changes), array('dry_run' => false));
+unset($legacyApply['_rollback']['payload']['expected_after_fingerprint'], $legacyApply['_rollback']['payload']['expected_restored_fingerprint']);
+$legacyRestore = $registry->execute('acf.update', $legacyApply['_rollback']['payload'], array('rollback_mode' => true));
+if (true !== ($legacyRestore['readback_verified'] ?? false)) {
+    throw new RuntimeException('Legacy direct ACF rollback payload compatibility failed.');
+}
 
 $staleApply = $registry->execute('acf.update', array('target' => 501, 'fields' => $changes), array('dry_run' => false));
 $GLOBALS['acf_management_values'][501]['headline'] = 'Concurrent external change';
