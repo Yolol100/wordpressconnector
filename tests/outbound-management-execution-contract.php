@@ -186,6 +186,12 @@ $contains($compactMediaActions, "\$result['readback_verified']=true;", 'Media me
 $contains($compactMediaActions, "'_rollback'=>array('action'=>'media.update'", 'Media metadata updates must carry an exact original attachment rollback snapshot.');
 $contains($compactMediaActions, "'_rollback'=>array('action'=>'media.assign'", 'Media assignments must carry an exact original target rollback snapshot.');
 
+$contains($compactMediaActions, "'attachment_id'=>\$before_value", 'Featured-image snapshots must wrap the scalar attachment ID before fingerprinting.');
+$contains($compactMediaActions, "'value'=>\$before_value", 'Logo and site-icon snapshots must wrap scalar settings before fingerprinting.');
+$contains($compactMediaRunner, "Fingerprint::make(array('attachment_id'=>(int)\$post['featured_media']))", 'Featured-image recovery must compare the wrapped scalar snapshot fingerprint.');
+$contains($compactMediaRunner, "Fingerprint::make(array('value'=>(int)(\$observed['value']??0)))", 'Logo and site-icon recovery must compare the wrapped scalar snapshot fingerprint.');
+
+
 $contains($compactMediaActions, "Fingerprint::assert_prewrite_state(\$before,\$context)", 'Media writes must compare the current target fingerprint immediately before mutation.');
 $contains($compactMediaAdapter, "privatefunctionapply_update(array\$payload,?bool&\$write_confirmed=null):void", 'Media metadata writes must track confirmed provider storage before deciding whether recovery is allowed.');
 $contains($compactMediaAdapter, "'mime_type'=>(string)\$post->post_mime_type", 'Media rollback snapshots must preserve attachment identity and original file metadata.');
