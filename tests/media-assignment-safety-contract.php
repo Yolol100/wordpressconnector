@@ -145,15 +145,21 @@ if (($preview['before'] ?? null) !== 0 || ($preview['after'] ?? null) !== 101) {
 $rollbackPreview = $adapter->mediaAssign(array(
     'id' => 0, 'target_type' => 'featured_image', 'target_id' => 102,
 ), array('dry_run' => true, 'rollback_mode' => true));
-if (($rollbackPreview['before'] ?? null) !== 0 || ($rollbackPreview['after'] ?? null) !== 0) {
+if (($rollbackPreview['before'] ?? null) !== array('attachment_id' => 0)
+    || ($rollbackPreview['after'] ?? null) !== array('attachment_id' => 0)
+    || empty($rollbackPreview['_current_fingerprint'])) {
     throw new RuntimeException('Featured-image rollback zero-ID contract regressed.');
 }
 
 $assignedFeatured = $adapter->mediaAssign(array(
     'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
 ), array('dry_run' => false));
+if (array('attachment_id' => 0) !== ($assignedFeatured['before'] ?? null)
+    || empty($assignedFeatured['_rollback']['payload']['expected_restored_fingerprint'])) {
+    throw new RuntimeException('Featured-image snapshots and rollback fingerprint must use the same wrapped state.');
+}
 if (101 !== get_post_thumbnail_id(102)
-    || 101 !== ($assignedFeatured['after'] ?? null)
+    || array('attachment_id' => 101) !== ($assignedFeatured['after'] ?? null)
     || true !== ($assignedFeatured['readback_verified'] ?? null)
     || 'media.assign' !== ($assignedFeatured['_rollback']['action'] ?? null)
     || 0 !== ($assignedFeatured['_rollback']['payload']['id'] ?? null)) {
