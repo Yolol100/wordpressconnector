@@ -279,15 +279,18 @@ $contains($compactGutenbergRunner, "'gutenberg.replace'=>'gutenberg.replace'", '
 $contains($compactSiteEditorRunner, "'site_editor.template.update'=>'site_editor.template.restore'", 'Site Editor updates must be bound to exact template restoration.');
 $contains($compactGutenbergRunner, "gutenberg.inspect", 'Gutenberg recovery must independently inspect the restored block tree.');
 $contains($compactSiteEditorRunner, "site_editor.template.inspect", 'Site Editor recovery must independently inspect restored template bytes.');
-$contains($compactGutenbergAdapter, "Fingerprint::assert_prewrite_state(parse_blocks(\\$before_content),\\$context)", 'Gutenberg writes must compare the current block fingerprint immediately before mutation.');
+$contains($compactGutenbergAdapter, "Fingerprint::assert_prewrite_state(parse_blocks(\$before_content),\$context)", 'Gutenberg writes must compare the current block fingerprint immediately before mutation.');
 $contains($compactGutenbergAdapter, "expected_after_fingerprint", 'Gutenberg rollback must bind to the exact post-write block fingerprint.');
-$contains($compactSiteEditorAdapter, "Fingerprint::assert_prewrite_state(\\$before,\\$context)", 'Site Editor writes must compare the complete template state immediately before mutation.');
+$contains($compactSiteEditorAdapter, "Fingerprint::assert_prewrite_state(\$before,\$context)", 'Site Editor writes must compare the complete template state immediately before mutation.');
 $contains($compactSiteEditorAdapter, "expected_after_content_sha256", 'Site Editor rollback must bind to the exact post-write content hash.');
 $contains($gutenbergAdapter, 'Gutenberg update failed; original block content was restored and independently verified.', 'Gutenberg content mismatch recovery must distinguish verified restoration.');
 $contains($gutenbergAdapter, 'Gutenberg update outcome is unknown; original block content could not be independently verified.', 'Gutenberg recovery must fail closed when restoration cannot be verified.');
 $contains($siteEditorAdapter, 'Site Editor template update failed; original content was restored and independently verified.', 'Site Editor mismatch recovery must distinguish verified restoration.');
 $contains($siteEditorAdapter, 'Site Editor template update outcome is unknown; original content could not be independently verified.', 'Site Editor recovery must fail closed when restoration cannot be verified.');
 $contains($compactSiteEditorAdapter, "'site_editor.global_styles.inspect'", 'Site Editor global styles remain a read-only action; no unguarded write route is registered.');
+if (strpos($siteEditorAdapter, "'site_editor.global_styles.update'") !== false) {
+    throw new RuntimeException('Site Editor global styles must remain read-only until a dedicated protected write contract exists.');
+}
 
 
 echo "PASS: domain-scoped signed management execution, exact owner grants, preview fingerprints, guarded rollback, readback and staging-only defaults\n";
