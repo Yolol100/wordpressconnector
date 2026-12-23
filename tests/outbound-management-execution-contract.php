@@ -25,6 +25,7 @@ $managementRead = $read('plugin/wordpressconnector/includes/Security/class-outbo
 $runner = $read('plugin/wordpressconnector/includes/Runtime/Runner.php');
 $identity = $read('plugin/wordpressconnector/includes/Adapters/class-siteidentityadapter.php');
 $pluginSettings = $read('plugin/wordpressconnector/includes/Adapters/class-pluginsettingsadapter.php');
+$yoastFeatures = $read('plugin/wordpressconnector/includes/Adapters/class-yoastfeaturesettingsadapter.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
@@ -60,6 +61,15 @@ $contains($pluginSettings, 'Plugin settings update failed; the original settings
 $contains($runner, "'plugin.settings.update' === ( \$rollback['action'] ?? null )", 'Runner must independently inspect plugin settings after restoration.');
 $contains($runner, "Plugin settings update failed; the original settings were restored and independently verified.", 'Runner must run health verification after plugin settings compensation.');
 $contains($runner, "'plugin.settings.update' === \$action", 'Central Runner must recognize the plugin settings recovery contract.');
+$contains($runner, "yoast\\.features", 'Yoast feature writes must be classified as protected management writes.');
+$contains($runner, "'yoast.features.update' ), true )", 'Yoast feature updates must be admitted only through the verified recovery preflight.');
+$contains($runner, "'yoast.features.restore' === ( \$rollback['action'] ?? null )", 'Yoast feature recovery must have an independent restore inspection route.');
+$contains($runner, "'yoast.features.inspect'", 'Yoast feature recovery must be independently read back through its inspect action.');
+$contains($runner, "'yoast.features.update' === \$action", 'Central Runner must recognize Yoast feature recovery failures.');
+$contains($yoastFeatures, "'expected_restored_fingerprint'   => $before_hash", 'Yoast feature rollback must retain the original-state fingerprint.');
+$contains($yoastFeatures, "'readback_verified'] = true", 'Yoast feature writes must report verified provider readback.');
+$contains($yoastFeatures, 'Yoast feature update outcome is unknown; recovery could not be independently verified.', 'Yoast feature recovery must fail closed when compensation cannot be verified.');
+$contains($yoastFeatures, 'Yoast feature update failed; original options restored and independently verified.', 'Yoast feature recovery must distinguish verified restoration from an unknown outcome.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
 $contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
