@@ -187,7 +187,7 @@ $contains($compactMediaActions, "\$result['_rollback']=array('action'=>'media.up
 $contains($compactMediaActions, "\$result['_rollback']=array('action'=>'media.assign'", 'Media assignments must carry an exact original target rollback snapshot.');
 
 $contains($compactMediaActions, "'attachment_id'=>\$before", 'Featured-image snapshots must wrap the scalar attachment ID before fingerprinting.');
-$contains($compactMediaActions, "'value'=>\$before_value", 'Logo and site-icon snapshots must wrap scalar settings before fingerprinting.');
+$contains($compactMediaActions, "'value'=>\$before", 'Logo and site-icon snapshots must wrap scalar settings before fingerprinting.');
 $contains($compactMediaRunner, "Fingerprint::make(array('attachment_id'=>(int)\$post['featured_media']))", 'Featured-image recovery must compare the wrapped scalar snapshot fingerprint.');
 $contains($compactMediaRunner, "Fingerprint::make(array('value'=>(int)(\$observed['value']??0)))", 'Logo and site-icon recovery must compare the wrapped scalar snapshot fingerprint.');
 
