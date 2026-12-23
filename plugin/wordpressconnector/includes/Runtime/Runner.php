@@ -676,7 +676,7 @@ final class Runner {
 								: ( 'yoast.snippet.update' === $action
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
-									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert' ), true ) &&
+									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update' ), true ) &&
 										( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
 										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
