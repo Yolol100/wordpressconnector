@@ -30,6 +30,7 @@ $yoastTemplates = $read('plugin/wordpressconnector/includes/Adapters/class-yoast
 $yoastAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-yoastadapter.php');
 $securityPolicy = $read('plugin/wordpressconnector/includes/Security/Policy.php');
 $acfAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-acfadapter.php');
+$acfSchemaActions = $read('plugin/wordpressconnector/includes/Adapters/trait-acfadapteractions.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
@@ -100,6 +101,19 @@ $contains($acfAdapter, "'readback_verified'] = true", 'ACF writes must report ve
 $contains($acfAdapter, "if ( ! empty( \$context['rollback_mode'] ) )", 'ACF update must support the guarded rollback mode.');
 $contains($acfAdapter, 'ACF update outcome is unknown; recovery could not be independently verified.', 'ACF recovery must fail closed when compensation cannot be verified.');
 $contains($securityPolicy, "'acf.update'                        => 'acf.update'", 'Signed management recovery must bind ACF field updates to their exact rollback handler.');
+$contains($runner, "acf(?=\\.update|\\.schema\\.(create_field_group|delete_field_group))", 'Only approved ACF field and field-group mutations may enter protected management recovery.');
+$contains($allowlist, "'acf.schema.create_field_group'", 'ACF field-group creation must be admitted by exact central recovery allowlist membership.');
+$contains($allowlist, "'acf.schema.delete_field_group'", 'ACF field-group deletion must be admitted by exact central recovery allowlist membership.');
+$contains($runner, "\$acf_schema_create_probe_invalid = 'acf.schema.create_field_group' === \$action", 'ACF field-group creation preflight must validate the recovery snapshot.');
+$contains($runner, "\$acf_schema_delete_probe_invalid = 'acf.schema.delete_field_group' === \$action", 'ACF field-group deletion preflight must validate the recovery snapshot.');
+$contains($runner, "0 === strpos( \$action, 'acf.schema.' ) ? false", 'ACF schema actions must bypass unrelated CSS snapshot validation.');
+$contains($runner, "'acf.schema.create_field_group' === \$action || 'acf.schema.delete_field_group' === \$action", 'Runner must capture field-group recovery snapshots before writes.');
+$contains($runner, "'acf.schema.delete_field_group' === ( \$rollback['action'] ?? null )", 'ACF create recovery must independently verify group absence.');
+$contains($runner, "'acf.schema.create_field_group' === ( \$rollback['action'] ?? null )", 'ACF delete recovery must independently verify the restored group schema.');
+$contains($acfSchemaActions, "'expected_after_fingerprint'", 'ACF field-group rollback payloads must be fingerprint-bound.');
+$contains($acfSchemaActions, "'readback_verified' => true", 'ACF field-group writes and restores must return verified readback receipts.');
+$contains($securityPolicy, "'acf.schema.create_field_group'      => 'acf.schema.delete_field_group'", 'Signed management recovery must bind ACF group creation to its exact delete handler.');
+$contains($securityPolicy, "'acf.schema.delete_field_group'      => 'acf.schema.create_field_group'", 'Signed management recovery must bind ACF group deletion to its exact create handler.');
 $contains($runner, "'yoast.features.update', 'yoast.templates.update',", 'Yoast template updates must be admitted only through verified recovery preflight.');
 $contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
