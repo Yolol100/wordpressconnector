@@ -285,12 +285,20 @@ final class GutenbergAdapter {
 			Fingerprint::assert_prewrite_state( parse_blocks( $before_content ), $context );
 		}
 		$this->persist_content( $post_id, $content );
-		$actual = get_post( $post_id );
-		if ( $actual instanceof \WP_Post && $post_id === (int) $actual->ID && $content === (string) $actual->post_content ) {
-			return;
-		}
-		if ( $rollback_mode ) {
-			throw new RuntimeException( 'Gutenberg rollback readback failed.' );
+		try {
+			$actual = get_post( $post_id );
+			if ( $actual instanceof \WP_Post && $post_id === (int) $actual->ID && $content === (string) $actual->post_content ) {
+				return;
+			}
+			if ( $rollback_mode ) {
+				throw new RuntimeException( 'Gutenberg rollback readback failed.' );
+			}
+			$write_error = new RuntimeException( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' );
+		} catch ( \Throwable $readback_error ) {
+			if ( $rollback_mode ) {
+				throw $readback_error;
+			}
+			$write_error = $readback_error;
 		}
 		try {
 			$this->persist_content( $post_id, $before_content );
@@ -303,7 +311,7 @@ final class GutenbergAdapter {
 			$failure = ChainedFailure::create( 'Gutenberg update outcome is unknown; original block content could not be independently verified.', $restore_error );
 			throw $failure;
 		}
-		$failure = ChainedFailure::create( 'Gutenberg update failed; original block content was restored and independently verified.', new RuntimeException( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' ) );
+		$failure = ChainedFailure::create( 'Gutenberg update failed; original block content was restored and independently verified.', $write_error );
 		throw $failure;
 	}
 
