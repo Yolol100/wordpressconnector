@@ -561,6 +561,9 @@ trait AcfAdapterActions {
 				is_array( $this->field_group_snapshot( $group_key ) ) ) {
 				throw new RuntimeException( 'ACF field group deletion readback failed: ' . esc_html( $group_key ) );
 			}
+			if ( $rollback_mode && ! hash_equals( $payload['expected_restored_fingerprint'], Fingerprint::make( array( 'group_key' => $group_key, 'current' => null ) ) ) ) {
+				throw new RuntimeException( 'ACF field-group delete restore fingerprint mismatch.' );
+			}
 		} catch ( \Throwable $error ) {
 			try {
 				if ( ! is_array( acf_get_field_group( $group_key ) ) ) {
