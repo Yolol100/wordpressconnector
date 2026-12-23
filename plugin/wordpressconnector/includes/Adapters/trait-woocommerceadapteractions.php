@@ -12,6 +12,7 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
+use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Support\Input;
 
 /**
@@ -307,9 +308,9 @@ trait WooCommerceAdapterActions {
 					throw new RuntimeException( 'WooCommerce product recovery readback did not match the original state.' );
 				}
 			} catch ( \Throwable $restore_error ) {
-				throw new RuntimeException( 'WooCommerce product update outcome is unknown; original product state could not be independently verified.', 0, $restore_error );
+				throw ChainedFailure::create( 'WooCommerce product update outcome is unknown; original product state could not be independently verified.', $restore_error );
 			}
-			throw new RuntimeException( 'WooCommerce product update failed; original product state was restored and independently verified.', 0, $write_error );
+			throw ChainedFailure::create( 'WooCommerce product update failed; original product state was restored and independently verified.', $write_error );
 		}
 		return $result;
 	}
