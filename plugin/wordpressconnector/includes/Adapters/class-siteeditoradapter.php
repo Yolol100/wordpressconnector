@@ -120,6 +120,7 @@ final class SiteEditorAdapter {
 					'kind'                              => $kind,
 					'id'                                => $id,
 					'content'                           => $previous,
+					'expected_after_content_sha256'    => hash( 'sha256', $content ),
 					'expected_restored_content_sha256' => $before['content_sha256'],
 					'expected_restored_fingerprint'    => $before['fingerprint'],
 				),
@@ -170,6 +171,7 @@ final class SiteEditorAdapter {
 				'id'                                => $id,
 				'content'                           => $previous,
 				'expected_after_fingerprint'        => $after['fingerprint'],
+				'expected_after_content_sha256'    => $after['content_sha256'],
 				'expected_restored_content_sha256' => hash( 'sha256', $previous ),
 				'expected_restored_fingerprint'    => $before['fingerprint'],
 			),
@@ -188,7 +190,7 @@ final class SiteEditorAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function restore( array $payload, array $context ): array {
-		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_after_fingerprint', 'expected_restored_content_sha256', 'expected_restored_fingerprint' ) );
+		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_after_fingerprint', 'expected_after_content_sha256', 'expected_restored_content_sha256', 'expected_restored_fingerprint' ) );
 		if ( empty( $context['rollback_mode'] ) ) {
 			throw new RuntimeException( 'Site Editor restore is available only to a stored connector rollback.' );
 		}
@@ -197,7 +199,12 @@ final class SiteEditorAdapter {
 		$content = $this->content( $payload );
 		$before  = $this->state( $kind, $id, $this->record( $kind, $id ) );
 		$this->writable( $before );
-		$this->expected( $payload['expected_after_fingerprint'] ?? null, $before['fingerprint'] );
+		if ( is_string( $payload['expected_after_fingerprint'] ?? null ) ) {
+			$this->expected( $payload['expected_after_fingerprint'], $before['fingerprint'] );
+		} elseif ( ! is_string( $payload['expected_after_content_sha256'] ?? null ) ||
+			! hash_equals( $payload['expected_after_content_sha256'], $before['content_sha256'] ) ) {
+			throw new RuntimeException( 'Template content or metadata changed since the exact dry-run fingerprint.' );
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_restore'        => $id,
