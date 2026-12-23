@@ -240,6 +240,17 @@ final class ElementorFormsAdapter {
 			'_current_fingerprint' => Fingerprint::make( $before ),
 		);
 
+		$result['_rollback'] = array(
+			'action'  => 'elementor.replace_document',
+			'payload' => array(
+				'id'            => (int) $post->ID,
+				'data'          => $before['data'],
+				'edit_mode'     => $before['edit_mode'],
+				'template_type' => $before['template_type'],
+				'page_settings' => $before['page_settings'],
+				'conditions'    => $before['conditions'],
+			),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
@@ -270,14 +281,7 @@ final class ElementorFormsAdapter {
 
 		$result['after_form']           = $readback;
 		$result['document_fingerprint'] = Fingerprint::make( $after );
-		$result['_rollback']            = array(
-			'action'  => 'elementor.replace_document',
-			'payload' => array(
-				'id'            => (int) $post->ID,
-				'data'          => $before['data'],
-				'page_settings' => $before['page_settings'],
-			),
-		);
+		$result['readback_verified']    = true;
 		return $result;
 	}
 

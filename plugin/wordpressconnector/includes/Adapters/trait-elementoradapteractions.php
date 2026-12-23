@@ -114,11 +114,16 @@ trait ElementorAdapterActions {
 		}
 
 		$result = array(
+			'post_id'              => (int) $post->ID,
 			'before'               => $before,
 			'after'                => $after,
 			'_current_fingerprint' => Fingerprint::make( $before ),
 		);
 
+		$result['_rollback'] = array(
+			'action'  => 'elementor.replace_document',
+			'payload' => $this->rollback_payload( $before ),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
@@ -130,10 +135,7 @@ trait ElementorAdapterActions {
 			$page_settings,
 			$before
 		);
-		$result['_rollback'] = array(
-			'action'  => 'elementor.replace_document',
-			'payload' => $this->rollback_payload( $before ),
-		);
+		$result['readback_verified'] = true;
 		return $result;
 	}
 
@@ -192,6 +194,10 @@ trait ElementorAdapterActions {
 			'_current_fingerprint' => Fingerprint::make( $before ),
 		);
 
+		$result['_rollback'] = array(
+			'action'  => 'elementor.replace_document',
+			'payload' => $this->rollback_payload( $before ),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
@@ -215,10 +221,6 @@ trait ElementorAdapterActions {
 		$result['after_element']     = $readback_element;
 		$result['fingerprint']       = Fingerprint::make( $readback );
 		$result['readback_verified'] = true;
-		$result['_rollback']         = array(
-			'action'  => 'elementor.replace_document',
-			'payload' => $this->rollback_payload( $before ),
-		);
 		return $result;
 	}
 

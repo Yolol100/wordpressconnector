@@ -114,6 +114,26 @@ $contains($acfSchemaActions, "'expected_after_fingerprint'", 'ACF field-group ro
 $contains($acfSchemaActions, "'readback_verified' => true", 'ACF field-group writes and restores must return verified readback receipts.');
 $contains($securityPolicy, "'acf.schema.create_field_group'    => 'acf.schema.delete_field_group'", 'Signed management recovery must bind ACF group creation to its exact delete handler.');
 $contains($securityPolicy, "'acf.schema.delete_field_group'    => 'acf.schema.create_field_group'", 'Signed management recovery must bind ACF group deletion to its exact create handler.');
+$elementorActions = $read('plugin/wordpressconnector/includes/Adapters/trait-elementoradapteractions.php');
+$elementorForms = $read('plugin/wordpressconnector/includes/Adapters/class-elementorformsadapter.php');
+$compactRunner = preg_replace('/\s+/', '', $runner);
+$compactPolicy = preg_replace('/\s+/', '', $securityPolicy);
+$compactElementor = preg_replace('/\s+/', '', $elementorActions);
+$compactElementorForms = preg_replace('/\s+/', '', $elementorForms);
+$contains($compactRunner, "elementor(?=\\.patch_element|\\.replace_document|\\.form_upsert)", 'Only approved Elementor document and form writes may enter protected management recovery.');
+$contains($allowlist, "'elementor.patch_element'", 'Elementor element patches must be explicitly admitted by the central recovery allowlist.');
+$contains($allowlist, "'elementor.replace_document'", 'Elementor document replacements must be explicitly admitted by the central recovery allowlist.');
+$contains($allowlist, "'elementor.form_upsert'", 'Elementor form upserts must be explicitly admitted by the central recovery allowlist.');
+$contains($compactRunner, '$elementor_probe_invalid=in_array($action,array(\'elementor.patch_element\',\'elementor.replace_document\',\'elementor.form_upsert\'),true)', 'Elementor preflight must validate a complete rollback snapshot for each write action.');
+$contains($compactRunner, "elementor.inspect", 'Elementor recovery must independently inspect the restored document.');
+$contains($compactPolicy, "'elementor.patch_element'=>'elementor.replace_document'", 'Signed management recovery must bind Elementor element patches to document restore.');
+$contains($compactPolicy, "'elementor.replace_document'=>'elementor.replace_document'", 'Signed management recovery must bind document replacement to document restore.');
+$contains($compactPolicy, "'elementor.form_upsert'=>'elementor.replace_document'", 'Signed management recovery must bind form upserts to document restore.');
+$contains($compactElementor, "'_rollback'=>array('action'=>'elementor.replace_document','payload'=>\$this->rollback_payload(\$before),)", 'Elementor document preview must include its complete rollback snapshot.');
+$contains($compactElementorForms, "'_rollback'=>array('action'=>'elementor.replace_document','payload'=>array('id'=>(int)\$post->ID,'data'=>\$before['data'],'edit_mode'=>\$before['edit_mode'],'template_type'=>\$before['template_type'],'page_settings'=>\$before['page_settings'],'conditions'=>\$before['conditions'],),)", 'Elementor form preview must include its complete rollback snapshot.');
+$contains($compactElementor, "\$result['readback_verified']=true;", 'Elementor document writes must report verified readback.');
+$contains($compactElementorForms, "\$result['readback_verified']=true;", 'Elementor form writes must report verified readback.');
+
 $contains($runner, "'yoast.features.update', 'yoast.templates.update',", 'Yoast template updates must be admitted only through verified recovery preflight.');
 $contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
 $contains($runner, "'yoast.templates.restore' === ( \$rollback['action'] ?? null )", 'Yoast template recovery must have an independent restore inspection route.');
