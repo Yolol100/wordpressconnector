@@ -232,6 +232,7 @@ if (true !== ($nativeResult['readback_verified'] ?? null) || isset($nativePrevie
     'Concurrent' !== $nativeResult['_rollback']['payload']['fields'][$key]) {
     throw new RuntimeException('Native ACF guarded write, readback or rollback changed.');
 }
+// A silently ignored provider write now fails closed: recovery must be verified and no success receipt is returned.
 $GLOBALS['native_acf_guard_ignore_write'] = true;
 $ignored_write_rejected = false;
 try {
