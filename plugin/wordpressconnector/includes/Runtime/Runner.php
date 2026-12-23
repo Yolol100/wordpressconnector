@@ -829,6 +829,26 @@ final class Runner {
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
 				}
+				if ( 'acf.schema.create_field_group' === $action ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
+						'ACF field-group create failed; original absence restored and independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array( 'action' => $restore_action, 'payload' => $restore_payload ),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
+				}
+				if ( 'acf.schema.delete_field_group' === $action ) {
+					$event['recovery'] = 'unknown';
+					if ( isset( $restore_action, $restore_payload ) &&
+						'ACF field-group delete failed; original schema restored and independently verified.' === $error->getMessage() ) {
+						$event['recovery'] = $this->verify_management_restore_readback(
+							array( 'action' => $restore_action, 'payload' => $restore_payload ),
+							$context
+						) && $this->management_health() ? 'restored' : 'unknown';
+					}
+				}
 				if ( 'acf.update' === $action ) {
 					$event['recovery'] = 'unknown';
 					if ( isset( $restore_action, $restore_payload ) &&
