@@ -284,11 +284,19 @@ final class AcfAdapter {
 			return $result;
 		}
 		Fingerprint::assert_prewrite_state( $before, $context );
+		$provider_write_failed = false;
 		try {
 			foreach ( $fields as $field => $value ) {
-				if ( false === update_field( (string) $field, $value, $target ) ) {
+				try {
+					$updated = update_field( (string) $field, $value, $target );
+				} catch ( \\Throwable $provider_error ) {
+					$provider_write_failed = true;
+					throw new RuntimeException( 'ACF update failed for a requested field.', 0, $provider_error );
+				}
+				if ( false === $updated ) {
 					$current = get_field( (string) $field, $target, false );
 					if ( $current !== $value ) {
+						$provider_write_failed = true;
 						throw new RuntimeException( 'ACF update failed for a requested field.' );
 					}
 				}
@@ -314,6 +322,9 @@ final class AcfAdapter {
 				}
 			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'ACF update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
+			}
+			if ( $provider_write_failed ) {
+				throw new RuntimeException( 'ACF update failed for a requested field.' );
 			}
 			throw new RuntimeException( 'ACF update failed; original fields restored and independently verified.' );
 		}
