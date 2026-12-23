@@ -194,7 +194,7 @@ final class YoastAdapter {
 						throw new RuntimeException( 'Yoast post rollback readback mismatch.' );
 					}
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				try {
 					foreach ( $before as $field => $value ) {
 						$meta_key = self::FIELDS[ $field ];
@@ -209,7 +209,7 @@ final class YoastAdapter {
 					if ( ! hash_equals( $expected_after, Fingerprint::make( $recovered ) ) ) {
 						throw new RuntimeException( 'Yoast post rollback compensation fingerprint mismatch.' );
 					}
-				} catch ( \\Throwable $compensation_error ) {
+				} catch ( \Throwable $compensation_error ) {
 					throw new RuntimeException( 'Yoast post rollback outcome is unknown; manual reconciliation is required.' );
 				}
 				throw new RuntimeException( 'Yoast post rollback failed; updated metadata restored and independently verified.' );
@@ -281,7 +281,7 @@ final class YoastAdapter {
 			if ( $readback !== $after ) {
 				throw new RuntimeException( 'Yoast post readback verification failed.' );
 			}
-		} catch ( \\Throwable $write_error ) {
+		} catch ( \Throwable $write_error ) {
 			try {
 				foreach ( $before as $field => $value ) {
 					$meta_key = self::FIELDS[ $field ];
@@ -296,7 +296,7 @@ final class YoastAdapter {
 				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
 					throw new RuntimeException( 'Yoast post recovery fingerprint mismatch.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'Yoast post update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
 			}
 			throw new RuntimeException( 'Yoast post update failed; original metadata restored and independently verified.' );
