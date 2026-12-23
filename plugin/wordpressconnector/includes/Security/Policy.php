@@ -24,6 +24,7 @@ final class Policy {
 		'yoast.site_representation.update' => 'yoast.site_representation.restore',
 		'gtranslate.settings.update'       => 'gtranslate.settings.restore',
 		'optimizer.settings.update'        => 'optimizer.settings.restore',
+		'woocommerce.settings.update'      => 'woocommerce.settings.restore',
 	);
 
 	use PolicyMethods {
