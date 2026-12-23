@@ -105,8 +105,8 @@ $GLOBALS['media_test_thumbnail_mode'] = 'save';
 $logoPreview = $adapter->mediaAssign(array(
     'id' => 101, 'target_type' => 'custom_logo',
 ), array('dry_run' => true));
-if (($logoPreview['before'] ?? null) !== array('value' => 0)
-    || ($logoPreview['after'] ?? null) !== array('value' => 101)
+if (($logoPreview['before'] ?? null) !== 0
+    || ($logoPreview['after'] ?? null) !== 101
     || ($logoPreview['_current_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0))) {
     throw new RuntimeException('Custom-logo dry-run must expose the wrapped scalar snapshot and fingerprint.');
 }
@@ -117,7 +117,7 @@ $logoWrite = $adapter->mediaAssign(array(
     'expected_prewrite_fingerprint' => \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0)),
 ));
 if (101 !== get_theme_mod('custom_logo', 0)
-    || ($logoWrite['after'] ?? null) !== array('value' => 101)
+    || ($logoWrite['after'] ?? null) !== 101
     || true !== ($logoWrite['readback_verified'] ?? null)) {
     throw new RuntimeException('Custom-logo assignment must write and verify the wrapped state.');
 }
@@ -130,8 +130,8 @@ if (0 !== get_theme_mod('custom_logo', 0) || true !== ($logoRestore['readback_ve
 $iconPreview = $adapter->mediaAssign(array(
     'id' => 101, 'target_type' => 'site_icon',
 ), array('dry_run' => true));
-if (($iconPreview['before'] ?? null) !== array('value' => 0)
-    || ($iconPreview['after'] ?? null) !== array('value' => 101)
+if (($iconPreview['before'] ?? null) !== 0
+    || ($iconPreview['after'] ?? null) !== 101
     || ($iconPreview['_current_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0))) {
     throw new RuntimeException('Site-icon dry-run must expose the wrapped scalar snapshot and fingerprint.');
 }
@@ -142,7 +142,7 @@ $iconWrite = $adapter->mediaAssign(array(
     'expected_prewrite_fingerprint' => \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0)),
 ));
 if (101 !== get_option('site_icon', 0)
-    || ($iconWrite['after'] ?? null) !== array('value' => 101)
+    || ($iconWrite['after'] ?? null) !== 101
     || true !== ($iconWrite['readback_verified'] ?? null)) {
     throw new RuntimeException('Site-icon assignment must write and verify the wrapped state.');
 }
@@ -215,8 +215,8 @@ if (($preview['before'] ?? null) !== 0 || ($preview['after'] ?? null) !== 101) {
 $rollbackPreview = $adapter->mediaAssign(array(
     'id' => 0, 'target_type' => 'featured_image', 'target_id' => 102,
 ), array('dry_run' => true, 'rollback_mode' => true));
-if (($rollbackPreview['before'] ?? null) !== array('attachment_id' => 0)
-    || ($rollbackPreview['after'] ?? null) !== array('attachment_id' => 0)
+if (($rollbackPreview['before'] ?? null) !== 0
+    || ($rollbackPreview['after'] ?? null) !== 0
     || empty($rollbackPreview['_current_fingerprint'])) {
     throw new RuntimeException('Featured-image rollback zero-ID contract regressed.');
 }
@@ -224,12 +224,12 @@ if (($rollbackPreview['before'] ?? null) !== array('attachment_id' => 0)
 $assignedFeatured = $adapter->mediaAssign(array(
     'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
 ), array('dry_run' => false));
-if (array('attachment_id' => 0) !== ($assignedFeatured['before'] ?? null)
+if (0 !== ($assignedFeatured['before'] ?? null)
     || empty($assignedFeatured['_rollback']['payload']['expected_restored_fingerprint'])) {
     throw new RuntimeException('Featured-image snapshots and rollback fingerprint must use the same wrapped state.');
 }
 if (101 !== get_post_thumbnail_id(102)
-    || array('attachment_id' => 101) !== ($assignedFeatured['after'] ?? null)
+    || 101 !== ($assignedFeatured['after'] ?? null)
     || true !== ($assignedFeatured['readback_verified'] ?? null)
     || 'media.assign' !== ($assignedFeatured['_rollback']['action'] ?? null)
     || 0 !== ($assignedFeatured['_rollback']['payload']['id'] ?? null)) {
