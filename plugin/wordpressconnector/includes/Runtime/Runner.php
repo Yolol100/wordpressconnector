@@ -565,15 +565,15 @@ final class Runner {
 						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
-						$probe                         = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
-						$plugin_settings_probe_invalid = 'plugin.settings.update' === $action && (
+						$probe                           = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
+						$plugin_settings_probe_invalid   = 'plugin.settings.update' === $action && (
 							! is_string( $probe['plugin'] ?? null ) || ! in_array( $probe['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'plugin.settings.update' !== ( $probe['_rollback']['action'] ?? null ) ||
 							! is_array( $probe['_rollback']['payload']['fields'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_features_probe_invalid  = 'yoast.features.update' === $action && (
+						$yoast_features_probe_invalid    = 'yoast.features.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.features.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -581,7 +581,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_templates_probe_invalid = 'yoast.templates.update' === $action && (
+						$yoast_templates_probe_invalid   = 'yoast.templates.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.templates.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -606,7 +606,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$acf_probe_invalid = 'acf.update' === $action && (
+						$acf_probe_invalid               = 'acf.update' === $action && (
 							( ! is_int( $probe['target'] ?? null ) && ( ! is_string( $probe['target'] ?? null ) || '' === trim( $probe['target'] ) ) ) ||
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
@@ -616,7 +616,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						$yoast_post_probe_invalid      = 'yoast.update' === $action && (
+						$yoast_post_probe_invalid        = 'yoast.update' === $action && (
 							! is_int( $probe['post_id'] ?? null ) || ! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'yoast.update' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -834,7 +834,10 @@ final class Runner {
 					if ( isset( $restore_action, $restore_payload ) &&
 						'ACF field-group create failed; original absence restored and independently verified.' === $error->getMessage() ) {
 						$event['recovery'] = $this->verify_management_restore_readback(
-							array( 'action' => $restore_action, 'payload' => $restore_payload ),
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
 							$context
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
@@ -844,7 +847,10 @@ final class Runner {
 					if ( isset( $restore_action, $restore_payload ) &&
 						'ACF field-group delete failed; original schema restored and independently verified.' === $error->getMessage() ) {
 						$event['recovery'] = $this->verify_management_restore_readback(
-							array( 'action' => $restore_action, 'payload' => $restore_payload ),
+							array(
+								'action'  => $restore_action,
+								'payload' => $restore_payload,
+							),
 							$context
 						) && $this->management_health() ? 'restored' : 'unknown';
 					}
@@ -996,7 +1002,14 @@ final class Runner {
 			if ( 'acf.update' === ( $rollback['action'] ?? null ) &&
 				( is_int( $expected['target'] ?? null ) || ( is_string( $expected['target'] ?? null ) && '' !== trim( $expected['target'] ) ) ) &&
 				is_array( $expected['fields'] ?? null ) && is_string( $expected['expected_restored_fingerprint'] ?? null ) ) {
-				$observed = $this->registry->execute( 'acf.get', array( 'target' => $expected['target'], 'fields' => array_keys( $expected['fields'] ) ), $read_context );
+				$observed = $this->registry->execute(
+					'acf.get',
+					array(
+						'target' => $expected['target'],
+						'fields' => array_keys( $expected['fields'] ),
+					),
+					$read_context
+				);
 				$fields   = $observed['fields'] ?? null;
 				if ( ! is_array( $fields ) || ! is_string( $observed['fingerprint'] ?? null ) ||
 					! hash_equals( $expected['expected_restored_fingerprint'], $observed['fingerprint'] ) ) {

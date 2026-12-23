@@ -21,9 +21,9 @@ final class Policy {
 	public const MANAGEMENT_RESTORE_ACTIONS = array(
 		'site.identity.update'             => 'site.identity.restore',
 		'yoast.snippet.update'             => 'yoast.snippet.restore',
-		'acf.update'                        => 'acf.update',
-		'acf.schema.create_field_group'      => 'acf.schema.delete_field_group',
-		'acf.schema.delete_field_group'      => 'acf.schema.create_field_group',
+		'acf.update'                       => 'acf.update',
+		'acf.schema.create_field_group'    => 'acf.schema.delete_field_group',
+		'acf.schema.delete_field_group'    => 'acf.schema.create_field_group',
 		'yoast.update'                     => 'yoast.update',
 		'yoast.site_representation.update' => 'yoast.site_representation.restore',
 		'gtranslate.settings.update'       => 'gtranslate.settings.restore',

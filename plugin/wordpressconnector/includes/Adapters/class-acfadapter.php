@@ -202,9 +202,9 @@ final class AcfAdapter {
 			foreach ( $fields as $field => $value ) {
 				$before[ (string) $field ] = get_field( (string) $field, $target, false );
 			}
-			$legacy_rollback    = ! array_key_exists( 'expected_after_fingerprint', $payload );
-			$expected_after     = $payload['expected_after_fingerprint'] ?? null;
-			$expected_restored  = $payload['expected_restored_fingerprint'] ?? null;
+			$legacy_rollback   = ! array_key_exists( 'expected_after_fingerprint', $payload );
+			$expected_after    = $payload['expected_after_fingerprint'] ?? null;
+			$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
 			if ( $legacy_rollback && ! empty( $context['management_execution'] ) ) {
 				throw new RuntimeException( 'Central ACF recovery requires the fingerprint-bound rollback snapshot.' );
 			}
