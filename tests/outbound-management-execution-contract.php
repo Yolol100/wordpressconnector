@@ -66,7 +66,7 @@ $contains($runner, "'yoast.features.update' ), true )", 'Yoast feature updates m
 $contains($runner, "'yoast.features.restore' === ( \$rollback['action'] ?? null )", 'Yoast feature recovery must have an independent restore inspection route.');
 $contains($runner, "'yoast.features.inspect'", 'Yoast feature recovery must be independently read back through its inspect action.');
 $contains($runner, "'yoast.features.update' === \$action", 'Central Runner must recognize Yoast feature recovery failures.');
-$contains($yoastFeatures, "'expected_restored_fingerprint'   => $before_hash", 'Yoast feature rollback must retain the original-state fingerprint.');
+$contains($yoastFeatures, "'expected_restored_fingerprint'   => \$before_hash", 'Yoast feature rollback must retain the original-state fingerprint.');
 $contains($yoastFeatures, "'readback_verified'] = true", 'Yoast feature writes must report verified provider readback.');
 $contains($yoastFeatures, 'Yoast feature update outcome is unknown; recovery could not be independently verified.', 'Yoast feature recovery must fail closed when compensation cannot be verified.');
 $contains($yoastFeatures, 'Yoast feature update failed; original options restored and independently verified.', 'Yoast feature recovery must distinguish verified restoration from an unknown outcome.');
