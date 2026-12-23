@@ -1125,15 +1125,15 @@ final class Runner {
 				}
 				if ( 'custom_logo' === $target_type && is_int( $expected['id'] ?? null ) ) {
 					$observed = $this->registry->execute( 'theme_mod.get', array( 'name' => 'custom_logo' ), $read_context );
-					return ( $observed['value'] ?? null ) === $expected['id'] &&
+					return (int) ( $observed['value'] ?? 0 ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( $observed['value'] ) );
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) ( $observed['value'] ?? 0 ) ) );
 				}
 				if ( 'site_icon' === $target_type && is_int( $expected['id'] ?? null ) ) {
 					$observed = $this->registry->execute( 'option.get', array( 'name' => 'site_icon' ), $read_context );
-					return ( $observed['value'] ?? null ) === $expected['id'] &&
+					return (int) ( $observed['value'] ?? 0 ) === $expected['id'] &&
 						is_string( $expected['expected_restored_fingerprint'] ?? null ) &&
-						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( $observed['value'] ) );
+						hash_equals( $expected['expected_restored_fingerprint'], Fingerprint::make( (int) ( $observed['value'] ?? 0 ) ) );
 				}
 			}
 			if ( 'woocommerce.product.update' === ( $rollback['action'] ?? null ) &&
