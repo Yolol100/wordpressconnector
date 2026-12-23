@@ -241,7 +241,7 @@ final class YoastAdapter {
 		$before_hash = Fingerprint::make( $before );
 		$after       = $before;
 		foreach ( $updates as $field => $value ) {
-			$after[ $field ] = null === $value ? null : $this->sanitize_field( (string) $field, $value );
+			$after[ $field ] = null === $value || '' === (string) $value ? null : $this->sanitize_field( (string) $field, $value );
 		}
 		$rollback_fields = array_intersect_key( $before, $updates );
 		$result = array(
