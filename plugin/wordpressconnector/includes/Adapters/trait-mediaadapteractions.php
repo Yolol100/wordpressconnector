@@ -12,6 +12,7 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
+use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Support\Input;
 
 /**
@@ -194,6 +195,12 @@ trait MediaAdapterActions {
 				$after[ $field ] = $payload[ $field ];
 			}
 		}
+		if ( array_key_exists( 'title', $payload ) ) {
+			$after['title'] = sanitize_text_field( (string) $payload['title'] );
+		}
+		if ( array_key_exists( 'alt', $payload ) ) {
+			$after['alt'] = sanitize_text_field( (string) $payload['alt'] );
+		}
 		if ( array_key_exists( 'parent', $payload ) ) {
 			$after['parent'] = $this->validated_parent_id( $payload['parent'], false );
 		}
@@ -205,23 +212,66 @@ trait MediaAdapterActions {
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
-		$this->apply_update( $payload );
-		$result['after']     = $this->snapshot( $id );
+
+		$write_confirmed = false;
+		try {
+			$this->apply_update( $payload, $write_confirmed );
+			$readback = $this->snapshot( $id );
+			if ( ! hash_equals( Fingerprint::make( $after ), Fingerprint::make( $readback ) ) ) {
+				if ( ! $write_confirmed ) {
+					throw new RuntimeException( 'WordPress media attachment update failed.' );
+				}
+				throw new RuntimeException( 'Media attachment update readback did not match the requested state.' );
+			}
+		} catch ( \Throwable $write_error ) {
+			if ( ! $write_confirmed ) {
+				throw $write_error;
+			}
+			try {
+				$restore_confirmed = false;
+				$this->apply_update(
+					array(
+						'id'          => $id,
+						'title'       => $before['title'],
+						'alt'         => $before['alt'],
+						'caption'     => $before['caption'],
+						'description' => $before['description'],
+						'parent'      => $before['parent'],
+					),
+					$restore_confirmed
+				);
+				$restored = $this->snapshot( $id );
+				if ( ! hash_equals( Fingerprint::make( $before ), Fingerprint::make( $restored ) ) ) {
+					throw new RuntimeException( 'Media attachment recovery readback did not match the original state.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				$failure = ChainedFailure::create( 'Media update outcome is unknown; original attachment state could not be independently verified.', $restore_error );
+				throw $failure;
+			}
+			$failure = ChainedFailure::create( 'Media update failed; original attachment metadata was restored and independently verified.', $write_error );
+			throw $failure;
+		}
+
+		$result['after']             = $readback;
+		$result['fingerprint']       = Fingerprint::make( $readback );
+		$result['readback_verified'] = true;
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			return $result;
+		}
 		$result['_rollback'] = array(
 			'action'  => 'media.update',
 			'payload' => array(
-				'id'          => $id,
-				'title'       => $before['title'],
-				'alt'         => $before['alt'],
-				'caption'     => $before['caption'],
-				'description' => $before['description'],
-				'parent'      => $before['parent'],
+				'id'                             => $id,
+				'title'                          => $before['title'],
+				'alt'                            => $before['alt'],
+				'caption'                        => $before['caption'],
+				'description'                    => $before['description'],
+				'parent'                         => $before['parent'],
+				'expected_restored_fingerprint' => Fingerprint::make( $before ),
 			),
 		);
 		return $result;
 	}
-
-
 	/**
 	 * Process the media assign operation in the Media adapter.
 	 *
