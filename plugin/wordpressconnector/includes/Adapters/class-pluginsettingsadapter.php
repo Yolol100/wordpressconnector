@@ -823,11 +823,22 @@ final class PluginSettingsAdapter {
 			throw new RuntimeException( 'Plugin settings rollback fingerprint is stale.' );
 		}
 
+		$after_safe = Policy::redact( $after );
+		$rollback_fields = array_intersect_key( $before, $clean );
 		$result = array(
 			'plugin'               => $plugin,
 			'before'               => $before_safe,
-			'after'                => Policy::redact( $after ),
+			'after'                => $after_safe,
 			'_current_fingerprint' => $before_hash,
+			'_rollback'            => array(
+				'action'  => 'plugin.settings.update',
+				'payload' => array(
+					'plugin' => $plugin,
+					'fields' => $rollback_fields,
+					'expected_after_fingerprint' => Fingerprint::make( $after_safe ),
+					'expected_restored_fingerprint' => $before_hash,
+				),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
@@ -865,15 +876,6 @@ final class PluginSettingsAdapter {
 		$after_safe = Policy::redact( $readback );
 		$result['after'] = $after_safe;
 		$result['readback_verified'] = true;
-		$result['_rollback'] = array(
-			'action'  => 'plugin.settings.update',
-			'payload' => array(
-				'plugin' => $plugin,
-				'fields' => array_intersect_key( $before, $clean ),
-				'expected_after_fingerprint' => Fingerprint::make( $after_safe ),
-				'expected_restored_fingerprint' => $before_hash,
-			),
-		);
 		return $result;
 	}
 
