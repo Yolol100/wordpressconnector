@@ -285,6 +285,7 @@ trait MediaAdapterActions {
 	public function media_assign( array $payload, array $context ): array {
 		$target_type = isset( $payload['target_type'] ) ? sanitize_key( (string) $payload['target_type'] ) : '';
 		$rollback    = ! empty( $context['rollback_mode'] );
+		$clear_featured = 'featured_image' === $target_type && ! empty( $context['rollback_mode'] ) && isset( $payload['id'] ) && 0 === (int) $payload['id'];
 		$rollback_id = $rollback && array_key_exists( 'id', $payload ) && 0 === (int) $payload['id'];
 		$restore_gallery = $rollback && 'product_gallery' === $target_type && is_array( $payload['gallery_image_ids'] ?? null );
 		$attachment_id = ( $rollback_id || $restore_gallery ) ? 0 : $this->attachment_id( $payload );
@@ -359,7 +360,7 @@ trait MediaAdapterActions {
 					$result['readback_verified']    = true;
 					$result['fingerprint']          = Fingerprint::make( $readback );
 				}
-				if ( ! $rollback ) {
+				if ( empty( $context['rollback_mode'] ) ) {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
