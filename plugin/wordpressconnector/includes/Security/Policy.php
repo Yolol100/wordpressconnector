@@ -33,8 +33,8 @@ final class Policy {
 		'optimizer.settings.update'        => 'optimizer.settings.restore',
 		'woocommerce.settings.update'      => 'woocommerce.settings.restore',
 		'woocommerce.product.update'       => 'woocommerce.product.update',
-		'media.update'                      => 'media.update',
-		'media.assign'                      => 'media.assign',
+		'media.update'                     => 'media.update',
+		'media.assign'                     => 'media.assign',
 	);
 
 	use PolicyMethods {

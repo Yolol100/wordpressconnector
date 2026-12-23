@@ -272,12 +272,12 @@ trait MediaAdapterActions {
 		$result['_rollback'] = array(
 			'action'  => 'media.update',
 			'payload' => array(
-				'id'                             => $id,
-				'title'                          => $before['title'],
-				'alt'                            => $before['alt'],
-				'caption'                        => $before['caption'],
-				'description'                    => $before['description'],
-				'parent'                         => $before['parent'],
+				'id'                            => $id,
+				'title'                         => $before['title'],
+				'alt'                           => $before['alt'],
+				'caption'                       => $before['caption'],
+				'description'                   => $before['description'],
+				'parent'                        => $before['parent'],
 				'expected_restored_fingerprint' => Fingerprint::make( $before ),
 			),
 		);
@@ -294,13 +294,13 @@ trait MediaAdapterActions {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function media_assign( array $payload, array $context ): array {
-		$target_type = isset( $payload['target_type'] ) ? sanitize_key( (string) $payload['target_type'] ) : '';
-		$rollback    = ! empty( $context['rollback_mode'] );
-		$clear_featured = 'featured_image' === $target_type && ! empty( $context['rollback_mode'] ) && isset( $payload['id'] ) && 0 === (int) $payload['id'];
-		$rollback_id = $rollback && array_key_exists( 'id', $payload ) && 0 === (int) $payload['id'];
+		$target_type     = isset( $payload['target_type'] ) ? sanitize_key( (string) $payload['target_type'] ) : '';
+		$rollback        = ! empty( $context['rollback_mode'] );
+		$clear_featured  = 'featured_image' === $target_type && ! empty( $context['rollback_mode'] ) && isset( $payload['id'] ) && 0 === (int) $payload['id'];
+		$rollback_id     = $rollback && array_key_exists( 'id', $payload ) && 0 === (int) $payload['id'];
 		$restore_gallery = $rollback && 'product_gallery' === $target_type && is_array( $payload['gallery_image_ids'] ?? null );
-		$attachment_id = ( $rollback_id || $restore_gallery ) ? 0 : $this->attachment_id( $payload );
-		$target_id     = 0;
+		$attachment_id   = ( $rollback_id || $restore_gallery ) ? 0 : $this->attachment_id( $payload );
+		$target_id       = 0;
 
 		if ( ! current_user_can( 'upload_files' )
 			|| ( $attachment_id > 0 && ! current_user_can( 'edit_post', $attachment_id ) ) ) {
@@ -326,9 +326,9 @@ trait MediaAdapterActions {
 				}
 				$before_value = (int) get_post_thumbnail_id( $target_id );
 				$after_value  = $attachment_id;
-				$before = $before_value;
-				$after  = $after_value;
-				$result = array(
+				$before       = $before_value;
+				$after        = $after_value;
+				$result       = array(
 					'before'               => $before,
 					'after'                => $after,
 					'_current_fingerprint' => Fingerprint::make( array( 'attachment_id' => $before ) ),
@@ -372,17 +372,17 @@ trait MediaAdapterActions {
 						$failure = ChainedFailure::create( 'Media assignment failed; original assignment was restored and independently verified.', new RuntimeException( 'Featured-image assignment readback failed.' ) );
 						throw $failure;
 					}
-					$result['after']                = $readback;
-					$result['readback_verified']    = true;
-					$result['fingerprint']          = Fingerprint::make( array( 'attachment_id' => $readback ) );
+					$result['after']             = $readback;
+					$result['readback_verified'] = true;
+					$result['fingerprint']       = Fingerprint::make( array( 'attachment_id' => $readback ) );
 				}
 				if ( empty( $context['rollback_mode'] ) ) {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => $before_value,
-							'target_type'                    => 'featured_image',
-							'target_id'                      => $target_id,
+							'id'          => $before_value,
+							'target_type' => 'featured_image',
+							'target_id'   => $target_id,
 							'expected_restored_fingerprint' => Fingerprint::make( array( 'attachment_id' => $before ) ),
 						),
 					);
@@ -470,10 +470,10 @@ trait MediaAdapterActions {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => 0,
-							'target_type'                    => 'product_gallery',
-							'target_id'                      => $target_id,
-							'gallery_image_ids'              => $before,
+							'id'                => 0,
+							'target_type'       => 'product_gallery',
+							'target_id'         => $target_id,
+							'gallery_image_ids' => $before,
 							'expected_restored_fingerprint' => Fingerprint::make( $before ),
 						),
 					);
@@ -485,9 +485,9 @@ trait MediaAdapterActions {
 					throw new RuntimeException( 'Changing the custom logo requires edit_theme_options permission.' );
 				}
 				$before_value = (int) get_theme_mod( 'custom_logo', 0 );
-				$before = $before_value;
-				$after  = $attachment_id;
-				$result = array(
+				$before       = $before_value;
+				$after        = $attachment_id;
+				$result       = array(
 					'before'               => $before,
 					'after'                => $after,
 					'_current_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
@@ -524,8 +524,8 @@ trait MediaAdapterActions {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => $before_value,
-							'target_type'                    => 'custom_logo',
+							'id'          => $before_value,
+							'target_type' => 'custom_logo',
 							'expected_restored_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
 						),
 					);
@@ -537,9 +537,9 @@ trait MediaAdapterActions {
 					throw new RuntimeException( 'Changing the site icon requires manage_options permission.' );
 				}
 				$before_value = (int) get_option( 'site_icon', 0 );
-				$before = $before_value;
-				$after  = $attachment_id;
-				$result = array(
+				$before       = $before_value;
+				$after        = $attachment_id;
+				$result       = array(
 					'before'               => $before,
 					'after'                => $after,
 					'_current_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
@@ -551,7 +551,7 @@ trait MediaAdapterActions {
 					Fingerprint::assert_prewrite_state( array( 'value' => $before ), $context );
 				}
 				if ( $before_value !== $attachment_id ) {
-					$updated = update_option( 'site_icon', $attachment_id, false );
+					$updated  = update_option( 'site_icon', $attachment_id, false );
 					$readback = (int) get_option( 'site_icon', 0 );
 					if ( $readback !== $attachment_id ) {
 						if ( $rollback || false === $updated ) {
@@ -576,8 +576,8 @@ trait MediaAdapterActions {
 					$result['_rollback'] = array(
 						'action'  => 'media.assign',
 						'payload' => array(
-							'id'                             => $before_value,
-							'target_type'                    => 'site_icon',
+							'id'          => $before_value,
+							'target_type' => 'site_icon',
 							'expected_restored_fingerprint' => Fingerprint::make( array( 'value' => $before ) ),
 						),
 					);

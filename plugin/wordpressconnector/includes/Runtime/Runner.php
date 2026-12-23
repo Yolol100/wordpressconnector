@@ -633,7 +633,7 @@ final class Runner {
 							! is_string( $probe['before']['stock_status'] ?? null ) ||
 							! is_string( $probe['before']['backorders'] ?? null )
 						);
-						$media_update_probe_invalid      = 'media.update' === $action && (
+						$media_update_probe_invalid        = 'media.update' === $action && (
 							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
 							! is_int( $probe['before']['id'] ?? null ) || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! is_string( $probe['before']['title'] ?? null ) || ! is_string( $probe['before']['alt'] ?? null ) ||
@@ -644,7 +644,7 @@ final class Runner {
 							! is_string( $probe['after']['caption'] ?? null ) || ! is_string( $probe['after']['description'] ?? null ) ||
 							! is_int( $probe['after']['parent'] ?? null )
 						);
-						$media_assign_probe_invalid      = 'media.assign' === $action && (
+						$media_assign_probe_invalid        = 'media.assign' === $action && (
 							! is_string( $operation['payload']['target_type'] ?? null ) ||
 							! in_array( $operation['payload']['target_type'], array( 'featured_image', 'product_gallery', 'custom_logo', 'site_icon' ), true ) ||
 							! array_key_exists( 'before', $probe ) || ! array_key_exists( 'after', $probe ) ||
@@ -706,20 +706,20 @@ final class Runner {
 						if ( 'media.update' === $action ) {
 							$restore_action  = 'media.update';
 							$restore_payload = array(
-								'id'                             => $probe['before']['id'],
-								'title'                          => $probe['before']['title'],
-								'alt'                            => $probe['before']['alt'],
-								'caption'                        => $probe['before']['caption'],
-								'description'                    => $probe['before']['description'],
-								'parent'                         => $probe['before']['parent'],
+								'id'          => $probe['before']['id'],
+								'title'       => $probe['before']['title'],
+								'alt'         => $probe['before']['alt'],
+								'caption'     => $probe['before']['caption'],
+								'description' => $probe['before']['description'],
+								'parent'      => $probe['before']['parent'],
 								'expected_restored_fingerprint' => Fingerprint::make( $probe['before'] ),
 							);
 						} elseif ( 'media.assign' === $action ) {
-							$restore_action = 'media.assign';
-							$target_type    = $operation['payload']['target_type'];
+							$restore_action  = 'media.assign';
+							$target_type     = $operation['payload']['target_type'];
 							$restore_payload = array(
-								'id'                             => 'product_gallery' === $target_type ? 0 : $probe['before'],
-								'target_type'                    => $target_type,
+								'id'          => 'product_gallery' === $target_type ? 0 : $probe['before'],
+								'target_type' => $target_type,
 								'expected_restored_fingerprint' => Fingerprint::make( 'featured_image' === $target_type ? array( 'attachment_id' => $probe['before'] ) : ( in_array( $target_type, array( 'custom_logo', 'site_icon' ), true ) ? array( 'value' => $probe['before'] ) : $probe['before'] ) ),
 							);
 							if ( in_array( $target_type, array( 'featured_image', 'product_gallery' ), true ) ) {
