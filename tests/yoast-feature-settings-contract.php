@@ -136,7 +136,7 @@ if ($preview['_current_fingerprint'] !== $before['fingerprint']
     throw new \RuntimeException('Yoast feature dry-run unexpectedly mutated site state.');
 }
 if (($preview['_rollback']['action'] ?? null) !== 'yoast.features.restore'
-    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== Fingerprint::make($preview['after'])
+    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== \\Webactueel\\WordPressConnector\\Support\\Fingerprint::make($preview['after'])
     || ($preview['_rollback']['payload']['expected_restored_fingerprint'] ?? null) !== $before['fingerprint']
     || ($preview['_rollback']['payload']['fields'] ?? null) !== array_intersect_key($before['fields'], $noncritical['fields'])) {
     throw new \RuntimeException('Yoast feature pre-write recovery snapshot is incomplete.');
