@@ -160,6 +160,33 @@ $contains($compactWooAdapter, "'stock_quantity'=>\$product->get_stock_quantity()
 $contains($compactWooAdapter, "'stock_status'=>(string)\$product->get_stock_status()", 'Product snapshots must include stock status.');
 $contains($compactWooAdapter, "'backorders'=>(string)\$product->get_backorders()", 'Product snapshots must include backorder policy.');
 
+$mediaAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-mediaadapter.php');
+$mediaActions = $read('plugin/wordpressconnector/includes/Adapters/trait-mediaadapteractions.php');
+$compactMediaRunner = preg_replace('/\s+/', '', $runner);
+$compactMediaPolicy = preg_replace('/\s+/', '', $securityPolicy);
+$compactMediaAdapter = preg_replace('/\s+/', '', $mediaAdapter);
+$compactMediaActions = preg_replace('/\s+/', '', $mediaActions);
+$contains($compactMediaRunner, "media(?=\\.update|\\.assign)", 'Media metadata updates and assignments must be classified as protected management writes.');
+$contains($allowlist, "'media.update'", 'Media metadata updates must be explicitly admitted by the central recovery allowlist.');
+$contains($allowlist, "'media.assign'", 'Media assignments must be explicitly admitted by the central recovery allowlist.');
+$contains($compactMediaRunner, '$media_update_probe_invalid=\'media.update\'===$action', 'Media metadata preflight must validate the complete attachment snapshot.');
+$contains($compactMediaRunner, '$media_assign_probe_invalid=\'media.assign\'===$action', 'Media assignment preflight must validate the target and before-image.');
+$contains($compactMediaRunner, "'media.update'=>'media.update'", 'Signed management recovery must bind media metadata updates to their exact restore handler.');
+$contains($compactMediaRunner, "'media.assign'=>'media.assign'", 'Signed management recovery must bind media assignments to their exact restore handler.');
+$contains($compactMediaRunner, "media.get", 'Media metadata recovery must independently read back the attachment snapshot.');
+$contains($compactMediaRunner, "post.get", 'Featured-image recovery must independently inspect the post thumbnail assignment.');
+$contains($compactMediaRunner, "woocommerce.product.get", 'Product-gallery recovery must independently inspect the WooCommerce gallery assignment.');
+$contains($compactMediaRunner, "theme_mod.get", 'Custom-logo recovery must independently inspect the theme modification.');
+$contains($compactMediaRunner, "option.get", 'Site-icon recovery must independently inspect the WordPress option.');
+$contains($compactMediaActions, "\\$result['readback_verified']=true;", 'Media metadata writes must report verified attachment readback.');
+$contains($compactMediaActions, "'_rollback'=>array('action'=>'media.update'", 'Media metadata updates must carry an exact original attachment rollback snapshot.');
+$contains($compactMediaActions, "'_rollback'=>array('action'=>'media.assign'", 'Media assignments must carry an exact original target rollback snapshot.');
+$contains($mediaActions, "Media update failed; original attachment metadata was restored and independently verified.", 'Media metadata mismatch recovery must distinguish verified restoration.');
+$contains($mediaActions, "Media update outcome is unknown; original attachment state could not be independently verified.", 'Media metadata recovery must fail closed when restoration cannot be verified.');
+$contains($mediaActions, "Media assignment failed; original assignment was restored and independently verified.", 'Media assignment mismatch recovery must distinguish verified restoration.');
+$contains($mediaActions, "Media assignment outcome is unknown;", 'Media assignment recovery must fail closed when restoration cannot be verified.');
+
+
 
 $contains($runner, "'yoast.features.update', 'yoast.templates.update',", 'Yoast template updates must be admitted only through verified recovery preflight.');
 $contains($runner, "'yoast.templates.update' === \$action ? false", 'Yoast template preflight must validate the template snapshot without falling through to the CSS guard.');
