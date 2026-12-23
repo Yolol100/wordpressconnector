@@ -59,6 +59,8 @@ function get_post($id) {
     $GLOBALS['media_test_lookups'][] = $id;
     return $GLOBALS['media_test_posts'][$id] ?? null;
 }
+require_once $root . '/plugin/wordpressconnector/includes/Support/Json.php';
+require_once $root . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
 require_once $root . '/plugin/wordpressconnector/includes/Support/Input.php';
 require_once $root . '/plugin/wordpressconnector/includes/Adapters/class-mediaadapter.php';
 $adapter = new \Webactueel\WordPressConnector\Adapters\MediaAdapter();
