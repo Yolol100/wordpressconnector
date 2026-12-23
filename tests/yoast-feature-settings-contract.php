@@ -154,10 +154,17 @@ if (true !== ($applied['readback_verified'] ?? false)) {
 $fail(static function () use ($registry, $applied): void {
     $registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array());
 }, 'rollback-only');
-$registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array('rollback_mode' => true));
-if ($registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
+$restored = $registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array('rollback_mode' => true));
+if (true !== ($restored['readback_verified'] ?? false)
+    || $registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
     throw new \RuntimeException('Yoast feature rollback did not restore the initial state.');
 }
+
+$staleRollback = $applied['_rollback']['payload'];
+$staleRollback['expected_after_fingerprint'] = str_repeat('0', 64);
+$fail(static function () use ($registry, $staleRollback): void {
+    $registry->execute('yoast.features.restore', $staleRollback, array('rollback_mode' => true));
+}, 'changed since the original write');
 
 // Caller field order must not affect a verified rollback.
 $reversed = $registry->execute('yoast.features.update', array(
