@@ -274,9 +274,9 @@ $contains($allowlist, "'site_editor.template.update'", 'Site Editor template upd
 $contains($compactSiteEditorRunner, "site_editor(?=\\.template\\.update)", 'Site Editor template writes must be classified as protected management mutations.');
 $contains($compactGutenbergRunner, '$gutenberg_probe_invalid=in_array($action,array(\'gutenberg.patch\',\'gutenberg.replace\'),true)', 'Gutenberg preflight must validate the full serialized document and exact rollback snapshot.');
 $contains($compactSiteEditorRunner, '$site_editor_template_probe_invalid=\'site_editor.template.update\'===$action', 'Site Editor preflight must validate active-theme identity and original template bytes.');
-$contains($compactGutenbergRunner, "'gutenberg.patch'=>'gutenberg.replace'", 'Gutenberg patch must be bound to full-document restoration.');
-$contains($compactGutenbergRunner, "'gutenberg.replace'=>'gutenberg.replace'", 'Gutenberg replace must be bound to full-document restoration.');
-$contains($compactSiteEditorRunner, "'site_editor.template.update'=>'site_editor.template.restore'", 'Site Editor updates must be bound to exact template restoration.');
+$contains($compactMediaPolicy, "'gutenberg.patch'=>'gutenberg.replace'", 'Gutenberg patch must be bound to full-document restoration.');
+$contains($compactMediaPolicy, "'gutenberg.replace'=>'gutenberg.replace'", 'Gutenberg replace must be bound to full-document restoration.');
+$contains($compactMediaPolicy, "'site_editor.template.update'=>'site_editor.template.restore'", 'Site Editor updates must be bound to exact template restoration.');
 $contains($compactGutenbergRunner, "gutenberg.inspect", 'Gutenberg recovery must independently inspect the restored block tree.');
 $contains($compactSiteEditorRunner, "site_editor.template.inspect", 'Site Editor recovery must independently inspect restored template bytes.');
 $contains($compactGutenbergAdapter, "Fingerprint::assert_prewrite_state(parse_blocks(\$before_content),\$context)", 'Gutenberg writes must compare the current block fingerprint immediately before mutation.');
