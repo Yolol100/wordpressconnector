@@ -52,7 +52,7 @@ $contains($runner, "'custom_css.inspect'", 'CSS recovery must read the restored 
 $contains($runner, "\$event['recovery'] = 'pending';", 'Protected writes must remain uncertified until recovery and health checks finish.');
 $contains($runner, "! \$recovery_supported || ! \$readback_verified || ! \$this->management_health()", 'CSS management writes must require rollback evidence, verified readback and site health.');
 $contains($runner, "'preflight'     => true", 'CSS recovery checkpoint must be persisted before provider mutation.');
-$contains($pluginSettings, "'expected_after_fingerprint' => Fingerprint::make( \$after_safe )", 'Plugin settings preview must bind the recovery to the proposed after-state fingerprint.');
+$contains($pluginSettings, "'expected_after_fingerprint'    => Fingerprint::make( \$after_safe )", 'Plugin settings preview must bind the recovery to the proposed after-state fingerprint.');
 $contains($pluginSettings, "'expected_restored_fingerprint' => \$before_hash", 'Plugin settings rollback must retain the exact original-state fingerprint.');
 $contains($pluginSettings, "'readback_verified'] = true", 'Plugin settings writes must report verified provider readback.');
 $contains($pluginSettings, 'Plugin settings update outcome is unknown; recovery could not be independently verified.', 'Plugin settings must fail closed when compensation cannot be verified.');
