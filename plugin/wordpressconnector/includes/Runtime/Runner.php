@@ -1122,9 +1122,9 @@ final class Runner {
 						$this->management_health() ? 'restored' : 'unknown';
 				}
 				// WordPress returns false from update_option() when the stored
-				// value is unchanged, which is a successful persistence for an
-				// identical failure event. The read-back comparison is the only
-				// reliable proof; a false return must not mask the real error.
+				// value is unchanged; a failure event that did not change is a
+				// valid outcome, not a persistence failure. The independent
+				// read-back comparison below is the only persistence proof.
 				update_option( $audit_key, $event, false );
 				$this->verify_batch_audit( $audit_key, $event );
 			}

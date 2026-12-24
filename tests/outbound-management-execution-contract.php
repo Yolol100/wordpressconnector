@@ -309,5 +309,15 @@ if (strpos($siteEditorAdapter, "'site_editor.global_styles.update'") !== false) 
     throw new RuntimeException('Site Editor global styles must remain read-only until a dedicated protected write contract exists.');
 }
 
+// Regression (live-found 2026-12-24): WordPress returns false from
+// update_option() when the stored value is unchanged, so a failure event
+// that did not change must never be reported as a persistence failure; the
+// original operation error has to survive. The failure-audit path may only
+// judge persistence by the independent read-back comparison.
+if (strpos($runner, 'Management failure audit could not be persisted.') !== false) {
+    throw new RuntimeException('Failure audit persistence must not be judged by the update_option return value; an unchanged failure event masked the original error.');
+}
+$contains($runner, 'verify_batch_audit( $audit_key, $event );', 'Failure audit must be proven by the independent read-back comparison.');
+
 
 echo "PASS: domain-scoped signed management execution, exact owner grants, preview fingerprints, guarded rollback, readback and staging-only defaults\n";
