@@ -22,7 +22,7 @@ function add_option($name, $value, $deprecated = '', $autoload = 'yes'): bool
 }
 function get_option($name, $default = false)
 {
-    if ($GLOBALS['failure_audit_tamper'] && is_string($name) && str_starts_with($name, 'wpconnector_event_')) {
+    if ($GLOBALS['failure_audit_tamper'] && is_string($name) && 0 === strpos($name, 'wpconnector_event_')) {
         return array('tampered' => true);
     }
     return $GLOBALS['failure_audit_options'][ $name ] ?? $default;
@@ -103,8 +103,8 @@ try {
 } catch (RuntimeException $error) {
     $message = $error->getMessage();
 }
-if (null === $message || ! str_contains($message, 'Batch failed at operation 0: Simulated provider failure')
-    || str_contains($message, 'could not be persisted')) {
+if (null === $message || false === strpos($message, 'Batch failed at operation 0: Simulated provider failure')
+    || false !== strpos($message, 'could not be persisted')) {
     throw new RuntimeException('An unchanged failure audit record masked the original failure reason.');
 }
 $auditKey = 'wpconnector_event_' . hash('sha256', 'failure-audit-0001:0');
@@ -123,7 +123,7 @@ try {
 } catch (RuntimeException $error) {
     $message = $error->getMessage();
 }
-if (null === $message || ! str_contains($message, 'Management batch audit readback failed')) {
+if (null === $message || false === strpos($message, 'Management batch audit readback failed')) {
     throw new RuntimeException('An unverifiable failure audit record did not surface its own diagnostic.');
 }
 
