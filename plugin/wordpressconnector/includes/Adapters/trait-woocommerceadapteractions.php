@@ -211,6 +211,9 @@ trait WooCommerceAdapterActions {
 	 */
 	public function product_create( array $payload, array $context ): array {
 		$this->assert_woo();
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			return $this->product_restore( $payload, $context );
+		}
 		$type    = isset( $payload['type'] ) ? sanitize_key( (string) $payload['type'] ) : 'simple';
 		$product = $this->new_product( $type );
 		$this->apply_product( $product, $payload );
@@ -227,6 +230,13 @@ trait WooCommerceAdapterActions {
 			);
 		}
 
+		Fingerprint::assert_prewrite_state(
+			array(
+				'new'  => true,
+				'type' => $type,
+			),
+			$context
+		);
 		$id = $product->save();
 		if ( ! is_int( $id ) || $id <= 0 || $id !== $product->get_id() ) {
 			throw new RuntimeException( 'WooCommerce product save failed.' );
@@ -235,13 +245,247 @@ trait WooCommerceAdapterActions {
 		if ( ! $saved instanceof \WC_Product || $id !== $saved->get_id() || $type !== $saved->get_type() ) {
 			throw new RuntimeException( 'Saved WooCommerce product identity could not be verified.' );
 		}
+		$snapshot = $this->product_snapshot( $saved );
+		foreach ( array( 'name', 'slug', 'status', 'featured', 'catalog_visibility', 'description', 'short_description', 'sku', 'regular_price', 'sale_price', 'tax_status', 'tax_class', 'manage_stock', 'stock_quantity', 'stock_status', 'backorders', 'sold_individually', 'weight', 'shipping_class_id', 'reviews_allowed', 'category_ids', 'tag_ids', 'image_id', 'gallery_image_ids', 'virtual', 'downloadable' ) as $field ) {
+			if ( ! array_key_exists( $field, $payload ) || $this->product_field_matches( $snapshot[ $field ] ?? null, $payload[ $field ] ) ) {
+				continue;
+			}
+			$write_error = new RuntimeException( 'WooCommerce product create readback did not match the requested state.' );
+			try {
+				$saved->delete( true );
+				if ( wc_get_product( $id ) instanceof \WC_Product || null !== get_post( $id ) ) {
+					throw new RuntimeException( 'WooCommerce product create compensation readback failed.' );
+				}
+			} catch ( \Throwable $compensation_error ) {
+				$failure = ChainedFailure::create( 'WooCommerce product create outcome is unknown; manual reconciliation is required.', $compensation_error );
+				throw $failure;
+			}
+			$failure = ChainedFailure::create( 'WooCommerce product create failed; original absence restored and independently verified.', $write_error );
+			throw $failure;
+		}
 		return array(
-			'product'   => $this->product_snapshot( $saved ),
-			'_rollback' => array(
-				'action'  => 'post.trash',
-				'payload' => array( 'id' => (int) $id ),
+			'product'              => $snapshot,
+			'after'                => $snapshot,
+			'_current_fingerprint' => Fingerprint::make( $snapshot ),
+			'readback_verified'    => true,
+			'_rollback'            => array(
+				'action'  => 'woocommerce.product.delete',
+				'payload' => array(
+					'id'                            => (int) $id,
+					'expected_after_fingerprint'    => Fingerprint::make( $snapshot ),
+					'expected_restored_fingerprint' => Fingerprint::make(
+						array(
+							'id'      => (int) $id,
+							'current' => null,
+						)
+					),
+				),
 			),
 		);
+	}
+
+	/**
+	 * Recreate a deleted WooCommerce product from its snapshot package.
+	 *
+	 * Runs only in rollback mode as the compensating action of a managed
+	 * product delete. The recreation is bound to the recorded absence and
+	 * to the fingerprint of the original product identity (snapshot minus
+	 * the original ID); the new product receives a new ID.
+	 *
+	 * @param array $payload Snapshot restore package.
+	 * @param array $context Execution context, including rollback state.
+	 *
+	 * @return array Result of this operation.
+	 *
+	 * @throws \RuntimeException When validation or the requested operation fails.
+	 */
+	private function product_restore( array $payload, array $context ): array {
+		$restored_from_id  = isset( $payload['restored_from_id'] ) ? (int) $payload['restored_from_id'] : 0;
+		$expected_after    = $payload['expected_after_fingerprint'] ?? '';
+		$expected_restored = $payload['expected_restored_fingerprint'] ?? '';
+		$absence           = array(
+			'id'      => $restored_from_id,
+			'current' => null,
+		);
+		if ( $restored_from_id <= 0 || ! is_string( $expected_after ) || ! is_string( $expected_restored ) ||
+			! hash_equals( $expected_after, Fingerprint::make( $absence ) ) ) {
+			throw new RuntimeException( 'WooCommerce product restore state changed or is missing its fingerprint.' );
+		}
+		$existing_post = get_post( $restored_from_id );
+		if ( wc_get_product( $restored_from_id ) instanceof \WC_Product ||
+			( $existing_post instanceof \WP_Post && in_array( $existing_post->post_type, array( 'product', 'product_variation' ), true ) ) ) {
+			throw new RuntimeException( 'WooCommerce product restore refused: the original product still exists.' );
+		}
+		$type    = isset( $payload['type'] ) ? sanitize_key( (string) $payload['type'] ) : 'simple';
+		$product = $this->new_product( $type );
+		$this->apply_product( $product, $payload );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array(
+				'would_create'         => $this->product_snapshot( $product ),
+				'_current_fingerprint' => Fingerprint::make( $absence ),
+			);
+		}
+		$new_id = $product->save();
+		if ( ! is_int( $new_id ) || $new_id <= 0 || $new_id !== $product->get_id() ) {
+			throw new RuntimeException( 'WooCommerce product save failed.' );
+		}
+		$saved = wc_get_product( $new_id );
+		if ( ! $saved instanceof \WC_Product || $new_id !== $saved->get_id() || $type !== $saved->get_type() ) {
+			throw new RuntimeException( 'Saved WooCommerce product identity could not be verified.' );
+		}
+		$snapshot = $this->product_snapshot( $saved );
+		$identity = $snapshot;
+		unset( $identity['id'] );
+		if ( ! hash_equals( $expected_restored, Fingerprint::make( $identity ) ) ) {
+			$write_error = new RuntimeException( 'WooCommerce product restore readback did not match the original product state.' );
+			try {
+				$saved->delete( true );
+				if ( wc_get_product( $new_id ) instanceof \WC_Product || null !== get_post( $new_id ) ) {
+					throw new RuntimeException( 'WooCommerce product restore compensation readback failed.' );
+				}
+			} catch ( \Throwable $compensation_error ) {
+				$failure = ChainedFailure::create( 'WooCommerce product restore outcome is unknown; manual reconciliation is required.', $compensation_error );
+				throw $failure;
+			}
+			$failure = ChainedFailure::create( 'WooCommerce product restore failed; original absence restored and independently verified.', $write_error );
+			throw $failure;
+		}
+		return array(
+			'restored'          => true,
+			'readback_verified' => true,
+			'fingerprint'       => $expected_restored,
+			'restored_from_id'  => $restored_from_id,
+			'product'           => $snapshot,
+		);
+	}
+
+	/**
+	 * Handle the product delete connector action.
+	 *
+	 * Deletion is a high-risk write: the complete product state is captured
+	 * as a durable restore package before removal, and restore recreates
+	 * the product from that package under a new ID. In rollback mode this
+	 * handler is the compensating action of a managed product create and
+	 * removes exactly the product that create saved.
+	 *
+	 * @param array $payload Request parameters.
+	 * @param array $context Execution context, including dry-run state.
+	 *
+	 * @return array Result of this operation.
+	 *
+	 * @throws \RuntimeException When validation or the requested operation fails.
+	 */
+	public function product_delete( array $payload, array $context ): array {
+		$this->assert_woo();
+		$rollback_mode     = ! empty( $context['rollback_mode'] );
+		$id                = Input::positive_id( $payload['id'] ?? null );
+		$expected_after    = $payload['expected_after_fingerprint'] ?? '';
+		$expected_restored = $payload['expected_restored_fingerprint'] ?? '';
+		$absence           = array(
+			'id'      => $id,
+			'current' => null,
+		);
+		if ( $rollback_mode ) {
+			if ( ! is_string( $expected_after ) || ! is_string( $expected_restored ) ) {
+				throw new RuntimeException( 'WooCommerce product delete recovery state changed or is missing its fingerprint.' );
+			}
+			$current = wc_get_product( $id );
+			if ( ! $current instanceof \WC_Product ) {
+				if ( hash_equals( $expected_restored, Fingerprint::make( $absence ) ) ) {
+					return array(
+						'restored'          => true,
+						'readback_verified' => true,
+						'fingerprint'       => $expected_restored,
+						'restored_from_id'  => $id,
+					);
+				}
+				throw new RuntimeException( 'WooCommerce product delete recovery state changed or is missing its fingerprint.' );
+			}
+			$current_before = $this->product_snapshot( $current );
+			if ( ! hash_equals( $expected_after, Fingerprint::make( $current_before ) ) ) {
+				throw new RuntimeException( 'WooCommerce product delete recovery state changed or is missing its fingerprint.' );
+			}
+			$result = array(
+				'product'              => $current_before,
+				'before'               => $current_before,
+				'after'                => $absence,
+				'_current_fingerprint' => Fingerprint::make( $current_before ),
+			);
+			if ( ! empty( $context['dry_run'] ) ) {
+				return $result;
+			}
+			$current->delete( true );
+			if ( wc_get_product( $id ) instanceof \WC_Product || null !== get_post( $id ) ||
+				! hash_equals( $expected_restored, Fingerprint::make( $absence ) ) ) {
+				throw new RuntimeException( 'WooCommerce product delete recovery readback failed.' );
+			}
+			return array(
+				'restored'          => true,
+				'readback_verified' => true,
+				'fingerprint'       => $expected_restored,
+				'restored_from_id'  => $id,
+			);
+		}
+		$product = $this->product( $payload );
+		if ( $id !== $product->get_id() ) {
+			throw new RuntimeException( 'Product not found.' );
+		}
+		if ( (int) $product->get_parent_id() > 0 ) {
+			throw new RuntimeException( 'WooCommerce product variations are removed through their parent product.' );
+		}
+		if ( $product instanceof \WC_Product_Variable && array() !== $product->get_children() ) {
+			throw new RuntimeException( 'WooCommerce variable products with variations cannot be deleted through this action.' );
+		}
+		$before   = $this->product_snapshot( $product );
+		$result   = array(
+			'product'              => $before,
+			'before'               => $before,
+			'after'                => $absence,
+			'_current_fingerprint' => Fingerprint::make( $before ),
+		);
+		$identity = $before;
+		unset( $identity['id'] );
+		$restore_payload                                  = $this->product_rollback_payload( $before );
+		$restore_payload['restored_from_id']              = $id;
+		$restore_payload['expected_after_fingerprint']    = Fingerprint::make( $absence );
+		$restore_payload['expected_restored_fingerprint'] = Fingerprint::make( $identity );
+		$result['_rollback']                              = array(
+			'action'  => 'woocommerce.product.create',
+			'payload' => $restore_payload,
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		Fingerprint::assert_prewrite_state( $before, $context );
+		try {
+			$product->delete( true );
+			if ( wc_get_product( $id ) instanceof \WC_Product || null !== get_post( $id ) ) {
+				throw new RuntimeException( 'WooCommerce product deletion readback failed.' );
+			}
+		} catch ( \Throwable $error ) {
+			try {
+				$recreated = $this->new_product( (string) $before['type'] );
+				$this->apply_product( $recreated, $this->product_rollback_payload( $before ) );
+				$recreated_id = $recreated->save();
+				$restored     = is_int( $recreated_id ) && $recreated_id > 0 ? wc_get_product( $recreated_id ) : null;
+				if ( ! $restored instanceof \WC_Product ) {
+					throw new RuntimeException( 'WooCommerce product delete compensation save failed.' );
+				}
+				$restored_snapshot = $this->product_snapshot( $restored );
+				unset( $restored_snapshot['id'] );
+				if ( ! hash_equals( Fingerprint::make( $identity ), Fingerprint::make( $restored_snapshot ) ) ) {
+					throw new RuntimeException( 'WooCommerce product delete compensation readback failed.' );
+				}
+			} catch ( \Throwable $compensation_error ) {
+				$failure = ChainedFailure::create( 'WooCommerce product delete outcome is unknown; manual reconciliation is required.', $compensation_error );
+				throw $failure;
+			}
+			$failure = ChainedFailure::create( 'WooCommerce product delete failed; original product state was restored and independently verified.', $error );
+			throw $failure;
+		}
+		$result['deleted']           = true;
+		$result['readback_verified'] = true;
+		return $result;
 	}
 
 	/**

@@ -33,6 +33,8 @@ final class Policy {
 		'optimizer.settings.update'        => 'optimizer.settings.restore',
 		'woocommerce.settings.update'      => 'woocommerce.settings.restore',
 		'woocommerce.product.update'       => 'woocommerce.product.update',
+		'woocommerce.product.create'       => 'woocommerce.product.delete',
+		'woocommerce.product.delete'       => 'woocommerce.product.create',
 		'media.update'                     => 'media.update',
 		'media.assign'                     => 'media.assign',
 		'gutenberg.patch'                  => 'gutenberg.replace',

@@ -181,6 +181,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `woocommerce.coupon.list` | privileged | List WooCommerce coupons without customer/order data. |
 | `woocommerce.coupon.update` | mutation, privileged | Update a WooCommerce coupon. |
 | `woocommerce.product.create` | mutation | Create a WooCommerce product. |
+| `woocommerce.product.delete` | mutation, privileged | Delete a WooCommerce product only after its complete state is captured as a restorable snapshot package; restore recreates the product under a new ID. |
 | `woocommerce.product.get` | read-only | Read a WooCommerce product. |
 | `woocommerce.fulfillment.locations.inspect` | privileged | Read shipping zone country/state/postcode coverage through WooCommerce REST. |
 | `woocommerce.fulfillment.locations.update` | mutation, privileged | Update locations of one shipping zone with strict JSON, confirmed restore, fingerprint and rollback. |

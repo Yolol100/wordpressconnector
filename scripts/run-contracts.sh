@@ -38,6 +38,7 @@ run_php tests/outbound-wake-contract.php
 run_php tests/outbound-management-execution-contract.php
 run_php tests/management-audit-contract.php
 run_php tests/management-failure-audit-contract.php
+run_php tests/managed-product-lifecycle-contract.php
 run_php tests/outbound-read-enrollment-contract.php
 run_php tests/outbound-read-enrollment-contract.php --opt-out
 run_php tests/outbound-one-click-contract.php

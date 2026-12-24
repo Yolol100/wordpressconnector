@@ -255,6 +255,7 @@ $serviceAliases = array(
         'productGet' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_get',
         'productCreate' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_create',
         'productUpdate' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_update',
+        'productDelete' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_delete',
         'variationList' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::variation_list',
         'variationGet' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::variation_get',
         'variationCreate' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::variation_create',
