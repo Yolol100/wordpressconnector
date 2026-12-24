@@ -1121,9 +1121,11 @@ final class Runner {
 						$this->verify_management_restore_readback( $rollbacks[0] ?? array(), $context ) &&
 						$this->management_health() ? 'restored' : 'unknown';
 				}
-				if ( ! update_option( $audit_key, $event, false ) ) {
-					throw new RuntimeException( 'Management failure audit could not be persisted.' );
-				}
+				// WordPress returns false from update_option() when the stored
+				// value is unchanged, which is a successful persistence for an
+				// identical failure event. The read-back comparison is the only
+				// reliable proof; a false return must not mask the real error.
+				update_option( $audit_key, $event, false );
 				$this->verify_batch_audit( $audit_key, $event );
 			}
 			$failure = $this->batch_failure( count( $results ), $error, $compensation );
