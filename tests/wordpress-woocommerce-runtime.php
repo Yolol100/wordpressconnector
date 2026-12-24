@@ -137,7 +137,7 @@ try {
     }
     $preview = $deleteAdapter->productDelete(array('id' => (string) $deleteId), array('dry_run' => true));
     if (($preview['before']['id'] ?? null) !== $deleteId
-        || ($preview['after']['current'] ?? false) !== null
+        || ($preview['after'] ?? null) !== array('id' => $deleteId, 'current' => null)
         || 'woocommerce.product.create' !== ($preview['_rollback']['action'] ?? null)
         || $deleteId !== ($preview['_rollback']['payload']['restored_from_id'] ?? null)) {
         throw new RuntimeException('Managed product delete preview did not carry the complete restore package.');
