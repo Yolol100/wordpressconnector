@@ -56,7 +56,8 @@ list($code, $log) = $run($builder, array($store('receipt-request', $request), $s
 $receipt = 0 === $code ? json_decode((string) file_get_contents($out), true, 512, JSON_THROW_ON_ERROR) : array();
 if (0 !== $code || ($receipt['action'] ?? null) !== 'core.inspect'
     || ($receipt['full_result_persisted'] ?? null) !== false
-    || array_intersect(array('version','site_health','update_available'), array_keys($receipt))) {
+    || ($receipt['version'] ?? null) !== 1
+    || array_intersect(array('site_health','update_available'), array_keys($receipt))) {
     throw new RuntimeException('Public core receipt leaked source data or failed: ' . $log);
 }
 echo "Public core.inspect request and sanitized receipt contract PASS.\n";
