@@ -23,6 +23,7 @@ $import=$read('plugin/wordpressconnector/includes/Admin/ElementorJsonImport.php'
 $import.=$read('plugin/wordpressconnector/includes/Admin/trait-elementorjsonimportmethods.php');
 $settings=$read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $settings.=$read('plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
+$adminUi=$read('plugin/wordpressconnector/assets/admin-ui.js');
 $catalog=$read('docs/ACTION-CATALOG.md');
 $normalizedExport=preg_replace('/\s+/','',$export);
 $normalizedImport=preg_replace('/\s+/','',$import);
@@ -87,11 +88,21 @@ if(strpos($settings,'WPCONNECTOR_SITE_URL')!==false||strpos($settings,'WPCONNECT
     fwrite(STDERR,"Manual connector credentials, repository configuration or checkboxes must not be stored in WordPress settings.\n");
     exit(1);
 }
-foreach(array('wpconnector-admin-root','wrap wpconnector-admin','Reconnect trusted GitHub Actions','REST health endpoint','After a WordPress administrator clicks Activate','Short-lived GitHub Actions OIDC token','None required','SitePairing::enableForAdministrator','check_admin_referer') as $needle) {
+foreach(array('wpconnector-admin-root','wrap wpconnector-admin',"wp_localize_script('wpconnector-admin-ui','WPConnectorAdminUI',\$config)") as $needle) {
     if(strpos($settings,$needle)===false) {
-        fwrite(STDERR,"Canonical zero-config connector settings are missing: {$needle}.\n");
+        fwrite(STDERR,"React admin mount/localization contract is missing: {$needle}.\n");
         exit(1);
     }
+}
+foreach(array('wp.element','wp.components','wp.dataviews','DataViews') as $needle) {
+    if(strpos($adminUi,$needle)===false) {
+        fwrite(STDERR,"WordPress-native React UI contract is missing: {$needle}.\n");
+        exit(1);
+    }
+}
+if(strpos($settings,'Legacy Elementor JSON Bridge detected.')!==false || strpos($adminUi,'Legacy Elementor JSON Bridge detected.')!==false) {
+    fwrite(STDERR,"Legacy bridge warning must not be rendered by the React admin UI.\n");
+    exit(1);
 }
 if(strpos($settings,'WP Agent')!==false) {
     fwrite(STDERR,"Retired WP Agent preference remains in connector settings.\n");
