@@ -433,7 +433,9 @@ $updatedItem = $adapter->menuItemUpsert(
     array('dry_run' => false)
 );
 if (($updatedItem['item_id'] ?? null) !== 202
-    || ($updatedItem['rollback_supported'] ?? null) !== false
+    || ($updatedItem['_rollback']['action'] ?? null) !== 'menu.item_upsert'
+    || ($updatedItem['_rollback']['payload']['item_id'] ?? null) !== 202
+    || ($updatedItem['_rollback']['payload']['_restore'] ?? null) !== true
     || ($GLOBALS['menu_item_last_write'][1] ?? null) !== 202
     || ($GLOBALS['menu_item_last_write'][2]['menu-item-object-id'] ?? null) !== 55
     || $GLOBALS['menu_item_writes'] !== 2) {
