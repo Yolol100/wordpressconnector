@@ -377,7 +377,6 @@ final class SystemAdapter {
 		$registry->register( 'theme.inspect', array( $this, 'themeList' ), $privileged + array( 'capability' => 'switch_themes', 'description' => 'Inspect installed themes and active state.' ) );
 		$registry->register( 'theme.activate', array( $this, 'themeSwitch' ), $privileged + array( 'mutation' => true, 'capability' => 'switch_themes', 'description' => 'Activate an installed theme.' ) );
 		$registry->register( 'user.inspect', array( $this, 'userList' ), $sensitive + array( 'capability' => 'list_users', 'description' => 'Inspect WordPress users.' ) );
-		$registry->register( 'core.update', array( $this, 'coreUpdate' ), $system_update + array( 'capability' => 'update_core', 'description' => 'Update WordPress core after required recovery preflight.' ) );
 
 	}
 
