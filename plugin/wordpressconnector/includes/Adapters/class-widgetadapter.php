@@ -25,6 +25,7 @@ final class WidgetAdapter {
 	public function register( Registry $registry ): void {
 		$registry->register( 'widget.inspect', array( $this, 'inspect' ), array( 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Inspect registered sidebars and widget placement.' ) );
 		$registry->register( 'widget.update', array( $this, 'update' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Update placement and order of existing widgets with a before-image restore point.' ) );
+		$registry->register( 'widget.instance', array( $this, 'manage_instance' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Create, update, delete or restore one registered widget instance.' ) );
 	}
 
 	/**
@@ -117,4 +118,188 @@ final class WidgetAdapter {
 		$result['readback_verified'] = true;
 		return $result;
 	}
+
+	/**
+	 * Manage one registered widget instance through its native update callback.
+	 *
+	 * @param array $payload Widget operation.
+	 * @param array $context Execution context.
+	 * @return array Widget mutation result.
+	 * @throws RuntimeException If the widget provider or state is invalid.
+	 */
+	public function manage_instance( array $payload, array $context ): array {
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			throw new RuntimeException( 'Widget management requires edit_theme_options.' );
+		}
+		$operation = isset( $payload['operation'] ) && is_string( $payload['operation'] ) ? $payload['operation'] : '';
+		$restore = 'restore' === $operation;
+		if ( ! in_array( $operation, array( 'create', 'update', 'delete', 'restore' ), true )
+			|| ( $restore && empty( $context['rollback_mode'] ) ) ) {
+			throw new RuntimeException( 'Unsupported widget instance operation.' );
+		}
+		$allowed = 'create' === $operation ? array( 'operation', 'id_base', 'instance', 'sidebar_id', 'position' )
+			: ( 'update' === $operation || 'delete' === $operation
+				? array( 'operation', 'widget_id', 'instance', 'expected_fingerprint' )
+				: array( 'operation', 'widget_id', 'id_base', 'number', 'instance', 'sidebar_id', 'position', 'expected_fingerprint' ) );
+		if ( array_diff( array_keys( $payload ), $allowed ) ) {
+			throw new RuntimeException( 'Widget instance request contains unsupported fields.' );
+		}
+		$instance = isset( $payload['instance'] ) && is_array( $payload['instance'] ) ? $payload['instance'] : array();
+		if ( in_array( $operation, array( 'create', 'update', 'restore' ), true ) && strlen( (string) wp_json_encode( $instance ) ) > 65536 ) {
+			throw new RuntimeException( 'Widget instance data exceeds 64 KiB.' );
+		}
+		$id_base = isset( $payload['id_base'] ) && is_string( $payload['id_base'] ) ? sanitize_key( $payload['id_base'] ) : '';
+		$widget_id = isset( $payload['widget_id'] ) && is_string( $payload['widget_id'] ) ? sanitize_text_field( $payload['widget_id'] ) : '';
+		if ( 'create' === $operation ) {
+			$widget = $this->widget_prototype( $id_base );
+			$settings = $widget->get_settings();
+			$number = $settings ? max( array_filter( array_keys( $settings ), 'is_int' ) ?: array( 1 ) ) + 1 : 2;
+			$widget_id = $id_base . '-' . $number;
+		} else {
+			if ( ! preg_match( '/^[a-z0-9_-]{1,80}-[0-9]{1,5}$/D', $widget_id ) ) {
+				throw new RuntimeException( 'Widget instance ID is invalid.' );
+			}
+			$id_base = preg_replace( '/-[0-9]{1,5}$/', '', $widget_id );
+			$number = (int) substr( $widget_id, strrpos( $widget_id, '-' ) + 1 );
+			$widget = $this->widget_object( $widget_id, $id_base );
+			$settings = $widget->get_settings();
+		}
+		$before = isset( $settings[ $number ] ) && is_array( $settings[ $number ] ) ? $settings[ $number ] : null;
+		if ( in_array( $operation, array( 'update', 'delete' ), true ) && null === $before ) {
+			throw new RuntimeException( 'Widget instance is not installed.' );
+		}
+		$layout = wp_get_sidebars_widgets();
+		$sidebar = $this->find_sidebar( $widget_id, $layout );
+		$position = null === $sidebar ? null : array_search( $widget_id, $layout[ $sidebar ], true );
+		$state = array( 'id_base' => $id_base, 'number' => $number, 'widget_id' => $widget_id, 'instance' => $before, 'sidebar_id' => $sidebar, 'position' => false === $position ? null : $position );
+		$fingerprint = Fingerprint::make( $state );
+		if ( $restore ) {
+			if ( ! is_string( $payload['expected_fingerprint'] ?? null ) || ! hash_equals( $fingerprint, $payload['expected_fingerprint'] ) ) {
+				throw new RuntimeException( 'Widget instance changed after the original mutation.' );
+			}
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'before' => $state, 'would_' . $operation => true, '_current_fingerprint' => $fingerprint );
+		}
+		$desired = 'delete' === $operation ? null : $instance;
+		if ( null === $desired ) {
+			unset( $settings[ $number ] );
+			$widget->save_settings( $settings );
+			$this->remove_widget( $widget_id );
+			if ( function_exists( 'wp_unregister_sidebar_widget' ) ) {
+				wp_unregister_sidebar_widget( $widget_id );
+			}
+		} else {
+			$old = $before ?? array();
+			$updated = $widget->update( $desired, $old );
+			if ( ! is_array( $updated ) ) {
+				throw new RuntimeException( 'Registered widget rejected the requested instance data.' );
+			}
+			$settings[ $number ] = $updated;
+			$widget->save_settings( $settings );
+			$widget->number = $number;
+			$widget->id = $widget_id;
+			$widget->_register_one( $number );
+			$instance = $updated;
+			if ( 'create' === $operation || $restore ) {
+				$this->place_widget( $widget_id, (string) ( $payload['sidebar_id'] ?? '' ), isset( $payload['position'] ) ? (int) $payload['position'] : null );
+			}
+		}
+		$after_state = array(
+			'id_base' => $id_base, 'number' => $number, 'widget_id' => $widget_id,
+			'instance' => $desired, 'sidebar_id' => null === $desired ? null : $this->find_sidebar( $widget_id, wp_get_sidebars_widgets() ),
+			'position' => null === $desired ? null : $this->find_position( $widget_id, wp_get_sidebars_widgets() ),
+		);
+		$rollback = 'create' === $operation
+			? array( 'action' => 'widget.instance', 'payload' => array( 'operation' => 'delete', 'widget_id' => $widget_id, 'expected_fingerprint' => Fingerprint::make( $after_state ) ) )
+			: ( 'delete' === $operation || 'update' === $operation
+				? array( 'action' => 'widget.instance', 'payload' => array(
+					'operation' => 'restore', 'widget_id' => $widget_id, 'id_base' => $id_base, 'number' => $number,
+					'instance' => $before, 'sidebar_id' => $sidebar, 'position' => false === $position ? null : $position,
+					'expected_fingerprint' => Fingerprint::make( $after_state ),
+				) )
+				: null );
+		return array( 'widget_id' => $widget_id, 'after' => $after_state, 'readback_verified' => true, '_rollback' => $rollback );
+	}
+
+	/** Find the registered prototype for an exact widget base. */
+	private function widget_prototype( string $id_base ): \\WP_Widget {
+		if ( ! preg_match( '/^[a-z0-9_-]{1,80}$/D', $id_base ) ) {
+			throw new RuntimeException( 'Widget id_base is invalid.' );
+		}
+		global $wp_widget_factory;
+		foreach ( (array) ( $wp_widget_factory->widgets ?? array() ) as $widget ) {
+			if ( $widget instanceof \\WP_Widget && $widget->id_base === $id_base ) {
+				return clone $widget;
+			}
+		}
+		throw new RuntimeException( 'Widget type is not registered by WordPress.' );
+	}
+
+	/** Find the registered object for an existing widget instance. */
+	private function widget_object( string $widget_id, string $id_base ): \\WP_Widget {
+		global $wp_registered_widgets;
+		$callback = $wp_registered_widgets[ $widget_id ]['callback'] ?? null;
+		$widget = is_array( $callback ) && isset( $callback[0] ) && $callback[0] instanceof \\WP_Widget ? $callback[0] : null;
+		if ( ! $widget || $widget->id_base !== $id_base ) {
+			$widget = $this->widget_prototype( $id_base );
+			$widget->number = (int) substr( $widget_id, strrpos( $widget_id, '-' ) + 1 );
+			$widget->id = $widget_id;
+		}
+		return $widget;
+	}
+
+	/** Find the sidebar containing a widget ID. */
+	private function find_sidebar( string $widget_id, array $layout ): ?string {
+		foreach ( $layout as $sidebar => $widgets ) {
+			if ( is_array( $widgets ) && in_array( $widget_id, $widgets, true ) ) {
+				return (string) $sidebar;
+			}
+		}
+		return null;
+	}
+
+	/** Find the current widget position. */
+	private function find_position( string $widget_id, array $layout ): ?int {
+		$sidebar = $this->find_sidebar( $widget_id, $layout );
+		if ( null === $sidebar ) {
+			return null;
+		}
+		$position = array_search( $widget_id, (array) ( $layout[ $sidebar ] ?? array() ), true );
+		return false === $position ? null : (int) $position;
+	}
+
+	/** Place one widget instance in a registered sidebar. */
+	private function place_widget( string $widget_id, string $sidebar_id, ?int $position ): void {
+		if ( '' === $sidebar_id ) {
+			return;
+		}
+		global $wp_registered_sidebars;
+		if ( ! isset( $wp_registered_sidebars[ $sidebar_id ] ) ) {
+			throw new RuntimeException( 'Widget sidebar is not registered.' );
+		}
+		$layout = wp_get_sidebars_widgets();
+		$this->remove_widget( $widget_id );
+		$layout = wp_get_sidebars_widgets();
+		$items = array_values( (array) ( $layout[ $sidebar_id ] ?? array() ) );
+		$at = null === $position ? count( $items ) : max( 0, min( count( $items ), $position ) );
+		array_splice( $items, $at, 0, array( $widget_id ) );
+		$layout[ $sidebar_id ] = $items;
+		wp_set_sidebars_widgets( $layout );
+		if ( ! in_array( $widget_id, (array) ( wp_get_sidebars_widgets()[ $sidebar_id ] ?? array() ), true ) ) {
+			throw new RuntimeException( 'Widget placement readback failed.' );
+		}
+	}
+
+	/** Remove one widget from all sidebars. */
+	private function remove_widget( string $widget_id ): void {
+		$layout = wp_get_sidebars_widgets();
+		foreach ( $layout as $sidebar => $widgets ) {
+			if ( is_array( $widgets ) ) {
+				$layout[ $sidebar ] = array_values( array_diff( $widgets, array( $widget_id ) ) );
+			}
+		}
+		wp_set_sidebars_widgets( $layout );
+	}
+
 }
