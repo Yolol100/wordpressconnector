@@ -48,7 +48,6 @@ trait PluginPackageAdapterActions {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
-	 * @throws \Throwable If the operation cannot be completed safely.
 	 */
 	public function install_theme_package( array $payload, array $context ): array {
 		if ( isset( $payload['source_url'] ) ) {
