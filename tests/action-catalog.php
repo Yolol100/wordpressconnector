@@ -120,6 +120,7 @@ $expected = array(
     'shop.order_update' => 'mutation, privileged, sensitive',
     'shop.coupon' => 'mutation, privileged, sensitive',
     'term.inspect' => 'read-only',
+    'term.delete' => 'mutation, privileged',
     'term.delete_restore' => 'mutation, privileged',
     'theme.inspect' => 'privileged',
     'theme.activate' => 'mutation, privileged',
