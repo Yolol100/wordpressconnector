@@ -490,7 +490,7 @@ final class CoreAdapter {
 		$restored = wp_untrash_post( $item_id );
 		$expected_snapshot = $payload['expected_snapshot'];
 		$expected_snapshot['status'] = $payload['expected_status'];
-		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || $payload['expected_status'] !== get_post_status( $item_id )
+		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || get_post_status( $item_id ) !== $payload['expected_status']
 			|| Fingerprint::make( $this->menu_item_snapshot( $item_id ) ) !== Fingerprint::make( $expected_snapshot ) ) {
 			throw new RuntimeException( 'Menu item restore readback failed.' );
 		}
@@ -604,7 +604,7 @@ final class CoreAdapter {
 		foreach ( $after as $index => $assignment ) {
 			$original = $before[ $index ] ?? null;
 			if ( ! is_array( $assignment ) || ! is_array( $original )
-				|| ! is_int( $assignment['object_id'] ?? null ) || $assignment['object_id'] !== ( $original['object_id'] ?? null )
+				|| ! is_int( $assignment['object_id'] ?? null ) || ( $original['object_id'] ?? null ) !== $assignment['object_id']
 				|| ! is_array( $assignment['terms'] ?? null ) || ! is_array( $original['terms'] ?? null )
 				|| ! in_array( $old_id, $original['terms'], true ) || in_array( $old_id, $assignment['terms'], true )
 				|| count( $original['terms'] ) > 1000 || count( $assignment['terms'] ) > 1000 ) {
