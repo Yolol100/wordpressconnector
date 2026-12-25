@@ -825,6 +825,7 @@ trait SystemAdapterActions {
 				'changed'           => false,
 			);
 		}
+		$this->require_verified_recovery_point( $context, 'theme.activate' );
 		switch_theme( $stylesheet );
 		if ( get_stylesheet() !== $stylesheet ) {
 			throw new RuntimeException( 'Theme activation did not persist; check WordPress theme requirements and site restrictions.' );
