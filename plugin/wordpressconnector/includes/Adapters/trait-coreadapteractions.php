@@ -1574,6 +1574,7 @@ trait CoreAdapterActions {
 			throw new RuntimeException( 'menu.delete accepts only id and optional reassign_to with edit_theme_options.' );
 		}
 		$id = $this->require_menu_id( $payload );
+		$this->require_exact_menu( $id );
 		$menu_state = $this->managed_menu_state( $id );
 		$locations_before = get_nav_menu_locations();
 		$locations_after = $locations_before;
