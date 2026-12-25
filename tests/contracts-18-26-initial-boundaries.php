@@ -26,9 +26,15 @@ if (strpos($system, 'function require_verified_recovery_point') === false
     || strpos($system, '->verify( $id, $signature, $action, $type, $target )') === false) {
     throw new RuntimeException('System updates must verify a signed provider recovery reference.');
 }
-foreach (array('plugin.update','theme.update') as $action) {
-    if (strpos($theme, '$this->require_verified_recovery_point( $payload, \'' . $action . '\' )') === false) {
-        throw new RuntimeException('Missing recovery point guard for ' . $action);
+foreach (array(
+    array('plugin.update', 'plugin', '$file'),
+    array('theme.update', 'theme', '$stylesheet'),
+) as $contract) {
+    list($action, $type, $target) = $contract;
+    $needle = '$this->require_verified_recovery_point( $payload, \' ' . $action . '\', \' ' . $type . '\', ' . $target . ' )';
+    $needle = str_replace("' ", "'", $needle);
+    if (strpos($theme, $needle) === false) {
+        throw new RuntimeException('Missing target-bound recovery point guard for ' . $action);
     }
 }
 foreach (array('settings.inspect','core.inspect') as $action) {
