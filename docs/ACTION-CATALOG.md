@@ -45,9 +45,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `comment.moderate` | mutation, privileged, sensitive |
 | `core.inspect` | privileged, public-safe |
 | `menu.inspect` | read-only |
-| `menu.item_upsert` | mutation, privileged |
-| `menu.item_delete` | mutation, privileged |
-| `menu.item_restore` | mutation, privileged |
+| `menu.item_delete` | mutation, privileged | Move one exact menu item to Trash with a verified restore action. |
+| `menu.item_restore` | mutation, privileged | Restore one menu item only through Connector rollback. |
 | `maintenance.cleanup` | mutation, privileged |
 | `plugin.inspect` | privileged |
 | `settings.inspect` | privileged |
@@ -57,14 +56,13 @@ This catalog is generated from the connector action registrations. Security labe
 | `shop.order_update` | mutation, privileged, sensitive |
 | `shop.coupon` | mutation, privileged, sensitive |
 | `term.inspect` | read-only |
-| `term.delete` | mutation, privileged |
-| `term.delete_restore` | mutation, privileged |
+| `term.delete_restore` | mutation, privileged | Restore a deleted taxonomy term and its original object assignments. |
 | `theme.inspect` | privileged |
 | `theme.activate` | mutation, privileged |
 | `user.inspect` | privileged, sensitive |
 | `widget.inspect` | privileged |
 | `widget.update` | mutation, privileged |
-| `widget.instance` | mutation, privileged |
+| `widget.instance` | mutation, privileged | Create, update, delete or restore one registered widget instance. |
 | `custom_css.update` | mutation, privileged | Replace WordPress Additional CSS with stale-state protection, readback and rollback. |
 | `custom_css.patch` | mutation, privileged | Upsert or remove one named managed Additional CSS block while preserving unrelated CSS, with fingerprint, readback and rollback. |
 | `cron.delete` | mutation, privileged | Delete scheduled events for one hook. |
@@ -104,7 +102,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `menu.create` | mutation | Create a classic navigation menu. |
 | `menu.delete` | mutation, privileged | Delete a classic navigation menu. |
 | `menu.get` | read-only | Read a classic navigation menu and items. |
-| `menu.item_upsert` | mutation | Create or update a classic navigation menu item. |
+| `menu.item_upsert` | mutation, privileged | Create, update or reorder a classic navigation menu item with rollback. |
 | `menu.list` | read-only | List classic navigation menus and locations. |
 | `menu.location_set` | mutation | Assign a classic menu to a theme location. |
 | `menu.update` | mutation | Rename a classic navigation menu. |
@@ -149,8 +147,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `post.restore` | mutation | Restore a trashed post object. |
 | `post.restore_revision` | mutation | Restore a WordPress post revision. |
 | `post.revisions` | read-only | List WordPress revisions for a post. |
-| `post.revisions_prune` | mutation, privileged |
-| `post.revisions_restore` | mutation, privileged |
+| `post.revisions_prune` | mutation, privileged | Prune older revisions while storing a verified restore package. |
+| `post.revisions_restore` | mutation, privileged | Restore pruned revisions through Connector rollback. |
 | `post.trash` | mutation | Move a post object to Trash. |
 | `post.update` | mutation | Update a post, page or custom post type object. |
 | `post.literal_replace` | mutation | Replace one bounded literal phrase on an existing published page; dry-run fingerprint, verified readback and site-local rollback. |
@@ -167,8 +165,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `gtranslate.settings.inspect` / `gtranslate.settings.update` | privileged, public-safe | Inspect or update only provider-supported Dutch/English language choices with manage_options, fingerprints, redacted receipts and rollback. |
 | `yoast.site_representation.inspect` / `yoast.site_representation.update` | privileged, public-safe | Inspect Yoast organization and patch only company_name/org_description via the guarded public runtime. Logos and arbitrary options remain blocked. |
 | `rewrite.flush` | mutation, privileged | Flush rewrite rules. |
-| `recovery.issue` | mutation, privileged, system_update |
-| `recovery.restore` | mutation, privileged, system_update |
+| `recovery.issue` | mutation, privileged, system_update | Create and verify a signed recovery point before a system update. |
+| `recovery.restore` | mutation, privileged, system_update | Restore a previously issued recovery point. |
 | `role.create` | mutation, privileged | Create a WordPress role. |
 | `role.delete` | mutation, privileged | Delete a WordPress role. |
 | `role.list` | privileged | List roles and capabilities. |
@@ -176,7 +174,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `system.doctor` | read-only | Run connector/runtime preflight diagnostics. |
 | `term.assign` | mutation | Assign taxonomy terms to an object. Explicit `terms` array is mandatory; omitted values fail closed to prevent clearing associations. Use an explicit empty array only to intentionally clear terms. |
 | `term.create` | mutation | Create a taxonomy term. |
-| `term.delete` | mutation, privileged | Delete a taxonomy term. |
+| `term.delete` | mutation, privileged | Delete a term after reassigning assigned objects to a same-taxonomy target; restore with `term.delete_restore`. |
 | `term.get` | read-only | Read one taxonomy term. |
 | `term.list` | read-only | List terms in any registered taxonomy. |
 | `term.update` | mutation | Update a taxonomy term. |
