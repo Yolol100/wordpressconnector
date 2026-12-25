@@ -45,17 +45,28 @@ foreach (array('recovery.issue','recovery.verify','recovery.restore') as $action
 foreach (array(
     "'plugin.update', 'plugin', \$file",
     "'theme.update', 'theme', \$stylesheet",
-    "'core.update', 'core', 'wordpress-core'",
 ) as $needle) {
     $assert(strpos($actions, $needle) !== false, 'Update handler does not verify its recovery target: ' . $needle);
 }
+$core_start = strpos($actions, 'public function core_update(');
+$core_end = strpos($actions, "\n\t}", $core_start);
+$core_update = false === $core_start || false === $core_end ? '' : substr($actions, $core_start, $core_end - $core_start);
+$assert('' !== $core_update && strpos($core_update, 'require_verified_recovery_point') === false
+    && strpos($core_update, 'recovery_point_id') === false
+    && strpos($core_update, "'rollback_supported' => false") !== false,
+    'Core updates must run directly without a recovery-point requirement or backup.');
+$assert(strpos($policy, "'core.update'") === false,
+    'Core updates must not have a recovery restore mapping.');
 $assert(strpos($system, "'recovery.restore'") !== false && strpos($provider, 'readback_verified') !== false, 'Recovery provider must expose and verify its restore action.');
 foreach (array(
     "'plugin.update'                  => 'recovery.restore'",
     "'theme.update'                   => 'recovery.restore'",
-    "'core.update'                    => 'recovery.restore'",
 ) as $needle) {
-    $assert(strpos($policy, $needle) !== false, 'Update action is not bound to recovery restore.');
+    $assert(strpos($policy, $needle) !== false, 'Plugin/theme update action is not bound to recovery restore.');
 }
-$assert(strpos($provider, "if ( 'core' === \$type )") !== false, 'Core updates must use an external full-site backup provider.');
-echo "Recovery point provider contract PASS: signed target binding, native file backup verification and external Core provider gate.\n";
+$assert(strpos($provider, "if ( 'core' === \$type )") !== false, 'External recovery provider remains available only to explicitly supported host integrations.');
+$assert(strpos($runner, "'core.update'") !== false
+    && strpos($runner, "'core.update' === $action") !== false
+    && strpos($runner, 'Management preflight failed.') !== false,
+    'Core updates must retain managed confirmation and audit preflight without requiring recovery.');
+echo "Recovery point provider contract PASS: plugin/theme recovery, direct Core update and managed confirmation.\n";
