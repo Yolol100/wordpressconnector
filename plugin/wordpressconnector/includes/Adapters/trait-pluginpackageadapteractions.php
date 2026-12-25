@@ -316,10 +316,9 @@ trait PluginPackageAdapterActions {
 			$name = 'url-' . bin2hex( random_bytes( 12 ) ) . '.zip';
 			$staged = trailingslashit( $directory ) . $name;
 			$staged = Policy::assertLocalAssetPath( $staged, $asset_root );
-			if ( ! copy( $temp, $staged ) ) {
-				throw new RuntimeException( 'Downloaded package could not be staged privately.' );
+			if ( ! copy( $temp, $staged ) || ! chmod( $staged, 0600 ) ) {
+				throw new RuntimeException( 'Downloaded package could not be staged with private file permissions.' );
 			}
-			chmod( $staged, 0600 );
 			return array(
 				'source_path' => $folder . '/' . $name,
 				'absolute_path' => $staged,
