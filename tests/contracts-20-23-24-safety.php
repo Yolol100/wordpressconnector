@@ -20,4 +20,9 @@ if (strpos($coreActions, 'reassign_to') === false || strpos($coreActions, 'get_o
 if (strpos($systemActions, 'current or Connector-paired administrator account') === false) {
     throw new RuntimeException('Current and Connector-paired administrator accounts must be protected.');
 }
+$coreAdapter = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/class-coreadapter.php');
+if (strpos($coreAdapter, 'function term_delete_restore') === false || strpos($coreAdapter, 'wp_insert_term') === false
+    || strpos($coreAdapter, 'expected_fingerprint') === false) {
+    throw new RuntimeException('Term delete must restore the term and original assignments with a stale-state guard.');
+}
 echo "PASS: comment moderation, term deletion and connected administrator safeguards\n";
