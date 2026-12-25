@@ -795,17 +795,17 @@ if (!FilesystemPolicy::affectsBrowserExecution($path) ||
 if (FilesystemPolicy::assertLifecycleText($path)!==$path) {
     throw new RuntimeException('Safe file lifecycle path rejected.');
 }
-unlink($root.$path);
-unlink($root.'wp-admin/includes/file.php');
-unlink($root.'wp-admin/includes/plugin.php');
-unlink($root.'wp-admin/includes/plugin-install.php');
-unlink($root.'wp-admin/includes/update.php');
-unlink($root.'wp-admin/includes/class-wp-upgrader.php');
-rmdir($root.'wp-content/themes/fixture/assets');
-rmdir($root.'wp-content/themes/fixture');
-rmdir($root.'wp-content/themes');
-rmdir($root.'wp-content');
-rmdir($root.'wp-admin/includes');
-rmdir($root.'wp-admin');
-rmdir($root);
+$removeFixtureTree = null;
+$removeFixtureTree = static function (string $path) use (&$removeFixtureTree): void {
+    if (is_dir($path) && ! is_link($path)) {
+        foreach (scandir($path) ?: array() as $entry) {
+            if ('.' === $entry || '..' === $entry) continue;
+            $removeFixtureTree($path . DIRECTORY_SEPARATOR . $entry);
+        }
+        @rmdir($path);
+        return;
+    }
+    @unlink($path);
+};
+$removeFixtureTree($root);
 echo "Private plugin directory, update status, and safe file lifecycle contracts OK\n";

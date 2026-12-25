@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace {
     $root = dirname(__DIR__);
+    require_once $root . '/tests/fixtures/theme-recovery-point-provider.php';
     $tmp = sys_get_temp_dir() . '/wpconnector-theme-lifecycle-' . bin2hex(random_bytes(6));
     if (! mkdir($tmp . '/wp-admin/includes', 0700, true)) {
         throw new \RuntimeException('Could not create theme lifecycle test fixture.');
