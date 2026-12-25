@@ -1009,7 +1009,7 @@ trait CoreAdapterActions {
 				}
 			}
 			$deleted = wp_delete_term( $id, $taxonomy );
-			if ( true !== $deleted || get_term( $id, $taxonomy ) instanceof \\WP_Term ) {
+			if ( true !== $deleted || get_term( $id, $taxonomy ) instanceof \WP_Term ) {
 				throw new RuntimeException( 'WordPress could not delete and verify the emptied taxonomy term.' );
 			}
 		} catch ( \Throwable $error ) {
