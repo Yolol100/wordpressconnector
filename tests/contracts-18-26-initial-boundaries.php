@@ -31,7 +31,7 @@ foreach (array(
     array('theme.update', 'theme', '$stylesheet'),
 ) as $contract) {
     list($action, $type, $target) = $contract;
-    $needle = '$this->require_verified_recovery_point( $payload, \' ' . $action . '\', \' ' . $type . '\', ' . $target . ' )';
+    $needle = '$this->require_verified_recovery_point( $payload, \'' . $action . '\', \'' . $type . '\', ' . $target . ' )';
     if (strpos($theme, $needle) === false) {
         throw new RuntimeException('Missing target-bound recovery point guard for ' . $action);
     }
