@@ -73,7 +73,7 @@ final class CacheMaintenanceAdapter {
 	 * @param array $payload Cleanup selection.
 	 * @param array $context Execution context.
 	 * @return array Cleanup outcome.
-	 * @throws \\RuntimeException If the cleanup request is invalid.
+	 * @throws \RuntimeException If the cleanup request is invalid.
 	 */
 	public function cleanup( array $payload, array $context ): array {
 		$allowed = array( 'expired_transients', 'flush_object_cache' );
