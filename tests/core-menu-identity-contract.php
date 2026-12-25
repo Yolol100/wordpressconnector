@@ -95,6 +95,9 @@ function wp_json_encode($value, $flags = 0, $depth = 512) { return json_encode($
 function wp_delete_term($id, $taxonomy) {
     ++$GLOBALS['menu_deletes'];
     if (101 !== $id || 'nav_menu' !== $taxonomy) return false;
+    if (array_key_exists('menu_provider_delete', $GLOBALS)) {
+        return $GLOBALS['menu_provider_delete'];
+    }
     $GLOBALS['managed_menu_deleted'] = true;
     return true;
 }
