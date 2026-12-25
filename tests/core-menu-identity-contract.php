@@ -218,7 +218,8 @@ foreach ($invalid as $id) {
                 if ('menuGet' === $method) {
                     $adapter->menuGet(array('id' => $id));
                 } else {
-                    $adapter->$method(array('id' => $id, 'name' => 'Bad'), array('dry_run' => $dry_run));
+                    $payload = 'menuDelete' === $method ? array('id' => $id) : array('id' => $id, 'name' => 'Bad');
+                    $adapter->$method($payload, array('dry_run' => $dry_run));
                 }
                 throw new RuntimeException('Malformed menu ID was accepted.');
             } catch (RuntimeException $error) {
