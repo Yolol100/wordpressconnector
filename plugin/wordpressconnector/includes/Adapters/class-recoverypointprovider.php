@@ -371,7 +371,9 @@ final class RecoveryPointProvider {
 		if ( ! apply_filters( 'wpconnector_recovery_storage_is_private', $default_private, $real ) ) {
 			throw new RuntimeException( 'Recovery storage needs an explicit host-level private-directory guarantee.' );
 		}
-		chmod( $real, 0700 );
+		if ( ! chmod( $real, 0700 ) ) {
+			throw new RuntimeException( 'Recovery storage directory permissions could not be restricted.' );
+		}
 		return $real;
 	}
 
