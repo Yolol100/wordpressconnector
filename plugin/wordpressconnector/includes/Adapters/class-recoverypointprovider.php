@@ -195,10 +195,10 @@ final class RecoveryPointProvider {
 		if ( 'core' === $record['type'] ) {
 			$external = apply_filters( 'wpconnector_recovery_point_restore', null, $record, $context );
 			if ( ! is_array( $external ) || true !== ( $external['readback_verified'] ?? false )
-				|| ( $external['action'] ?? null ) !== $record['action']
-				|| ( $external['type'] ?? null ) !== $record['type']
-				|| ( $external['target'] ?? null ) !== $record['target'] ) {
-				throw new RuntimeException( 'External full-site recovery provider did not verify the exact restore target.' );
+				|| ! $this->valid_external_reference( $external, $record['action'], $record['type'], $record['target'] )
+				|| ! hash_equals( (string) $record['id'], (string) $external['id'] )
+				|| ! hash_equals( (string) $record['signature'], (string) $external['signature'] ) ) {
+				throw new RuntimeException( 'External full-site recovery provider did not verify the exact restore target and reference.' );
 			}
 			return $external + array( 'restored' => true );
 		}
