@@ -45,6 +45,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `comment.moderate` | mutation, privileged, sensitive |
 | `core.inspect` | privileged, public-safe |
 | `menu.inspect` | read-only |
+| `menu.item_upsert` | mutation, privileged |
 | `menu.item_delete` | mutation, privileged |
 | `menu.item_restore` | mutation, privileged |
 | `maintenance.cleanup` | mutation, privileged |
@@ -61,6 +62,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `user.inspect` | privileged, sensitive |
 | `widget.inspect` | privileged |
 | `widget.update` | mutation, privileged |
+| `widget.instance` | mutation, privileged |
 | `custom_css.update` | mutation, privileged | Replace WordPress Additional CSS with stale-state protection, readback and rollback. |
 | `custom_css.patch` | mutation, privileged | Upsert or remove one named managed Additional CSS block while preserving unrelated CSS, with fingerprint, readback and rollback. |
 | `cron.delete` | mutation, privileged | Delete scheduled events for one hook. |
