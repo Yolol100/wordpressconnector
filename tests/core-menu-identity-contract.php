@@ -100,17 +100,23 @@ function wp_delete_term($id, $taxonomy) {
 }
 function get_post($id) {
     ++$GLOBALS['menu_item_reads'];
-    if (! is_int($id) || 202 !== $id) {
+    if (! is_int($id) || ! in_array($id, array(202, 303), true)) {
         throw new RuntimeException('Incorrect menu item lookup target.');
     }
-    return (object) array('ID' => 202, 'post_type' => 'nav_menu_item');
+    return (object) array('ID' => $id, 'post_type' => 'nav_menu_item');
 }
 function get_post_meta($id): array {
     ++$GLOBALS['menu_item_meta_reads'];
-    if (202 !== $id) {
+    if (! in_array($id, array(202, 303), true)) {
         throw new RuntimeException('Incorrect menu item metadata target.');
     }
     return array('_menu_item_type' => array('post_type'));
+}
+function wp_get_object_terms($id, $taxonomy, $args = array()) {
+    if (! in_array($id, array(202, 303), true) || 'nav_menu' !== $taxonomy) {
+        throw new RuntimeException('Incorrect menu item taxonomy lookup target.');
+    }
+    return array(101);
 }
 function wp_update_nav_menu_item($menu_id, $item_id, $args) {
     ++$GLOBALS['menu_item_writes'];
