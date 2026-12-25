@@ -401,7 +401,7 @@ final class CoreAdapter {
 		$this->require_exact_menu( $menu_id );
 		$item = get_post( $item_id );
 		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
-		if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type
+		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
 			|| is_wp_error( $menus ) || ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true )
 			|| 'trash' === $item->post_status ) {
 			throw new RuntimeException( 'Menu item does not belong to the requested menu.' );
@@ -451,7 +451,7 @@ final class CoreAdapter {
 		$this->require_exact_menu( $menu_id );
 		$item = get_post( $item_id );
 		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
-		if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type
+		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
 			|| 'trash' !== $item->post_status || is_wp_error( $menus )
 			|| ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true ) ) {
 			throw new RuntimeException( 'Trashed menu item restore target changed.' );
