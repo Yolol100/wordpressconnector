@@ -216,6 +216,9 @@ final class CoreAdapter {
 				'description' => 'Create or update a classic navigation menu item.',
 			)
 		);
+		$registry->register( 'menu.item_delete', array( $this, 'menu_item_delete' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Move one exact menu item to Trash with a verified restore action.' ) );
+		$registry->register( 'menu.item_restore', array( $this, 'menu_item_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Restore one menu item only through Connector rollback.' ) );
+
 		$registry->register(
 			'menu.location_set',
 			array( $this, 'menu_location_set' ),
@@ -374,6 +377,93 @@ final class CoreAdapter {
 			throw new RuntimeException( 'Comment status must be approve, reject, spam or delete.' );
 		}
 		return $this->comment_update( array( 'id' => $payload['id'], 'approved' => $statuses[ $decision ] ), $context );
+	}
+
+
+	/**
+	 * Trash one exact item from one classic navigation menu.
+	 *
+	 * @param array $payload Menu and item IDs.
+	 * @param array $context Execution context.
+	 * @return array Delete result and restore point.
+	 * @throws RuntimeException When the menu item cannot be safely changed.
+	 */
+	public function menu_item_delete( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'menu_id', 'item_id' ) ) ) {
+			throw new RuntimeException( 'menu.item_delete accepts only menu_id and item_id.' );
+		}
+		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
+		try {
+			$item_id = Input::positive_id( $payload['item_id'] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Menu item ID must be a positive integer.' );
+		}
+		$this->require_exact_menu( $menu_id );
+		$item = get_post( $item_id );
+		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+		if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type
+			|| is_wp_error( $menus ) || ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true )
+			|| 'trash' === $item->post_status ) {
+			throw new RuntimeException( 'Menu item does not belong to the requested menu.' );
+		}
+		$before = array(
+			'menu_id' => $menu_id,
+			'item_id' => $item_id,
+			'status' => (string) $item->post_status,
+			'position' => (int) $item->menu_order,
+		);
+		$result = array(
+			'before' => $before,
+			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id ) ),
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			$result['would_delete'] = true;
+			return $result;
+		}
+		$trashed = wp_trash_post( $item_id );
+		if ( ! $trashed || 'trash' !== get_post_status( $item_id ) ) {
+			throw new RuntimeException( 'Menu item could not be moved to Trash and verified.' );
+		}
+		$result['trashed'] = $item_id;
+		$result['readback_verified'] = true;
+		return $result;
+	}
+
+	/**
+	 * Restore a trashed menu item through the Connector rollback path only.
+	 *
+	 * @param array $payload Menu and item IDs.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException When the restore cannot be independently verified.
+	 */
+	public function menu_item_restore( array $payload, array $context ): array {
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'menu_id', 'item_id' ) ) ) {
+			throw new RuntimeException( 'menu.item_restore is available only through a validated Connector rollback.' );
+		}
+		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
+		try {
+			$item_id = Input::positive_id( $payload['item_id'] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Menu item ID must be a positive integer.' );
+		}
+		$this->require_exact_menu( $menu_id );
+		$item = get_post( $item_id );
+		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+		if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type
+			|| 'trash' !== $item->post_status || is_wp_error( $menus )
+			|| ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true ) ) {
+			throw new RuntimeException( 'Trashed menu item restore target changed.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true );
+		}
+		$restored = wp_untrash_post( $item_id );
+		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || 'publish' !== get_post_status( $item_id ) ) {
+			throw new RuntimeException( 'Menu item restore readback failed.' );
+		}
+		return array( 'restored' => $item_id, 'readback_verified' => true );
 	}
 
 	/**
