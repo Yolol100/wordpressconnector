@@ -337,14 +337,14 @@ trait PluginPackageAdapterActions {
 	/**
 	 * Get WordPress' direct filesystem adapter for private temporary ZIP files.
 	 *
-	 * @return \\WP_Filesystem_Direct Direct filesystem adapter.
+	 * @return \WP_Filesystem_Direct Direct filesystem adapter.
 	 */
-	private function package_filesystem(): \\WP_Filesystem_Direct {
-		if ( ! class_exists( '\\WP_Filesystem_Direct' ) ) {
+	private function package_filesystem(): \WP_Filesystem_Direct {
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
 			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
 		}
-		return new \\WP_Filesystem_Direct( null );
+		return new \WP_Filesystem_Direct( null );
 	}
 
 	/**
