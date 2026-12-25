@@ -1276,7 +1276,7 @@ trait CoreAdapterActions {
 		if ( $item_id > 0 ) {
 			$item = get_post( $item_id );
 			$menu_ids = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
-			if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type
+			if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
 				|| is_wp_error( $menu_ids ) || ! in_array( $menu_id, array_map( 'intval', (array) $menu_ids ), true ) ) {
 				throw new RuntimeException( 'The requested menu item does not belong to the exact menu.' );
 			}
