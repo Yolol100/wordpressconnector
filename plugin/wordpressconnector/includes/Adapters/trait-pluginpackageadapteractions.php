@@ -340,6 +340,7 @@ trait PluginPackageAdapterActions {
 	 *
 	 * @return \WP_Filesystem_Direct Direct filesystem adapter.
 	 * @throws \RuntimeException If the direct filesystem adapter cannot be loaded.
+	 * @throws \Error If the WordPress filesystem class files cannot be loaded.
 	 */
 	private function package_filesystem(): \WP_Filesystem_Direct {
 		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
