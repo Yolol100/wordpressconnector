@@ -507,20 +507,27 @@ trait WooCommerceAdapterActions {
 		$before  = $this->product_snapshot( $product );
 		$working = clone $product;
 		$this->apply_product( $working, $payload );
-		$after  = $this->product_snapshot( $working );
+		$after = $this->product_snapshot( $working );
+		if ( ! $after['manage_stock'] ) {
+			// WooCommerce stores no quantity for products that do not
+			// manage stock: a freshly loaded product reports null, while
+			// a working copy that had a snapshot reapplied can carry an
+			// in-memory 0. Normalize the projection to the stored shape
+			// so the readback comparison judges real changes only.
+			$after['stock_quantity'] = null;
+		}
 		$result = array(
 			'before'               => $before,
 			'after'                => $after,
 			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_rollback'            => array(
+				'action'  => 'woocommerce.product.update',
+				'payload' => $this->product_rollback_payload( $before ),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
-
-		$result['_rollback'] = array(
-			'action'  => 'woocommerce.product.update',
-			'payload' => $this->product_rollback_payload( $before ),
-		);
 
 		Fingerprint::assert_prewrite_state( $before, $context );
 
@@ -555,6 +562,14 @@ trait WooCommerceAdapterActions {
 			}
 			$failure = ChainedFailure::create( 'WooCommerce product update failed; original product state was restored and independently verified.', $write_error );
 			throw $failure;
+		}
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			return array(
+				'restored'          => true,
+				'readback_verified' => true,
+				'fingerprint'       => $result['fingerprint'],
+				'product'           => $result['after'],
+			);
 		}
 		return $result;
 	}

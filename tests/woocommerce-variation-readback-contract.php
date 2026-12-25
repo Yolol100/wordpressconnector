@@ -262,8 +262,15 @@ foreach (array('create', 'update') as $action) {
     $GLOBALS['product_readback_mode'] = 'success';
     $beforeCalls = $GLOBALS['product_save_calls'];
     $preview = $adapter->$method($payload, array('dry_run' => true));
-    if ($beforeCalls !== $GLOBALS['product_save_calls'] || isset($preview['_rollback'])) {
+    if ($beforeCalls !== $GLOBALS['product_save_calls']) {
         throw new RuntimeException('Product preview caused a write.');
+    }
+    if ('create' === $action && isset($preview['_rollback'])) {
+        throw new RuntimeException('Product create preview must not carry a rollback record.');
+    }
+    if ('update' === $action && (($preview['_rollback']['action'] ?? null) !== 'woocommerce.product.update'
+        || ($preview['_rollback']['payload'] ?? null) !== $preview['before'])) {
+        throw new RuntimeException('Product update preview must carry the exact original rollback snapshot.');
     }
     $context = array('dry_run' => false);
     if ('update' === $action) {

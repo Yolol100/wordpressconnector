@@ -163,11 +163,11 @@ $contains($woocommerceActions, "WooCommerce product delete failed; original prod
 $contains($runner, "WooCommerce product create failed; original absence restored and independently verified.", 'Runner failure audit must independently verify the create absence restoration.');
 $contains($runner, "WooCommerce product delete failed; original product state was restored and independently verified.", 'Runner failure audit must independently verify the delete state restoration.');
 $contains($compactWooRunner, '$woocommerce_product_probe_invalid=\'woocommerce.product.update\'===$action', 'WooCommerce product preflight must validate the complete product and stock before-image.');
-$contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element','elementor.replace_document','elementor.form_upsert','woocommerce.product.update','woocommerce.product.create','woocommerce.product.delete','media.update','media.assign','media.import','media.rename','media.regenerate','gutenberg.patch','gutenberg.replace','site_editor.template.update'),true)&&", 'WooCommerce product preflight must bypass the unrelated CSS-only snapshot branch.');
+$contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element','elementor.replace_document','elementor.form_upsert','woocommerce.product.update','woocommerce.product.create','woocommerce.product.delete','media.update','media.assign','media.import','media.rename','media.regenerate','gutenberg.patch','gutenberg.replace','site_editor.template.update','site_editor.global_styles.update'),true)&&", 'WooCommerce product preflight must bypass the unrelated CSS-only snapshot branch.');
 $contains($compactWooRunner, "'woocommerce.product.update'===(\$rollback['action']??null)", 'WooCommerce product rollback must have an independent restore inspection route.');
 $contains($compactWooRunner, "woocommerce.product.get", 'WooCommerce product rollback verification must use an independent product read.');
 $contains($compactWooPolicy, "'woocommerce.product.update'=>'woocommerce.product.update'", 'Signed management recovery must bind product updates to their exact restore action.');
-$contains($compactWooActions, "\$result['_rollback']=array('action'=>'woocommerce.product.update','payload'=>\$this->product_rollback_payload(\$before),)", 'Product preview and execution must carry the complete original product rollback snapshot.');
+$contains($compactWooActions, "'_rollback'=>array('action'=>'woocommerce.product.update','payload'=>\$this->product_rollback_payload(\$before),),", 'Product preview and execution must carry the complete original product rollback snapshot.');
 $contains($compactWooActions, "\$result['readback_verified']=hash_equals(Fingerprint::make(\$after),\$result['fingerprint']);", 'Product writes must compare the actual saved product readback to the proposed state.');
 
 $contains($woocommerceActions, "\$write_error = new RuntimeException( 'WooCommerce product update readback did not match the requested state.' );", 'WooCommerce product writes must recover from readback mismatches.');
@@ -313,7 +313,7 @@ $contains($compactGutenbergRunner, "gutenberg(?=\\.patch|\\.replace)", 'Gutenber
 $contains($allowlist, "'gutenberg.patch'", 'Gutenberg patch must be admitted only through central recovery preflight.');
 $contains($allowlist, "'gutenberg.replace'", 'Gutenberg replace must be admitted only through central recovery preflight.');
 $contains($allowlist, "'site_editor.template.update'", 'Site Editor template updates must be admitted only through central recovery preflight.');
-$contains($compactSiteEditorRunner, "site_editor(?=\\.template\\.update)", 'Site Editor template writes must be classified as protected management mutations.');
+$contains($compactSiteEditorRunner, "site_editor(?=\\.template\\.update|\\.global_styles\\.update)", 'Site Editor template writes must be classified as protected management mutations.');
 $contains($compactGutenbergRunner, '$gutenberg_probe_invalid=in_array($action,array(\'gutenberg.patch\',\'gutenberg.replace\'),true)', 'Gutenberg preflight must validate the full serialized document and exact rollback snapshot.');
 $contains($compactSiteEditorRunner, '$site_editor_template_probe_invalid=\'site_editor.template.update\'===$action', 'Site Editor preflight must validate active-theme identity and original template bytes.');
 $contains($compactMediaPolicy, "'gutenberg.patch'=>'gutenberg.replace'", 'Gutenberg patch must be bound to full-document restoration.');
@@ -334,10 +334,20 @@ $contains($gutenbergAdapter, 'Gutenberg update failed; original block content wa
 $contains($gutenbergAdapter, 'Gutenberg update outcome is unknown; original block content could not be independently verified.', 'Gutenberg recovery must fail closed when restoration cannot be verified.');
 $contains($siteEditorAdapter, 'Site Editor template update failed; original content was restored and independently verified.', 'Site Editor mismatch recovery must distinguish verified restoration.');
 $contains($siteEditorAdapter, 'Site Editor template update outcome is unknown; original content could not be independently verified.', 'Site Editor recovery must fail closed when restoration cannot be verified.');
-$contains($compactSiteEditorAdapter, "'site_editor.global_styles.inspect'", 'Site Editor global styles remain a read-only action; no unguarded write route is registered.');
-if (strpos($siteEditorAdapter, "'site_editor.global_styles.update'") !== false) {
-    throw new RuntimeException('Site Editor global styles must remain read-only until a dedicated protected write contract exists.');
-}
+$contains($allowlist, "'site_editor.global_styles.update'", 'Global styles updates must be admitted only through central recovery preflight.');
+$contains($compactSiteEditorRunner, "site_editor(?=\\.template\\.update|\\.global_styles\\.update)", 'Global styles writes must be classified as protected management mutations.');
+$contains($compactSiteEditorRunner, '$site_editor_global_styles_probe_invalid=\'site_editor.global_styles.update\'===$action', 'Global styles preflight must validate the complete before package and exact restore record.');
+$contains($compactMediaPolicy, "'site_editor.global_styles.update'=>'site_editor.global_styles.restore'", 'Global styles updates must be bound to exact global styles restoration.');
+$contains($compactSiteEditorRunner, "'site_editor.global_styles.restore'===(\$rollback['action']??null)", 'Global styles recovery must independently verify the restored configuration.');
+$contains($compactSiteEditorRunner, "\$this->registry->execute('site_editor.global_styles.restore',\$expected,array_merge(\$read_context,array('rollback_mode'=>true)))", 'Global styles recovery must probe the comparable user-post state in restore dry-run mode.');
+$siteEditorActions = $read('plugin/wordpressconnector/includes/Adapters/trait-siteeditoractions.php');
+$compactSiteEditorActions = preg_replace('/\s+/', '', $siteEditorActions);
+$contains($compactSiteEditorActions, 'publicfunctionglobal_styles_update(array$payload,array$context):array', 'Global styles update handler is missing.');
+$contains($compactSiteEditorActions, 'publicfunctionglobal_styles_restore(array$payload,array$context):array', 'Global styles restore handler is missing.');
+$contains($siteEditorActions, 'Global styles update failed; original settings and styles were restored and independently verified.', 'Global styles mismatch recovery must distinguish verified restoration.');
+$contains($siteEditorActions, 'Global styles update outcome is unknown; original settings and styles could not be independently verified.', 'Global styles recovery must fail closed when restoration cannot be verified.');
+$contains($runner, 'Global styles update failed; original settings and styles were restored and independently verified.', 'Runner failure audit must independently verify the global styles restoration.');
+$contains($compactSiteEditorActions, "'expected_after_fingerprint'=>\$requested_fingerprint", 'Global styles preview rollback must bind to the exact requested post-write fingerprint.');
 
 // Regression (live-found 2026-12-24): WordPress returns false from
 // update_option() when the stored value is unchanged, so a failure event

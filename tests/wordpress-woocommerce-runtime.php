@@ -88,6 +88,10 @@ try {
         || true !== ($stockPreview['before']['manage_stock'] ?? null)) {
         throw new RuntimeException('WooCommerce stock dry-run did not include the exact original stock snapshot.');
     }
+    if (($stockPreview['_rollback']['action'] ?? null) !== 'woocommerce.product.update'
+        || ($stockPreview['_rollback']['payload'] ?? null) !== $stockPreview['before']) {
+        throw new RuntimeException('WooCommerce product update dry-run did not carry the exact rollback snapshot the managed preflight requires.');
+    }
     $updated = $crudAdapter->productUpdate(array(
         'id' => (string) $crudId, 'name' => 'Connector identity updated', 'stock_quantity' => 3,
     ), array('dry_run' => false));
