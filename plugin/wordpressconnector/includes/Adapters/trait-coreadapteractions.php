@@ -403,7 +403,7 @@ trait CoreAdapterActions {
 				$regular[] = $revision;
 			}
 		}
-		$sort_revisions = static function ( \\WP_Post $left, \\WP_Post $right ): int {
+		$sort_revisions = static function ( \WP_Post $left, \WP_Post $right ): int {
 			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
 			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
 		};
