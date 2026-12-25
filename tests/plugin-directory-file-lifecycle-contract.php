@@ -186,7 +186,7 @@ function is_wp_error($value): bool { return $value instanceof WP_Error; }
 
 foreach (array('Support/Json.php', 'Support/class-fingerprint.php', 'Support/Input.php', 'Runtime/class-diagnostics.php', 'Security/Policy.php',
     'Security/class-filesystempolicy.php', 'Adapters/class-filesystemadapter.php',
-    'Adapters/SystemAdapter.php') as $file) {
+    'Adapters/SystemAdapter.php', 'Adapters/class-recoverypointprovider.php') as $file) {
     require_once $base . '/plugin/wordpressconnector/includes/' . $file;
 }
 use Webactueel\WordPressConnector\Adapters\FilesystemAdapter;

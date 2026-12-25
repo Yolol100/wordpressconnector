@@ -87,7 +87,7 @@ if(strpos($settings,'WPCONNECTOR_SITE_URL')!==false||strpos($settings,'WPCONNECT
     fwrite(STDERR,"Manual connector credentials, repository configuration or checkboxes must not be stored in WordPress settings.\n");
     exit(1);
 }
-foreach(array('Reconnect trusted GitHub Actions','REST health endpoint','Legacy Elementor JSON Bridge detected.','After a WordPress administrator clicks Activate,','Short-lived GitHub Actions OIDC token','None required','SitePairing::enableForAdministrator','check_admin_referer') as $needle) {
+foreach(array('wpconnector-admin-root','wrap wpconnector-admin','Reconnect trusted GitHub Actions','REST health endpoint','After a WordPress administrator clicks Activate','Short-lived GitHub Actions OIDC token','None required','SitePairing::enableForAdministrator','check_admin_referer') as $needle) {
     if(strpos($settings,$needle)===false) {
         fwrite(STDERR,"Canonical zero-config connector settings are missing: {$needle}.\n");
         exit(1);

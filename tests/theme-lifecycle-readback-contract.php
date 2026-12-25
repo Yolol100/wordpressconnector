@@ -28,6 +28,7 @@ namespace {
             'active-theme' => '1.0',
             'active-parent' => '1.0',
             'candidate-theme' => '2.0',
+            'twentytwenty' => '1.0',
         ),
         'delete_result' => null,
         'delete_effect' => false,
