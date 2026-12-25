@@ -159,8 +159,13 @@ final class WidgetAdapter {
 			if ( ! preg_match( '/^[a-z0-9_-]{1,80}-[0-9]{1,5}$/D', $widget_id ) ) {
 				throw new RuntimeException( 'Widget instance ID is invalid.' );
 			}
+			$requested_id_base = $id_base;
+			$requested_number = $number;
 			$id_base = preg_replace( '/-[0-9]{1,5}$/', '', $widget_id );
 			$number = (int) substr( $widget_id, strrpos( $widget_id, '-' ) + 1 );
+			if ( $restore && ( $requested_id_base !== $id_base || $requested_number !== $number ) ) {
+				throw new RuntimeException( 'Widget restore identity does not match its exact instance ID.' );
+			}
 			$widget = $this->widget_object( $widget_id, $id_base );
 			$settings = $widget->get_settings();
 		}
