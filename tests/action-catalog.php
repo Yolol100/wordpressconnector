@@ -113,6 +113,7 @@ $expected = array(
     'menu.create' => 'mutation, privileged',
     'menu.update' => 'mutation, privileged',
     'menu.delete' => 'mutation, privileged',
+    'menu.delete_restore' => 'mutation, privileged',
     'menu.location_set' => 'mutation, privileged',
     'menu.item_delete' => 'mutation, privileged',
     'menu.item_restore' => 'mutation, privileged',
