@@ -17,6 +17,15 @@ foreach (array('widget.inspect','widget.update') as $action) {
         throw new RuntimeException('Missing widget action: ' . $action);
     }
 }
+$core = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/class-coreadapter.php');
+foreach (array('menu.item_delete','menu.item_restore') as $action) {
+    if (strpos($core, "'" . $action . "'") === false) {
+        throw new RuntimeException('Missing recoverable menu item action: ' . $action);
+    }
+}
+if (strpos($core, 'expected_status') === false || strpos($core, 'wp_trash_post') === false || strpos($core, 'wp_untrash_post') === false) {
+    throw new RuntimeException('Menu item deletion must bind to a verified trash restore point.');
+}
 foreach (array('settings.update','settings.restore') as $action) {
     if (strpos($settings, "'" . $action . "'") === false) {
         throw new RuntimeException('Missing settings action: ' . $action);
