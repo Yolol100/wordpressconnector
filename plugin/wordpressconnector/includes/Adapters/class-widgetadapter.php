@@ -86,7 +86,7 @@ final class WidgetAdapter {
 	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function update( array $payload, array $context ): array {
-		if ( array_diff( array_keys( $payload ), array( 'sidebars' ) ) || ! is_array( $payload['sidebars'] ?? null ) ) {
+		if ( array_diff( array_keys( $payload ), array( 'sidebars', 'expected_fingerprint' ) ) || ! is_array( $payload['sidebars'] ?? null ) ) {
 			throw new RuntimeException( 'widget.update requires a sidebars mapping.' );
 		}
 		global $wp_registered_sidebars, $wp_registered_widgets;
@@ -120,11 +120,15 @@ final class WidgetAdapter {
 			}
 		}
 		$fingerprint = Fingerprint::make( $before );
+		if ( ! empty( $context['rollback_mode'] )
+			&& ( ! is_string( $payload['expected_fingerprint'] ?? null ) || ! hash_equals( $fingerprint, $payload['expected_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'Widget sidebar layout changed since the original mutation; restore refused.' );
+		}
 		$result = array(
 			'before' => $before,
 			'after' => $next,
 			'_current_fingerprint' => $fingerprint,
-			'_rollback' => array( 'action' => 'widget.update', 'payload' => array( 'sidebars' => $before ) ),
+			'_rollback' => array( 'action' => 'widget.update', 'payload' => array( 'sidebars' => $before, 'expected_fingerprint' => Fingerprint::make( $next ) ) ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
