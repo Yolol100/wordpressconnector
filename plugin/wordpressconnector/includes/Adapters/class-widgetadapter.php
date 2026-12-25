@@ -154,7 +154,10 @@ final class WidgetAdapter {
 		$readback = wp_get_sidebars_widgets();
 		if ( $readback !== $next ) {
 			wp_set_sidebars_widgets( $before );
-			throw new RuntimeException( 'Widget layout readback failed; previous placement restoration was attempted.' );
+			if ( wp_get_sidebars_widgets() !== $before ) {
+				throw new RuntimeException( 'Widget layout readback failed and previous placement could not be restored; manual review required.' );
+			}
+			throw new RuntimeException( 'Widget layout readback failed; previous placement was restored.' );
 		}
 		$result['readback_verified'] = true;
 		return $result;
