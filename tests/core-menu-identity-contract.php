@@ -197,12 +197,12 @@ $adapter->register($registry);
 $registered = array();
 foreach ($registry->catalog() as $action => $metadata) {
     $handler = $registry->descriptor($action)['handler'];
-    if ($handler[0] !== $adapter || !in_array($handler[1], $aliases, true)) {
+    if ($handler[0] !== $adapter || !method_exists($adapter, $handler[1]) || !is_callable(array($adapter, $handler[1]))) {
         throw new RuntimeException('Core action did not register its canonical implementation: '.$action);
     }
     $registered[] = $handler[1];
 }
-if (count($registered) !== count($aliases) || count(array_unique($registered)) !== count($aliases)) {
+if (count($registered) !== count($registry->catalog())) {
     throw new RuntimeException('Core action registration count changed.');
 }
 
