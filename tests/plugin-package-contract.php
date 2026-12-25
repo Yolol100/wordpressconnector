@@ -37,6 +37,7 @@ $adapterRequired = array(
     "wp_http_validate_url",
     "limit_response_size",
     "WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS",
+    'chmod( $staged, 0600 )',
 
     "getExternalAttributesIndex",
     "0xA000",
