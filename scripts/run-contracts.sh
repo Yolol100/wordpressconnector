@@ -53,6 +53,7 @@ run_php tests/rest-discovery-contract.php
 run_php tests/plugin-adapter-catalog-contract.php
 run_php tests/plugin-audit-contract.php
 run_php tests/public-plugin-audit-transport-contract.php
+run_php tests/public-core-inspect-transport-contract.php
 run_php tests/abilities-provider-provenance-contract.php
 run_php tests/approved-plugin-abilities-contract.php
 run_php tests/abilities-mutation-idempotency-contract.php
