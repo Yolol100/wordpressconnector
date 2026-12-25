@@ -614,7 +614,7 @@ final class CoreAdapter {
 		$new_id = (int) $created['term_id'];
 		$changed = array();
 		try {
-			foreach ( $before as $assignment ) {
+			foreach ( $before as $index => $assignment ) {
 				$terms = array_map( 'intval', $assignment['terms'] );
 				$terms = array_map( static function ( int $term_id ) use ( $old_id, $new_id ): int {
 					return $old_id === $term_id ? $new_id : $term_id;
@@ -629,14 +629,21 @@ final class CoreAdapter {
 				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $terms ) {
 					throw new RuntimeException( 'Restored object taxonomy assignment failed readback.' );
 				}
-				$changed[] = array( 'object_id' => $assignment['object_id'], 'terms' => $assignment['terms'] );
+				$changed[] = array( 'object_id' => $assignment['object_id'], 'terms' => $after[ $index ]['terms'] );
 			}
 		} catch ( \\Throwable $error ) {
+			$compensated = true;
 			foreach ( $changed as $assignment ) {
-				$reverted = wp_set_object_terms( $assignment['object_id'], $after_state['assignments'][0]['terms'] ?? array(), $taxonomy, false );
-				unset( $reverted );
+				$reverted = wp_set_object_terms( $assignment['object_id'], $assignment['terms'], $taxonomy, false );
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $reverted ) || is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $assignment['terms'] ) {
+					$compensated = false;
+				}
 			}
-			wp_delete_term( $new_id, $taxonomy );
+			$removed = wp_delete_term( $new_id, $taxonomy );
+			if ( is_wp_error( $removed ) || false === $removed || ! $compensated ) {
+				throw new RuntimeException( 'Term restore failed and assignment compensation was incomplete; manual reconciliation is required.' );
+			}
 			throw new RuntimeException( 'Term restore failed; best-effort assignment compensation was attempted. ' . $error->getMessage() );
 		}
 		$restored = get_term( $new_id, $taxonomy );
