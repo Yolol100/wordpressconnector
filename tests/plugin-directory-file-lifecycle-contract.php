@@ -13,6 +13,22 @@ file_put_contents($root . 'wp-admin/includes/plugin-install.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/update.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/class-wp-upgrader.php', "<?php\n");
 define('ABSPATH', $root);
+define('WP_CONTENT_DIR', $root . 'wp-content');
+define('WP_PLUGIN_DIR', WP_CONTENT_DIR . '/plugins');
+define('DAY_IN_SECONDS', 86400);
+define('FS_CHMOD_FILE', 0644);
+mkdir(WP_PLUGIN_DIR . '/sample', 0700, true);
+file_put_contents(WP_PLUGIN_DIR . '/sample/sample.php', "<?php\n// recovery fixture\n");
+$GLOBALS['wpconn_options'] = array();
+function get_theme_root($stylesheet = ''): string { return WP_CONTENT_DIR . '/themes'; }
+function trailingslashit($path): string { return rtrim((string) $path, "/\\") . DIRECTORY_SEPARATOR; }
+function wp_mkdir_p($path): bool { return is_dir($path) || mkdir($path, 0755, true); }
+function wp_salt($scheme = 'auth'): string { return 'wordpress-connector-recovery-fixture-secret'; }
+function wp_json_encode($value, $flags = 0, $depth = 512) { return json_encode($value, $flags, $depth); }
+function apply_filters($tag, $value, ...$args) { return 'wpconnector_recovery_storage_is_private' === $tag ? true : $value; }
+function get_option($name, $default = false) { return $GLOBALS['wpconn_options'][$name] ?? $default; }
+function update_option($name, $value, $autoload = null): bool { $GLOBALS['wpconn_options'][$name] = $value; return true; }
+function delete_option($name): bool { unset($GLOBALS['wpconn_options'][$name]); return true; }
 
 class WP_Filesystem_Base
 {
@@ -44,6 +60,17 @@ class WP_Filesystem_Base
             return true;
         }
         return chmod($path, $mode);
+    }
+    public function mkdir($path, $chmod = false, $chown = false, $chgrp = false): bool {
+        return is_dir($path) || mkdir($path, is_int($chmod) && $chmod > 0 ? $chmod : 0755, true);
+    }
+    public function copy($source, $destination, $overwrite = false, $mode = false): bool {
+        if (file_exists($destination) && ! $overwrite) return false;
+        return copy($source, $destination);
+    }
+    public function move($source, $destination, $overwrite = false): bool {
+        if (file_exists($destination) && ! $overwrite) return false;
+        return rename($source, $destination);
     }
     public function delete($path, $recursive = false, $type = false): bool {
         ++$this->deleteCalls;
@@ -85,6 +112,10 @@ class WP_Filesystem_Base
         }
         return false !== file_put_contents($path, $content);
     }
+}
+
+class WP_Filesystem_Direct extends WP_Filesystem_Base {
+    public function __construct($arg = null) {}
 }
 $GLOBALS['wp_filesystem'] = new WP_Filesystem_Base();
 $GLOBALS['wpconn_file_edits_allowed'] = true;
@@ -378,23 +409,34 @@ $fail(static function() use ($system) {
 $fail(static function() use ($system) {
     $system->pluginUpdate(array('file'=>'sample/sample.php', 'unexpected'=>'extra'),array('dry_run'=>true));
 }, 'plugin unexpected update argument');
+$recoveryPoint = (new \Webactueel\WordPressConnector\Adapters\RecoveryPointProvider())->issue(
+    array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'sample/sample.php'),
+    array('dry_run' => false)
+);
+$recoveryReference = array(
+    'recovery_point_id' => $recoveryPoint['id'],
+    'recovery_point_signature' => $recoveryPoint['signature'],
+);
 $GLOBALS['wpconn_offer_after_refresh'] = '2.1.0';
-$fail(static function() use ($system) {
-    $system->pluginUpdate(array('file'=>'sample/sample.php','expected_target_version'=>'1.1.0'),array('dry_run'=>false));
+$changedOfferPayload = array_merge(array('file' => 'sample/sample.php', 'expected_target_version' => '1.1.0'), $recoveryReference);
+$fail(static function() use ($system, $changedOfferPayload) {
+    $system->pluginUpdate($changedOfferPayload, array('dry_run' => false));
 }, 'plugin offer changed after preview');
 if ($beforeCalls !== $GLOBALS['wpconn_plugin_upgrade_calls']
     || get_plugins()['sample/sample.php']['Version'] !== '1.0.0') {
     throw new RuntimeException('Plugin with changed offer was upgraded despite the pinned target.');
 }
 $GLOBALS['wpconn_offer_version'] = '2.0.0';
-$updated = $system->pluginUpdate(array('file'=>'sample/sample.php','expected_target_version'=>'2.0.0'),array('dry_run'=>false));
+$successPayload = array_merge(array('file' => 'sample/sample.php', 'expected_target_version' => '2.0.0'), $recoveryReference);
+$updated = $system->pluginUpdate($successPayload, array('dry_run' => false));
 if ($updated['version'] !== '2.0.0' || empty($updated['readback_verified'])) {
     throw new RuntimeException('Pinned plugin update was not verified.');
 }
 $GLOBALS['wpconn_plugins']['sample/sample.php']['Version']='1.0.0';
 $GLOBALS['wpconn_offer_version'] = '1.1.0';
-$fail(static function() use ($system) {
-    $system->pluginUpdate(array('file'=>'sample/sample.php','expected_target_version'=>'1.1.0'),array('dry_run'=>false));
+$mismatchPayload = array_merge(array('file' => 'sample/sample.php', 'expected_target_version' => '1.1.0'), $recoveryReference);
+$fail(static function() use ($system, $mismatchPayload) {
+    $system->pluginUpdate($mismatchPayload, array('dry_run' => false));
 }, 'plugin install version mismatch after native updater');
 if (get_plugins()['sample/sample.php']['Version'] !== '2.0.0') {
     throw new RuntimeException('Unexpected plugin update result was not observable for reconciliation.');
