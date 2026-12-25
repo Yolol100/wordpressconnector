@@ -274,13 +274,13 @@ if (($updated['menu_id'] ?? null) !== 101
     throw new RuntimeException('Valid menu update or rollback changed.');
 }
 $before_delete = $adapter->menuDelete(array('id' => '000101'), array('dry_run' => true));
-if (($before_delete['before']['menu']['term_id'] ?? null) !== 101
+if (($before_delete['before']['menu']['id'] ?? null) !== 101
     || $GLOBALS['menu_deletes'] !== 0) {
     throw new RuntimeException('Menu delete dry-run changed.');
 }
 $deleted = $adapter->menuDelete(array('id' => 101), array('dry_run' => false));
 if (($deleted['deleted'] ?? null) !== 101
-    || ($deleted['rollback_supported'] ?? null) !== false
+    || ($deleted['rollback_supported'] ?? null) !== true
     || $GLOBALS['menu_deletes'] !== 1) {
     throw new RuntimeException('Valid menu deletion behavior changed.');
 }
