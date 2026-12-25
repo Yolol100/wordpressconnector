@@ -102,7 +102,9 @@ final class ShopManagementAdapter {
 		$this->require_woocommerce();
 		$operation = isset( $payload['operation'] ) && is_string( $payload['operation'] ) ? $payload['operation'] : '';
 		if ( 'restore' === $operation ) {
-			if ( empty( $context['rollback_mode'] ) || ! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
+			if ( empty( $context['rollback_mode'] )
+				|| array_diff( array_keys( $payload ), array( 'operation', 'id' ) )
+				|| ! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
 				throw new RuntimeException( 'Coupon restore is available only through a validated Connector rollback.' );
 			}
 			$restored = wp_untrash_post( $payload['id'] );
@@ -118,6 +120,12 @@ final class ShopManagementAdapter {
 		$fields = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : array();
 		if ( array_diff( array_keys( $payload ), array( 'operation', 'id', 'fields' ) ) || array_diff( array_keys( $fields ), $allowed ) ) {
 			throw new RuntimeException( 'shop.coupon contains unsupported fields.' );
+		}
+		if ( 'delete' === $operation && $fields ) {
+			throw new RuntimeException( 'shop.coupon delete does not accept fields.' );
+		}
+		if ( in_array( $operation, array( 'create', 'update' ), true ) && ! $fields ) {
+			throw new RuntimeException( 'shop.coupon create and update require bounded fields.' );
 		}
 		$id = $payload['id'] ?? null;
 		$coupon = null;
