@@ -38,7 +38,7 @@ $assert(strpos($runner, 'contract_restore_probe_invalid') !== false
     && strpos($runner, 'widget(?=\\.update|\\.instance)') !== false,
     'Managed menu, widget, term and revision mutations must pass recovery preflight.');
 $assert(strpos($policy, 'managementRestoreAction') !== false
-    && strpos($policy, "'menu.item_upsert' === \\$action") !== false,
+    && strpos($policy, "'menu.item_upsert' === \$action") !== false,
     'Menu item upsert must bind create/update to their correct restore actions.');
 $assert(strpos($core, "'menu.item_delete'") !== false && strpos($core, "'menu.item_restore'") !== false,
     'Menu item deletion and restoration must both be registered.');
