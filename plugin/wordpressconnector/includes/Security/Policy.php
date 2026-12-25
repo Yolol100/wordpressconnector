@@ -51,6 +51,9 @@ final class Policy {
 		'term.delete'                    => 'term.create',
 		'shop.order_update'              => 'shop.order_update',
 		'shop.coupon'                    => 'shop.coupon',
+		'plugin.update'                  => 'recovery.restore',
+		'theme.update'                   => 'recovery.restore',
+		'core.update'                    => 'recovery.restore',
 	);
 
 	use PolicyMethods {
