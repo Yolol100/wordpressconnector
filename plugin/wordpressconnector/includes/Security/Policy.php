@@ -46,6 +46,7 @@ final class Policy {
 		'site_editor.global_styles.update' => 'site_editor.global_styles.restore',
 		'settings.update'                => 'settings.restore',
 		'widget.update'                  => 'widget.update',
+		'menu.item_delete'               => 'menu.item_restore',
 		'comment.moderate'               => 'comment.update',
 		'term.delete'                    => 'term.create',
 		'shop.order_update'              => 'shop.order_update',
