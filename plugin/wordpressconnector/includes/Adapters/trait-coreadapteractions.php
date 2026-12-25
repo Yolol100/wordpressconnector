@@ -394,13 +394,27 @@ trait CoreAdapterActions {
 			throw new RuntimeException( 'Post is not revision-enabled, not editable or keep must be between 1 and 100.' );
 		}
 		$revisions = array_values( wp_get_post_revisions( $post_id ) );
-		usort( $revisions, static function ( \WP_Post $left, \WP_Post $right ): int {
+		$autosaves = array();
+		$regular = array();
+		foreach ( $revisions as $revision ) {
+			if ( wp_is_post_autosave( (int) $revision->ID ) ) {
+				$autosaves[] = $revision;
+			} else {
+				$regular[] = $revision;
+			}
+		}
+		$sort_revisions = static function ( \\WP_Post $left, \\WP_Post $right ): int {
 			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
 			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
-		} );
-		$snapshots = array_map( array( $this, 'post_revision_snapshot' ), $revisions );
-		$prune = array_slice( $snapshots, $keep );
-		$retained = array_slice( $snapshots, 0, $keep );
+		};
+		usort( $regular, $sort_revisions );
+		usort( $autosaves, $sort_revisions );
+		$pruned_revisions = array_slice( $regular, $keep );
+		$retained_revisions = array_merge( array_slice( $regular, 0, $keep ), $autosaves );
+		usort( $retained_revisions, $sort_revisions );
+		$snapshots = array_map( array( $this, 'post_revision_snapshot' ), array_merge( $regular, $autosaves ) );
+		$prune = array_map( array( $this, 'post_revision_snapshot' ), $pruned_revisions );
+		$retained = array_map( array( $this, 'post_revision_snapshot' ), $retained_revisions );
 		if ( strlen( (string) wp_json_encode( $prune ) ) > 5242880 ) {
 			throw new RuntimeException( 'Revision recovery package exceeds the 5 MiB safety limit.' );
 		}
