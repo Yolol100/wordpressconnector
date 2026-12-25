@@ -415,7 +415,10 @@ trait CoreAdapterActions {
 		$snapshots = array_map( array( $this, 'post_revision_snapshot' ), array_merge( $regular, $autosaves ) );
 		$prune = array_map( array( $this, 'post_revision_snapshot' ), $pruned_revisions );
 		$retained = array_map( array( $this, 'post_revision_snapshot' ), $retained_revisions );
-		if ( strlen( (string) wp_json_encode( $prune ) ) > 5242880 ) {
+		$snapshot_json = wp_json_encode( $snapshots );
+		$prune_json = wp_json_encode( $prune );
+		if ( ! is_string( $snapshot_json ) || strlen( $snapshot_json ) > 10485760
+			|| ! is_string( $prune_json ) || strlen( $prune_json ) > 5242880 ) {
 			throw new RuntimeException( 'Revision recovery package exceeds the 5 MiB safety limit.' );
 		}
 		$before_hash = Fingerprint::make( $snapshots );
