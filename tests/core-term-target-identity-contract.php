@@ -127,7 +127,7 @@ if (($dryDelete['before']['term']['name'] ?? '') !== 'Updated term' || $GLOBALS[
 }
 $deleted = $adapter->termDelete($valid, array('dry_run' => false));
 if ($GLOBALS['term_deletes'] !== 1
-    || ($deleted['_rollback']['action'] ?? '') !== 'term.create'
+    || ($deleted['_rollback']['action'] ?? '') !== 'term.delete_restore'
     || ($deleted['_rollback']['payload']['term']['name'] ?? '') !== 'Updated term') {
     throw new RuntimeException('Term delete rollback contract changed.');
 }
