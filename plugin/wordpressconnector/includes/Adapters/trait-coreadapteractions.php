@@ -1252,67 +1252,124 @@ trait CoreAdapterActions {
 	 *
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
+	/**
+	 * Create, update or reorder one exact classic navigation menu item.
+	 *
+	 * @param array $payload Menu item fields.
+	 * @param array $context Execution context.
+	 * @return array Update result and rollback package.
+	 * @throws RuntimeException If the menu item is invalid or cannot be verified.
+	 */
 	public function menu_item_upsert( array $payload, array $context ): array {
+		$allowed = array( 'menu_id', 'item_id', 'object_id', 'parent', 'position', 'title', 'url', 'description', 'attr_title', 'target', 'xfn', 'status', 'type', 'object', '_restore', '_expected_current_fingerprint' );
+		if ( array_diff( array_keys( $payload ), $allowed ) || ! current_user_can( 'edit_theme_options' ) ) {
+			throw new RuntimeException( 'menu.item_upsert contains unsupported fields or the current user lacks edit_theme_options.' );
+		}
 		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
 		try {
-			$item_id = isset( $payload['item_id'] ) ? Input::non_negative_id( $payload['item_id'] ) : 0;
+			$item_id = Input::non_negative_id( $payload['item_id'] ?? 0 );
 		} catch ( RuntimeException $error ) {
 			throw new RuntimeException( 'item_id must be a non-negative integer.' );
 		}
-		$numeric_fields = array(
-			'object_id' => 'menu-item-object-id',
-			'parent'    => 'menu-item-parent-id',
-			'position'  => 'menu-item-position',
+		$this->require_exact_menu( $menu_id );
+		$before = array();
+		if ( $item_id > 0 ) {
+			$item = get_post( $item_id );
+			$menu_ids = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+			if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type
+				|| is_wp_error( $menu_ids ) || ! in_array( $menu_id, array_map( 'intval', (array) $menu_ids ), true ) ) {
+				throw new RuntimeException( 'The requested menu item does not belong to the exact menu.' );
+			}
+			$before = $this->menu_item_snapshot( $item_id );
+		}
+		$map = array(
+			'title' => 'menu-item-title',
+			'url' => 'menu-item-url',
+			'description' => 'menu-item-description',
+			'attr_title' => 'menu-item-attr-title',
+			'target' => 'menu-item-target',
+			'xfn' => 'menu-item-xfn',
+			'status' => 'menu-item-status',
+			'type' => 'menu-item-type',
+			'object' => 'menu-item-object',
 		);
-		$numeric_args   = array();
-		foreach ( $numeric_fields as $source => $target ) {
-			if ( isset( $payload[ $source ] ) ) {
+		$args = array();
+		foreach ( $map as $source => $target ) {
+			if ( array_key_exists( $source, $payload ) ) {
+				$args[ $target ] = sanitize_text_field( (string) $payload[ $source ] );
+			}
+		}
+		foreach ( array( 'object_id' => 'menu-item-object-id', 'parent' => 'menu-item-parent-id', 'position' => 'menu-item-position' ) as $source => $target ) {
+			if ( array_key_exists( $source, $payload ) ) {
 				try {
-					$numeric_args[ $target ] = Input::non_negative_id( $payload[ $source ] );
+					$args[ $target ] = Input::non_negative_id( $payload[ $source ] );
 				} catch ( RuntimeException $error ) {
 					throw new RuntimeException( 'object_id, parent and position must be non-negative integers.' );
 				}
 			}
 		}
-		$this->require_exact_menu( $menu_id );
-		$before = $item_id ? get_post( $item_id ) : null;
-		$args   = array();
-		$map    = array(
-			'title'       => 'menu-item-title',
-			'url'         => 'menu-item-url',
-			'description' => 'menu-item-description',
-			'attr_title'  => 'menu-item-attr-title',
-			'target'      => 'menu-item-target',
-			'xfn'         => 'menu-item-xfn',
-			'status'      => 'menu-item-status',
-			'type'        => 'menu-item-type',
-			'object'      => 'menu-item-object',
-		);
-		foreach ( $map as $source => $target ) {
-			if ( isset( $payload[ $source ] ) ) {
-				$args[ $target ] = sanitize_text_field( (string) $payload[ $source ] );
-			}
+		$after = array_replace( $before, array(
+			'title' => $args['menu-item-title'] ?? ( $before['title'] ?? '' ),
+			'url' => $args['menu-item-url'] ?? ( $before['url'] ?? '' ),
+			'description' => $args['menu-item-description'] ?? ( $before['description'] ?? '' ),
+			'attr_title' => $args['menu-item-attr-title'] ?? ( $before['attr_title'] ?? '' ),
+			'target' => $args['menu-item-target'] ?? ( $before['target'] ?? '' ),
+			'xfn' => $args['menu-item-xfn'] ?? ( $before['xfn'] ?? '' ),
+			'status' => $args['menu-item-status'] ?? ( $before['status'] ?? 'publish' ),
+			'type' => $args['menu-item-type'] ?? ( $before['type'] ?? 'custom' ),
+			'object' => $args['menu-item-object'] ?? ( $before['object'] ?? 'custom' ),
+			'object_id' => $args['menu-item-object-id'] ?? ( $before['object_id'] ?? 0 ),
+			'parent' => $args['menu-item-parent-id'] ?? ( $before['parent'] ?? 0 ),
+			'position' => $args['menu-item-position'] ?? ( $before['position'] ?? 0 ),
+		) );
+		$before_hash = Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $before ) );
+		$current_hash = $item_id > 0 ? Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $before ) ) : Fingerprint::make( array( 'menu_id' => $menu_id, 'new_item' => true ) );
+		$restoring = ! empty( $context['rollback_mode'] ) && ! empty( $payload['_restore'] );
+		if ( $restoring && ( ! is_string( $payload['_expected_current_fingerprint'] ?? null )
+			|| ! hash_equals( $current_hash, $payload['_expected_current_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'Menu item update rollback state changed.' );
 		}
-		foreach ( $numeric_args as $field => $id ) {
-			$args[ $field ] = $id;
-		}
+		$rollback = $item_id > 0
+			? array( 'action' => 'menu.item_upsert', 'payload' => array_merge(
+				array( 'menu_id' => $menu_id, 'item_id' => $item_id, '_restore' => true, '_expected_current_fingerprint' => Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $after ) ) ),
+				array(
+					'title' => $before['title'], 'url' => $before['url'], 'description' => $before['description'],
+					'attr_title' => $before['attr_title'], 'target' => $before['target'], 'xfn' => $before['xfn'],
+					'status' => $before['status'], 'type' => $before['type'], 'object' => $before['object'],
+					'object_id' => $before['object_id'], 'parent' => $before['parent'], 'position' => $before['position'],
+				)
+			) )
+			: null;
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
-				'would_upsert'         => array(
-					'menu_id' => $menu_id,
-					'item_id' => $item_id,
-					'args'    => $args,
-				),
-				'_current_fingerprint' => Fingerprint::make( $before ? get_post_meta( $item_id ) : array( 'new' => true ) ),
+				'would_upsert' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'args' => $args ),
+				'before' => $before,
+				'after' => $after,
+				'_current_fingerprint' => $current_hash,
+				'_rollback' => $rollback,
 			);
 		}
 		$updated = wp_update_nav_menu_item( $menu_id, $item_id, $args );
 		if ( is_wp_error( $updated ) || ! is_int( $updated ) || $updated <= 0 || ( 0 !== $item_id && $item_id !== $updated ) ) {
 			throw new RuntimeException( 'WordPress menu item update failed.' );
 		}
+		$observed = $this->menu_item_snapshot( (int) $updated );
+		$expected_hash = Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $after ) );
+		if ( ! hash_equals( $expected_hash, Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $observed ) ) ) ) {
+			throw new RuntimeException( 'WordPress menu item readback failed.' );
+		}
+		if ( $item_id <= 0 ) {
+			$rollback = array(
+				'action' => 'menu.item_delete',
+				'payload' => array( 'menu_id' => $menu_id, 'item_id' => (int) $updated, 'expected_fingerprint' => $expected_hash ),
+			);
+		}
 		return array(
-			'item_id'            => (int) $updated,
-			'rollback_supported' => false,
+			'item_id' => (int) $updated,
+			'after' => $observed,
+			'readback_verified' => true,
+			'_rollback' => $rollback,
+			'restored' => $restoring,
 		);
 	}
 
