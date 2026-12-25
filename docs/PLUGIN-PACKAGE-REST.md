@@ -4,7 +4,7 @@ WordPress Connector supports custom/private plugin ZIP delivery through the exis
 
 ## Why this is a separate action
 
-`plugin.install` remains the WordPress.org slug installer. `plugin.install_package` handles request-scoped ZIP packages so the existing action contract stays backwards compatible and no caller-controlled remote package URL is introduced.
+`plugin.install` remains the WordPress.org slug installer. `plugin.install_package` handles request-scoped ZIP packages from the private asset store. Private authenticated transport may alternatively supply an HTTPS `source_url`; the Connector downloads it through WordPress safe HTTP into the same private asset store, then applies the identical checksum, archive and plugin-identity checks. Public GitHub runtime never accepts remote URLs.
 
 `plugin.install_package` may use the public GitHub runtime only for a package that is safe to publish. Public mode requires an exact package SHA, exact plugin identity, `network_wide:false`, a boolean activation choice, and a preceding dry-run fingerprint before confirmation. New installs require `overwrite:false`. The only public overwrite exception is the exact plugin identity `webactueel-mailbox-bridge/webactueel-mailbox-bridge.php`; all other public overwrites remain blocked. A ZIP committed to a public request branch is public data, so confidential/custom packages must still use direct authenticated REST or a private repository transport.
 
@@ -90,6 +90,17 @@ The confirmed execute call also cleans its request assets after the attempt. If 
 For a public repository request branch, the package bytes and request JSON are public. The guarded public route permits new installs with `overwrite:false` and `network_wide:false`. It also permits `overwrite:true` only when `expected_plugin` is exactly `webactueel-mailbox-bridge/webactueel-mailbox-bridge.php`; this narrow exception exists to update the already-public Mailbox Bridge without making generic public plugin replacement possible. SHA-256, archive structure, plugin identity, WordPress capabilities, stale-state fingerprint and activation readback remain mandatory.
 
 The public dry-run writes only a sanitized receipt to GitHub. Use its `before_fingerprint` as `expected_fingerprint` on the confirmed request. Public requests may not publish `expected_state_token`. Because REST execution cleans request assets after each attempt, re-upload the exact ZIP on the confirmed request branch revision.
+
+
+## Optional private HTTPS ZIP URL
+
+A private authenticated request may use `source_url` instead of `source_path` for either `plugin.install_package` or `theme.install_package`. Configure `WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS=1` explicitly on the WordPress server. This option is disabled by default and is never enabled by Connector auto-configuration.
+
+- The URL must be HTTPS, public-routable, contain no embedded credentials, use the default HTTPS port and have no fragment.
+- WordPress `wp_http_validate_url` and `wp_safe_remote_get` enforce safe destinations and redirects. The download is limited to 20 MiB, three redirects and 45 seconds.
+- The request must still supply the exact SHA-256 and exact expected plugin file or theme stylesheet. Archive structure and identity validation are unchanged.
+- The downloaded ZIP is staged in the trusted request asset store and removed after the attempt. The public GitHub validator rejects `source_url`; public mode continues to require uploaded, public ZIP bytes.
+- The sanitized result reports only the source host, never the full URL or its query string.
 
 ## Install versus overwrite
 
