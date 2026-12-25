@@ -420,13 +420,21 @@ trait CoreAdapterActions {
 			return $result;
 		}
 		if ( ! empty( $context['dry_run'] ) ) {
-			$result['would_prune_revision_ids'] = array_map( 'intval', array_column( $prune, 'ID' ) );
+			$result['would_prune_revision_ids'] = array_map(
+				static function ( array $snapshot ): int {
+					return (int) ( $snapshot['post']['ID'] ?? 0 );
+				},
+				$prune
+			);
 			return $result;
 		}
 		$deleted = array();
 		try {
 			foreach ( $prune as $snapshot ) {
-				$revision_id = (int) $snapshot['ID'];
+				$revision_id = (int) ( $snapshot['post']['ID'] ?? 0 );
+				if ( $revision_id <= 0 ) {
+					throw new RuntimeException( 'Revision recovery snapshot has no exact source revision ID.' );
+				}
 				if ( ! wp_delete_post_revision( $revision_id ) || wp_get_post_revision( $revision_id ) ) {
 					throw new RuntimeException( 'A selected revision could not be deleted and verified.' );
 				}
