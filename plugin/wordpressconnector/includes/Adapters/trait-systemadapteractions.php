@@ -628,7 +628,6 @@ trait SystemAdapterActions {
 				'_current_fingerprint'    => Fingerprint::make( array( 'plugin_install' => $slug ) ),
 			);
 		}
-		$this->require_verified_recovery_point( $context, 'plugin.install' );
 		$upgrader  = new \Plugin_Upgrader( new \Automatic_Upgrader_Skin() );
 		$installed = $upgrader->install( $url );
 		if ( true !== $installed ) {
@@ -685,7 +684,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
-		$this->require_verified_recovery_point( $context, 'plugin.update' );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_update_plugins();
@@ -710,7 +709,8 @@ trait SystemAdapterActions {
 			'updated'            => $file,
 			'version'            => $version,
 			'readback_verified'  => true,
-			'rollback_supported' => false,
+			'rollback_supported' => true,
+			'_rollback'          => $recovery_rollback,
 		);
 	}
 
@@ -825,7 +825,6 @@ trait SystemAdapterActions {
 				'changed'           => false,
 			);
 		}
-		$this->require_verified_recovery_point( $context, 'theme.activate' );
 		switch_theme( $stylesheet );
 		if ( get_stylesheet() !== $stylesheet ) {
 			throw new RuntimeException( 'Theme activation did not persist; check WordPress theme requirements and site restrictions.' );
@@ -872,7 +871,6 @@ trait SystemAdapterActions {
 				'_current_fingerprint'    => Fingerprint::make( array( 'theme_install' => $slug ) ),
 			);
 		}
-		$this->require_verified_recovery_point( $context, 'theme.install' );
 		$upgrader  = new \Theme_Upgrader( new \Automatic_Upgrader_Skin() );
 		$installed = $upgrader->install( $url );
 		if ( true !== $installed ) {
@@ -923,7 +921,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
-		$this->require_verified_recovery_point( $context, 'theme.update' );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_update_themes();
@@ -949,7 +947,8 @@ trait SystemAdapterActions {
 			'updated'            => $stylesheet,
 			'version'            => $version,
 			'readback_verified'  => true,
-			'rollback_supported' => false,
+			'rollback_supported' => true,
+			'_rollback'          => $recovery_rollback,
 		);
 	}
 
@@ -1050,7 +1049,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $wp_version ),
 			);
 		}
-		$this->require_verified_recovery_point( $context, 'core.update' );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'core.update', 'core', 'wordpress-core' );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_version_check();
@@ -1079,7 +1078,8 @@ trait SystemAdapterActions {
 		return array(
 			'updated'            => true,
 			'target_version'     => $candidate->current ?? null,
-			'rollback_supported' => false,
+			'rollback_supported' => true,
+			'_rollback'          => $recovery_rollback,
 		);
 	}
 
