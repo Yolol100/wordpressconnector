@@ -61,7 +61,7 @@ trait PluginPackageAdapterActions {
 				unset( $next['source_url'] );
 				$next['source_path'] = $staged['source_path'];
 				$result = $this->install_theme_package( $next, $context );
-				$result['package']['source_url_host'] = $staged['host'];
+				$result['source_url_host'] = $staged['host'];
 				return $result;
 			} finally {
 				if ( is_file( $staged['absolute_path'] ) ) {
@@ -357,7 +357,7 @@ trait PluginPackageAdapterActions {
 				unset( $next['source_url'] );
 				$next['source_path'] = $staged['source_path'];
 				$result = $this->install_package( $next, $context );
-				$result['package']['source_url_host'] = $staged['host'];
+				$result['source_url_host'] = $staged['host'];
 				return $result;
 			} finally {
 				if ( is_file( $staged['absolute_path'] ) ) {
