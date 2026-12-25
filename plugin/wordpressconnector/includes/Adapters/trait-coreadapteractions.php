@@ -988,12 +988,23 @@ trait CoreAdapterActions {
 		$before_state = array( 'term' => $before, 'assignments' => $assignments_before );
 		$after_state = array( 'term_deleted' => array( 'id' => $id, 'taxonomy' => $taxonomy ), 'assignments' => $assignments_after );
 		$this->assert_managed_native_prewrite( $context, Fingerprint::make( $before_state ) );
+		$rollback_payload = array(
+			'term' => $before,
+			'assignments_before' => $assignments_before,
+			'assignments_after' => $assignments_after,
+			'expected_fingerprint' => Fingerprint::make( $after_state ),
+		);
+		$rollback_json = wp_json_encode( $rollback_payload );
+		if ( ! is_string( $rollback_json ) || strlen( $rollback_json ) > 5242880 ) {
+			throw new RuntimeException( 'Term recovery package exceeds the 5 MiB safety limit.' );
+		}
 		$result = array(
 			'before' => $before_state,
 			'after' => $after_state,
 			'_current_fingerprint' => Fingerprint::make( $before_state ),
 			'reassigned_objects' => count( $assignments_before ),
 			'reassign_to' => $replacement_id > 0 ? $replacement_id : null,
+			'_rollback' => array( 'action' => 'term.delete_restore', 'payload' => $rollback_payload ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
@@ -1036,15 +1047,6 @@ trait CoreAdapterActions {
 			}
 			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored. ' . $error->getMessage() );
 		}
-		$result['_rollback'] = array(
-			'action' => 'term.delete_restore',
-			'payload' => array(
-				'term' => $before,
-				'assignments_before' => $assignments_before,
-				'assignments_after' => $assignments_after,
-				'expected_fingerprint' => Fingerprint::make( $after_state ),
-			),
-		);
 		$result['readback_verified'] = true;
 		return $result;
 	}
