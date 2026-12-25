@@ -542,6 +542,8 @@ foreach (array(999, '000999', 998, 997) as $missingId) {
                     $adapter->$method(array('id' => $missingId));
                 } elseif ('menuItemUpsert' === $method || 'menuLocationSet' === $method) {
                     $adapter->$method(array('menu_id' => $missingId, 'location' => 'primary'), array('dry_run' => $dryRun));
+                } elseif ('menuDelete' === $method) {
+                    $adapter->$method(array('id' => $missingId), array('dry_run' => $dryRun));
                 } else {
                     $adapter->$method(array('id' => $missingId, 'name' => 'Wrong menu'), array('dry_run' => $dryRun));
                 }
