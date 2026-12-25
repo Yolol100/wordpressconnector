@@ -528,6 +528,7 @@ try {
 if ($GLOBALS['menu_location_writes'] !== 2) {
     throw new RuntimeException('Unknown menu location changed theme state.');
 }
+$GLOBALS['managed_menu_capability'] = true;
 // Exact numeric IDs must never select a different menu through Core's fallback.
 // Both previews and writes must fail before reading items or changing state.
 foreach (array(999, '000999', 998, 997) as $missingId) {
