@@ -19,5 +19,6 @@ $assert(strpos($actions, "'action' => 'post.revisions_restore'") !== false, 'Pru
 $assert(strpos($actions, 'expected_after_fingerprint') !== false, 'Revision restore must verify the retained revision set before restoring.');
 $assert(strpos($actions, "\$snapshot['post']['ID']") !== false, 'Pruning must extract the source revision ID from its nested snapshot.');
 $assert(strpos($actions, "\$snapshot['ID']") === false, 'Pruning must not read a nonexistent top-level revision ID.');
+$assert(strpos($actions, 'wp_is_post_autosave') !== false && strpos($actions, '$autosaves') !== false, 'Pruning must preserve autosaves independently of the retained revision count.');
 $assert(strpos($policy, "'post.revisions_prune'") !== false, 'Revision pruning must be bound to its restore handler.');
 echo "Revision pruning contract PASS: bounded snapshots, revision metadata, stale-state guard and restore.\n";
