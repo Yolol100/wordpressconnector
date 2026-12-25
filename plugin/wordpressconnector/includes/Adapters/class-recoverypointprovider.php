@@ -245,8 +245,10 @@ final class RecoveryPointProvider {
 			? WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . dirname( $target )
 			: trailingslashit( get_theme_root( $target ) ) . $target;
 		$real = realpath( $path );
-		if ( false === $real || ! is_dir( $real ) ) {
-			throw new RuntimeException( 'Recovery target directory is missing or not a real directory.' );
+		$content_root = realpath( WP_CONTENT_DIR );
+		if ( false === $real || ! is_dir( $real ) || false === $content_root
+			|| 0 !== strpos( $real, rtrim( $content_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Recovery target directory is missing or outside the WordPress content filesystem.' );
 		}
 		return $real;
 	}
