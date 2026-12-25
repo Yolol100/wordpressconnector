@@ -178,33 +178,9 @@ final class Settings {
 		wp_enqueue_script(
 			'wpconnector-admin-ui',
 			plugins_url( 'assets/admin-ui.js', WPCONNECTOR_FILE ),
-			array( 'wp-element', 'wp-components' ),
+			array( 'wp-element', 'wp-components', 'wp-icons', 'wp-dataviews' ),
 			WPCONNECTOR_VERSION,
 			true
-		);
-		$tab_config = array();
-		foreach ( self::navigation_tabs() as $name => $title ) {
-			$tab_config[] = array(
-				'name'  => $name,
-				'title' => $title,
-			);
-		}
-		wp_localize_script(
-			'wpconnector-admin-ui',
-			'WPConnectorAdminUI',
-			array(
-				'tabs'     => $tab_config,
-				'navLabel' => __( 'WordPress Connector', 'wordpressconnector' ),
-				'search'   => __( 'Zoek acties', 'wordpressconnector' ),
-				'all'      => __( 'Alle onderdelen', 'wordpressconnector' ),
-				'kind'     => __( 'Actietype', 'wordpressconnector' ),
-				'allKinds' => __( 'Alle acties', 'wordpressconnector' ),
-				'read'     => __( 'Lezen', 'wordpressconnector' ),
-				'write'    => __( 'Wijzigen', 'wordpressconnector' ),
-				'visible'  => __( 'Zichtbare acties', 'wordpressconnector' ),
-				'clear'    => __( 'Filters wissen', 'wordpressconnector' ),
-				'empty'    => __( 'Geen acties gevonden. Pas de zoekterm of filters aan.', 'wordpressconnector' ),
-			)
 		);
 	}
 
