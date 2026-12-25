@@ -31,7 +31,7 @@ require_once __DIR__ . '/trait-runnermethods.php';
 final class Runner {
 
 	/** Existing actions with adapter-provided, independently checked recovery. */
-	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update' );
+	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'menu.item_delete', 'menu.item_restore', 'theme_mod.update', 'comment.update' );
 	use RunnerMethods {
 		read_batch_compat as public readBatch;
 		mutation_status as mutationStatus;
