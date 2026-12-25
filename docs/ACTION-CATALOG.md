@@ -167,6 +167,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `rewrite.flush` | mutation, privileged | Flush rewrite rules. |
 | `recovery.issue` | mutation, privileged, system_update | Create and verify a signed recovery point before a system update. |
 | `recovery.restore` | mutation, privileged, system_update | Restore a previously issued recovery point. |
+| `recovery.verify` | privileged | Verify an issued recovery point without changing the site. |
 | `role.create` | mutation, privileged | Create a WordPress role. |
 | `role.delete` | mutation, privileged | Delete a WordPress role. |
 | `role.list` | privileged | List roles and capabilities. |
