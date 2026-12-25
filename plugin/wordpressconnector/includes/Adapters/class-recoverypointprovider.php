@@ -511,7 +511,11 @@ final class RecoveryPointProvider {
 		return new \\WP_Filesystem_Direct( null );
 	}
 
-	/** Keep a bounded index of issued recovery point IDs. */
+	/**
+	 * Keep a bounded index of issued recovery point IDs.
+	 *
+	 * @param string $id Verified recovery point ID.
+	 */
 	private function index_recovery_point( string $id ): void {
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
 		$index = is_array( $index ) ? $index : array();
