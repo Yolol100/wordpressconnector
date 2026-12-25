@@ -159,6 +159,7 @@ final class ShopManagementAdapter {
 		}
 		if ( 'delete' === $operation ) {
 			$deleted_id = (int) $coupon->get_id();
+			$original_status = (string) get_post_status( $deleted_id );
 			$trashed = wp_trash_post( $deleted_id );
 			if ( ! $trashed || 'trash' !== get_post_status( $deleted_id ) ) {
 				throw new RuntimeException( 'WooCommerce coupon could not be moved to Trash.' );
@@ -166,7 +167,7 @@ final class ShopManagementAdapter {
 			return array(
 				'trashed' => $deleted_id,
 				'readback_verified' => true,
-				'_rollback' => array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'restore', 'id' => $deleted_id, 'expected_status' => (string) get_post_status( $deleted_id ) ) ),
+				'_rollback' => array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'restore', 'id' => $deleted_id, 'expected_status' => $original_status ) ),
 			);
 		}
 		foreach ( $validated as $key => $value ) {
