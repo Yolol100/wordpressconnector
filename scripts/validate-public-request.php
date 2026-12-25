@@ -294,7 +294,7 @@ if ('core.inspect' === $action) {
         || ($data['confirm'] ?? null) !== false
         || array_key_exists('expected_fingerprint', $data)
         || array_key_exists('expected_state_token', $data)) {
-        fwrite(STDERR, "core.inspect is a read-only empty dry-run without state tokens.\\n");
+        fwrite(STDERR, "core.inspect is a read-only empty dry-run without state tokens.\n");
         exit(1);
     }
     echo 'public runtime request OK: core.inspect' . PHP_EOL;
