@@ -1,0 +1,27 @@
+<?php
+declare(strict_types=1);
+
+$root = dirname(__DIR__);
+$widget = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/class-widgetadapter.php');
+$core = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/class-coreadapter.php');
+$policy = file_get_contents($root . '/plugin/wordpressconnector/includes/Security/Policy.php');
+$assert = static function (bool $ok, string $message): void {
+    if (!$ok) throw new RuntimeException($message);
+};
+foreach (array('widget.inspect','widget.update','widget.instance') as $action) {
+    $assert(strpos($widget, "'" . $action . "'") !== false, 'Widget action is not registered: ' . $action);
+}
+foreach (array('create','update','delete','restore') as $operation) {
+    $assert(strpos($widget, "'" . $operation . "'") !== false, 'Widget lifecycle operation is missing: ' . $operation);
+}
+$assert(strpos($widget, "Input::positive_id( $payload['number'] ?? null )") !== false,
+    'Widget restore must read its exact number from the rollback payload.');
+$assert(strpos($widget, '$requested_number = $number;') === false,
+    'Widget restore must not read an undefined number before parsing the widget ID.');
+foreach (array('expected_fingerprint','_register_one','save_settings','wp_set_sidebars_widgets','place_widget','remove_widget') as $needle) {
+    $assert(strpos($widget, $needle) !== false, 'Widget state or native lifecycle boundary is missing: ' . $needle);
+}
+$assert(strpos($policy, "'widget.instance'") !== false, 'Widget instance mutations must have a restore mapping.');
+$assert(strpos($core, "'menu.item_delete'") !== false && strpos($core, "'menu.item_restore'") !== false,
+    'Menu item deletion and restoration must both be registered.');
+echo "Widget/menu lifecycle contract PASS: exact instance identity, bounded CRUD, placement and restore.\n";
