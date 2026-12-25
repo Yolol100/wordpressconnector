@@ -58,6 +58,57 @@ final class CacheMaintenanceAdapter {
 				'description' => 'Flush one bounded cache layer: Elementor files/data, WP Rocket full-domain page cache, or Asset CleanUp CSS/JS cache metadata.',
 			)
 		);
+		$registry->register(
+			'maintenance.cleanup',
+			array( $this, 'cleanup' ),
+			array( 'mutation' => true, 'privileged' => true, 'capability' => 'manage_options', 'description' => 'Remove expired transients and flush the WordPress object cache; revision pruning remains separately gated.' )
+		);
+
+	}
+
+
+	/**
+	 * Remove expired transient records and optionally flush the object cache.
+	 *
+	 * @param array $payload Cleanup selection.
+	 * @param array $context Execution context.
+	 * @return array Cleanup outcome.
+	 * @throws \\RuntimeException If the cleanup request is invalid.
+	 */
+	public function cleanup( array $payload, array $context ): array {
+		$allowed = array( 'expired_transients', 'flush_object_cache' );
+		if ( array_diff( array_keys( $payload ), $allowed ) ) {
+			throw new RuntimeException( 'maintenance.cleanup contains unsupported fields.' );
+		}
+		$expired = array_key_exists( 'expired_transients', $payload ) ? $payload['expired_transients'] : true;
+		$flush = array_key_exists( 'flush_object_cache', $payload ) ? $payload['flush_object_cache'] : false;
+		if ( ! is_bool( $expired ) || ! is_bool( $flush ) || ( ! $expired && ! $flush ) ) {
+			throw new RuntimeException( 'maintenance.cleanup requires at least one explicit boolean cleanup action.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_delete_expired_transients' => $expired, 'would_flush_object_cache' => $flush, 'revision_pruning' => 'not_performed_without_recoverable_revision_snapshot' );
+		}
+		$deleted = 0;
+		if ( $expired ) {
+			if ( ! function_exists( 'delete_expired_transients' ) ) {
+				require_once ABSPATH . 'wp-includes/option.php';
+			}
+			delete_expired_transients( true );
+			$deleted = true;
+		}
+		$flushed = false;
+		if ( $flush ) {
+			$flushed = function_exists( 'wp_cache_flush' ) && wp_cache_flush();
+			if ( ! $flushed ) {
+				throw new RuntimeException( 'WordPress object cache flush was unavailable or failed.' );
+			}
+		}
+		return array(
+			'expired_transients_cleanup_requested' => $expired,
+			'expired_transients_cleanup_completed' => $deleted,
+			'object_cache_flushed' => $flushed,
+			'revision_pruning' => 'not_performed_without_recoverable_revision_snapshot',
+		);
 	}
 
 	/**
