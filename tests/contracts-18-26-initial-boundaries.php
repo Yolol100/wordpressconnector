@@ -27,7 +27,7 @@ if (strpos($system, 'function require_verified_recovery_point') === false
     throw new RuntimeException('System updates must verify a signed provider recovery reference.');
 }
 foreach (array('plugin.update','theme.update') as $action) {
-    if (strpos($theme, '$this->require_verified_recovery_point( $context, \'' . $action . '\' )') === false) {
+    if (strpos($theme, '$this->require_verified_recovery_point( $payload, \'' . $action . '\' )') === false) {
         throw new RuntimeException('Missing recovery point guard for ' . $action);
     }
 }
