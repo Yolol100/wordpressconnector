@@ -10,6 +10,7 @@ $GLOBALS['managed_menu_writes'] = 0;
 $GLOBALS['managed_menu_shared'] = false;
 $GLOBALS['managed_menu_conflict'] = null;
 $GLOBALS['managed_menu_fault'] = '';
+$GLOBALS['managed_menu_deleted'] = false;
 $GLOBALS['menu_lookups'] = array();
 $GLOBALS['menu_updates'] = 0;
 $GLOBALS['menu_deletes'] = 0;
@@ -86,6 +87,15 @@ function wp_delete_nav_menu($id) {
     if (array_key_exists('menu_provider_delete', $GLOBALS)) {
         return $GLOBALS['menu_provider_delete'];
     }
+    return true;
+}
+function get_taxonomy($taxonomy) { return (object) array('cap' => (object) array('delete_terms' => 'edit_theme_options', 'assign_terms' => 'edit_theme_options')); }
+function get_objects_in_term($term_id, $taxonomy) { return array(); }
+function wp_json_encode($value, $flags = 0, $depth = 512) { return json_encode($value, $flags, $depth); }
+function wp_delete_term($id, $taxonomy) {
+    ++$GLOBALS['menu_deletes'];
+    if (101 !== $id || 'nav_menu' !== $taxonomy) return false;
+    $GLOBALS['managed_menu_deleted'] = true;
     return true;
 }
 function get_post($id) {
@@ -274,6 +284,7 @@ if (($deleted['deleted'] ?? null) !== 101
     || $GLOBALS['menu_deletes'] !== 1) {
     throw new RuntimeException('Valid menu deletion behavior changed.');
 }
+$GLOBALS['managed_menu_deleted'] = false;
 // menu.item_upsert must reject ambiguous IDs before WordPress is accessed.
 $bad_ids = array(true, false, 202.5, -202, '202junk', '2.02e2',
     ' 202', "202\n", '99999999999999999999999999', array(202));
@@ -615,7 +626,7 @@ $GLOBALS['managed_menu_shared'] = false;
 $GLOBALS['managed_menu_conflict'] = null;
 $GLOBALS['managed_menu_fault'] = '';
 function get_term($id, $tax) {
-    return 101 === $id && 'nav_menu' === $tax ? clone $GLOBALS['managed_menu'] : false;
+    return ! $GLOBALS['managed_menu_deleted'] && 101 === $id && 'nav_menu' === $tax ? clone $GLOBALS['managed_menu'] : false;
 }
 function wp_term_is_shared($id): bool { return $GLOBALS['managed_menu_shared']; }
 function current_user_can($cap, ...$args): bool {
