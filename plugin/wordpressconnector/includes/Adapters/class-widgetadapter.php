@@ -33,6 +33,7 @@ final class WidgetAdapter {
 	 * @param array $payload Empty request.
 	 * @param array $context Execution context.
 	 * @return array Widget placement.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function inspect( array $payload, array $context ): array {
 		unset( $context );
@@ -61,6 +62,7 @@ final class WidgetAdapter {
 	 * @param array $payload Sidebar-to-widget mapping.
 	 * @param array $context Execution context.
 	 * @return array Update result and rollback package.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function update( array $payload, array $context ): array {
 		if ( array_diff( array_keys( $payload ), array( 'sidebars' ) ) || ! is_array( $payload['sidebars'] ?? null ) ) {
