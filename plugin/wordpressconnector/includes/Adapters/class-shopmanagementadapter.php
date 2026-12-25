@@ -58,6 +58,7 @@ final class ShopManagementAdapter {
 	 * @param array $payload Pagination limits.
 	 * @param array $context Execution context.
 	 * @return array Shop summary.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function inspect( array $payload, array $context ): array {
 		unset( $context );
@@ -95,6 +96,7 @@ final class ShopManagementAdapter {
 	 * @param array $payload Coupon operation and bounded fields.
 	 * @param array $context Execution context.
 	 * @return array Coupon result.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function manage_coupon( array $payload, array $context ): array {
 		$this->require_woocommerce();
@@ -242,6 +244,7 @@ final class ShopManagementAdapter {
 	 * @param array $payload Order ID and target status.
 	 * @param array $context Execution context.
 	 * @return array Status change result.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function update_order( array $payload, array $context ): array {
 		$this->require_woocommerce();
