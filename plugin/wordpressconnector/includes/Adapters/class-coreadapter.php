@@ -389,8 +389,9 @@ final class CoreAdapter {
 	 * @throws RuntimeException When the menu item cannot be safely changed.
 	 */
 	public function menu_item_delete( array $payload, array $context ): array {
-		if ( array_diff( array_keys( $payload ), array( 'menu_id', 'item_id' ) ) ) {
-			throw new RuntimeException( 'menu.item_delete accepts only menu_id and item_id.' );
+		if ( array_diff( array_keys( $payload ), array( 'menu_id', 'item_id', 'expected_fingerprint' ) )
+			|| ( ! empty( $context['rollback_mode'] ) && ! is_string( $payload['expected_fingerprint'] ?? null ) ) ) {
+			throw new RuntimeException( 'menu.item_delete accepts only menu_id, item_id and its rollback fingerprint.' );
 		}
 		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
 		try {
@@ -409,12 +410,16 @@ final class CoreAdapter {
 		$before = array(
 			'menu_id' => $menu_id,
 			'item_id' => $item_id,
-			'status' => (string) $item->post_status,
-			'position' => (int) $item->menu_order,
+			'item' => $this->menu_item_snapshot( $item_id ),
 		);
+		$fingerprint = Fingerprint::make( $before );
+		if ( ! empty( $context['rollback_mode'] )
+			&& ! hash_equals( $fingerprint, (string) $payload['expected_fingerprint'] ) ) {
+			throw new RuntimeException( 'New menu item changed before the create rollback could remove it.' );
+		}
 		$result = array(
 			'before' => $before,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_current_fingerprint' => $fingerprint,
 			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status ) ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
@@ -500,6 +505,38 @@ final class CoreAdapter {
 			'menus' => $menus,
 			'locations' => $inventory['locations'] ?? array(),
 			'registered_locations' => $inventory['registered_locations'] ?? array(),
+		);
+	}
+
+
+	/**
+	 * Read the exact bounded fields used by the menu item updater.
+	 *
+	 * @param int $item_id Existing menu item ID.
+	 * @return array Menu item snapshot.
+	 * @throws RuntimeException If the item is missing or not a menu item.
+	 */
+	private function menu_item_snapshot( int $item_id ): array {
+		$item = get_post( $item_id );
+		if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type ) {
+			throw new RuntimeException( 'Menu item snapshot target is invalid.' );
+		}
+		$meta = static function ( string $key ) use ( $item_id ) {
+			return get_post_meta( $item_id, '_menu_item_' . $key, true );
+		};
+		return array(
+			'title' => (string) $item->post_title,
+			'url' => (string) $meta( 'url' ),
+			'description' => (string) $meta( 'description' ),
+			'attr_title' => (string) $meta( 'attr_title' ),
+			'target' => (string) $meta( 'target' ),
+			'xfn' => (string) $meta( 'xfn' ),
+			'status' => (string) $item->post_status,
+			'type' => (string) $meta( 'type' ),
+			'object' => (string) $meta( 'object' ),
+			'object_id' => (int) $meta( 'object_id' ),
+			'parent' => (int) $meta( 'menu_item_parent' ),
+			'position' => (int) $item->menu_order,
 		);
 	}
 
