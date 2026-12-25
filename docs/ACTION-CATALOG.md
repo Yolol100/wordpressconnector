@@ -41,6 +41,24 @@ This catalog is generated from the connector action registrations. Security labe
 | `core.check_updates` | privileged | Check WordPress core updates. |
 | `core.update` | mutation, privileged, system_update | Update WordPress core. Non-rollbackable. |
 | `custom_css.inspect` | privileged | Read WordPress Additional CSS for one installed theme stylesheet. |
+| `comment.inspect` | privileged, sensitive |
+| `comment.moderate` | mutation, privileged, sensitive |
+| `core.inspect` | privileged |
+| `menu.inspect` | read-only |
+| `maintenance.cleanup` | mutation, privileged |
+| `plugin.inspect` | privileged |
+| `settings.inspect` | privileged |
+| `settings.update` | mutation, privileged |
+| `settings.restore` | mutation, privileged |
+| `shop.inspect` | privileged, sensitive |
+| `shop.order_update` | mutation, privileged, sensitive |
+| `shop.coupon` | mutation, privileged, sensitive |
+| `term.inspect` | read-only |
+| `theme.inspect` | privileged |
+| `theme.activate` | mutation, privileged |
+| `user.inspect` | privileged, sensitive |
+| `widget.inspect` | privileged |
+| `widget.update` | mutation, privileged |
 | `custom_css.update` | mutation, privileged | Replace WordPress Additional CSS with stale-state protection, readback and rollback. |
 | `custom_css.patch` | mutation, privileged | Upsert or remove one named managed Additional CSS block while preserving unrelated CSS, with fingerprint, readback and rollback. |
 | `cron.delete` | mutation, privileged | Delete scheduled events for one hook. |
