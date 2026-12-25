@@ -26,6 +26,7 @@ final class RecoveryPointProvider {
 	 * @param array $context Authorized execution context.
 	 * @return array Recovery point reference.
 	 * @throws RuntimeException If the target cannot be backed up and verified.
+	 * @throws \\Throwable If the recovery verification provider raises an unexpected failure.
 	 */
 	public function issue( array $payload, array $context ): array {
 		$action = isset( $payload['action'] ) && is_string( $payload['action'] ) ? $payload['action'] : '';
