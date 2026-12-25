@@ -11,9 +11,16 @@ let renderTarget = null;
 const element = {
   createElement(type, props, ...children) { return { type, props: props || {}, children }; },
   useState(initial) { return [initial, () => {}]; },
-  createRoot(node) { renderTarget = node; return { render(tree) { rendered = tree; } }; }
+  createRoot(node) { renderTarget = node; return { render(tree) { rendered = resolve(tree); } }; }
 };
-const DataViews = function DataViews() {};
+function resolve(node) {
+  if (Array.isArray(node)) return node.map(resolve);
+  if (!node || typeof node !== 'object') return node;
+  if (typeof node.type === 'function') return resolve(node.type(node.props || {}));
+  node.children = (node.children || []).map(resolve);
+  return node;
+}
+const DataViews = function DataViews() { return { type: 'dataviews' }; };
 const Button = function Button() {};
 const Card = function Card() {};
 const CardBody = function CardBody() {};
