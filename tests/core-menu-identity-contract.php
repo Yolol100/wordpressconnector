@@ -4,6 +4,7 @@
  */
 declare(strict_types=1);
 
+$GLOBALS['managed_menu_capability'] = true;
 $GLOBALS['menu_lookups'] = array();
 $GLOBALS['menu_updates'] = 0;
 $GLOBALS['menu_deletes'] = 0;
