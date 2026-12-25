@@ -106,6 +106,7 @@ $expected = array(
     'comment.moderate' => 'mutation, privileged, sensitive',
     'core.inspect' => 'privileged, public-safe',
     'menu.inspect' => 'read-only',
+    'menu.item_upsert' => 'mutation, privileged',
     'menu.item_delete' => 'mutation, privileged',
     'menu.item_restore' => 'mutation, privileged',
     'maintenance.cleanup' => 'mutation, privileged',
@@ -122,6 +123,7 @@ $expected = array(
     'user.inspect' => 'privileged, sensitive',
     'widget.inspect' => 'privileged',
     'widget.update' => 'mutation, privileged',
+    'widget.instance' => 'mutation, privileged',
 );
 
 $rows = array();
