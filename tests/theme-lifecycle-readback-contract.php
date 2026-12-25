@@ -335,7 +335,7 @@ namespace {
         'stylesheet' => 'candidate-theme', 'expected_target_version' => '2.5',
     ), array('dry_run' => false));
     if (($updated['version'] ?? '') !== '2.5' || empty($updated['readback_verified'])
-        || ($updated['rollback_supported'] ?? true) !== false) {
+        || ($updated['rollback_supported'] ?? false) !== true) {
         throw new \RuntimeException('Pinned native theme update did not verify the exact version.');
     }
 
