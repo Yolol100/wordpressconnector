@@ -676,32 +676,123 @@ trait CoreAdapterActions {
 	 *
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
+	/**
+	 * Delete a term after moving every assigned object to another term.
+	 *
+	 * @param array $payload Taxonomy term and optional reassignment target.
+	 * @param array $context Execution context.
+	 * @return array Deletion result and recovery package.
+	 * @throws RuntimeException If content cannot be moved and verified safely.
+	 */
 	public function term_delete( array $payload, array $context ): array {
-		$taxonomy = isset( $payload['taxonomy'] ) ? sanitize_key( (string) $payload['taxonomy'] ) : '';
-		$term     = $this->require_term( $payload, $taxonomy );
-		$id       = (int) $term->term_id;
-		$before   = $this->term_snapshot( $term );
-		if ( (int) ( $term->count ?? 0 ) > 0 ) {
-			throw new RuntimeException( 'Term contains assigned content; reassign that content to another term before deletion.' );
+		if ( array_diff( array_keys( $payload ), array( 'taxonomy', 'id', 'slug', 'name', 'reassign_to' ) ) ) {
+			throw new RuntimeException( 'term.delete contains unsupported fields.' );
 		}
-		$result   = array(
-			'before'               => $before,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+		$taxonomy = isset( $payload['taxonomy'] ) ? sanitize_key( (string) $payload['taxonomy'] ) : '';
+		$term = $this->require_term( $payload, $taxonomy );
+		$id = (int) $term->term_id;
+		$before = $this->term_snapshot( $term );
+		$tax = get_taxonomy( $taxonomy );
+		if ( ! $tax || ! current_user_can( $tax->cap->delete_terms ) ) {
+			throw new RuntimeException( 'Current user cannot delete terms in this taxonomy.' );
+		}
+		$objects = get_objects_in_term( $id, $taxonomy );
+		if ( is_wp_error( $objects ) || ! is_array( $objects ) || count( $objects ) > 1000 ) {
+			throw new RuntimeException( 'Term content inventory failed or exceeds the 1,000-object safety limit.' );
+		}
+		$replacement_id = 0;
+		if ( $objects ) {
+			try {
+				$replacement_id = Input::positive_id( $payload['reassign_to'] ?? null );
+			} catch ( RuntimeException $error ) {
+				throw new RuntimeException( 'Assigned content requires an explicit reassign_to term ID.' );
+			}
+			$replacement = get_term( $replacement_id, $taxonomy );
+			if ( $replacement_id === $id || ! $replacement instanceof \\WP_Term
+				|| $replacement_id !== (int) $replacement->term_id || $replacement->taxonomy !== $taxonomy
+				|| ! current_user_can( $tax->cap->assign_terms ) ) {
+				throw new RuntimeException( 'reassign_to must be another existing term in the same taxonomy and assignable by the current user.' );
+			}
+		} elseif ( isset( $payload['reassign_to'] ) ) {
+			try {
+				$replacement_id = Input::positive_id( $payload['reassign_to'] );
+			} catch ( RuntimeException $error ) {
+				throw new RuntimeException( 'reassign_to must be a positive term ID.' );
+			}
+			$replacement = get_term( $replacement_id, $taxonomy );
+			if ( $replacement_id === $id || ! $replacement instanceof \\WP_Term || $replacement->taxonomy !== $taxonomy ) {
+				throw new RuntimeException( 'reassign_to must be another term in the same taxonomy.' );
+			}
+		}
+		$assignments_before = array();
+		$assignments_after = array();
+		foreach ( array_values( array_unique( array_map( 'intval', $objects ) ) ) as $object_id ) {
+			if ( $object_id <= 0 ) {
+				throw new RuntimeException( 'Term content inventory contains an invalid object ID.' );
+			}
+			$assigned = wp_get_object_terms( $object_id, $taxonomy, array( 'fields' => 'ids' ) );
+			if ( is_wp_error( $assigned ) || ! is_array( $assigned ) ) {
+				throw new RuntimeException( 'Existing object term assignments could not be read.' );
+			}
+			$original = $this->term_assignment_ids( $assigned );
+			if ( ! in_array( $id, $original, true ) ) {
+				throw new RuntimeException( 'Term content inventory changed during preflight.' );
+			}
+			$next = array_values( array_unique( array_merge( array_values( array_diff( $original, array( $id ) ) ), $replacement_id > 0 ? array( $replacement_id ) : array() ) ) );
+			sort( $next );
+			$assignments_before[] = array( 'object_id' => $object_id, 'terms' => $original );
+			$assignments_after[] = array( 'object_id' => $object_id, 'terms' => $next );
+		}
+		$before_state = array( 'term' => $before, 'assignments' => $assignments_before );
+		$after_state = array( 'term_deleted' => array( 'id' => $id, 'taxonomy' => $taxonomy ), 'assignments' => $assignments_after );
+		$result = array(
+			'before' => $before_state,
+			'after' => $after_state,
+			'_current_fingerprint' => Fingerprint::make( $before_state ),
+			'reassigned_objects' => count( $assignments_before ),
+			'reassign_to' => $replacement_id > 0 ? $replacement_id : null,
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
-		$deleted = wp_delete_term( $id, $taxonomy );
-		if ( 0 === $deleted ) {
-			throw new RuntimeException( 'Default taxonomy term cannot be deleted.' );
-		}
-		if ( true !== $deleted ) {
-			throw new RuntimeException( 'Term delete failed.' );
+		$changed = array();
+		try {
+			foreach ( $assignments_after as $assignment ) {
+				$assigned = wp_set_object_terms( $assignment['object_id'], $assignment['terms'], $taxonomy, false );
+				if ( is_wp_error( $assigned ) ) {
+					throw new RuntimeException( 'WordPress could not reassign all objects from the term.' );
+				}
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $assignment['terms'] ) {
+					throw new RuntimeException( 'Term content reassignment readback failed.' );
+				}
+				$changed[] = $assignment;
+			}
+			$deleted = wp_delete_term( $id, $taxonomy );
+			if ( true !== $deleted ) {
+				throw new RuntimeException( 'WordPress could not delete the emptied taxonomy term.' );
+			}
+		} catch ( \\Throwable $error ) {
+			foreach ( array_reverse( $changed ) as $assignment ) {
+				$original = array_values( array_filter( $assignments_before, static function ( array $row ) use ( $assignment ): bool {
+					return $row['object_id'] === $assignment['object_id'];
+				} ) );
+				if ( $original ) {
+					wp_set_object_terms( $assignment['object_id'], $original[0]['terms'], $taxonomy, false );
+				}
+			}
+			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored where possible. ' . $error->getMessage() );
 		}
 		$result['_rollback'] = array(
-			'action'  => 'term.create',
-			'payload' => array_merge( array( 'taxonomy' => $taxonomy ), $before ),
+			'action' => 'term.delete_restore',
+			'payload' => array(
+				'term' => $before,
+				'assignments_before' => $assignments_before,
+				'assignments_after' => $assignments_after,
+				'expected_fingerprint' => Fingerprint::make( $after_state ),
+			),
 		);
+		$result['readback_verified'] = true;
 		return $result;
 	}
 
