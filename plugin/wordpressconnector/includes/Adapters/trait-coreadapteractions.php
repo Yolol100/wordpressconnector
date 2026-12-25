@@ -942,8 +942,9 @@ trait CoreAdapterActions {
 		$assignments_before = array();
 		$assignments_after = array();
 		foreach ( array_values( array_unique( array_map( 'intval', $objects ) ) ) as $object_id ) {
-			if ( $object_id <= 0 ) {
-				throw new RuntimeException( 'Term content inventory contains an invalid object ID.' );
+			$object = $object_id > 0 ? get_post( $object_id ) : null;
+			if ( ! $object instanceof \WP_Post || ! is_object_in_taxonomy( $object->post_type, $taxonomy ) ) {
+				throw new RuntimeException( 'Term content inventory contains an invalid or unsupported object.' );
 			}
 			$assigned = wp_get_object_terms( $object_id, $taxonomy, array( 'fields' => 'ids' ) );
 			if ( is_wp_error( $assigned ) || ! is_array( $assigned ) ) {
