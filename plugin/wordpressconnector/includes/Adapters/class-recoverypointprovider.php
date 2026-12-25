@@ -303,7 +303,7 @@ final class RecoveryPointProvider {
 		}
 		$real = realpath( $root );
 		$content = realpath( WP_CONTENT_DIR );
-		if ( false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+		if ( is_link( $path ) || false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
 			throw new RuntimeException( 'Recovery storage resolved outside the WordPress content directory.' );
 		}
 		$rules = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n";
@@ -390,7 +390,7 @@ final class RecoveryPointProvider {
 	/** Remove one verified local recovery directory recursively. */
 	private function remove_directory( string $directory ): void {
 		$real = realpath( $directory );
-		if ( false === $real || ! is_dir( $real ) ) {
+		if ( is_link( $directory ) || false === $real || ! is_dir( $real ) ) {
 			return;
 		}
 		$roots = array( $this->backup_root() );
