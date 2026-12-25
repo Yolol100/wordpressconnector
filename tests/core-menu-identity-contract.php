@@ -132,18 +132,13 @@ $aliases = array(
     'termCreate' => 'term_create',
     'termUpdate' => 'term_update',
     'termDelete' => 'term_delete',
-    'termDeleteRestore' => 'term_delete_restore',
-    'termInspect' => 'term_inspect',
     'termAssign' => 'term_assign',
     'menuList' => 'menu_list',
     'menuGet' => 'menu_get',
     'menuCreate' => 'menu_create',
     'menuUpdate' => 'menu_update',
     'menuDelete' => 'menu_delete',
-    'menuDeleteRestore' => 'menu_delete_restore',
     'menuItemUpsert' => 'menu_item_upsert',
-    'menuItemDelete' => 'menu_item_delete',
-    'menuItemRestore' => 'menu_item_restore',
     'menuLocationSet' => 'menu_location_set',
     'optionGet' => 'option_get',
     'optionUpdate' => 'option_update',
@@ -154,13 +149,16 @@ $aliases = array(
     'themeModGet' => 'theme_mod_get',
     'themeModUpdate' => 'theme_mod_update',
     'themeModRemove' => 'theme_mod_remove',
-    'commentInspect' => 'comment_inspect',
-    'commentModerate' => 'comment_moderate',
     'commentList' => 'comment_list',
     'commentGet' => 'comment_get',
     'commentUpdate' => 'comment_update',
     'commentTrash' => 'comment_trash',
 );
+foreach (array('comment_moderate', 'menu_item_delete', 'menu_item_restore', 'menu_inspect', 'term_delete_restore', 'menu_delete_restore') as $nativeActionMethod) {
+    if (! method_exists($adapter, $nativeActionMethod) || ! is_callable(array($adapter, $nativeActionMethod))) {
+        throw new RuntimeException('New Core action handler is missing: ' . $nativeActionMethod);
+    }
+}
 $class = new ReflectionClass($adapter);
 $traitAliases = $class->getTraitAliases();
 if (count($traitAliases) !== count($aliases)) throw new RuntimeException('Legacy Core action aliases are incomplete.');

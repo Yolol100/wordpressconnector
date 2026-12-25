@@ -268,12 +268,10 @@ $contains($runner, "Yoast feature update failed; original options restored and i
 $contains($runner, "\$this->management_health() ? 'restored' : 'unknown'", 'Yoast feature recovery may be certified only after the site health check.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
-$contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
-$contains($settings, 'OutboundManagementAuthorization::bulk_selection( $this->registry )', 'Default profile must use the current eligible registry.');
-$contains($settings, 'wpconnector_management_all_nonce', 'Default profile must retain exact owner form nonce.');
-if (strpos($settings, 'wpconnector_management_actions[]') !== false || strpos($settings, "'approve' === \$decision") !== false) {
-    throw new RuntimeException('Individual management permission selection must not be exposed or accepted by the settings form.');
-}
+$contains($settings, 'OutboundManagementAuthorization::connection_selection( $this->registry )', 'Owner consent UI must derive the bounded owner selection from the live registry.');
+$contains($settings, "echo '<div class=\"wrap wpconnector-admin\"><div id=\"wpconnector-admin-root\"></div></div>'", 'Admin settings must render the single React-owned mount point.');
+$contains($settings, "wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', $config )", 'Admin settings must localize the native WordPress UI state.');
+$contains($settings, "'wpconnector-admin-ui'", 'The native admin interface must enqueue its WordPress UI asset.');
 $contains($policy, 'MANAGEMENT_EXECUTION_DOMAINS', 'Domain-scoped action policy is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SENSITIVE_SCOPE', 'Sensitive action scope is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SYSTEM_SCOPE', 'System-update scope is missing.');

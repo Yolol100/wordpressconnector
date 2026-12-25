@@ -184,10 +184,17 @@ function plugins_api($action, $args = array()) {
 class WP_Error { public function get_error_message(): string { return 'qa_private_provider_detail_758e'; } }
 function is_wp_error($value): bool { return $value instanceof WP_Error; }
 
-foreach (array('Support/Json.php', 'Support/class-fingerprint.php', 'Support/Input.php', 'Runtime/class-diagnostics.php', 'Security/Policy.php',
-    'Security/class-filesystempolicy.php', 'Adapters/class-filesystemadapter.php',
-    'Adapters/SystemAdapter.php', 'Adapters/class-recoverypointprovider.php') as $file) {
-    require_once $base . '/plugin/wordpressconnector/includes/' . $file;
+// Use the canonical production bootstrap file manifest so provider classes cannot
+// silently drift out of the files loaded by wordpressconnector.php.
+$bootstrap = file_get_contents($base . '/plugin/wordpressconnector/wordpressconnector.php');
+if (! is_string($bootstrap) || ! preg_match('/\\$wpconnector_files\\s*=\\s*array\\((.*?)\\n\\);/s', $bootstrap, $manifest)) {
+    throw new RuntimeException('Could not read the production WordPress Connector autoload manifest.');
+}
+if (! preg_match_all("/'([^']+)'/", $manifest[1], $autoloadFiles) || empty($autoloadFiles[1])) {
+    throw new RuntimeException('Production WordPress Connector autoload manifest is empty.');
+}
+foreach ($autoloadFiles[1] as $file) {
+    require_once $base . '/plugin/wordpressconnector/' . $file;
 }
 use Webactueel\WordPressConnector\Adapters\FilesystemAdapter;
 use Webactueel\WordPressConnector\Adapters\SystemAdapter;
