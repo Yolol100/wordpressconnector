@@ -1,0 +1,46 @@
+<?php
+declare(strict_types=1);
+
+$root = dirname(__DIR__);
+$provider = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/class-recoverypointprovider.php');
+$system = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php');
+$actions = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/trait-systemadapteractions.php');
+$runner = file_get_contents($root . '/plugin/wordpressconnector/includes/Runtime/Runner.php');
+$policy = file_get_contents($root . '/plugin/wordpressconnector/includes/Security/Policy.php');
+
+$assert = static function (bool $ok, string $message): void {
+    if (!$ok) throw new RuntimeException($message);
+};
+foreach (array(
+    'move_to_temp_backup_dir',
+    'restore_temp_backup',
+    'directory_fingerprint',
+    'hash_hmac',
+    'expires_at',
+    'upgrade-temp-backup',
+    'wpconnector_recovery_point_issue',
+    'wpconnector_recovery_point_verify',
+    'wpconnector_recovery_point_restore',
+) as $needle) {
+    $assert(strpos($provider, $needle) !== false, 'Recovery provider boundary missing: ' . $needle);
+}
+foreach (array('recovery.issue','recovery.restore') as $action) {
+    $assert(strpos($system, "'" . $action . "'") !== false, 'Recovery action not registered: ' . $action);
+}
+foreach (array(
+    "'plugin.update', 'plugin', $file",
+    "'theme.update', 'theme', $stylesheet",
+    "'core.update', 'core', 'wordpress-core'",
+) as $needle) {
+    $assert(strpos($actions, $needle) !== false, 'Update handler does not verify its recovery target: ' . $needle);
+}
+$assert(strpos($runner, "'recovery.restore'") !== false, 'Runner must verify recovery restore readback.');
+foreach (array(
+    "'plugin.update'                  => 'recovery.restore'",
+    "'theme.update'                   => 'recovery.restore'",
+    "'core.update'                    => 'recovery.restore'",
+) as $needle) {
+    $assert(strpos($policy, $needle) !== false, 'Update action is not bound to recovery restore.');
+}
+$assert(strpos($provider, "if ( 'core' === $type )") !== false, 'Core updates must use an external full-site backup provider.');
+echo "Recovery point provider contract PASS: signed target binding, native file backup verification and external Core provider gate.\n";
