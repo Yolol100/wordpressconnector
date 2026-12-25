@@ -578,7 +578,7 @@ final class Runner {
 							! hash_equals( $probe['_current_fingerprint'], $native_restore_hash ) ||
 							null === $this->native_restore_fingerprint( $action, $probe['_rollback']['payload'], false )
 						);
-						$core_update_probe_invalid                 = 'core.update' === $action && ( ! is_string( $probe['_current_fingerprint'] ?? null ) || true !== ( $probe['rollback_supported'] ?? null ) && false !== ( $probe['rollback_supported'] ?? null ) );
+						$core_update_probe_invalid                 = 'core.update' === $action && ( ! is_string( $probe['_current_fingerprint'] ?? null ) || false !== ( $probe['rollback_supported'] ?? null ) );
 						$contract_restore_probe_invalid            = in_array( $action, array( 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'term.delete', 'post.revisions_prune' ), true )
 							&& ( ! is_array( $probe['_rollback'] ?? null )
 								|| ! is_string( $probe['_rollback']['action'] ?? null )
@@ -803,17 +803,16 @@ final class Runner {
 								: ( 'yoast.snippet.update' === $action
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
-									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! $native_restore_candidate && ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update' ), true ) &&
+									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! $native_restore_candidate && ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'core.update' ), true ) &&
 										( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
 										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ) ) ) ) ||
-							) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
 							throw new RuntimeException( 'Management preflight failed.' );
 						}
 						if ( 'core.update' === $action ) {
 							$restore_action = null;
 							$restore_payload = array();
-						if ( in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) ) {
+						} elseif ( in_array( $action, array( 'gutenberg.patch', 'gutenberg.replace' ), true ) ) {
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
 						} elseif ( in_array( $action, array( 'site_editor.template.update', 'site_editor.global_styles.update' ), true ) || $native_restore_candidate ) {
