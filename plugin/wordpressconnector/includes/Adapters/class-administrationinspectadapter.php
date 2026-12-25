@@ -243,10 +243,21 @@ final class AdministrationInspectAdapter {
 				}
 			}
 		}
+		$health_raw = get_transient( 'health-check-site-status-result' );
+		$health = is_string( $health_raw ) ? json_decode( $health_raw, true ) : null;
+		$health_summary = is_array( $health )
+			&& isset( $health['good'], $health['recommended'], $health['critical'] )
+			? array(
+				'status'      => 'cached',
+				'good'        => max( 0, (int) $health['good'] ),
+				'recommended' => max( 0, (int) $health['recommended'] ),
+				'critical'    => max( 0, (int) $health['critical'] ),
+			)
+			: array( 'status' => 'unavailable' );
 		return array(
 			'version'          => get_bloginfo( 'version' ),
 			'update_available' => $available,
-			'site_health'      => 'not_evaluated',
+			'site_health'      => $health_summary,
 		);
 	}
 }
