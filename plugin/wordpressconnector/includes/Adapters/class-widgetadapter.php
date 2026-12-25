@@ -198,7 +198,8 @@ final class WidgetAdapter {
 		if ( 'create' === $operation ) {
 			$widget = $this->widget_prototype( $id_base );
 			$settings = $widget->get_settings();
-			$number = $settings ? max( array_filter( array_keys( $settings ), 'is_int' ) ?: array( 1 ) ) + 1 : 2;
+			$numbers = array_filter( array_keys( $settings ), 'is_int' );
+			$number  = empty( $numbers ) ? 2 : max( $numbers ) + 1;
 			$widget_id = $id_base . '-' . $number;
 		} else {
 			if ( ! preg_match( '/^[a-z0-9_-]{1,80}-[0-9]{1,5}$/D', $widget_id ) ) {
@@ -372,7 +373,13 @@ final class WidgetAdapter {
 		return $result;
 	}
 
-	/** Find the registered prototype for an exact widget base. */
+	/**
+	 * Find the registered prototype for an exact widget base.
+	 *
+	 * @param string $id_base Widget type.
+	 * @return \\WP_Widget Registered widget prototype.
+	 * @throws \\RuntimeException If the widget type is not registered.
+	 */
 	private function widget_prototype( string $id_base ): \WP_Widget {
 		if ( ! preg_match( '/^[a-z0-9_-]{1,80}$/D', $id_base ) ) {
 			throw new RuntimeException( 'Widget id_base is invalid.' );
@@ -386,7 +393,13 @@ final class WidgetAdapter {
 		throw new RuntimeException( 'Widget type is not registered by WordPress.' );
 	}
 
-	/** Find the registered object for an existing widget instance. */
+	/**
+	 * Find the registered object for an existing widget instance.
+	 *
+	 * @param string $widget_id Exact instance ID.
+	 * @param string $id_base Widget type.
+	 * @return \\WP_Widget Existing widget object.
+	 */
 	private function widget_object( string $widget_id, string $id_base ): \WP_Widget {
 		global $wp_registered_widgets;
 		$callback = $wp_registered_widgets[ $widget_id ]['callback'] ?? null;
@@ -399,7 +412,13 @@ final class WidgetAdapter {
 		return $widget;
 	}
 
-	/** Find the sidebar containing a widget ID. */
+	/**
+	 * Find the sidebar containing a widget ID.
+	 *
+	 * @param string $widget_id Exact widget instance ID.
+	 * @param array  $layout Sidebar layout.
+	 * @return string|null Sidebar ID or null when inactive.
+	 */
 	private function find_sidebar( string $widget_id, array $layout ): ?string {
 		foreach ( $layout as $sidebar => $widgets ) {
 			if ( is_array( $widgets ) && in_array( $widget_id, $widgets, true ) ) {
@@ -409,7 +428,13 @@ final class WidgetAdapter {
 		return null;
 	}
 
-	/** Find the current widget position. */
+	/**
+	 * Find the current widget position.
+	 *
+	 * @param string $widget_id Exact widget instance ID.
+	 * @param array  $layout Sidebar layout.
+	 * @return int|null Zero-based position or null when inactive.
+	 */
 	private function find_position( string $widget_id, array $layout ): ?int {
 		$sidebar = $this->find_sidebar( $widget_id, $layout );
 		if ( null === $sidebar ) {
@@ -419,7 +444,14 @@ final class WidgetAdapter {
 		return false === $position ? null : (int) $position;
 	}
 
-	/** Place one widget instance in a registered sidebar. */
+	/**
+	 * Place one widget instance in a registered sidebar.
+	 *
+	 * @param string   $widget_id Exact widget instance ID.
+	 * @param string   $sidebar_id Registered sidebar ID.
+	 * @param int|null $position Optional zero-based position.
+	 * @throws \\RuntimeException If the sidebar or placement is invalid.
+	 */
 	private function place_widget( string $widget_id, string $sidebar_id, ?int $position ): void {
 		if ( '' === $sidebar_id ) {
 			return;
@@ -441,7 +473,11 @@ final class WidgetAdapter {
 		}
 	}
 
-	/** Remove one widget from all sidebars. */
+	/**
+	 * Remove one widget from all sidebars.
+	 *
+	 * @param string $widget_id Exact widget instance ID.
+	 */
 	private function remove_widget( string $widget_id ): void {
 		$layout = wp_get_sidebars_widgets();
 		foreach ( $layout as $sidebar => $widgets ) {
