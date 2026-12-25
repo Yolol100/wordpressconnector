@@ -599,6 +599,10 @@ final class CoreAdapter {
 				|| count( $original['terms'] ) > 1000 || count( $assignment['terms'] ) > 1000 ) {
 				throw new RuntimeException( 'Stored term assignment rows do not match.' );
 			}
+			$object = get_post( $assignment['object_id'] );
+			if ( ! $object instanceof \WP_Post || ! is_object_in_taxonomy( $object->post_type, $taxonomy ) ) {
+				throw new RuntimeException( 'Stored taxonomy object no longer exists or does not support the taxonomy.' );
+			}
 			$current = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
 			if ( is_wp_error( $current ) || ! is_array( $current ) || $this->term_assignment_ids( $current ) !== $assignment['terms'] ) {
 				throw new RuntimeException( 'Object term assignments changed after deletion; restore refused.' );
