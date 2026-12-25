@@ -1,0 +1,15 @@
+{
+    "version": 1,
+    "ok": true,
+    "request_id": "fase8-inspect-voor-20261225",
+    "action": "custom_css.inspect",
+    "dry_run": true,
+    "completed_at_gmt": "2026-12-25T10:05:24+00:00",
+    "public_repository_mode": true,
+    "full_result_persisted": false,
+    "stylesheet": "hello-elementor",
+    "css_bytes": 5145,
+    "css_sha256": "6c99f1adaf9b0ba0f7c7e3f73ebdaa58a3389fd3866150d997021f27fde92117",
+    "custom_css_fingerprint": "25545b8693d2ee854786aa90886c7fc2e89c5552e71cc6398eec5f92a19d285f",
+    "readback_verified": null
+}
