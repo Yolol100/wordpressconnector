@@ -117,6 +117,7 @@ $expected = array(
     'menu.location_set' => 'mutation, privileged',
     'menu.item_delete' => 'mutation, privileged',
     'menu.item_restore' => 'mutation, privileged',
+    'menu.item_restore' => 'mutation, privileged',
     'maintenance.cleanup' => 'mutation, privileged',
     'plugin.inspect' => 'privileged',
     'settings.inspect' => 'privileged',
