@@ -84,6 +84,7 @@ $wpconnector_files = array(
 	'includes/Adapters/class-customcssadapter.php',
 	'includes/Adapters/class-filesystemadapter.php',
 	'includes/Adapters/class-pluginpackageadapter.php',
+	'includes/Adapters/class-recoverypointprovider.php',
 	'includes/Adapters/ConnectorUpdateAdapter.php',
 	'includes/Adapters/class-siteidentityadapter.php',
 	'includes/Adapters/SystemAdapter.php',
