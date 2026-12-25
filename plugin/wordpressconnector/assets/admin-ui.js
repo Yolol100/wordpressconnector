@@ -67,7 +67,13 @@
 				hidden('pairing_decision', 'disable'),
 				h(Button, { variant: 'secondary', isDestructive: true, type: 'submit' }, config.labels.disconnect));
 		}
-		return config.connectUrl ? h(Button, { variant: 'primary', href: config.connectUrl, target: '_blank', rel: 'noreferrer' }, config.labels.connect) : null;
+		if (config.connectUrl) {
+			return h(Button, { variant: 'primary', href: config.connectUrl, target: '_blank', rel: 'noreferrer' }, config.labels.connect);
+		}
+		return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
+			hidden('action', 'wpconnector_site_pairing'), hidden('_wpnonce', config.pairingNonce),
+			hidden('pairing_decision', 'enable'),
+			h(Button, { variant: 'primary', type: 'submit' }, config.labels.connect));
 	}
 	function App() {
 		const statusIcon = config.connected ? icons.link : icons.linkOff;
