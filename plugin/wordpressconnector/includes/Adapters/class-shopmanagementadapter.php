@@ -200,7 +200,12 @@ final class ShopManagementAdapter {
 		);
 	}
 
-	/** Build a bounded coupon before-image. */
+	/**
+	 * Build a bounded coupon before-image.
+	 *
+	 * @param object $coupon WooCommerce coupon.
+	 * @return array Safe coupon fields.
+	 */
 	private function coupon_snapshot( object $coupon ): array {
 		return array(
 			'id' => (int) $coupon->get_id(),
@@ -218,7 +223,13 @@ final class ShopManagementAdapter {
 		);
 	}
 
-	/** Validate bounded coupon fields before calling WooCommerce CRUD. */
+	/**
+	 * Validate bounded coupon fields before calling WooCommerce CRUD.
+	 *
+	 * @param array $fields Requested coupon fields.
+	 * @return array Validated coupon fields.
+	 * @throws \\RuntimeException If a field is outside the allowlist or invalid.
+	 */
 	private function validate_coupon_fields( array $fields ): array {
 		$validated = array();
 		foreach ( $fields as $key => $value ) {
