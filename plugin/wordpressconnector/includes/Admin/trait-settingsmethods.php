@@ -248,59 +248,89 @@ trait SettingsMethods {
 	/**
 	 * Render page for the Settings component.
 	 */
+	/**
+	 * Render the single React-owned Connector screen.
+	 *
+	 * @throws \\RuntimeException If local status data cannot be read safely.
+	 */
 	public function render_page(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-
-		$paired  = (bool) SitePairing::pairedAdministratorId();
-		$managed = class_exists( OutboundReadAdmin::class ) && OutboundReadAdmin::available();
-		$legacy  = $this->legacy_bridge_active();
-		$checks  = array(
-			__( 'WordPress 6.4 or newer', 'wordpressconnector' ) => version_compare( get_bloginfo( 'version' ), '6.4', '>=' ),
-			__( 'PHP 7.4 or newer', 'wordpressconnector' ) => version_compare( PHP_VERSION, '7.4', '>=' ),
-			__( 'PHP OpenSSL extension', 'wordpressconnector' ) => extension_loaded( 'openssl' ),
-			__( 'WordPress sees HTTPS', 'wordpressconnector' ) => is_ssl(),
-			__( 'REST endpoint uses HTTPS', 'wordpressconnector' ) => 'https' === strtolower( (string) wp_parse_url( rest_url( 'webactueel-wordpress-connector/v1/presence' ), PHP_URL_SCHEME ) ),
-		);
-
-		echo '<div class="wrap wpconnector-admin">';
-		echo '<header class="wpconnector-header"><div><h1>' . esc_html__( 'WordPress Connector', 'wordpressconnector' ) . '</h1>';
-		echo '<p class="description">' . esc_html__( 'Beheer je WordPress-verbinding met ChatGPT.', 'wordpressconnector' ) . '</p></div>';
-		/* translators: %s: plugin version. */
-		echo '<span class="wpconnector-version">' . esc_html( sprintf( __( 'Versie %s', 'wordpressconnector' ), WPCONNECTOR_VERSION ) ) . '</span></header>';
-
-		if ( $legacy ) {
-			echo '<div class="notice notice-warning inline"><p><strong>' . esc_html__( 'Legacy Elementor JSON Bridge detected.', 'wordpressconnector' ) . '</strong> ';
-			echo esc_html__( 'Keep the legacy plugin until the staging parity and rollback checklist passes, then deactivate it.', 'wordpressconnector' ) . '</p></div>';
-		}
-
-		$tabs = self::navigation_tabs();
-		echo '<div class="wpconnector-admin-tabs" id="wpconnector-admin-tabs">';
-		echo '<nav class="wpconnector-tab-fallback" aria-label="' . esc_attr__( 'WordPress Connector sections', 'wordpressconnector' ) . '">';
-		foreach ( $tabs as $name => $title ) {
-			echo '<a href="#wpconnector-' . esc_attr( $name ) . '">' . esc_html( $title ) . '</a>';
-		}
-		echo '</nav></div>';
-
-		echo '<div class="wpconnector-panels">';
-		echo '<section id="wpconnector-chatgpt" class="wpconnector-panel" aria-labelledby="wpconnector-heading-chatgpt">';
-		echo '<h2 id="wpconnector-heading-chatgpt">' . esc_html__( 'Verbinding en toegang', 'wordpressconnector' ) . '</h2>';
-		$this->render_connections();
-		echo '</section>';
-		echo '<section id="wpconnector-management" class="wpconnector-panel" aria-labelledby="wpconnector-heading-management">';
-		$this->render_management_panel();
-		echo '</section>';
-		echo '<section id="wpconnector-advanced" class="wpconnector-panel" aria-labelledby="wpconnector-heading-advanced">';
-		$this->render_advanced_panel( $checks, $legacy, $managed || self::single_connection_profile() );
-		if ( self::single_connection_profile() || $managed ) {
-			$this->render_retained_github_approval();
+		$connected = false;
+		$outbound = class_exists( \\Webactueel\\WordPressConnector\\Admin\\OutboundReadAdmin::class )
+			&& \\Webactueel\\WordPressConnector\\Admin\\OutboundReadAdmin::available();
+		if ( $outbound ) {
+			$connected = '' !== \\Webactueel\\WordPressConnector\\Security\\OutboundReadClient::saved_binding()
+				&& false !== wp_next_scheduled( \\Webactueel\\WordPressConnector\\Security\\OutboundReadClient::CRON_HOOK );
+		} elseif ( \\Webactueel\\WordPressConnector\\Security\\NativeOAuthServer::central_only_profile() ) {
+			$connected = \\Webactueel\\WordPressConnector\\Security\\NativeOAuthServer::is_enabled();
 		} else {
-			echo '<details class="wpconnector-disclosure"><summary>' . esc_html__( 'GitHub Actions', 'wordpressconnector' ) . '</summary>';
-			$this->render_github_panel( $paired );
-			echo '</details>';
+			$connected = (bool) SitePairing::pairedAdministratorId();
 		}
-		echo '</section>';
-		echo '</div></div>';
+
+		$events = array();
+		$snapshots = array();
+		global $wpdb;
+		if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_col' ) ) {
+			$event_like = $wpdb->esc_like( 'wpconnector_event_' ) . '%';
+			$event_names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT 8", $event_like ) );
+			foreach ( is_array( $event_names ) ? $event_names : array() as $name ) {
+				$event = get_option( (string) $name, null );
+				if ( is_array( $event ) ) {
+					$events[] = array(
+						'id' => substr( hash( 'sha256', (string) $name ), 0, 12 ),
+						'time' => isset( $event['time'] ) ? gmdate( 'Y-m-d H:i', (int) $event['time'] ) . ' UTC' : '',
+						'action' => sanitize_text_field( (string) ( $event['action'] ?? '' ) ),
+						'result' => sanitize_key( (string) ( $event['result'] ?? 'unknown' ) ),
+						'recovery' => sanitize_key( (string) ( $event['recovery'] ?? 'none' ) ),
+					);
+				}
+			}
+			$snapshot_like = $wpdb->esc_like( 'wpconnector_snapshot_' ) . '%';
+			$snapshot_names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT 8", $snapshot_like ) );
+			foreach ( is_array( $snapshot_names ) ? $snapshot_names : array() as $name ) {
+				$snapshot = get_option( (string) $name, null );
+				if ( is_array( $snapshot ) ) {
+					$snapshots[] = array(
+						'id' => substr( hash( 'sha256', (string) $name ), 0, 12 ),
+						'time' => isset( $snapshot['created_at'] ) ? gmdate( 'Y-m-d H:i', (int) $snapshot['created_at'] ) . ' UTC' : '',
+						'action' => sanitize_text_field( (string) ( $snapshot['source_action'] ?? '' ) ),
+						'available' => isset( $snapshot['rollback'] ) && is_array( $snapshot['rollback'] ),
+					);
+				}
+			}
+		}
+
+		$connect_url = \\Webactueel\\WordPressConnector\\Security\\NativeOAuthServer::central_connection_url();
+		$owner_selection = $outbound && null !== $this->registry
+			? \\Webactueel\\WordPressConnector\\Security\\OutboundManagementAuthorization::connection_selection( $this->registry )
+			: array();
+		$config = array(
+			'connected' => $connected,
+			'outbound' => $outbound,
+			'connectUrl' => $connect_url,
+			'adminPostUrl' => admin_url( 'admin-post.php' ),
+			'outboundNonce' => wp_create_nonce( 'wpconnector_outbound_connect' ),
+			'ownerNonce' => ! empty( $owner_selection['fingerprint'] ) ? wp_create_nonce( 'wpconnector_outbound_owner_v1:' . $owner_selection['fingerprint'] ) : '',
+			'ownerIntent' => ! empty( $owner_selection ),
+			'nativeNonce' => wp_create_nonce( 'wpconnector_native_oauth_mode' ),
+			'events' => $events,
+			'snapshots' => $snapshots,
+			'labels' => array(
+				'title' => __( 'WordPress Connector', 'wordpressconnector' ),
+				'connected' => __( 'Verbonden', 'wordpressconnector' ),
+				'disconnected' => __( 'Niet verbonden', 'wordpressconnector' ),
+				'connect' => __( 'Verbind met ChatGPT', 'wordpressconnector' ),
+				'disconnect' => __( 'Verbinding verbreken', 'wordpressconnector' ),
+				'log' => __( 'Laatste acties', 'wordpressconnector' ),
+				'recovery' => __( 'Herstelpunten', 'wordpressconnector' ),
+				'emptyLog' => __( 'Nog geen acties geregistreerd.', 'wordpressconnector' ),
+				'emptyRecovery' => __( 'Nog geen herstelpunten beschikbaar.', 'wordpressconnector' ),
+			),
+		);
+		wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', $config );
+		echo '<div class="wrap wpconnector-admin"><div id="wpconnector-admin-root"></div></div>';
 	}
+
 }
