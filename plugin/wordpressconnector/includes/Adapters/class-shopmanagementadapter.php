@@ -33,6 +33,12 @@ final class ShopManagementAdapter {
 			array( $this, 'update_order' ),
 			array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'manage_woocommerce', 'description' => 'Change one WooCommerce order status with fingerprint guard and status rollback.' )
 		);
+		$registry->register(
+			'shop.coupon',
+			array( $this, 'manage_coupon' ),
+			array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'manage_woocommerce', 'description' => 'Create, update, trash or restore a WooCommerce coupon with a bounded before-image.' )
+		);
+
 	}
 
 	/**
@@ -80,6 +86,150 @@ final class ShopManagementAdapter {
 			}
 		}
 		return array( 'orders' => $order_rows, 'coupons' => $coupon_rows, 'woocommerce_active' => true );
+	}
+
+
+	/**
+	 * Create, update, trash or restore a coupon through WooCommerce CRUD.
+	 *
+	 * @param array $payload Coupon operation and bounded fields.
+	 * @param array $context Execution context.
+	 * @return array Coupon result.
+	 */
+	public function manage_coupon( array $payload, array $context ): array {
+		$this->require_woocommerce();
+		$operation = isset( $payload['operation'] ) && is_string( $payload['operation'] ) ? $payload['operation'] : '';
+		if ( 'restore' === $operation ) {
+			if ( empty( $context['rollback_mode'] ) || ! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
+				throw new RuntimeException( 'Coupon restore is available only through a validated Connector rollback.' );
+			}
+			$restored = wp_untrash_post( $payload['id'] );
+			if ( ! $restored || 'shop_coupon' !== get_post_type( $payload['id'] ) || 'publish' !== get_post_status( $payload['id'] ) ) {
+				throw new RuntimeException( 'Coupon restore could not be verified.' );
+			}
+			return array( 'restored' => $payload['id'], 'readback_verified' => true );
+		}
+		if ( ! in_array( $operation, array( 'create', 'update', 'delete' ), true ) ) {
+			throw new RuntimeException( 'shop.coupon operation must be create, update or delete.' );
+		}
+		$allowed = array( 'code', 'discount_type', 'amount', 'individual_use', 'product_ids', 'excluded_product_ids', 'usage_limit', 'usage_limit_per_user', 'date_expires', 'description', 'free_shipping' );
+		$fields = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : array();
+		if ( array_diff( array_keys( $payload ), array( 'operation', 'id', 'fields' ) ) || array_diff( array_keys( $fields ), $allowed ) ) {
+			throw new RuntimeException( 'shop.coupon contains unsupported fields.' );
+		}
+		$id = $payload['id'] ?? null;
+		$coupon = null;
+		if ( 'create' !== $operation ) {
+			if ( ! is_int( $id ) || $id < 1 ) {
+				throw new RuntimeException( 'Coupon id must be a positive integer.' );
+			}
+			$coupon = new \\WC_Coupon( $id );
+			if ( ! $coupon->get_id() || 'shop_coupon' !== get_post_type( $id ) || 'trash' === get_post_status( $id ) ) {
+				throw new RuntimeException( 'WooCommerce coupon not found.' );
+			}
+		} else {
+			$coupon = new \\WC_Coupon();
+		}
+		$before = 'create' === $operation ? null : $this->coupon_snapshot( $coupon );
+		$validated = $this->validate_coupon_fields( $fields );
+		$after = array_replace( $before ?? array(), $validated );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'operation' => $operation, 'before' => $before, 'after' => $after, '_current_fingerprint' => Fingerprint::make( $before ) );
+		}
+		if ( 'delete' === $operation ) {
+			$deleted_id = (int) $coupon->get_id();
+			$trashed = wp_trash_post( $deleted_id );
+			if ( ! $trashed || 'trash' !== get_post_status( $deleted_id ) ) {
+				throw new RuntimeException( 'WooCommerce coupon could not be moved to Trash.' );
+			}
+			return array(
+				'trashed' => $deleted_id,
+				'readback_verified' => true,
+				'_rollback' => array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'restore', 'id' => $deleted_id ) ),
+			);
+		}
+		foreach ( $validated as $key => $value ) {
+			$setter = 'set_' . $key;
+			if ( ! method_exists( $coupon, $setter ) ) {
+				throw new RuntimeException( 'WooCommerce coupon field is not supported by this runtime.' );
+			}
+			$coupon->{$setter}( $value );
+		}
+		$saved_id = $coupon->save();
+		if ( ! $saved_id ) {
+			throw new RuntimeException( 'WooCommerce coupon save failed.' );
+		}
+		$readback = new \\WC_Coupon( (int) $saved_id );
+		if ( ! $readback->get_id() ) {
+			throw new RuntimeException( 'WooCommerce coupon save readback failed.' );
+		}
+		$snapshot = $this->coupon_snapshot( $readback );
+		return array(
+			'coupon' => $snapshot,
+			'readback_verified' => true,
+			'_rollback' => 'create' === $operation
+				? array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'delete', 'id' => (int) $saved_id ) )
+				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $before ) ),
+		);
+	}
+
+	/** Build a bounded coupon before-image. */
+	private function coupon_snapshot( object $coupon ): array {
+		return array(
+			'id' => (int) $coupon->get_id(),
+			'code' => (string) $coupon->get_code(),
+			'discount_type' => (string) $coupon->get_discount_type(),
+			'amount' => (string) $coupon->get_amount(),
+			'individual_use' => (bool) $coupon->get_individual_use(),
+			'product_ids' => array_map( 'intval', $coupon->get_product_ids() ),
+			'excluded_product_ids' => array_map( 'intval', $coupon->get_excluded_product_ids() ),
+			'usage_limit' => (int) $coupon->get_usage_limit(),
+			'usage_limit_per_user' => (int) $coupon->get_usage_limit_per_user(),
+			'date_expires' => $coupon->get_date_expires() ? $coupon->get_date_expires()->date( 'Y-m-d' ) : null,
+			'description' => (string) $coupon->get_description(),
+			'free_shipping' => (bool) $coupon->get_free_shipping(),
+		);
+	}
+
+	/** Validate bounded coupon fields before calling WooCommerce CRUD. */
+	private function validate_coupon_fields( array $fields ): array {
+		$validated = array();
+		foreach ( $fields as $key => $value ) {
+			if ( in_array( $key, array( 'individual_use', 'free_shipping' ), true ) ) {
+				if ( ! is_bool( $value ) ) {
+					throw new RuntimeException( 'Coupon flags must be booleans.' );
+				}
+			} elseif ( in_array( $key, array( 'product_ids', 'excluded_product_ids' ), true ) ) {
+				if ( ! is_array( $value ) || count( $value ) > 100 ) {
+					throw new RuntimeException( 'Coupon product ID lists are invalid.' );
+				}
+				foreach ( $value as $id ) {
+					if ( ! is_int( $id ) || $id < 1 ) {
+						throw new RuntimeException( 'Coupon product IDs must be positive integers.' );
+					}
+				}
+			} elseif ( in_array( $key, array( 'usage_limit', 'usage_limit_per_user' ), true ) ) {
+				if ( ! is_int( $value ) || $value < 0 || $value > 1000000 ) {
+					throw new RuntimeException( 'Coupon usage limit is invalid.' );
+				}
+			} elseif ( 'amount' === $key ) {
+				if ( ! is_string( $value ) || ! preg_match( '/^[0-9]{1,8}(?:\\.[0-9]{1,4})?$/D', $value ) ) {
+					throw new RuntimeException( 'Coupon amount is invalid.' );
+				}
+			} elseif ( 'discount_type' === $key ) {
+				if ( ! in_array( $value, array( 'percent', 'fixed_cart', 'fixed_product' ), true ) ) {
+					throw new RuntimeException( 'Coupon discount type is invalid.' );
+				}
+			} elseif ( 'date_expires' === $key ) {
+				if ( null !== $value && ( ! is_string( $value ) || ! preg_match( '/^\\d{4}-\\d{2}-\\d{2}$/D', $value ) ) ) {
+					throw new RuntimeException( 'Coupon expiry must be an ISO date or null.' );
+				}
+			} elseif ( ! is_string( $value ) || strlen( $value ) > ( 'description' === $key ? 1000 : 100 ) || preg_match( '/[\\x00-\\x1F\\x7F]/', $value ) ) {
+				throw new RuntimeException( 'Coupon text field is invalid.' );
+			}
+			$validated[ $key ] = $value;
+		}
+		return $validated;
 	}
 
 	/**
