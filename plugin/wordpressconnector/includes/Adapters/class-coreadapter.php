@@ -227,6 +227,7 @@ final class CoreAdapter {
 			)
 		);
 		$registry->register( 'menu.item_delete', array( $this, 'menu_item_delete' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Move one exact menu item to Trash with a verified restore action.' ) );
+		$registry->register( 'menu.delete_restore', array( $this, 'menu_delete_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Restore a deleted classic menu and its object assignments through Connector rollback.' ) );
 		$registry->register( 'menu.item_restore', array( $this, 'menu_item_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Restore one menu item only through Connector rollback.' ) );
 
 		$registry->register(
@@ -659,6 +660,61 @@ final class CoreAdapter {
 			throw new RuntimeException( 'Recreated taxonomy term failed independent readback.' );
 		}
 		return array( 'restored' => true, 'readback_verified' => true, 'term_id' => $new_id, 'objects_restored' => count( $changed ) );
+	}
+
+
+	/**
+	 * Restore a deleted classic menu and its item assignments.
+	 *
+	 * @param array $payload Stored term, assignment and location before-image.
+	 * @param array $context Execution context.
+	 * @return array Restored menu identity.
+	 * @throws RuntimeException If the menu or its original locations cannot be restored.
+	 */
+	public function menu_delete_restore( array $payload, array $context ): array {
+		$allowed = array( 'term', 'assignments_before', 'assignments_after', 'expected_fingerprint', 'menu_id', 'locations_before', 'locations_after', 'theme' );
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), $allowed )
+			|| ! is_array( $payload['term'] ?? null ) || ! is_array( $payload['assignments_before'] ?? null )
+			|| ! is_array( $payload['assignments_after'] ?? null ) || ! is_array( $payload['locations_before'] ?? null )
+			|| ! is_array( $payload['locations_after'] ?? null ) || ! is_string( $payload['theme'] ?? null )
+			|| ! is_int( $payload['menu_id'] ?? null ) || (int) ( $payload['term']['id'] ?? 0 ) !== $payload['menu_id']
+			|| 'nav_menu' !== ( $payload['term']['taxonomy'] ?? null ) ) {
+			throw new RuntimeException( 'menu.delete_restore is available only through a validated menu rollback.' );
+		}
+		if ( get_stylesheet() !== $payload['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $payload['locations_after'] ) ) {
+			throw new RuntimeException( 'Classic menu locations or active theme changed after deletion; restore refused.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true, 'menu_id' => $payload['menu_id'] );
+		}
+		$term_payload = array(
+			'term' => $payload['term'],
+			'assignments_before' => $payload['assignments_before'],
+			'assignments_after' => $payload['assignments_after'],
+			'expected_fingerprint' => $payload['expected_fingerprint'],
+		);
+		$restored = $this->term_delete_restore( $term_payload, $context );
+		$new_id = Input::positive_id( $restored['term_id'] ?? null );
+		$locations = $payload['locations_before'];
+		foreach ( $locations as $location => $menu_id ) {
+			if ( (int) $menu_id === $payload['menu_id'] ) {
+				$locations[ $location ] = $new_id;
+			}
+		}
+		set_theme_mod( 'nav_menu_locations', $locations );
+		if ( get_stylesheet() !== $payload['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations )
+			|| ! $this->require_exact_menu( $new_id ) ) {
+			throw new RuntimeException( 'Restored menu or original theme locations failed readback; manual review required.' );
+		}
+		return array(
+			'restored' => true,
+			'menu_id' => $new_id,
+			'original_menu_id' => $payload['menu_id'],
+			'readback_verified' => true,
+			'locations_restored' => true,
+		);
 	}
 
 	/**
