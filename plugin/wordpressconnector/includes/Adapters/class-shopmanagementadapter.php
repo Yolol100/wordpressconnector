@@ -123,12 +123,12 @@ final class ShopManagementAdapter {
 			if ( ! is_int( $id ) || $id < 1 ) {
 				throw new RuntimeException( 'Coupon id must be a positive integer.' );
 			}
-			$coupon = new \\WC_Coupon( $id );
+			$coupon = new \WC_Coupon( $id );
 			if ( ! $coupon->get_id() || 'shop_coupon' !== get_post_type( $id ) || 'trash' === get_post_status( $id ) ) {
 				throw new RuntimeException( 'WooCommerce coupon not found.' );
 			}
 		} else {
-			$coupon = new \\WC_Coupon();
+			$coupon = new \WC_Coupon();
 		}
 		$before = 'create' === $operation ? null : $this->coupon_snapshot( $coupon );
 		$validated = $this->validate_coupon_fields( $fields );
@@ -159,7 +159,7 @@ final class ShopManagementAdapter {
 		if ( ! $saved_id ) {
 			throw new RuntimeException( 'WooCommerce coupon save failed.' );
 		}
-		$readback = new \\WC_Coupon( (int) $saved_id );
+		$readback = new \WC_Coupon( (int) $saved_id );
 		if ( ! $readback->get_id() ) {
 			throw new RuntimeException( 'WooCommerce coupon save readback failed.' );
 		}
