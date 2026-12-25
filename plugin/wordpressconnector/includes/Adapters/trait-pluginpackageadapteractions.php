@@ -34,7 +34,7 @@ trait PluginPackageAdapterActions {
 				'privileged'    => true,
 				'system_update' => true,
 				'capability'    => 'install_themes',
-				'description'   => 'Install or replace an inactive theme from a verified, private request ZIP.',
+				'description'   => 'Install or replace an inactive theme from a verified private ZIP upload or explicitly enabled HTTPS URL.',
 			)
 		);
 	}
