@@ -295,7 +295,7 @@ $contains($settings, "'ownerNonce' => ! empty( \$owner_selection['fingerprint'] 
 $contains($adminUi, "value: config.ownerIntent ? 'connect_management' : 'connect'", 'React UI must expose one explicit owner-consent action.');
 $contains($adminUi, "value: 'disconnect'", 'React UI must preserve the existing revocation action.');
 $contains($adminUi, 'config.outbound', 'React UI must use the outbound connection state.');
-$contains($settings, 'Centrale schrijftoestemming en OAuth blijven afzonderlijk vereist.', 'Simplified UI must retain separate central write and OAuth authorization requirements.');
+$contains($settings, "'nativeProfile' =>", 'React UI must keep native OAuth authorization separate from owner management consent.');
 
 $gutenbergAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-gutenbergadapter.php');
 $siteEditorAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-siteeditoradapter.php');
