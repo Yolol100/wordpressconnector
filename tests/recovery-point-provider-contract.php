@@ -62,5 +62,11 @@ $assert(strpos($runner, "'core.update'") !== false
     && strpos($runner, "'core.update' === \\$action") !== false
     && strpos($runner, 'Management preflight failed.') !== false,
     'Core updates must retain managed confirmation and audit preflight without requiring recovery.');
+$assert(strpos($runner, '$core_update_probe_invalid') !== false
+    && strpos($runner, '$restore_action = null') !== false
+    && strpos($runner, 'if ( null !== $restore_action )') !== false
+    && strpos($runner, 'execute_with_state_guards') !== false
+    && strpos($runner, 'expected_fingerprint') !== false,
+    'Core updates must keep dry-run fingerprint confirmation and audit while skipping recovery snapshot creation.');
 $assert(strpos($provider, "'core.update'") === false && strpos($provider, 'wpconnector_recovery_point_issue') === false, 'Recovery provider must not issue or verify Core recovery points.');
 echo "Recovery point provider contract PASS: plugin/theme recovery, direct Core update and managed confirmation.\n";
