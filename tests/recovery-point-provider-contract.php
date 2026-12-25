@@ -17,7 +17,7 @@ foreach (array(
     'directory_fingerprint',
     'hash_hmac',
     'expires_at',
-    'upgrade-temp-backup',
+    'wpconnector-recovery',
     'wpconnector_recovery_point_issue',
     'wpconnector_recovery_point_verify',
     'wpconnector_recovery_point_restore',
@@ -34,7 +34,7 @@ foreach (array(
 ) as $needle) {
     $assert(strpos($actions, $needle) !== false, 'Update handler does not verify its recovery target: ' . $needle);
 }
-$assert(strpos($runner, "'recovery.restore'") !== false, 'Runner must verify recovery restore readback.');
+$assert(strpos($system, "'recovery.restore'") !== false && strpos($provider, 'readback_verified') !== false, 'Recovery provider must expose and verify its restore action.');
 foreach (array(
     "'plugin.update'                  => 'recovery.restore'",
     "'theme.update'                   => 'recovery.restore'",
