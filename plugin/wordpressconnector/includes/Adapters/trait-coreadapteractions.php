@@ -969,6 +969,7 @@ trait CoreAdapterActions {
 		}
 		$before_state = array( 'term' => $before, 'assignments' => $assignments_before );
 		$after_state = array( 'term_deleted' => array( 'id' => $id, 'taxonomy' => $taxonomy ), 'assignments' => $assignments_after );
+		$this->assert_managed_native_prewrite( $context, Fingerprint::make( $before_state ) );
 		$result = array(
 			'before' => $before_state,
 			'after' => $after_state,
@@ -1139,9 +1140,10 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When the state changed after preflight.
 	 */
 	private function assert_managed_native_prewrite( array $context, string $observed ): void {
-		if ( ! empty( $context['management_execution'] ) && empty( $context['dry_run'] ) && empty( $context['rollback_mode'] ) &&
-			( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) ||
-				! hash_equals( $context['expected_prewrite_fingerprint'], $observed ) )
+		if ( empty( $context['dry_run'] ) && empty( $context['rollback_mode'] )
+			&& ( ! empty( $context['management_execution'] ) || isset( $context['expected_prewrite_fingerprint'] ) )
+			&& ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null )
+				|| ! hash_equals( $context['expected_prewrite_fingerprint'], $observed ) )
 		) {
 			throw new RuntimeException( 'WordPress native management pre-write state changed.' );
 		}
@@ -1575,6 +1577,7 @@ trait CoreAdapterActions {
 			'locations' => $locations_before,
 			'theme' => get_stylesheet(),
 		);
+		$this->assert_managed_native_prewrite( $context, Fingerprint::make( $before_state ) );
 		$after_state = array(
 			'menu_deleted' => $id,
 			'assignments' => $preview['after']['assignments'] ?? array(),
@@ -1595,7 +1598,8 @@ trait CoreAdapterActions {
 			|| Fingerprint::make( $this->managed_menu_state( $id ) ) !== Fingerprint::make( $menu_state ) ) {
 			throw new RuntimeException( 'WordPress menu preflight state changed.' );
 		}
-		$result = $this->term_delete( $term_payload, $context );
+		$term_context = array_merge( $context, array( 'expected_prewrite_fingerprint' => $preview['_current_fingerprint'] ) );
+		$result = $this->term_delete( $term_payload, $term_context );
 		$term_rollback = $result['_rollback']['payload'] ?? null;
 		if ( ! is_array( $term_rollback ) ) {
 			throw new RuntimeException( 'Menu deletion did not produce a recoverable term snapshot.' );
