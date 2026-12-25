@@ -180,7 +180,7 @@ foreach ($badReassign as $id) {
         $deletes = count($GLOBALS['user_deletes']);
         try {
             $adapter->userDelete(
-                array('id' => 99, 'reassign' => $id), array('dry_run' => $dryRun)
+                array('id' => 77, 'reassign' => $id), array('dry_run' => $dryRun)
             );
             throw new RuntimeException('Malformed reassign ID accepted.');
         } catch (RuntimeException $error) {
