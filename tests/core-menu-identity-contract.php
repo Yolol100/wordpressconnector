@@ -644,6 +644,7 @@ if (array('primary'=>'0','secondary'=>101) !== $GLOBALS['menu_location_data']) {
 }
 
 $GLOBALS['menu_location_data'] = array('primary' => 101);
+$GLOBALS['managed_menu_capability'] = true;
 $providerCases = array(
     array('menuCreate', array('name' => 'New'), 'create', 'WordPress menu creation failed.', array(new WP_Error(), false, 0, -1, '404')),
     array('menuUpdate', array('id' => 101, 'name' => 'New'), 'update', 'WordPress menu update failed.', array(new WP_Error(), false, 0, 999, '101')),
