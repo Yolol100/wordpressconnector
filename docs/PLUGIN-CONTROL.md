@@ -12,6 +12,21 @@ This document records the generic ChatGPT -> GitHub -> WordPress Connector contr
 - `WPCONNECTOR_ALLOW_FILESYSTEM_WRITES=1` is separately required for real `filesystem.write_text`, `filesystem.create_text` and `filesystem.delete_text` operations.
 - Secrets, arbitrary plugin-setting code execution and unrestricted filesystem access are not exposed.
 
+
+## Recovery point provider
+
+The Connector exposes `recovery.issue` and `recovery.restore`. For plugin and theme updates the built-in provider creates a protected copy under `wp-content/wpconnector-recovery`, hashes every file, signs the target-bound record with the site's WordPress auth salt, and verifies the copy again before allowing the update. Restore verifies the same content fingerprint before returning the original directory.
+
+The storage directory is protected with Apache/IIS deny rules. On Nginx or another host where those files are not enforced, the host must explicitly return `true` from the `wpconnector_recovery_storage_is_private` filter after configuring an equivalent deny rule. The provider fails closed if privacy cannot be established. Recovery records expire after seven days.
+
+WordPress Core updates require a host-level full-site backup provider; a plugin/theme directory copy is not a valid Core recovery point. Implement these filters in the trusted host integration:
+
+- `wpconnector_recovery_point_issue`: return a signed reference with `id`, `signature`, `provider`, `action`, `type`, `target`, `expires_at`, and `verified=true`.
+- `wpconnector_recovery_point_verify`: verify that exact reference still exists and is restorable; return `verified=true`.
+- `wpconnector_recovery_point_restore`: restore the full-site point and independently verify the site; return `readback_verified=true`.
+
+Until that host provider is configured and tested, `core.update` remains blocked. Do not bypass the recovery gate.
+
 ## Durable mutation and OIDC replay safety
 
 Mutation locks record their initiating request ID. A lock older than ten minutes is eligible for atomic reclaim **only** if that exact request has a durably recorded completed outcome; a pending, missing or legacy owner is not proof of safety. Unresolved locks require verified administrator reconciliation instead of automatic takeover. These guards cannot detect unrelated writers or external WordPress operations.
