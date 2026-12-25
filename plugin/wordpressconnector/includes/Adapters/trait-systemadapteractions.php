@@ -1084,7 +1084,6 @@ trait SystemAdapterActions {
 			'updated' => true,
 			'target_version' => $candidate->current ?? null,
 			'rollback_supported' => false,
-			'readback_verified' => true,
 		);
 	}
 	/**
