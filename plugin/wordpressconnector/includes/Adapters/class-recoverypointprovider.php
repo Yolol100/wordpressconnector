@@ -213,7 +213,7 @@ final class RecoveryPointProvider {
 
 	/** Normalize and validate an installed plugin file or theme stylesheet. */
 	private function normalize_target( string $type, string $target ): string {
-		if ( 'plugin' === $type && preg_match( '/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.php$/D', $target ) ) {
+		if ( 'plugin' === $type && preg_match( '/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.php$/D', $target ) && '.' !== dirname( $target ) ) {
 			return $target;
 		}
 		if ( 'theme' === $type && preg_match( '/^[a-z0-9][a-z0-9._-]{0,79}$/D', $target ) ) {
@@ -238,9 +238,13 @@ final class RecoveryPointProvider {
 	private function upgrader( string $type ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-		return 'plugin' === $type
-			? new \Plugin_Upgrader( new \Automatic_Upgrader_Skin() )
-			: new \Theme_Upgrader( new \Automatic_Upgrader_Skin() );
+		$upgrader = 'plugin' === $type
+			? new \\Plugin_Upgrader( new \\Automatic_Upgrader_Skin() )
+			: new \\Theme_Upgrader( new \\Automatic_Upgrader_Skin() );
+		if ( ! method_exists( $upgrader, 'move_to_temp_backup_dir' ) || ! method_exists( $upgrader, 'restore_temp_backup' ) ) {
+			throw new RuntimeException( 'This WordPress version does not provide verified temporary backup and restore support.' );
+		}
+		return $upgrader;
 	}
 
 	/** Require direct filesystem access for deterministic backup verification. */
