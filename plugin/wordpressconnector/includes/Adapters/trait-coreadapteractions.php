@@ -1308,6 +1308,12 @@ trait CoreAdapterActions {
 				}
 			}
 		}
+		if ( 0 === $item_id && ( ! isset( $args['menu-item-title'], $args['menu-item-url'] ) || '' === $args['menu-item-title'] || '' === $args['menu-item-url'] ) ) {
+			throw new RuntimeException( 'Creating a menu item requires a nonempty title and URL.' );
+		}
+		if ( 0 === $item_id && ! isset( $args['menu-item-position'] ) ) {
+			$args['menu-item-position'] = count( (array) wp_get_nav_menu_items( $menu_id ) ) + 1;
+		}
 		$after = array_replace( $before, array(
 			'title' => $args['menu-item-title'] ?? ( $before['title'] ?? '' ),
 			'url' => $args['menu-item-url'] ?? ( $before['url'] ?? '' ),
@@ -1322,9 +1328,11 @@ trait CoreAdapterActions {
 			'parent' => $args['menu-item-parent-id'] ?? ( $before['parent'] ?? 0 ),
 			'position' => $args['menu-item-position'] ?? ( $before['position'] ?? 0 ),
 		) );
-		$before_hash = Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $before ) );
 		$current_hash = $item_id > 0 ? Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $before ) ) : Fingerprint::make( array( 'menu_id' => $menu_id, 'new_item' => true ) );
 		$restoring = ! empty( $context['rollback_mode'] ) && ! empty( $payload['_restore'] );
+		if ( ! empty( $context['rollback_mode'] ) && ! $restoring ) {
+			throw new RuntimeException( 'menu.item_upsert rollback requires its internal restore package.' );
+		}
 		if ( $restoring && ( ! is_string( $payload['_expected_current_fingerprint'] ?? null )
 			|| ! hash_equals( $current_hash, $payload['_expected_current_fingerprint'] ) ) ) {
 			throw new RuntimeException( 'Menu item update rollback state changed.' );
@@ -1361,7 +1369,11 @@ trait CoreAdapterActions {
 		if ( $item_id <= 0 ) {
 			$rollback = array(
 				'action' => 'menu.item_delete',
-				'payload' => array( 'menu_id' => $menu_id, 'item_id' => (int) $updated, 'expected_fingerprint' => $expected_hash ),
+				'payload' => array(
+					'menu_id' => $menu_id,
+					'item_id' => (int) $updated,
+					'expected_fingerprint' => Fingerprint::make( array( 'menu_id' => $menu_id, 'item_id' => (int) $updated, 'item' => $observed ) ),
+				),
 			);
 		}
 		return array(
