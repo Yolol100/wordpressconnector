@@ -100,7 +100,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `maintenance.cache_capabilities` | privileged | Inspect bounded cache-maintenance availability for Elementor, WP Rocket and Asset CleanUp. |
 | `maintenance.cache_flush` | mutation, privileged | Flush exactly one bounded cache layer: Elementor generated files/data, WP Rocket domain cache or Asset CleanUp CSS/JS cache metadata. |
 | `menu.create` | mutation, privileged | Create a classic navigation menu. |
-| `menu.delete` | mutation, privileged | Delete a classic navigation menu. |
+| `menu.delete` | mutation, privileged |
+| `menu.delete_restore` | mutation, privileged | Restore a deleted menu and its item assignments through Connector rollback. | Delete a classic navigation menu. |
 | `menu.get` | read-only | Read a classic navigation menu and items. |
 | `menu.item_upsert` | mutation, privileged | Create, update or reorder a classic navigation menu item with rollback. |
 | `menu.list` | read-only | List classic navigation menus and locations. |
