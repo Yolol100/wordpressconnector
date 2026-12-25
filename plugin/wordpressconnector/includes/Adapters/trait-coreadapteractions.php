@@ -390,7 +390,7 @@ trait CoreAdapterActions {
 		$keep = isset( $payload['keep'] ) && is_int( $payload['keep'] ) ? $payload['keep'] : 0;
 		$post = get_post( $post_id );
 		if ( ! $post instanceof \WP_Post || 'revision' === $post->post_type || ! current_user_can( 'edit_post', $post_id )
-			|| ! post_type_supports( $post->post_type, 'revisions' ) || $keep < 1 || $keep > 100 ) {
+			|| ! post_type_supports( $post->post_type, 'revisions' ) || ! wp_revisions_enabled( $post ) || $keep < 1 || $keep > 100 ) {
 			throw new RuntimeException( 'Post is not revision-enabled, not editable or keep must be between 1 and 100.' );
 		}
 		$revisions = array_values( wp_get_post_revisions( $post_id ) );
