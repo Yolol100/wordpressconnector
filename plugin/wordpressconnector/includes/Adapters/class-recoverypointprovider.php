@@ -1,6 +1,6 @@
 <?php
 /**
- * Issues, verifies and restores WordPress Core temporary recovery points.
+ * Issues, verifies and restores protected WordPress plugin/theme recovery copies.
  *
  * @package WordPressConnector
  */
