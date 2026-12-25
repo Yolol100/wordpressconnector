@@ -31,6 +31,8 @@ $css = file_get_contents(dirname(__DIR__) . '/plugin/wordpressconnector/assets/a
 $assert(strpos($trait, 'id="wpconnector-admin-root"') !== false, 'Screen must have one React mount point inside .wrap.');
 $assert(strpos($trait, "wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', $config )") !== false, 'Screen state is passed as bounded localized data.');
 $assert(strpos($trait, "'events' => $events") !== false && strpos($trait, "'snapshots' => $snapshots") !== false, 'Only projected event and snapshot metadata is exposed.');
+$assert(strpos($trait, 'wpconnector_event_index') !== false && strpos($trait, 'wpconnector_recovery_point_index') !== false, 'Recent actions and recovery points are read through bounded option indexes.');
+$assert(strpos($trait, '$wpdb->get_col') === false, 'The admin screen does not query the options table directly.');
 $assert(strpos($trait, "'rollback' =>") === false, 'Raw rollback payloads must never be localized.');
 $assert(strpos($js, 'wp.dataviews') !== false && strpos($js, 'DataViews') !== false, 'Action and recovery lists use WordPress DataViews.');
 $assert(strpos($js, 'wp.icons') !== false && strpos($js, 'wp.components') !== false, 'The UI uses WordPress icons and components.');
