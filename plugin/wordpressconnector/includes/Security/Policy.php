@@ -44,6 +44,12 @@ final class Policy {
 		'gutenberg.replace'                => 'gutenberg.replace',
 		'site_editor.template.update'      => 'site_editor.template.restore',
 		'site_editor.global_styles.update' => 'site_editor.global_styles.restore',
+		'settings.update'                => 'settings.restore',
+		'widget.update'                  => 'widget.update',
+		'comment.moderate'               => 'comment.update',
+		'term.delete'                    => 'term.create',
+		'shop.order_update'              => 'shop.order_update',
+		'shop.coupon'                    => 'shop.coupon',
 	);
 
 	use PolicyMethods {
