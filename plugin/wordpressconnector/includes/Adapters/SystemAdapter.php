@@ -61,8 +61,10 @@ final class SystemAdapter {
 	/**
 	 * Require a provider-verified recovery point before a package or Core change.
 	 *
-	 * @param array  $context Authorized execution context.
+	 * @param array  $payload Confirmed action payload with the signed recovery reference.
 	 * @param string $action Action being guarded.
+	 * @param string $type Recovery target type.
+	 * @param string $target Exact recovery target.
 	 * @throws RuntimeException If no verified recovery point is bound to this request.
 	 */
 	private function require_verified_recovery_point( array $payload, string $action, string $type, string $target ): array {
