@@ -663,7 +663,7 @@ final class CoreAdapter {
 			if ( is_wp_error( $removed ) || false === $removed || ! $compensated ) {
 				throw new RuntimeException( 'Term restore failed and assignment compensation was incomplete; manual reconciliation is required.' );
 			}
-			throw new RuntimeException( 'Term restore failed; best-effort assignment compensation was attempted. ' . $error->getMessage() );
+			throw new RuntimeException( 'Term restore failed; best-effort assignment compensation was attempted.' );
 		}
 		$restored = get_term( $new_id, $taxonomy );
 		if ( ! $restored instanceof \WP_Term || $restored->name !== $term['name'] || $restored->slug !== $term['slug'] ) {
