@@ -33,6 +33,7 @@ $acfAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-acfadapte
 $acfSchemaActions = $read('plugin/wordpressconnector/includes/Adapters/trait-acfadapteractions.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
 $settings .= $read('plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
+$adminUi = $read('plugin/wordpressconnector/assets/admin-ui.js');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
 $resource = $read('central-mcp/src/worker.mjs');
@@ -289,17 +290,11 @@ $contains($oauth, 'managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXEC
 $contains($schema, 'outbound_management_execution_read_retire', 'Read-grant revocation does not retire queued execution jobs.');
 $contains($schema, 'outbound_management_execution_write_retire', 'Write-grant revocation does not retire queued execution jobs.');
 
-$primaryAction = strpos($settings, 'Beheerverbinding beheren');
-$advancedDetails = strpos($settings, 'echo \'<details class="wpconnector-profile-details"><summary>\'');
-$revokeAction = strpos($settings, 'Beheerrechten intrekken');
-if ( false === $primaryAction || false === $advancedDetails || false === $revokeAction ||
-    ! ( $primaryAction < $advancedDetails && $advancedDetails < $revokeAction ) ) {
-    throw new RuntimeException('The default management screen must expose one primary action and keep revocation available under Advanced.');
-}
-if ( false === strpos($settings, 'value="revoke"') ||
-    false === strpos($settings, 'value="approve_all"') ) {
-    throw new RuntimeException('The unified management UI must preserve both approval and revocation handlers.');
-}
+$contains($settings, "'ownerIntent' => ! empty( $owner_selection )", 'Owner consent state must be localized from the live eligible registry.');
+$contains($settings, "'ownerNonce' => ! empty( $owner_selection['fingerprint'] )", 'Owner consent must remain bound to the exact registry fingerprint.');
+$contains($adminUi, "value: config.ownerIntent ? 'connect_management' : 'connect'", 'React UI must expose one explicit owner-consent action.');
+$contains($adminUi, "value: 'disconnect'", 'React UI must preserve the existing revocation action.');
+$contains($adminUi, 'config.outbound', 'React UI must use the outbound connection state.');
 $contains($settings, 'Centrale schrijftoestemming en OAuth blijven afzonderlijk vereist.', 'Simplified UI must retain separate central write and OAuth authorization requirements.');
 
 $gutenbergAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-gutenbergadapter.php');
