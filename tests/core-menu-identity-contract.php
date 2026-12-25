@@ -306,7 +306,7 @@ $expectInvalidItem = static function (array $payload, string $errorMessage) use 
             || $GLOBALS['menu_item_reads'] !== $itemReads
             || $GLOBALS['menu_item_meta_reads'] !== $metaReads
             || $GLOBALS['menu_item_writes'] !== $writes) {
-            throw new RuntimeException('Invalid menu item payload accessed a WordPress API.');
+            throw new RuntimeException('Invalid menu item payload accessed a WordPress API: ' . var_export($payload['menu_id'] ?? null, true) . '; lookups=' . count($GLOBALS['menu_lookups']) . '/' . $lookups . '; item_reads=' . $GLOBALS['menu_item_reads'] . '/' . $itemReads . '; meta_reads=' . $GLOBALS['menu_item_meta_reads'] . '/' . $metaReads . '; writes=' . $GLOBALS['menu_item_writes'] . '/' . $writes);
         }
     }
 };
