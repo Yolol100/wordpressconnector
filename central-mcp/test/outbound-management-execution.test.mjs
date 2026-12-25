@@ -24,9 +24,9 @@ const actions=catalogRows.map(row=>row.action);
 const HEX='a'.repeat(64);
 const op=(action,payload={})=>({action,payload});
 
-test('all 220 registered action names map to one domain or an explicit transport/control contract',()=>{
-  assert.equal(actions.length,220);
-  assert.equal(new Set(actions).size,220);
+test('all 221 registered action names map to one domain or an explicit transport/control contract',()=>{
+  assert.equal(actions.length,221);
+  assert.equal(new Set(actions).size,221);
   assert.equal(MANAGEMENT_EXECUTION_DOMAINS.length,11);
   const controls=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
   assert.deepEqual([...controls].sort(),[
@@ -42,7 +42,7 @@ test('all 220 registered action names map to one domain or an explicit transport
   assert.equal(managementDomainForAction('connector.mutation_status').key,'settings');
   assert.equal(managementDomainForAction('connector.rollback'),null);
   const leaves=catalogRows.filter(row=>!controls.has(row.action));
-  assert.equal(leaves.length,214);
+  assert.equal(leaves.length,215);
   assert.deepEqual(leaves.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort(),
     leaves.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort());
   assert.deepEqual(leaves.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
