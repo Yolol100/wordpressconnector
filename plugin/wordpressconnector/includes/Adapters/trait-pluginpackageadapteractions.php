@@ -337,6 +337,8 @@ trait PluginPackageAdapterActions {
 		}
 	}
 
+	/* phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations */
+
 	/**
 	 * Process the install package operation in the PluginPackage adapter.
 	 *
