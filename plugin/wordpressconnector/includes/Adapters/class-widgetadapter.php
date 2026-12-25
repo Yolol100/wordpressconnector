@@ -173,7 +173,7 @@ final class WidgetAdapter {
 		$position = null === $sidebar ? null : array_search( $widget_id, $layout[ $sidebar ], true );
 		$state = array( 'id_base' => $id_base, 'number' => $number, 'widget_id' => $widget_id, 'instance' => $before, 'sidebar_id' => $sidebar, 'position' => false === $position ? null : $position );
 		$fingerprint = Fingerprint::make( $state );
-		if ( $restore ) {
+		if ( $restore || ( 'delete' === $operation && ! empty( $context['rollback_mode'] ) ) ) {
 			if ( ! is_string( $payload['expected_fingerprint'] ?? null ) || ! hash_equals( $fingerprint, $payload['expected_fingerprint'] ) ) {
 				throw new RuntimeException( 'Widget instance changed after the original mutation.' );
 			}
@@ -210,6 +210,16 @@ final class WidgetAdapter {
 			'instance' => $desired, 'sidebar_id' => null === $desired ? null : $this->find_sidebar( $widget_id, wp_get_sidebars_widgets() ),
 			'position' => null === $desired ? null : $this->find_position( $widget_id, wp_get_sidebars_widgets() ),
 		);
+		$settings_after = $widget->get_settings();
+		if ( null === $desired && isset( $settings_after[ $number ] ) ) {
+			throw new RuntimeException( 'Widget deletion did not remove the saved instance.' );
+		}
+		if ( null !== $desired && ( ! isset( $settings_after[ $number ] ) || $settings_after[ $number ] !== $desired ) ) {
+			throw new RuntimeException( 'Widget instance settings did not persist.' );
+		}
+		if ( null === $desired && null !== $this->find_sidebar( $widget_id, wp_get_sidebars_widgets() ) ) {
+			throw new RuntimeException( 'Widget deletion did not remove sidebar placement.' );
+		}
 		$rollback = 'create' === $operation
 			? array( 'action' => 'widget.instance', 'payload' => array( 'operation' => 'delete', 'widget_id' => $widget_id, 'expected_fingerprint' => Fingerprint::make( $after_state ) ) )
 			: ( 'delete' === $operation || 'update' === $operation
@@ -223,13 +233,13 @@ final class WidgetAdapter {
 	}
 
 	/** Find the registered prototype for an exact widget base. */
-	private function widget_prototype( string $id_base ): \\WP_Widget {
+	private function widget_prototype( string $id_base ): \WP_Widget {
 		if ( ! preg_match( '/^[a-z0-9_-]{1,80}$/D', $id_base ) ) {
 			throw new RuntimeException( 'Widget id_base is invalid.' );
 		}
 		global $wp_widget_factory;
 		foreach ( (array) ( $wp_widget_factory->widgets ?? array() ) as $widget ) {
-			if ( $widget instanceof \\WP_Widget && $widget->id_base === $id_base ) {
+			if ( $widget instanceof \WP_Widget && $widget->id_base === $id_base ) {
 				return clone $widget;
 			}
 		}
@@ -237,10 +247,10 @@ final class WidgetAdapter {
 	}
 
 	/** Find the registered object for an existing widget instance. */
-	private function widget_object( string $widget_id, string $id_base ): \\WP_Widget {
+	private function widget_object( string $widget_id, string $id_base ): \WP_Widget {
 		global $wp_registered_widgets;
 		$callback = $wp_registered_widgets[ $widget_id ]['callback'] ?? null;
-		$widget = is_array( $callback ) && isset( $callback[0] ) && $callback[0] instanceof \\WP_Widget ? $callback[0] : null;
+		$widget = is_array( $callback ) && isset( $callback[0] ) && $callback[0] instanceof \WP_Widget ? $callback[0] : null;
 		if ( ! $widget || $widget->id_base !== $id_base ) {
 			$widget = $this->widget_prototype( $id_base );
 			$widget->number = (int) substr( $widget_id, strrpos( $widget_id, '-' ) + 1 );
