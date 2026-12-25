@@ -258,13 +258,13 @@ trait SettingsMethods {
 			return;
 		}
 		$connected = false;
-		$outbound = class_exists( \Webactueel\WordPressConnector\\Admin\\OutboundReadAdmin::class )
-			&& \Webactueel\WordPressConnector\\Admin\\OutboundReadAdmin::available();
+		$outbound = class_exists( \Webactueel\WordPressConnector\Admin\OutboundReadAdmin::class )
+			&& \Webactueel\WordPressConnector\Admin\OutboundReadAdmin::available();
 		if ( $outbound ) {
-			$connected = '' !== \Webactueel\WordPressConnector\\Security\\OutboundReadClient::saved_binding()
-				&& false !== wp_next_scheduled( \Webactueel\WordPressConnector\\Security\\OutboundReadClient::CRON_HOOK );
-		} elseif ( \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::central_only_profile() ) {
-			$connected = \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::is_enabled();
+			$connected = '' !== \Webactueel\WordPressConnector\Security\OutboundReadClient::saved_binding()
+				&& false !== wp_next_scheduled( \Webactueel\WordPressConnector\Security\OutboundReadClient::CRON_HOOK );
+		} elseif ( \Webactueel\WordPressConnector\Security\NativeOAuthServer::central_only_profile() ) {
+			$connected = \Webactueel\WordPressConnector\Security\NativeOAuthServer::is_enabled();
 		} else {
 			$connected = (bool) SitePairing::pairedAdministratorId();
 		}
@@ -302,15 +302,15 @@ trait SettingsMethods {
 			}
 		}
 
-		$connect_url = \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::central_connection_url();
+		$connect_url = \Webactueel\WordPressConnector\Security\NativeOAuthServer::central_connection_url();
 		$owner_selection = $outbound && null !== $this->registry
-			? \Webactueel\WordPressConnector\\Security\\OutboundManagementAuthorization::connection_selection( $this->registry )
+			? \Webactueel\WordPressConnector\Security\OutboundManagementAuthorization::connection_selection( $this->registry )
 			: array();
 		$config = array(
 			'connected' => $connected,
 			'outbound' => $outbound,
-			'nativeProfile' => \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::central_only_profile(),
-			'nativeEnabled' => \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::is_enabled(),
+			'nativeProfile' => \Webactueel\WordPressConnector\Security\NativeOAuthServer::central_only_profile(),
+			'nativeEnabled' => \Webactueel\WordPressConnector\Security\NativeOAuthServer::is_enabled(),
 			'paired' => (bool) SitePairing::pairedAdministratorId(),
 			'connectUrl' => $connect_url,
 			'adminPostUrl' => admin_url( 'admin-post.php' ),
