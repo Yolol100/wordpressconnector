@@ -633,7 +633,7 @@ final class CoreAdapter {
 					throw new RuntimeException( 'Restored object taxonomy assignment failed readback.' );
 				}
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			$compensated = true;
 			foreach ( $changed as $assignment ) {
 				$reverted = wp_set_object_terms( $assignment['object_id'], $assignment['terms'], $taxonomy, false );
