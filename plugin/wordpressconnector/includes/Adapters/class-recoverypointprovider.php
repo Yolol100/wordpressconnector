@@ -34,6 +34,9 @@ final class RecoveryPointProvider {
 		if ( array_diff( array_keys( $payload ), array( 'action', 'type', 'target' ) )
 			|| ! in_array( $action, array( 'plugin.update', 'theme.update', 'core.update' ), true )
 			|| ! in_array( $type, array( 'plugin', 'theme', 'core' ), true )
+			|| ( 'plugin' === $type && 'plugin.update' !== $action )
+			|| ( 'theme' === $type && 'theme.update' !== $action )
+			|| ( 'core' === $type && 'core.update' !== $action )
 			|| '' === $target ) {
 			throw new RuntimeException( 'recovery.issue requires an exact supported update action and target.' );
 		}
@@ -63,8 +66,8 @@ final class RecoveryPointProvider {
 		$upgrader = $this->upgrader( $type );
 		$upgrader->init();
 		$this->filesystem_ready();
-		$backup_path = $this->backup_path( $backup );
 		global $wp_filesystem;
+		$backup_path = trailingslashit( $wp_filesystem->wp_content_dir() ) . 'upgrade-temp-backup/' . $backup['dir'] . '/' . $backup['slug'];
 		if ( $wp_filesystem->exists( $backup_path ) ) {
 			throw new RuntimeException( 'An unresolved WordPress recovery backup already exists for this target.' );
 		}
