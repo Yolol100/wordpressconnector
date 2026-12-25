@@ -58,7 +58,7 @@ final class AdministrationInspectAdapter {
 	 * @param array $payload Empty request.
 	 * @param array $context Execution context.
 	 * @return array Inspected settings and fingerprint.
-	 * @throws \\RuntimeException If validation or the requested operation fails.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function settings( array $payload, array $context ): array {
 		unset( $context );
@@ -86,7 +86,7 @@ final class AdministrationInspectAdapter {
 	 * @param array $payload Requested settings fields.
 	 * @param array $context Execution context.
 	 * @return array Update result with a durable before-image.
-	 * @throws \\RuntimeException If validation or the requested operation fails.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function update_settings( array $payload, array $context ): array {
 		if ( array_diff( array_keys( $payload ), array( 'fields' ) ) ) {
@@ -136,7 +136,7 @@ final class AdministrationInspectAdapter {
 	 * @param array $payload Stored restore package.
 	 * @param array $context Execution context.
 	 * @return array Restore result.
-	 * @throws \\RuntimeException If validation or the requested operation fails.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function restore_settings( array $payload, array $context ): array {
 		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'fields', 'expected_after_fingerprint' ) ) ) {
@@ -184,7 +184,7 @@ final class AdministrationInspectAdapter {
 	 *
 	 * @param mixed $fields Requested fields.
 	 * @return array Validated fields.
-	 * @throws \\RuntimeException If validation or the requested operation fails.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	private function validate_settings_fields( $fields ): array {
 		if ( ! is_array( $fields ) || ! $fields || count( $fields ) > count( self::SETTINGS )
@@ -226,7 +226,7 @@ final class AdministrationInspectAdapter {
 	 * @param array $payload Empty request.
 	 * @param array $context Execution context.
 	 * @return array Core version and update availability.
-	 * @throws \\RuntimeException If validation or the requested operation fails.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function core( array $payload, array $context ): array {
 		unset( $context );
