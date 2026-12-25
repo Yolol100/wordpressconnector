@@ -405,7 +405,7 @@ final class WidgetAdapter {
 			return;
 		}
 		global $wp_registered_sidebars;
-		if ( ! isset( $wp_registered_sidebars[ $sidebar_id ] ) ) {
+		if ( ! isset( $wp_registered_sidebars[ $sidebar_id ] ) && 'wp_inactive_widgets' !== $sidebar_id ) {
 			throw new RuntimeException( 'Widget sidebar is not registered.' );
 		}
 		$layout = wp_get_sidebars_widgets();
