@@ -1596,15 +1596,31 @@ trait CoreAdapterActions {
 			throw new RuntimeException( 'WordPress menu preflight state changed.' );
 		}
 		$result = $this->term_delete( $term_payload, $context );
+		$term_rollback = $result['_rollback']['payload'] ?? null;
+		if ( ! is_array( $term_rollback ) ) {
+			throw new RuntimeException( 'Menu deletion did not produce a recoverable term snapshot.' );
+		}
 		set_theme_mod( 'nav_menu_locations', $locations_after );
 		if ( get_stylesheet() !== $before_state['theme']
 			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations_after )
 			|| get_term( $id, 'nav_menu' ) instanceof \WP_Term ) {
-			throw new RuntimeException( 'WordPress menu deletion or location readback failed; manual review required.' );
-		}
-		$term_rollback = $result['_rollback']['payload'] ?? null;
-		if ( ! is_array( $term_rollback ) ) {
-			throw new RuntimeException( 'Menu deletion did not produce a recoverable term snapshot.' );
+			try {
+				$restored = $this->term_delete_restore( $term_rollback, array_merge( $context, array( 'rollback_mode' => true ) ) );
+				$restored_id = Input::positive_id( $restored['term_id'] ?? null );
+				$restore_locations = $locations_before;
+				foreach ( $restore_locations as $location => $menu_id ) {
+					if ( (int) $menu_id === $id ) {
+						$restore_locations[ $location ] = $restored_id;
+					}
+				}
+				set_theme_mod( 'nav_menu_locations', $restore_locations );
+				if ( Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $restore_locations ) ) {
+					throw new RuntimeException( 'Original menu locations did not recover.' );
+				}
+			} catch ( \Throwable $error ) {
+				throw new RuntimeException( 'Menu deletion readback failed and automatic restoration was incomplete; manual review required.' );
+			}
+			throw new RuntimeException( 'Menu deletion failed readback; original menu and item assignments were restored.' );
 		}
 		$result['deleted'] = $id;
 		$result['_rollback'] = array(
