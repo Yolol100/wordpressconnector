@@ -27,6 +27,9 @@ WordPress Core updates require a host-level full-site backup provider; a plugin/
 
 Until that host provider is configured and tested, `core.update` remains blocked. Do not bypass the recovery gate.
 
+For plugin/theme updates, issue a point first with `recovery.issue` using the exact action, type and target. Pass the returned `id` as `recovery_point_id` and its `signature` as `recovery_point_signature` in the confirmed update payload. The update handler verifies the signature, expiry, provider and exact target immediately before invoking the WordPress updater. A caller-supplied `recovery_point_verified` flag is never trusted.
+
+
 ## Durable mutation and OIDC replay safety
 
 Mutation locks record their initiating request ID. A lock older than ten minutes is eligible for atomic reclaim **only** if that exact request has a durably recorded completed outcome; a pending, missing or legacy owner is not proof of safety. Unresolved locks require verified administrator reconciliation instead of automatic takeover. These guards cannot detect unrelated writers or external WordPress operations.
