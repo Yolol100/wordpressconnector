@@ -9,6 +9,8 @@ declare( strict_types = 1 );
 
 namespace Webactueel\WordPressConnector\Adapters;
 
+/* phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Directory-level copies, permission preservation and byte verification are required for a recoverable update; WP_Filesystem does not provide the required atomic directory operations. */
+
 use RuntimeException;
 
 /**
