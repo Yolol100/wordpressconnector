@@ -127,6 +127,9 @@ final class ShopManagementAdapter {
 		if ( in_array( $operation, array( 'create', 'update' ), true ) && ! $fields ) {
 			throw new RuntimeException( 'shop.coupon create and update require bounded fields.' );
 		}
+		if ( 'create' === $operation && ( ! isset( $fields['code'], $fields['discount_type'], $fields['amount'] ) ) ) {
+			throw new RuntimeException( 'Coupon creation requires code, discount_type and amount.' );
+		}
 		$id = $payload['id'] ?? null;
 		$coupon = null;
 		if ( 'create' !== $operation ) {
