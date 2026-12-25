@@ -269,7 +269,7 @@ final class ShopManagementAdapter {
 	 */
 	public function update_order( array $payload, array $context ): array {
 		$this->require_woocommerce();
-		if ( array_diff( array_keys( $payload ), array( 'id', 'status' ) ) || ! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
+		if ( array_diff( array_keys( $payload ), array( 'id', 'status', 'expected_fingerprint' ) ) || ! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
 			throw new RuntimeException( 'shop.order_update requires a positive integer id and status.' );
 		}
 		$order = wc_get_order( $payload['id'] );
@@ -286,6 +286,11 @@ final class ShopManagementAdapter {
 		}
 		$before = (string) $order->get_status();
 		$state = array( 'id' => (int) $order->get_id(), 'status' => $before );
+		if ( ! empty( $context['rollback_mode'] )
+			&& ( ! is_string( $payload['expected_fingerprint'] ?? null )
+				|| ! hash_equals( Fingerprint::make( $state ), $payload['expected_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'WooCommerce order status changed after the original mutation; rollback refused.' );
+		}
 		$after = array( 'id' => (int) $order->get_id(), 'status' => $status );
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array( 'before' => $state, 'after' => $after, '_current_fingerprint' => Fingerprint::make( $state ) );
@@ -316,7 +321,7 @@ final class ShopManagementAdapter {
 		return array(
 			'order' => array( 'id' => (int) $readback->get_id(), 'status' => (string) $readback->get_status() ),
 			'readback_verified' => true,
-			'_rollback' => array( 'action' => 'shop.order_update', 'payload' => array( 'id' => (int) $readback->get_id(), 'status' => $before ) ),
+			'_rollback' => array( 'action' => 'shop.order_update', 'payload' => array( 'id' => (int) $readback->get_id(), 'status' => $before, 'expected_fingerprint' => Fingerprint::make( array( 'id' => (int) $readback->get_id(), 'status' => $status ) ) ) ),
 		);
 	}
 }
