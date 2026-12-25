@@ -41,7 +41,7 @@ final class WidgetAdapter {
 		if ( $payload ) {
 			throw new RuntimeException( 'widget.inspect requires an empty payload.' );
 		}
-		global $wp_registered_sidebars, $wp_registered_widgets;
+		global $wp_registered_sidebars, $wp_registered_widgets, $wp_widget_factory;
 		$layout = wp_get_sidebars_widgets();
 		$sidebars = array();
 		foreach ( (array) $wp_registered_sidebars as $id => $sidebar ) {
@@ -50,10 +50,30 @@ final class WidgetAdapter {
 				'widgets' => array_values( array_filter( (array) ( $layout[ $id ] ?? array() ), 'is_string' ) ),
 			);
 		}
+		$instances = array();
+		foreach ( (array) $wp_registered_widgets as $id => $registered ) {
+			$callback = $registered['callback'] ?? null;
+			$widget = is_array( $callback ) && isset( $callback[0] ) && $callback[0] instanceof \WP_Widget ? $callback[0] : null;
+			if ( $widget ) {
+				$instances[] = array(
+					'id' => (string) $id,
+					'id_base' => (string) $widget->id_base,
+					'number' => (int) $widget->number,
+					'name' => sanitize_text_field( (string) $widget->name ),
+				);
+			}
+		}
+		$types = array();
+		foreach ( (array) ( $wp_widget_factory->widgets ?? array() ) as $widget ) {
+			if ( $widget instanceof \WP_Widget ) {
+				$types[] = array( 'id_base' => (string) $widget->id_base, 'name' => sanitize_text_field( (string) $widget->name ) );
+			}
+		}
 		return array(
 			'sidebars' => $sidebars,
-			'registered_widget_count' => count( (array) $wp_registered_widgets ),
-			'fingerprint' => Fingerprint::make( $layout ),
+			'instances' => $instances,
+			'types' => $types,
+			'fingerprint' => Fingerprint::make( array( 'layout' => $layout, 'instances' => $instances ) ),
 		);
 	}
 
