@@ -59,7 +59,7 @@ final class SystemAdapter {
 
 
 	/**
-	 * Require a provider-verified recovery point before a package or Core change.
+	 * Require a provider-verified recovery point before a plugin or theme change.
 	 *
 	 * @param array  $payload Confirmed action payload with the signed recovery reference.
 	 * @param string $action Action being guarded.
