@@ -34,7 +34,13 @@ run_php tests/central-draft-title-transaction-contract.php
 run_php tests/outbound-read-protocol-contract.php
 run_php tests/outbound-file-canary-contract.php
 run_php tests/outbound-management-authorization-contract.php
+run_php tests/outbound-wake-contract.php
 run_php tests/outbound-management-execution-contract.php
+run_php tests/management-audit-contract.php
+run_php tests/management-failure-audit-contract.php
+run_php tests/managed-product-lifecycle-contract.php
+run_php tests/managed-media-lifecycle-contract.php
+run_php tests/managed-global-styles-contract.php
 run_php tests/outbound-read-enrollment-contract.php
 run_php tests/outbound-read-enrollment-contract.php --opt-out
 run_php tests/outbound-one-click-contract.php
@@ -84,6 +90,7 @@ run_php tests/gtranslate-settings-contract.php
 run_php tests/optimizer-settings-contract.php
 run_php tests/yoast-site-representation-contract.php
 run_php tests/yoast-template-settings-contract.php
+run_php tests/yoast-post-management-contract.php
 run_php tests/public-yoast-template-runner-contract.php
 run_php tests/public-yoast-snippet-contract.php
 run_php tests/yoast-feature-settings-contract.php
@@ -142,6 +149,10 @@ run_php tests/system-multisite-id-contract.php
 run_php tests/core-term-assignment-contract.php
 run_php tests/core-term-target-identity-contract.php
 run_php tests/core-menu-identity-contract.php
+run_php tests/core-option-autoload-boundary-contract.php
+run_php tests/core-option-autoload-boundary-contract.php legacy
+run_php tests/core-option-autoload-boundary-contract.php unavailable
+run_php tests/core-theme-mod-recovery-contract.php
 run_php tests/core-comment-identity-contract.php
 run_php tests/public-post-literal-replace-contract.php
 run_php tests/public-site-identity-contract.php
@@ -161,6 +172,7 @@ run_php tests/public-receipt-self-contained-contract.php
 run_php tests/acf-schema-parent-contract.php
 run_php tests/acf-complex-schema-contract.php
 run_php tests/acf-complex-schema-runtime.php
+run_php tests/acf-management-contract.php
 run_php tests/workflow-security-contract.php
 run_php tests/mutation-lock-contract.php
 run_php tests/durable-persistence-contract.php
@@ -169,3 +181,4 @@ run_php tests/single-plugin-contract.php
 if command -v pwsh >/dev/null 2>&1; then
   pwsh -NoProfile -NonInteractive -File tests/local-docker-runner-preflight.ps1
 fi
+

@@ -12,7 +12,10 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Security\Policy;
+use Webactueel\WordPressConnector\Support\ChainedFailure;
 use Webactueel\WordPressConnector\Support\Fingerprint;
+
+require_once __DIR__ . '/../Support/class-chainedfailure.php';
 
 require_once __DIR__ . '/trait-siteeditoractions.php';
 
@@ -24,6 +27,8 @@ final class SiteEditorAdapter {
 	use SiteEditorActions {
 		list_templates as listTemplates;
 		global_styles as globalStyles;
+		global_styles_update as globalStylesUpdate;
+		global_styles_restore as globalStylesRestore;
 	}
 
 	private const MAX_CONTENT_BYTES = 65536;
@@ -64,6 +69,16 @@ final class SiteEditorAdapter {
 			array( $this, 'global_styles' ),
 			$read + array( 'description' => 'Read the current block theme global style configuration via core REST without changing it.' )
 		);
+		$registry->register(
+			'site_editor.global_styles.update',
+			array( $this, 'global_styles_update' ),
+			$write + array( 'description' => 'Guarded update of previously customized global styles using core REST validation and exact rollback.' )
+		);
+		$registry->register(
+			'site_editor.global_styles.restore',
+			array( $this, 'global_styles_restore' ),
+			$write + array( 'description' => 'Rollback-only restore for an exact previously customized global styles configuration.' )
+		);
 	}
 
 	/**
@@ -91,13 +106,16 @@ final class SiteEditorAdapter {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 * @throws \Throwable If the underlying Site Editor provider fails.
 	 */
 	public function update( array $payload, array $context ): array {
 		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_before_fingerprint' ) );
-		$kind    = $this->kind( $payload );
-		$id      = $this->id( $payload );
-		$content = $this->content( $payload );
-		$before  = $this->state( $kind, $id, $this->record( $kind, $id ) );
+		$kind          = $this->kind( $payload );
+		$id            = $this->id( $payload );
+		$content       = $this->content( $payload );
+		$before_record = $this->record( $kind, $id );
+		$previous      = $this->raw_content( $before_record );
+		$before        = $this->state( $kind, $id, $before_record );
 		$this->writable( $before );
 		$this->expected( $payload['expected_before_fingerprint'] ?? null, $before['fingerprint'] );
 
@@ -111,6 +129,17 @@ final class SiteEditorAdapter {
 				'modified'       => $before['modified'],
 			),
 			'_current_fingerprint' => $before['fingerprint'],
+			'_rollback'            => array(
+				'action'  => 'site_editor.template.restore',
+				'payload' => array(
+					'kind'                             => $kind,
+					'id'                               => $id,
+					'content'                          => $previous,
+					'expected_after_content_sha256'    => hash( 'sha256', $content ),
+					'expected_restored_content_sha256' => $before['content_sha256'],
+					'expected_restored_fingerprint'    => $before['fingerprint'],
+				),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
@@ -123,29 +152,46 @@ final class SiteEditorAdapter {
 		if ( ! hash_equals( $before['fingerprint'], $fresh['fingerprint'] ) ) {
 			throw new RuntimeException( 'Site Editor template changed immediately before the write.' );
 		}
-		$previous = $this->content( array( 'content' => $this->raw_content( $current ) ) );
+		Fingerprint::assert_prewrite_state( $before, $context );
+		$write_confirmed              = false;
+		$expected_failure_fingerprint = null;
 		try {
 			$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $content ) );
-			$after = $this->state( $kind, $id, $this->record( $kind, $id ) );
+			$write_confirmed              = true;
+			$after                        = $this->state( $kind, $id, $this->record( $kind, $id ) );
+			$expected_failure_fingerprint = $after['fingerprint'];
 			if ( hash( 'sha256', $content ) !== $after['content_sha256'] ) {
 				throw new RuntimeException( 'WordPress did not retain the requested template content.' );
 			}
 		} catch ( \Throwable $failure ) {
-			$this->restore_after_failure( $kind, $id, $previous );
-			throw new RuntimeException( 'Template update was not confirmed; original content restored and verified.' );
+			if ( ! $write_confirmed ) {
+				throw $failure;
+			}
+			try {
+				$this->restore_after_failure( $kind, $id, $previous, $expected_failure_fingerprint );
+			} catch ( \Throwable $restore_error ) {
+				$unknown = ChainedFailure::create( 'Site Editor template update outcome is unknown; original content could not be independently verified.', $restore_error );
+				throw $unknown;
+			}
+			$restored = ChainedFailure::create( 'Site Editor template update failed; original content was restored and independently verified.', $failure );
+			throw $restored;
 		}
-		$result['updated']   = true;
-		$result['after']     = array(
+		$result['updated']           = true;
+		$result['readback_verified'] = true;
+		$result['after']             = array(
 			'content_sha256' => $after['content_sha256'],
 			'modified'       => $after['modified'],
 		);
-		$result['_rollback'] = array(
+		$result['_rollback']         = array(
 			'action'  => 'site_editor.template.restore',
 			'payload' => array(
-				'kind'                       => $kind,
-				'id'                         => $id,
-				'content'                    => $previous,
-				'expected_after_fingerprint' => $after['fingerprint'],
+				'kind'                             => $kind,
+				'id'                               => $id,
+				'content'                          => $previous,
+				'expected_after_fingerprint'       => $after['fingerprint'],
+				'expected_after_content_sha256'    => $after['content_sha256'],
+				'expected_restored_content_sha256' => hash( 'sha256', $previous ),
+				'expected_restored_fingerprint'    => $before['fingerprint'],
 			),
 		);
 		return $result;
@@ -162,7 +208,7 @@ final class SiteEditorAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function restore( array $payload, array $context ): array {
-		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_after_fingerprint' ) );
+		$this->keys( $payload, array( 'kind', 'id', 'content', 'expected_after_fingerprint', 'expected_after_content_sha256', 'expected_restored_content_sha256', 'expected_restored_fingerprint' ) );
 		if ( empty( $context['rollback_mode'] ) ) {
 			throw new RuntimeException( 'Site Editor restore is available only to a stored connector rollback.' );
 		}
@@ -171,7 +217,12 @@ final class SiteEditorAdapter {
 		$content = $this->content( $payload );
 		$before  = $this->state( $kind, $id, $this->record( $kind, $id ) );
 		$this->writable( $before );
-		$this->expected( $payload['expected_after_fingerprint'] ?? null, $before['fingerprint'] );
+		if ( is_string( $payload['expected_after_fingerprint'] ?? null ) ) {
+			$this->expected( $payload['expected_after_fingerprint'], $before['fingerprint'] );
+		} elseif ( ! is_string( $payload['expected_after_content_sha256'] ?? null ) ||
+			! hash_equals( $payload['expected_after_content_sha256'], $before['content_sha256'] ) ) {
+			throw new RuntimeException( 'Template content or metadata changed since the exact dry-run fingerprint.' );
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_restore'        => $id,
@@ -180,8 +231,10 @@ final class SiteEditorAdapter {
 		}
 		$this->write_allowed();
 		$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $content ) );
-		$after = $this->state( $kind, $id, $this->record( $kind, $id ) );
-		if ( hash( 'sha256', $content ) !== $after['content_sha256'] ) {
+		$after                 = $this->state( $kind, $id, $this->record( $kind, $id ) );
+		$expected_content_hash = $payload['expected_restored_content_sha256'] ?? hash( 'sha256', $content );
+		if ( ! is_string( $expected_content_hash ) || hash( 'sha256', $content ) !== $expected_content_hash ||
+			hash( 'sha256', $content ) !== $after['content_sha256'] ) {
 			throw new RuntimeException( 'Site Editor rollback readback failed.' );
 		}
 		return array(
@@ -193,14 +246,20 @@ final class SiteEditorAdapter {
 	/**
 	 * Restore after failure for the SiteEditor adapter.
 	 *
-	 * @param string $kind Input for the operation.
-	 * @param string $id Input for the operation.
-	 * @param string $previous Input for the operation.
+	 * @param string      $kind Input for the operation.
+	 * @param string      $id Input for the operation.
+	 * @param string      $previous Input for the operation.
+	 * @param string|null $expected_current_fingerprint Expected failed-write readback.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	private function restore_after_failure( string $kind, string $id, string $previous ): void {
+	private function restore_after_failure( string $kind, string $id, string $previous, ?string $expected_current_fingerprint ): void {
 		try {
+			$current = $this->record( $kind, $id );
+			$state   = $this->state( $kind, $id, $current );
+			if ( is_string( $expected_current_fingerprint ) && ! hash_equals( $expected_current_fingerprint, $state['fingerprint'] ) ) {
+				throw new RuntimeException( 'Site Editor template changed before recovery; restore refused.' );
+			}
 			$this->request( 'POST', $this->route( $kind ) . '/' . $id, array( 'content' => $previous ) );
 			$after = $this->record( $kind, $id );
 			if ( hash( 'sha256', $this->raw_content( $after ) ) !== hash( 'sha256', $previous ) ) {

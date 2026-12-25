@@ -140,7 +140,10 @@ $GLOBALS['gutenberg_contract_editable_ids'] = array( 71 );
 $dry = $adapter->replace( $replace, array( 'dry_run' => true ) );
 if ( $GLOBALS['gutenberg_contract_write_calls'] !== 0
 	|| $GLOBALS['gutenberg_contract_posts'][71]->post_content !== 'Original A'
-	|| ! isset( $dry['_current_fingerprint'] ) ) {
+	|| ! isset( $dry['_current_fingerprint'] )
+	|| 'gutenberg.replace' !== ( $dry['_rollback']['action'] ?? null )
+	|| 'Original A' !== ( $dry['_rollback']['payload']['content'] ?? null )
+	|| ! is_string( $dry['_rollback']['payload']['expected_restored_fingerprint'] ?? null ) ) {
 	throw new RuntimeException( 'Authorized Gutenberg dry run changed content.' );
 }
 $written = $adapter->replace( $replace, array( 'dry_run' => false ) );
@@ -298,10 +301,21 @@ foreach ( array( new WP_Error(), 0, false, 72, '71' ) as $provider_result ) {
 }
 unset( $GLOBALS['gutenberg_contract_provider_result'] );
 
-// A successful provider return is not proof of persisted content. Exercise
-// both silent no-op and transformed writes; never replay or overwrite them.
-foreach ( array( 'gutenberg_contract_ignore_write' => true, 'gutenberg_contract_transformed_content' => 'Provider changed content' ) as $mode => $value ) {
-	$GLOBALS[ $mode ] = $value;
+// A successful provider return is not proof of persisted content. A confirmed
+// write with a readback mismatch must attempt restoration and verify the original.
+foreach ( array(
+	'gutenberg_contract_ignore_write'       => array(
+		'value'   => true,
+		'message' => 'Gutenberg update failed; original block content was restored and independently verified.',
+		'content' => 'Original before mismatch',
+	),
+	'gutenberg_contract_transformed_content' => array(
+		'value'   => 'Provider changed content',
+		'message' => 'Gutenberg update outcome is unknown; original block content could not be independently verified.',
+		'content' => 'Provider changed content',
+	),
+) as $mode => $case ) {
+	$GLOBALS[ $mode ] = $case['value'];
 	try {
 		foreach ( array( 'replace' => $replace, 'patch' => $patch ) as $method => $payload ) {
 			$GLOBALS['gutenberg_contract_posts'][71]->post_content = 'Original before mismatch';
@@ -310,15 +324,14 @@ foreach ( array( 'gutenberg_contract_ignore_write' => true, 'gutenberg_contract_
 				$adapter->$method( $payload, array( 'dry_run' => false ) );
 				throw new RuntimeException( 'Unverified Gutenberg save was reported as successful.' );
 			} catch ( RuntimeException $error ) {
-				if ( 'WordPress Gutenberg content readback failed; inspect the current document before retrying.' !== $error->getMessage() ) {
+				if ( $case['message'] !== $error->getMessage() ) {
 					throw $error;
 				}
 			}
-			$expected = 'gutenberg_contract_ignore_write' === $mode ? 'Original before mismatch' : $value;
-			if ( $calls + 1 !== $GLOBALS['gutenberg_contract_write_calls']
-				|| $expected !== $GLOBALS['gutenberg_contract_posts'][71]->post_content
+			if ( $calls + 2 !== $GLOBALS['gutenberg_contract_write_calls']
+				|| $case['content'] !== $GLOBALS['gutenberg_contract_posts'][71]->post_content
 				|| 'Original B' !== $GLOBALS['gutenberg_contract_posts'][72]->post_content ) {
-				throw new RuntimeException( 'Unverified Gutenberg save retried, overwrote provider state or changed another post.' );
+				throw new RuntimeException( 'Gutenberg mismatch recovery did not attempt and verify its original-state restoration.' );
 			}
 		}
 	} finally {

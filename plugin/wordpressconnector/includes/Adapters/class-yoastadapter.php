@@ -144,11 +144,91 @@ final class YoastAdapter {
 	 */
 	public function update( array $payload, array $context ): array {
 		$post    = $this->post( $payload );
+		$post_id = (int) $post->ID;
+
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			if ( array_diff( array_keys( $payload ), array( 'id', 'fields', 'expected_after_fingerprint', 'expected_restored_fingerprint' ) ) ) {
+				throw new RuntimeException( 'Unexpected Yoast post rollback fields.' );
+			}
+			$before            = $this->snapshot( $post_id );
+			$expected_after    = $payload['expected_after_fingerprint'] ?? '';
+			$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
+			if ( ! is_string( $expected_after ) || ! hash_equals( Fingerprint::make( $before ), $expected_after ) ) {
+				throw new RuntimeException( 'Yoast post metadata changed since write.' );
+			}
+			if ( null !== $expected_restored && ! is_string( $expected_restored ) ) {
+				throw new RuntimeException( 'Invalid Yoast post original-state fingerprint.' );
+			}
+			$previous = $payload['fields'] ?? null;
+			if ( ! is_array( $previous ) || ! $previous || array_diff( array_keys( $previous ), array_keys( self::FIELDS ) ) ) {
+				throw new RuntimeException( 'Invalid Yoast post rollback fields.' );
+			}
+			foreach ( $previous as $field => $value ) {
+				if ( null !== $value && ! is_scalar( $value ) ) {
+					throw new RuntimeException( 'Yoast rollback field values must be scalar or null.' );
+				}
+			}
+			if ( ! empty( $context['dry_run'] ) ) {
+				return array(
+					'would_restore'        => array_keys( $previous ),
+					'_current_fingerprint' => Fingerprint::make( $before ),
+				);
+			}
+			try {
+				foreach ( $previous as $field => $value ) {
+					$meta_key = self::FIELDS[ $field ];
+					if ( null === $value || '' === (string) $value ) {
+						delete_post_meta( $post_id, $meta_key );
+					} else {
+						update_post_meta( $post_id, $meta_key, $this->sanitize_field( (string) $field, $value ) );
+					}
+				}
+				clean_post_cache( $post_id );
+				$restored = $this->snapshot( $post_id );
+				if ( is_string( $expected_restored ) && ! hash_equals( $expected_restored, Fingerprint::make( $restored ) ) ) {
+					throw new RuntimeException( 'Yoast post rollback fingerprint mismatch.' );
+				}
+				foreach ( $previous as $field => $value ) {
+					$expected = null === $value || '' === (string) $value ? null : $this->sanitize_field( (string) $field, $value );
+					if ( $restored[ $field ] !== $expected ) {
+						throw new RuntimeException( 'Yoast post rollback readback mismatch.' );
+					}
+				}
+			} catch ( \Throwable $restore_error ) {
+				try {
+					foreach ( $before as $field => $value ) {
+						$meta_key = self::FIELDS[ $field ];
+						if ( null === $value ) {
+							delete_post_meta( $post_id, $meta_key );
+						} else {
+							update_post_meta( $post_id, $meta_key, $value );
+						}
+					}
+					clean_post_cache( $post_id );
+					$recovered = $this->snapshot( $post_id );
+					if ( ! hash_equals( $expected_after, Fingerprint::make( $recovered ) ) ) {
+						throw new RuntimeException( 'Yoast post rollback compensation fingerprint mismatch.' );
+					}
+				} catch ( \Throwable $compensation_error ) {
+					throw new RuntimeException( 'Yoast post rollback outcome is unknown; manual reconciliation is required.' );
+				}
+				throw new RuntimeException( 'Yoast post rollback failed; updated metadata restored and independently verified.' );
+			}
+			return array(
+				'restored'          => true,
+				'readback_verified' => true,
+				'fingerprint'       => Fingerprint::make( $restored ),
+				'fields'            => array_keys( $previous ),
+			);
+		}
+
+		if ( array_diff( array_keys( $payload ), array( 'id', 'fields' ) ) ) {
+			throw new RuntimeException( 'yoast.update accepts only id and fields.' );
+		}
 		$updates = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : array();
 		if ( ! $updates ) {
 			throw new RuntimeException( 'yoast.update requires payload.fields.' );
 		}
-
 		foreach ( $updates as $field => $value ) {
 			if ( ! isset( self::FIELDS[ $field ] ) ) {
 				throw new RuntimeException( 'Unsupported Yoast field.' );
@@ -157,51 +237,72 @@ final class YoastAdapter {
 				throw new RuntimeException( 'Yoast field values must be scalar or null.' );
 			}
 		}
-
-		$before = $this->snapshot( (int) $post->ID );
-		$after  = $before;
+		$before      = $this->snapshot( $post_id );
+		$before_hash = Fingerprint::make( $before );
+		$after       = $before;
 		foreach ( $updates as $field => $value ) {
-			$after[ $field ] = null === $value ? null : $this->sanitize_field( (string) $field, $value );
+			$after[ $field ] = null === $value || '' === (string) $value ? null : $this->sanitize_field( (string) $field, $value );
 		}
-
-		$result = array(
-			'post_id'              => (int) $post->ID,
+		$rollback_fields = array_intersect_key( $before, $updates );
+		$result          = array(
+			'post_id'              => $post_id,
 			'before'               => $before,
 			'after'                => $after,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_current_fingerprint' => $before_hash,
+			'_rollback'            => array(
+				'action'  => 'yoast.update',
+				'payload' => array(
+					'id'                            => $post_id,
+					'fields'                        => $rollback_fields,
+					'expected_after_fingerprint'    => Fingerprint::make( $after ),
+					'expected_restored_fingerprint' => $before_hash,
+				),
+			),
 		);
-
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
-
-		foreach ( $updates as $field => $value ) {
-			$meta_key = self::FIELDS[ $field ];
-			if ( null === $value || '' === (string) $value ) {
-				delete_post_meta( (int) $post->ID, $meta_key );
-			} else {
-				update_post_meta( (int) $post->ID, $meta_key, $this->sanitize_field( (string) $field, $value ) );
-			}
+		if ( $before === $after ) {
+			$result['no_change']         = true;
+			$result['readback_verified'] = true;
+			return $result;
 		}
-
-		clean_post_cache( (int) $post->ID );
-		$readback = $this->snapshot( (int) $post->ID );
-		foreach ( $updates as $field => $value ) {
-			$expected = null === $value || '' === (string) $value ? null : $this->sanitize_field( (string) $field, $value );
-			if ( $readback[ $field ] !== $expected ) {
-				throw new RuntimeException( 'Yoast readback verification failed for field: ' . esc_html( (string) $field ) );
+		try {
+			foreach ( $updates as $field => $value ) {
+				$meta_key = self::FIELDS[ $field ];
+				if ( null === $value || '' === (string) $value ) {
+					delete_post_meta( $post_id, $meta_key );
+				} else {
+					update_post_meta( $post_id, $meta_key, $this->sanitize_field( (string) $field, $value ) );
+				}
 			}
+			clean_post_cache( $post_id );
+			$readback = $this->snapshot( $post_id );
+			if ( $readback !== $after ) {
+				throw new RuntimeException( 'Yoast post readback verification failed.' );
+			}
+		} catch ( \Throwable $write_error ) {
+			try {
+				foreach ( $before as $field => $value ) {
+					$meta_key = self::FIELDS[ $field ];
+					if ( null === $value ) {
+						delete_post_meta( $post_id, $meta_key );
+					} else {
+						update_post_meta( $post_id, $meta_key, $value );
+					}
+				}
+				clean_post_cache( $post_id );
+				$restored = $this->snapshot( $post_id );
+				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
+					throw new RuntimeException( 'Yoast post recovery fingerprint mismatch.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				throw new RuntimeException( 'Yoast post update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Yoast post update failed; original metadata restored and independently verified.' );
 		}
-
-		$result['after']     = $readback;
-		$result['_rollback'] = array(
-			'action'  => 'yoast.update',
-			'payload' => array(
-				'id'     => (int) $post->ID,
-				'fields' => $before,
-			),
-		);
-
+		$result['after']             = $readback;
+		$result['readback_verified'] = true;
 		return $result;
 	}
 

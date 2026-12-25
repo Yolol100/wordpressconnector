@@ -182,7 +182,7 @@ namespace {
 	check_enrollment( ! isset( $GLOBALS['fixture_actions']['admin_menu'] ) && isset( $GLOBALS['fixture_actions']['admin_init'], $GLOBALS['fixture_actions']['load-settings_page_wordpressconnector'] ), 'Canonical settings integration without second menu' );
 	check_enrollment( Admin::available(), 'Owner-only connection panel available' );
 	$screen = admin_page();
-	check_enrollment( false !== strpos( $screen, 'Verbinden met Webactueel' ) && false === strpos( $screen, '<textarea' ) && false === get_option( Client::KEY_OPTION, false ), 'Single connection action, view performs no writes' );
+	check_enrollment( 1 === substr_count( $screen, 'Verbind met ChatGPT' ) && false === strpos( $screen, '<textarea' ) && false === get_option( Client::KEY_OPTION, false ), 'Single connection action, view performs no writes' );
 	check_enrollment( Client::prepare_keys( $public_key ), 'Prepare and read back independent encrypted local keys' );
 	list( $managed_site, $managed_server ) = Client::configured_keys();
 	check_enrollment( 64 === strlen( $managed_site ) && $managed_server === $server && $managed_site !== $site_secret, 'Site key generated locally and independently' );

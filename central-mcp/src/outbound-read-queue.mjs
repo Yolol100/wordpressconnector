@@ -18,7 +18,7 @@ const OUTBOUND_RESULT_TTL=300;
 const receipt = `EXISTS(SELECT 1 FROM outbound_read_receipts n
  WHERE n.binding_id=outbound_read_jobs.binding_id AND n.nonce=? AND n.attempt=?)`;
 
-export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPublicKey}) {
+export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPublicKey, wakeOrigin=null}) {
   if (typeof db?.prepare!=='function' || typeof db?.batch!=='function' || jobKey?.type!=='private' ||
       jobKey.algorithm?.name!=='Ed25519' || !jobKey.usages.includes('sign') ||
       resultKey?.type!=='secret' || resultKey.extractable!==false || resultKey.algorithm?.name!=='AES-GCM' || resultKey.algorithm.length!==256 ||
@@ -70,6 +70,7 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
     },
     async poll(binding,body,signature) {
       const {scope,m}=await bindingForPoll(binding,'poll',body,signature);
+      if(m.wake_job!==undefined&&scope.site!==wakeOrigin)throw unavailable();
       const t=time(),attempt=id(),lease=id();
       // A signed poll timestamp is a monotonic, durable per-binding replay
       // barrier. One row is updated even when there is no job; no idle nonce
@@ -82,10 +83,10 @@ export function createOutboundReadQueue({db, jobKey, resultKey, now, serverPubli
         prune(binding,t),
         st('DELETE FROM outbound_read_jobs WHERE binding_id=? AND expires_at<=?',binding,t),
         st(`UPDATE outbound_read_jobs SET state='leased',lease=?,lease_until=MIN(expires_at,?)
-          WHERE binding_id=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?))
+          WHERE binding_id=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND (? IS NULL OR id=?)
           AND EXISTS(${current}) AND EXISTS(SELECT 1 FROM outbound_poll_clock c
             WHERE c.binding_id=outbound_read_jobs.binding_id AND c.attempt=?)
-          RETURNING id,lease_until`,lease,t+25,binding,t,t,attempt),
+          RETURNING id,lease_until`,lease,t+25,binding,t,t,m.wake_job??null,m.wake_job??null,attempt),
       ]);
       const row=res[3]?.results?.[0];
       if(!row)return null;

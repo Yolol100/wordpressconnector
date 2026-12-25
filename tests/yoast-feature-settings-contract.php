@@ -135,6 +135,12 @@ if ($preview['_current_fingerprint'] !== $before['fingerprint']
     || $GLOBALS['feature_opts']['wpseo']['keyword_analysis_active'] !== true) {
     throw new \RuntimeException('Yoast feature dry-run unexpectedly mutated site state.');
 }
+if (($preview['_rollback']['action'] ?? null) !== 'yoast.features.restore'
+    || ($preview['_rollback']['payload']['expected_after_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make($preview['after'])
+    || ($preview['_rollback']['payload']['expected_restored_fingerprint'] ?? null) !== $before['fingerprint']
+    || ($preview['_rollback']['payload']['fields'] ?? null) !== array_intersect_key($before['fields'], $noncritical['fields'])) {
+    throw new \RuntimeException('Yoast feature pre-write recovery snapshot is incomplete.');
+}
 $applied = $registry->execute('yoast.features.update', $noncritical, array('dry_run' => false));
 if ($GLOBALS['feature_opts']['wpseo']['keyword_analysis_active'] !== false
     || $GLOBALS['feature_opts']['wpseo']['semrush_tokens']['secret'] !== 'never-export-this-secret'
@@ -142,18 +148,29 @@ if ($GLOBALS['feature_opts']['wpseo']['keyword_analysis_active'] !== false
     || $GLOBALS['feature_opts']['wpseo']['integration_private_setting'] !== 'preserve') {
     throw new \RuntimeException('Yoast feature update affected another provider-owned option.');
 }
+if (true !== ($applied['readback_verified'] ?? false)) {
+    throw new \RuntimeException('Yoast feature update did not certify provider readback.');
+}
 $fail(static function () use ($registry, $applied): void {
     $registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array());
 }, 'rollback-only');
-$registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array('rollback_mode' => true));
-if ($registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
+$restored = $registry->execute('yoast.features.restore', $applied['_rollback']['payload'], array('rollback_mode' => true));
+if (true !== ($restored['readback_verified'] ?? false)
+    || $registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
     throw new \RuntimeException('Yoast feature rollback did not restore the initial state.');
 }
+
+$staleRollback = $applied['_rollback']['payload'];
+$staleRollback['expected_after_fingerprint'] = str_repeat('0', 64);
+$fail(static function () use ($registry, $staleRollback): void {
+    $registry->execute('yoast.features.restore', $staleRollback, array('rollback_mode' => true));
+}, 'changed since the original write');
 
 // Caller field order must not affect a verified rollback.
 $reversed = $registry->execute('yoast.features.update', array(
     'fields' => array('slack_sharing_enabled' => false, 'seo_analysis_enabled' => false),
 ), array('dry_run' => false));
+unset($reversed['_rollback']['payload']['expected_restored_fingerprint']);
 $registry->execute('yoast.features.restore', $reversed['_rollback']['payload'], array('rollback_mode' => true));
 if ($registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
     throw new \RuntimeException('Yoast feature rollback depends incorrectly on field order.');
@@ -211,7 +228,7 @@ $GLOBALS['simulate_feature_rejection'] = true;
 $schemaChange = array('fields' => array('schema_enabled' => false), 'risk_acknowledged' => true);
 $fail(static function () use ($registry, $schemaChange): void {
     $registry->execute('yoast.features.update', $schemaChange, array('dry_run' => false));
-}, 'readback mismatch; original options restored');
+}, 'Yoast feature update failed; original options restored and independently verified');
 if ($registry->execute('yoast.features.inspect', array())['fingerprint'] !== $before['fingerprint']) {
     throw new \RuntimeException('Yoast feature provider rejection left residual changes.');
 }

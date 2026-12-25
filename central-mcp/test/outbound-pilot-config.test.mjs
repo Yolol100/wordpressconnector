@@ -131,6 +131,16 @@ test('general management execution is default-off and pinned to one disposable s
   });
   assert.throws(()=>outboundManagement({...write,CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'},true,pilot),/requires the existing read and write transports/);
   assert.throws(()=>outboundManagement({...write,CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED:'false'},true,pilot),/requires the existing read and write transports/);
+  const retained={...write,CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://andrewbaeten.nl'};
+  assert.equal(outboundManagement(retained,true,pilot).additionalOrigins,'https://andrewbaeten.nl');
+  for(const patch of [
+    {CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://other.example.org'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://andrewbaeten.nl,https://other.example.org'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:'https://andrewbaeten.nl'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_PROFILE:'owner-v1'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'}
+  ])assert.throws(()=>outboundManagement({...retained,...patch},true,pilot),/already approved exact/);
+  assert.throws(()=>outboundManagement(retained,false,pilot),/already approved exact/);
 });
 
 test('production management requires a separate exact origin pin and preserves default denial',()=>{

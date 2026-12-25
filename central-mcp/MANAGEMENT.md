@@ -24,6 +24,15 @@ environment label as a substitute for consent. The central service still
 requires the approved deployment profile and real staging acceptance before
 any write enablement.
 
+The read-only `wordpress_sites_list` output deliberately reports
+`access: read` for site identity enrollment, even while the separate central
+site write grant is active. It neither grants nor denies management access.
+Inspect the exact site's authenticated owner management screen to determine
+its central write-grant status, then use the supported action's management
+preview to check current OAuth, native authorization and rollback eligibility.
+No write is authorized by either the list or the preview alone.
+
+
 Reuse the existing signed outbound connection, Registry, Runner, native
 adapters and durable management intent/recovery machinery. Keep the existing
 read-only protocol and scope unchanged; management needs a separately
@@ -593,6 +602,13 @@ The request flow is:
 
 1. `wordpress_management_<domain>_preview` creates a short-lived,
    encrypted preview intent. It does not write WordPress data.
+   Only one queued/dispatched preview is allowed per origin. If the exact
+   current principal also has all original action scopes and the same active
+   grant, a conflicting preview returns `preview_already_pending` with the
+   existing request/job identifiers. The new request was not queued. Collect
+   that original job; do not retry or remove the unique queue guard.
+   Cross-domain, cross-principal and insufficient-scope failures disclose no
+   pending job identifiers.
 2. The existing cron poll claims one queued intent with a signed, one-use
    lease and calls `connector.batch` through Runner under the approved
    WordPress owner.
@@ -662,6 +678,41 @@ guards are unchanged. Only opt in after measuring site and account capacity;
 do not accelerate the fleet indiscriminately. An external system scheduler
 must invoke due WordPress cron events at the appropriate cadence. This setting
 does not promise immediate execution or bypass a required preview/approval.
+
+### On-demand staging candidate (default off)
+
+A queued request without wake enabled still waits for native WordPress cron.
+A quiet staging site can delay the next due event. Shortening that interval
+is not an on-demand transport.
+
+The staging candidate adds an opt-in, signed wake at the existing WordPress
+REST namespace. The central service sends it only after a committed exact
+queued job, to the fixed independently enrolled origin
+`https://test.vroomrijscholen.nl`, with no redirects. The envelope contains
+only the current binding, audience, purpose, nonce, timestamp and queued ID.
+The PHP endpoint verifies the pinned Ed25519 signature, exact origin,
+current local consent, expiry and atomic replay reservation; it requests the
+exact native signed poll, with no caller-provided action or payload. A
+permitted stale-grant refresh sends only the existing local announcement;
+it cannot claim a job or grant writes. The signed poll restricts its lease
+to the requested existing job. All existing scopes, grants, preview,
+fingerprint, lease, unknown-write and recovery checks remain authoritative.
+The wake's 204 means only that the signal was accepted; collect the original
+job by ID. A failed signal does not undo enqueue or authorize a retry.
+WordPress cron remains a recovery mechanism. The file canary retains its
+separate local approval and scheduled path.
+
+Enable only after explicit staging review: central resource build
+`CENTRAL_OUTBOUND_WAKE_ENABLED=true` on the exact isolated staging execution
+profile; on the exact staging installation define
+`WPCONNECTOR_OUTBOUND_WAKE_ENABLED` to boolean true. Default off on both
+sides; production and every other origin are denied even if opted in.
+No app scope, credential, site grant or WordPress action is added.
+The candidate has local signed-envelope, exact-target, replay, false-ack,
+stale-grant refresh and no-cron Runner contracts. A live staging acceptance
+still requires a reviewed matching plugin/Worker installation and proof
+of immediate read, preview, authorized apply and independently verified
+rollback. Candidate code and green tests alone do not mean live activation.
 
 ### Migration and default-off staging configuration
 
@@ -748,3 +799,30 @@ records, epochs or expiry. Native
 action implementations remain unchanged and descriptor, owner, capability and
 policy checks still apply. Unreviewed version transitions fail closed. Failed announcement does not undo the local grant; ordinary cron
 continues under the existing approved profile.
+
+### Existing shared staging compatibility (version 28)
+
+The existing deployed staging resource also serves the individually enrolled
+`https://andrewbaeten.nl` via the explicitly configured additional origin.
+A candidate replacement must not silently drop that existing site or change
+its independently approved write authorization. The compatibility profile
+accepts only the exact prior value `CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS=https://andrewbaeten.nl`
+with the existing exact Vroom staging primary, no production pin and no
+owner-v1 profile. Both Worker configs retain this existing value only when
+explicitly provided. No other origin, list, wildcard, credential or scope is
+enabled. The additional site's legacy direct-write route remains denied.
+Generic management writes to that site still require the exact existing
+`manual_write_binding_epoch = binding_id || ':' || epoch` at preview/apply,
+dispatch, native result, rollback and explicit central owner approval.
+Revocation clears that pin. No automatic grant is created by refresh or wake.
+
+The optional schema file `schema-outbound-management-manual-consent.sql` is
+for an isolated registry where the column is proven absent; the current shared
+registry already contains it. Never reapply it to that registry. Both sites are
+tested in one disposable registry, including wrong-job denial, stable
+additional-site manual grant and the Vroom-only wake path. The live shared
+Worker version and its additional site's actual grant remain untouched by
+the candidate code. Shared Worker activation still requires separate owner
+authorization and version-pinned rollback, because the existing additional
+site is a production website. The new wake remains off by default, and cannot
+signal the additional site even when the shared compatibility flag is enabled.

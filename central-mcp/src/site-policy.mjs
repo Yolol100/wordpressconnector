@@ -102,6 +102,7 @@ export function listVisibleSites(actor, sites) {
     site_id: site.id,
     site_url: canonicalSiteOrigin(site.origin),
     label: typeof site.label === 'string' ? site.label.slice(0, 120) : '',
+    // Identity-read enrollment only; the separate management grant is not evaluated here.
     access: 'read',
   }));
 }

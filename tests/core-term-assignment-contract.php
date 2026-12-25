@@ -7,6 +7,7 @@ declare(strict_types=1);
 $GLOBALS['term_assign_reads'] = 0;
 $GLOBALS['term_assign_writes'] = 0;
 $GLOBALS['term_assign_last_write'] = null;
+$GLOBALS['term_assign_state'] = array(12);
 
 function sanitize_key($value): string { return strtolower((string) $value); }
 function taxonomy_exists($taxonomy): bool { return 'category' === $taxonomy; }
@@ -18,12 +19,24 @@ function wp_get_object_terms($object_id, $taxonomy, $args) {
     if (101 !== $object_id || 'category' !== $taxonomy || ($args['fields'] ?? '') !== 'ids') {
         throw new RuntimeException('Taxonomy lookup used the wrong object or arguments.');
     }
-    return array(12);
+    if ('preflight_drift' === ($GLOBALS['term_provider_failure'] ?? '') && 0 === $GLOBALS['term_assign_reads'] % 2) {
+        return array(99);
+    }
+    return $GLOBALS['term_assign_state'];
 }
 function wp_set_object_terms($object_id, $term_ids, $taxonomy, $append) {
     ++$GLOBALS['term_assign_writes'];
     if ('write' === ($GLOBALS['term_provider_failure'] ?? '')) { return new WP_Error(); }
+    if ('partial' === ($GLOBALS['term_provider_failure'] ?? '')) {
+        $GLOBALS['term_assign_state'] = array(13);
+        return new WP_Error();
+    }
     $GLOBALS['term_assign_last_write'] = array($object_id, $term_ids, $taxonomy, $append);
+    if ('dropped' !== ($GLOBALS['term_provider_failure'] ?? '')) {
+        $GLOBALS['term_assign_state'] = $append
+            ? array_values(array_unique(array_merge($GLOBALS['term_assign_state'], $term_ids)))
+            : array_reverse($term_ids);
+    }
     return $term_ids;
 }
 $root = dirname(__DIR__);
@@ -43,6 +56,7 @@ if (($preview['before'] ?? null) !== array(12)
 $written = $adapter->termAssign($good, array('dry_run' => false));
 if ($GLOBALS['term_assign_last_write'] !== array(101, array(12, 13), 'category', false)
     || $GLOBALS['term_assign_writes'] !== 1
+    || true !== ($written['readback_verified'] ?? false)
     || ($written['_rollback']['action'] ?? '') !== 'term.assign'
     || ($written['_rollback']['payload']['terms'] ?? null) !== array(12)) {
     throw new RuntimeException('Valid taxonomy assignment or rollback changed.');
@@ -105,6 +119,59 @@ foreach (array('read'=>'WordPress term assignment lookup failed.', 'write'=>'Wor
     if (!$rejected || $before !== $GLOBALS['term_assign_last_write'] || ('read' === $mode && $writes !== $GLOBALS['term_assign_writes'])) {
         throw new LogicException('Term assignment provider failure was not safely rejected.');
     }
+}
+unset($GLOBALS['term_provider_failure']);
+$rollback = $written['_rollback']['payload'];
+$GLOBALS['term_assign_state'] = array(14);
+$writes = $GLOBALS['term_assign_writes'];
+try {
+    $adapter->termAssign($rollback, array('rollback_mode'=>true));
+    throw new LogicException('A stale term restore was accepted.');
+} catch (RuntimeException $error) {
+    if ('WordPress term assignment rollback state changed.' !== $error->getMessage()) { throw $error; }
+}
+if ($writes !== $GLOBALS['term_assign_writes'] || array(14) !== $GLOBALS['term_assign_state']) {
+    throw new LogicException('The stale restore changed a newer assignment.');
+}
+$GLOBALS['term_assign_state'] = array(12, 13);
+$restored = $adapter->termAssign($rollback, array('rollback_mode'=>true));
+if (true !== ($restored['readback_verified'] ?? false) || array(12) !== $GLOBALS['term_assign_state']) {
+    throw new LogicException('Exact original term assignment was not independently restored.');
+}
+$GLOBALS['term_assign_reads'] = 0;
+$GLOBALS['term_provider_failure'] = 'preflight_drift';
+$writes = $GLOBALS['term_assign_writes'];
+try {
+    $adapter->termAssign($good, array('dry_run'=>false));
+    throw new LogicException('Preflight did not reject a drifted term set.');
+} catch (RuntimeException $error) {
+    if ('WordPress term assignment preflight state changed.' !== $error->getMessage()) { throw $error; }
+}
+if ($writes !== $GLOBALS['term_assign_writes']) {
+    throw new LogicException('Stale term preflight reached the write provider.');
+}
+$GLOBALS['term_provider_failure'] = 'dropped';
+try {
+    $adapter->termAssign($good, array('dry_run'=>false));
+    throw new LogicException('A dropped provider write was certified.');
+} catch (RuntimeException $error) {
+    if ('WordPress term assignment outcome is unknown; persisted terms could not be independently verified.' !== $error->getMessage()) { throw $error; }
+}
+if (array(12) !== $GLOBALS['term_assign_state']) {
+    throw new LogicException('The failed term write modified fixture state.');
+}
+unset($GLOBALS['term_provider_failure']);
+
+
+$GLOBALS['term_provider_failure'] = 'partial';
+try {
+    $adapter->termAssign($good, array('dry_run'=>false));
+    throw new LogicException('A provider failure after a partial write was certified.');
+} catch (RuntimeException $error) {
+    if ('WordPress term assignment outcome is unknown; persisted terms could not be independently verified.' !== $error->getMessage()) { throw $error; }
+}
+if (array(13) !== $GLOBALS['term_assign_state']) {
+    throw new LogicException('Unknown assignment state triggered undocumented blind recovery.');
 }
 unset($GLOBALS['term_provider_failure']);
 echo "Core taxonomy assignment strict-ID, provider result and rollback contract OK\n";

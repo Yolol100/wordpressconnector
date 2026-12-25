@@ -10,6 +10,10 @@ export default defineConfig(({ mode, isPreview }) => {
   const pilot = outboundPilot(process.env,staging,productionRegistry,vpc);
   const management = outboundManagement(process.env,staging,pilot);
   const fileCanary = outboundFileCanary(process.env,staging,pilot);
+  const wake = process.env.CENTRAL_OUTBOUND_WAKE_ENABLED ?? 'false';
+  if (!['true','false'].includes(wake) || (wake==='true'&&(!staging||!pilot||!management.executionRead||
+      management.executionOrigin!=='https://test.vroomrijscholen.nl'||management.productionOrigin!==undefined)))
+    throw new Error('Outbound wake requires the exact isolated staging execution profile');
   return {
   worker: {
     name: staging ? STAGING.resourceName : "webactueel-central-mcp",
@@ -47,9 +51,11 @@ export default defineConfig(({ mode, isPreview }) => {
         OUTBOUND_READ_JOB_SIGNER:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.signer}),
         OUTBOUND_READ_RESULT_KEY:bindings.secretsStoreSecret({storeId:pilot.store,secretName:pilot.result}),
       }:{}),
+      ...(wake==='true'?{OUTBOUND_WAKE_ENABLED:bindings.text('1')}:{}),
       ...(management.read?{OUTBOUND_MANAGEMENT_READ_ENABLED:bindings.text('1')}:{}),
       ...(management.write?{OUTBOUND_MANAGEMENT_WRITE_ENABLED:bindings.text('1')}:{}),
       ...(management.executionRead?{OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:bindings.text('1'),OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:bindings.text(management.executionOrigin)}:{}),
+      ...(management.additionalOrigins?{OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:bindings.text(management.additionalOrigins)}:{}),
       ...(management.productionOrigin?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:bindings.text(management.productionOrigin)}:{}),
       ...(management.executionWrite?{OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:bindings.text('1')}:{}),
       ...(fileCanary.enabled?{OUTBOUND_FILE_CANARY_ENABLED:bindings.text('1'),OUTBOUND_FILE_CANARY_ORIGIN:bindings.text(fileCanary.origins),OUTBOUND_FILE_CANARY_SUCCESSOR_ENABLED:bindings.text(fileCanary.successor?'1':'0')}:{}),
@@ -64,6 +70,7 @@ export default defineConfig(({ mode, isPreview }) => {
         SITE_PRIVATE_VAULT_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.vault}),
         SITE_PRIVATE_EGRESS_KEY:bindings.secretsStoreSecret({storeId:vpc.storeId,secretName:vpc.egress}),
       }:{}),
+      ...(management.profile?{OUTBOUND_MANAGEMENT_PROFILE:bindings.text(management.profile)}:{}),
       DEPLOYMENT_MODE: bindings.text(staging ? 'staging' : 'production'),
       AUTH_SERVER_URL: bindings.text(staging ? STAGING.issuer : PRODUCTION.issuer),
       MCP_SERVER_URL: bindings.text(staging ? STAGING.resource : PRODUCTION.resource),

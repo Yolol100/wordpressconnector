@@ -151,3 +151,25 @@ export function managementExecutionOriginAllowed(origin, productionOrigin) {
       ![STAGING.issuer,PRODUCTION.issuer,new URL(STAGING.resource).origin,new URL(PRODUCTION.resource).origin].includes(productionOrigin);
   } catch {return false;}
 }
+
+// Compatibility for the already enrolled second site in the shared staging
+// resource version 28. This is NOT a general additional-origin list.
+// It is disabled by default and preserves only the previous explicit opt-in.
+export const EXISTING_SHARED_STAGING_ORIGIN='https://andrewbaeten.nl';
+export function managementExecutionTargets(env){
+  const primary=env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
+  const production=env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
+  if(!managementExecutionOriginAllowed(primary,production))return null;
+  const extra=env.OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS;
+  if(extra===undefined)return {primary,additional:[]};
+  if(env.DEPLOYMENT_MODE!=='staging'||env.OUTBOUND_MANAGEMENT_PROFILE!==undefined||
+    primary!=='https://test.vroomrijscholen.nl'||production!==undefined||extra!==EXISTING_SHARED_STAGING_ORIGIN)return null;
+  return {primary,additional:[extra]};
+}
+export function managementExecutionTargetAllowed(env,origin){
+  const targets=managementExecutionTargets(env);
+  return targets!==null&&(targets.primary===origin||targets.additional.includes(origin));
+}
+export function managementExplicitApprovalRequired(env,origin){
+  return managementExecutionTargets(env)?.additional.includes(origin)===true;
+}

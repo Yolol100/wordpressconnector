@@ -1,3 +1,4 @@
+import {previewManagementOwnerGrant,confirmManagementOwnerGrant} from '../src/outbound-management-owner-grant.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -207,11 +208,14 @@ test('optional inventory OAuth scope is default-off, exact existing app client o
  assert.throws(()=>directTitleOAuthPolicy({...env,OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:request.clientId},base));
 });
 
-for(const production of [false,true])test('signed generic execution binds confirmation, real preview receipt, kill switch and unknown-write guard ('+(production?'production opt-in':'staging')+')',async t=>{
- const origin=production?'https://owner-production.example.org':'https://test.vroomrijscholen.nl';
+for(const profile of ['staging','production opt-in','existing secondary'])test('signed generic execution binds confirmation, real preview receipt, kill switch and unknown-write guard ('+profile+')',async t=>{
+ const production=profile==='production opt-in',legacy=profile==='existing secondary';
+ const siteId=legacy?'site-'+ '9'.repeat(32):'site-fixture';
+ const origin=production?'https://owner-production.example.org':legacy?'https://andrewbaeten.nl':'https://test.vroomrijscholen.nl';
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
  for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
   db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ if(legacy)db.exec(readFileSync(new URL('../schema-outbound-management-manual-consent.sql',import.meta.url),'utf8'));
  const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
  const registry={
   prepare(sql){return {bind(...args){return {
@@ -229,8 +233,9 @@ for(const production of [false,true])test('signed generic execution binds confir
  const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
   REGISTRY:registry,OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
   OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',
-  ...(production?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin}:{}),
-  OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin,OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
+  ...(production?{OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:origin}:{OUTBOUND_WAKE_ENABLED:'1'}),
+  ...(legacy?{OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:origin,OUTBOUND_FIRST_TENANT:STAGING.tenant,OUTBOUND_FIRST_OWNER:subject}:{}),
+  OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:legacy?'https://test.vroomrijscholen.nl':origin,OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
   OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},OUTBOUND_READ_RESULT_KEY:{get:async()=>cipher}};
  run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",siteId,STAGING.tenant,origin);
  run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",siteId,STAGING.tenant,subject);
@@ -248,7 +253,7 @@ for(const production of [false,true])test('signed generic execution binds confir
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
  const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
- const actions=['connector.actions','connector.batch','post.update','user.list','site.identity.update','yoast.snippet.update'];
+ const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update'];
  const pollNow=()=>sendPromise(poll(epoch,actions));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
@@ -261,6 +266,10 @@ for(const production of [false,true])test('signed generic execution binds confir
  await assert.rejects(call('users',sensitive,'preview',sensitiveInput));
  assert.equal(get('SELECT count(*) AS n FROM outbound_management_execution_jobs').n,0);
  const sp=await call('users',sensitive,'preview',{...sensitiveInput,confirm:true});
+ // A token with the same domain scope but without the original sensitive scope
+ // may not discover the ID or state of the outstanding sensitive preview.
+ const ordinaryUsers=[{action:'role.list',payload:{}}];
+ await assert.rejects(call('users',ordinaryUsers,'preview',{request_id:'fixture-no-sensitive-002',operations:ordinaryUsers}));
  const queuedScope=await call('users',sensitive,'preview',{request_id:sensitiveInput.request_id,job_id:sp.job_id},baseActor);
  assert.equal(queuedScope.isError,true);
  await assert.rejects(call('users',sensitive,'preview',{request_id:'different-request-001',job_id:sp.job_id}));
@@ -280,9 +289,26 @@ for(const production of [false,true])test('signed generic execution binds confir
  run('UPDATE outbound_management_execution_jobs SET expires_at=? WHERE id=?',stamp()-1,stale.job_id);
  const preview=await read('fixture-preview-001');
  assert.equal(row(stale.job_id).state,'cancelled');
- const signedPreview=await pollNow();
+ const pending=await read('fixture-preview-pending-002');
+ assert.deepEqual(pending,{site_id:siteId,domain:'content',request_id:'fixture-preview-pending-002',status:'preview_already_pending',executed:false,existing_request_id:'fixture-preview-001',existing_job_id:preview.job_id,existing_status:'queued'});
+ assert.equal(get("SELECT count(*) AS n FROM outbound_management_execution_jobs WHERE request_id='fixture-preview-pending-002'").n,0);
+ // A different domain cannot use a duplicate enqueue to discover the active request.
+ await assert.rejects(call('settings',[{action:'site.identity.update',payload:{fields:{blogdescription:'test'}}}],'preview',{request_id:'fixture-preview-other-003',operations:[{action:'site.identity.update',payload:{fields:{blogdescription:'test'}}}]}));
+ // An exact wake must not claim a different queued inventory or preview.
+ const wakePoll=job=>sendPromise(signed('poll',{epoch,consent_exp:exp,actions,wake_job:job}));
+ let waitingInventory=null;
+ if(production||legacy){
+  assert.equal((await wakePoll(preview.job_id)).status,403);
+ }else{
+  waitingInventory=await managementReadTool(env,scoped('content',ops,'preview'),origin,'connector.actions');
+  assert.equal((await wakePoll('0'.repeat(32))).status,204);
+  assert.equal(row(preview.job_id).state,'queued');
+  assert.equal(get('SELECT state FROM outbound_management_read_jobs WHERE id=?',waitingInventory.job_id).state,'queued');
+ }
+ const signedPreview=await (production||legacy?pollNow():wakePoll(preview.job_id));
  assert.equal(signedPreview.status,200);
  const previewBody=await signedPreview.text(),pj=JSON.parse(previewBody);
+ if(waitingInventory)assert.equal(get('SELECT state FROM outbound_management_read_jobs WHERE id=?',waitingInventory.job_id).state,'queued');
  assert.ok(Buffer.byteLength(previewBody)>2048);
  assert.ok(await crypto.subtle.verify('Ed25519',signer.publicKey,Buffer.from(signedPreview.headers.get('x-wp-read-signature'),'base64url'),new TextEncoder().encode(domain+'\njob\n'+previewBody)));
  assert.equal(pj.job,preview.job_id);assert.equal(pj.confirm,false);
@@ -290,6 +316,15 @@ for(const production of [false,true])test('signed generic execution binds confir
  const previewItem={action:'post.update',mutation:true,expected_fingerprint:fingerprint,recovery_supported:true,readback_verified:false,result:{}};
  assert.equal((await receipt(pj,native(pj,[previewItem]))).status,204);
  assert.equal(row(preview.job_id).state,'ready');assert.equal(row(preview.job_id).receipt,null);
+ if(waitingInventory){
+  const inventoryLease=await wakePoll(waitingInventory.job_id);
+  assert.equal(inventoryLease.status,200);
+  const inventoryJob=await inventoryLease.json();
+  assert.equal(inventoryJob.job,waitingInventory.job_id);
+  assert.equal((await receipt(inventoryJob,{items:[]})).status,204);
+  const inventoryResult=await managementReadTool(env,scoped('content',ops,'preview'),origin,'connector.actions',waitingInventory.job_id);
+  assert.equal(inventoryResult.status,'complete');
+ }
  assert.ok(row(preview.job_id).expires_at>clock+300);
  assert.ok(row(preview.job_id).expires_at<=clock+900);
  clock+=301; // Approval remains possible after the former five-minute result window.
@@ -298,6 +333,18 @@ for(const production of [false,true])test('signed generic execution binds confir
  assert.equal(row(sp.job_id).state,'cancelled');
  assert.equal(row(sp.job_id).result_ciphertext,null);
  const applyInput={request_id:'fixture-preview-001',preview_id:preview.job_id,confirm:true};
+ if(legacy){
+  // The existing additional site's raw write bit must never suffice.
+  await assert.rejects(call('content',ops,'apply',applyInput));
+  run('UPDATE central_site_grants SET manual_write_binding_epoch=? WHERE site_id=?',binding+':'+epoch2,siteId);
+  await assert.rejects(call('content',ops,'apply',applyInput));
+  // Only explicit, exact binding/epoch consent from the existing owner flow restores eligibility.
+  const current=await previewManagementOwnerGrant(env,baseActor,origin);
+  assert.equal(current.write_granted,false);
+  const granted=await confirmManagementOwnerGrant(env,baseActor,origin,current);
+  assert.equal(granted.write_granted,true);
+  assert.equal(get('SELECT manual_write_binding_epoch AS pin FROM central_site_grants WHERE site_id=?',siteId).pin,binding+':'+epoch);
+ }
  if(production){
   delete env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
   await assert.rejects(call('content',ops,'apply',applyInput));
@@ -322,6 +369,12 @@ for(const production of [false,true])test('signed generic execution binds confir
  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='0';
  assert.equal((await pollNow()).status,204);assert.equal(row(apply.job_id).state,'queued');
  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='1';
+ if(legacy){
+  run('UPDATE central_site_grants SET manual_write_binding_epoch=NULL WHERE site_id=?',siteId);
+  assert.equal((await pollNow()).status,204);
+  assert.equal(row(apply.job_id).state,'queued');
+  run('UPDATE central_site_grants SET manual_write_binding_epoch=? WHERE site_id=?',binding+':'+epoch,siteId);
+ }
  const previewExpiry=row(preview.job_id).expires_at;
  clock+=900; // WordPress's actual scheduled poll interval.
  assert.ok(clock>previewExpiry);
@@ -421,4 +474,37 @@ for(const production of [false,true])test('signed generic execution binds confir
  const thirdDispatch=await pollNow();assert.equal(thirdDispatch.status,200);
  const tj=await thirdDispatch.json();assert.equal((await receipt(tj,native(tj,[previewItem]))).status,204);
  await assert.rejects(call('content',ops,'apply',{request_id:'fixture-preview-003',preview_id:third.job_id,confirm:true}));
+ if(legacy){
+  // Exercise both exact origins in one registry. The staging wake must neither
+  // select the secondary queue nor alter the existing secondary consent.
+  const pOrigin='https://test.vroomrijscholen.nl',pSite='site-'+ '8'.repeat(32),pBinding='7'.repeat(32);
+  const pKeys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const pPublic=(await crypto.subtle.exportKey('jwk',pKeys.publicKey)).x;
+  run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",pSite,STAGING.tenant,pOrigin);
+  run("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)",pSite,STAGING.tenant,subject);
+  run("INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)",'6'.repeat(32),STAGING.tenant,pOrigin,pPublic);
+  run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',pBinding,STAGING.tenant,pSite,subject,pOrigin,pPublic);
+  const pSend=async(kind,fields)=>{
+   const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:pOrigin,grant:pBinding,nonce:(++next).toString(16).padStart(32,'0'),ts:++clock,epoch:epoch2,...fields});
+   const sig=Buffer.from(await crypto.subtle.sign('Ed25519',pKeys.privateKey,new TextEncoder().encode(domain+'\n'+kind+'\n'+body))).toString('base64url');
+   return handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':pBinding,'x-wp-read-signature':sig},body}),env);
+  };
+  const before=get('SELECT write_granted,manual_write_binding_epoch FROM central_site_grants WHERE site_id=?',siteId);
+  assert.equal((await pSend('announce',{consent_exp:clock+3600,actions})).status,204);
+  const p=await managementExecutionTool(env,scoped('content',ops,'preview'),'content',{site_url:pOrigin,request_id:'primary-preview-isolated-001',operations:ops},'preview');
+  assert.equal(p.status,'queued');
+  assert.equal((await wakePoll(p.job_id)).status,403);
+  assert.equal(row(p.job_id).state,'queued');
+  const granted=await pSend('poll',{consent_exp:clock+3600,actions,wake_job:p.job_id});
+  // Consent expiry must exactly match announcement; use the native exact configured value.
+  assert.equal(granted.status,403); // changed signed expiry denied, no accidental claim
+  assert.equal(row(p.job_id).state,'queued');
+  const pExpiry=get('SELECT expires_at FROM outbound_management_read_grants WHERE binding_id=? AND epoch=?',pBinding,epoch2).expires_at;
+  const actual=await pSend('poll',{consent_exp:pExpiry,actions,wake_job:p.job_id});
+  assert.equal(actual.status,200);
+  assert.equal((await actual.json()).job,p.job_id);
+  assert.deepEqual(get('SELECT write_granted,manual_write_binding_epoch FROM central_site_grants WHERE site_id=?',siteId),before);
+  assert.equal(get('SELECT write_granted FROM central_site_grants WHERE site_id=?',pSite).write_granted,0);
+  await assert.rejects(managementWriteTool(env,{...baseActor,scopes:['sites:read',MANAGEMENT_WRITE_SCOPE]},{site_url:origin,request_id:'legacy-direct-denied-001'}));
+ }
 });

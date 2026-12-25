@@ -16,6 +16,9 @@ namespace Webactueel\WordPressConnector\Security {
 		public static function origin(): string { return $GLOBALS['origin']; }
 		public static function current( $a, $b ): string { return $GLOBALS['read']; }
 	}
+	final class OutboundWake {
+		public static function register( callable $callback ): void { $GLOBALS['fixture_wake_callback'] = $callback; }
+	}
 	final class OutboundReadProtocol {
 		public static function audience(): string { return 'https://central.example.org'; }
 	}
@@ -188,6 +191,10 @@ namespace {
 		$pub = sodium_crypto_sign_publickey_from_secretkey( $GLOBALS['fixture_keys'][0] );
 		if ( ! sodium_crypto_sign_verify_detached( sodium_base642bin( $args['headers']['X-WP-Read-Signature'], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING ), $domain . "\n" . $kind . "\n" . $args['body'], $pub ) ) { throw new RuntimeException( 'Wrong local signature' ); }
 		$GLOBALS['fixture_messages'][] = $p + array( 'kind' => $kind );
+		if ( 'connect' === $kind ) {
+			$receipt = $GLOBALS['fixture_grant_receipt'] ?? $p['grant'] . '.' . $p['epoch'];
+			return array( 'code' => 204, 'headers' => array( 'x-wp-grant' => $receipt ) );
+		}
 		if ( 'poll' !== $kind ) { return array( 'code' => 'revoke' === $kind ? ( $GLOBALS['fixture_revoke_code'] ?? 204 ) : 204 ); }
 		$job = array( 'aud' => $p['aud'], 'site' => $p['site'], 'grant' => $p['grant'], 'nonce' => $p['nonce'], 'epoch' => $p['epoch'], 'job' => str_repeat( 'e', 32 ), 'lease' => str_repeat( 'f', 32 ), 'exp' => time() + 25, 'action' => $GLOBALS['fixture_action'] );
 		if ( 'wrong_nonce' === $GLOBALS['fixture_mode'] ) { $job['nonce'] = str_repeat( '1', 32 ); }
@@ -230,6 +237,19 @@ namespace {
 	ManagementRead::tick( $registry, $runner );
 	$receipt = end( $GLOBALS['fixture_messages'] );
 	check_grant( 'result' === $receipt['kind'] && 'fixture/fixture.php' === $receipt['data']['items'][0]['id'] && ! isset( $receipt['data']['items'][0]['private'] ), 'Native inventory projection contains no extra adapter fields' );
+	// A verified wake selector reaches the same bounded Runner without native cron.
+	ManagementRead::register_wake( $registry, $runner );
+	$GLOBALS['fixture_cron'] = false;
+	ManagementRead::tick( $registry, $runner );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'Ordinary non-cron invocation remains denied' );
+	( $GLOBALS['fixture_wake_callback'] )( 'refresh', null );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2 && 'announce' === end( $GLOBALS['fixture_messages'] )['kind'], 'Refresh cannot invoke Runner' );
+	( $GLOBALS['fixture_wake_callback'] )( 'management', str_repeat( '1', 32 ) );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'A different signed job may not reach Runner' );
+	( $GLOBALS['fixture_wake_callback'] )( 'management', str_repeat( 'e', 32 ) );
+	check_grant( count( $GLOBALS['fixture_calls'] ) === 3 && 'result' === end( $GLOBALS['fixture_messages'] )['kind'] && 0 === get_current_user_id(), 'Verified wake completes a signed native inventory cycle without cron' );
+	array_pop( $GLOBALS['fixture_calls'] );
+	$GLOBALS['fixture_cron'] = true;
 	$GLOBALS['fixture_action'] = 'post.update';
 	ManagementRead::tick( $registry, $runner );
 	check_grant( count( $GLOBALS['fixture_calls'] ) === 2, 'Even signed mutation is refused' );
@@ -268,6 +288,21 @@ namespace {
 	$batch['payload'] = array( 'operations' => array( array( 'action' => 'post.update', 'payload' => array( 'content' => str_repeat( 'x', 3000 ) ) ) ) );
 	$batch_grants = array( 'connector.batch' => $allowed['site.identity.update'], 'post.update' => $allowed['site.identity.update'] );
 	check_grant( $batch === $verify( $batch, $batch_grants ), 'Signed preview over 2 KiB with explicit false confirmation accepted' );
+	foreach ( array( 'term.assign', 'menu.location_set', 'theme_mod.update', 'comment.update' ) as $action ) {
+		$native = $batch;
+		$native['mode'] = 'apply';
+		$native['confirm'] = true;
+		$native['payload']['operations'] = array( array(
+			'action' => $action, 'payload' => array(), 'expected_fingerprint' => str_repeat( 'e', 64 ),
+		) );
+		$native_grants = array( 'connector.batch' => $batch_grants['connector.batch'], $action => $batch_grants['connector.batch'] );
+		check_grant( $native === $verify( $native, $native_grants ), 'Existing action accepts only its exact synthetic signed grant' );
+		check_grant( null === $verify( $native, array( 'connector.batch' => $native_grants['connector.batch'] ) ), 'No action grant: signed apply denied' );
+		$native['rollback_of'] = str_repeat( 'f', 32 );
+		unset( $native['payload']['operations'][0]['expected_fingerprint'] );
+		check_grant( null === $verify( $native, $native_grants ), 'Internal compensation does not add a public signed undo' );
+	}
+
 	$unicode = $batch;
 	$unicode['payload']['operations'][0]['payload']['content'] = str_repeat( "\xc3\xa9", 50000 );
 	check_grant( $unicode === $verify( $unicode, $batch_grants ), 'UTF-8 transport size allows Unicode-heavy native payload' );
@@ -432,6 +467,9 @@ namespace {
 	$intent = Grant::connection_selection( $extended_registry );
 	check_grant( 'management_unavailable' === $finish->invoke( null, str_repeat( '0', 64 ) ) && ! Grant::has_consent(), 'Changed or invalid profile snapshot cannot authorize' );
 	$before = $GLOBALS['fixture_calls'];
+	$GLOBALS['fixture_grant_receipt'] = 'wrong-binding';
+	check_grant( 'management_pending' === $finish->invoke( null, $intent['fingerprint'] ), 'A wrong receipt cannot confirm central access' );
+	unset( $GLOBALS['fixture_grant_receipt'] );
 	check_grant( 'management_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit first connection saves and announces the exact profile' );
 	check_grant( $before === $GLOBALS['fixture_calls'] && array_keys( Grant::approved_actions( $extended_registry ) ) === $intent['actions'], 'Combined connection does not run native actions or add unapproved rights' );
 	check_grant( Grant::revoke(), 'Retire isolated fixture grant' );

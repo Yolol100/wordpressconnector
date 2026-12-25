@@ -262,8 +262,15 @@ foreach (array('create', 'update') as $action) {
     $GLOBALS['product_readback_mode'] = 'success';
     $beforeCalls = $GLOBALS['product_save_calls'];
     $preview = $adapter->$method($payload, array('dry_run' => true));
-    if ($beforeCalls !== $GLOBALS['product_save_calls'] || isset($preview['_rollback'])) {
+    if ($beforeCalls !== $GLOBALS['product_save_calls']) {
         throw new RuntimeException('Product preview caused a write.');
+    }
+    if ('create' === $action && isset($preview['_rollback'])) {
+        throw new RuntimeException('Product create preview must not carry a rollback record.');
+    }
+    if ('update' === $action && (($preview['_rollback']['action'] ?? null) !== 'woocommerce.product.update'
+        || ($preview['_rollback']['payload'] ?? null) !== $preview['before'])) {
+        throw new RuntimeException('Product update preview must carry the exact original rollback snapshot.');
     }
     $context = array('dry_run' => false);
     if ('update' === $action) {
@@ -297,11 +304,17 @@ foreach (array('create', 'update') as $action) {
 $GLOBALS['product_saved'] = null;
 $GLOBALS['product_save_mode'] = 'ignore-name';
 $GLOBALS['product_readback_mode'] = 'success';
-$ignored = $adapter->productUpdate(array('id'=>101, 'name'=>'Not persisted'),array('dry_run'=>false));
-if (false !== ($ignored['readback_verified'] ?? null)
-    || ($ignored['fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make($ignored['after'])
-    || 'Original product' !== $ignored['after']['name']) {
-    throw new RuntimeException('Ignored product update produced a false verified receipt.');
+try {
+    $adapter->productUpdate(array('id'=>101, 'name'=>'Not persisted'),array('dry_run'=>false));
+    throw new RuntimeException('Ignored product update was accepted without restoring the original product.');
+} catch (RuntimeException $error) {
+    if ('WooCommerce product update failed; original product state was restored and independently verified.' !== $error->getMessage()) {
+        throw $error;
+    }
+}
+$restoredProduct = wc_get_product(101);
+if (!$restoredProduct instanceof WC_Product_Simple || 'Original product' !== $restoredProduct->get_name()) {
+    throw new RuntimeException('Ignored product update did not restore the original product state.');
 }
 $GLOBALS['product_saved'] = null;
 $GLOBALS['product_save_mode'] = 'success';

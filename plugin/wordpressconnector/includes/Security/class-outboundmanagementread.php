@@ -52,11 +52,11 @@ final class OutboundManagementRead {
 	 * @return mixed
 	 */
 	private static function send( string $kind, array $scope, array $fields, string $site_key ) {
-		if ( ! in_array( $kind, array( 'poll', 'announce', 'result', 'revoke' ), true ) || 64 !== strlen( $site_key ) ) {
+		if ( ! in_array( $kind, array( 'poll', 'announce', 'connect', 'result', 'revoke' ), true ) || 64 !== strlen( $site_key ) ) {
 			return null;
 		}
 		$body = wp_json_encode( $scope + $fields + array( 'ts' => time() ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 264192 : ( in_array( $kind, array( 'poll', 'announce' ), true ) ? 32768 : 2048 ) ) ) {
+		if ( ! is_string( $body ) || strlen( $body ) > ( 'result' === $kind ? 264192 : ( in_array( $kind, array( 'poll', 'announce', 'connect' ), true ) ? 32768 : 2048 ) ) ) {
 			return null;
 		}
 		$proof = sodium_bin2base64( sodium_crypto_sign_detached( self::DOMAIN . "\n" . $kind . "\n" . $body, $site_key ), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING );
@@ -83,12 +83,24 @@ final class OutboundManagementRead {
 	 * Normal cron remains responsible for subsequent work and retry.
 	 *
 	 * @param Registry $registry Actual installed registry.
+	 * @param bool     $connect Require a binding-specific central write receipt.
 	 * @return bool Whether the central service acknowledged the current grant.
 	 */
-	public static function synchronize( Registry $registry ): bool {
+	public static function synchronize( Registry $registry, bool $connect = false ): bool {
 		if ( ! is_admin() || ! current_user_can( 'manage_options' ) || ! OutboundReadClient::setup_available() ) {
 			return false;
 		}
+		return self::announce( $registry, $connect );
+	}
+
+	/**
+	 * Send only the existing local grant; this operation never claims a job.
+	 *
+	 * @param Registry $registry Installed registry.
+	 * @param bool     $connect Existing explicit admin connection path.
+	 * @return bool
+	 */
+	private static function announce( Registry $registry, bool $connect ): bool {
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		$grants                        = self::active( $registry );
@@ -98,7 +110,7 @@ final class OutboundManagementRead {
 		$first = reset( $grants );
 		try {
 			$reply = self::send(
-				'announce',
+				$connect ? 'connect' : 'announce',
 				array(
 					'aud'   => OutboundReadProtocol::audience(),
 					'site'  => OutboundLocalAuthorization::origin(),
@@ -113,6 +125,7 @@ final class OutboundManagementRead {
 				$site_key
 			);
 			return is_array( $reply ) && 204 === wp_remote_retrieve_response_code( $reply ) &&
+				( ! $connect || hash_equals( $binding . '.' . $first['epoch'], (string) wp_remote_retrieve_header( $reply, 'x-wp-grant' ) ) ) &&
 				self::active( $registry ) === $grants;
 		} catch ( Throwable $error ) {
 			return false;
@@ -471,6 +484,45 @@ final class OutboundManagementRead {
 		if ( ! wp_doing_cron() || ! OutboundReadClient::setup_available() ) {
 			return;
 		}
+		self::poll( $registry, $runner );
+	}
+
+	/**
+	 * Connect the staging-only authenticated wake to the existing private workers.
+	 *
+	 * @param Registry $registry Installed registry.
+	 * @param Runner   $runner Existing native runner.
+	 */
+	public static function register_wake( Registry $registry, Runner $runner ): void {
+		OutboundWake::register(
+			static function ( string $purpose, ?string $job ) use ( $registry, $runner ): bool {
+				if ( 'refresh' === $purpose ) {
+					return self::announce( $registry, false );
+				} elseif ( 'management' === $purpose ) {
+					self::poll( $registry, $runner, $job );
+					return true;
+				} elseif ( 'identity' === $purpose ) {
+					list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
+					$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
+					$grant                         = OutboundLocalAuthorization::current( $site_key, $server_key );
+					return in_array( OutboundReadClient::run( $grant, $binding, $site_key, $server_key, $job ), array( 'submitted', 'idle' ), true );
+				}
+				return false;
+			}
+		);
+	}
+
+	/**
+	 * One bounded signed management poll; only native cron or verified wake may call.
+	 *
+	 * @param Registry    $registry Installed registry.
+	 * @param Runner      $runner Existing native runner.
+	 * @param string|null $wake_job Exact queued job for an authenticated wake.
+	 */
+	private static function poll( Registry $registry, Runner $runner, ?string $wake_job = null ): void {
+		if ( ! OutboundReadClient::setup_available() ) {
+			return;
+		}
 		list( $site_key, $server_key ) = OutboundReadClient::configured_keys();
 		$binding                       = OutboundReadClient::scheduled_binding( $site_key, $server_key );
 		if ( ! self::hex( $binding ) || 64 !== strlen( $site_key ) || 32 !== strlen( $server_key ) ) {
@@ -508,7 +560,7 @@ final class OutboundManagementRead {
 					'epoch'       => $first['epoch'],
 					'consent_exp' => $first['expires_at'],
 					'actions'     => array_keys( $grants ),
-				),
+				) + ( null === $wake_job ? array() : array( 'wake_job' => $wake_job ) ),
 				$site_key
 			);
 			if ( ! is_array( $reply ) || 200 !== wp_remote_retrieve_response_code( $reply ) ||
@@ -521,7 +573,7 @@ final class OutboundManagementRead {
 				return;
 			}
 			$job = self::verify_job( $scope, $grants, $nonce, $body, $proof, $server_key );
-			if ( null === $job ) {
+			if ( null === $job || ( null !== $wake_job && $job['job'] !== $wake_job ) ) {
 				return;
 			}
 			$grant = $grants[ $job['action'] ];

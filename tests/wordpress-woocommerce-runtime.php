@@ -71,6 +71,8 @@ try {
     $created = $crudAdapter->productCreate(array(
         'type' => 'simple', 'status' => 'draft',
         'name' => 'Connector identity fixture', 'regular_price' => '3.50',
+        'manage_stock' => true, 'stock_quantity' => 8, 'stock_status' => 'instock',
+        'backorders' => 'no',
     ), array('dry_run' => false));
     $crudId = (int) ($created['product']['id'] ?? 0);
     $saved = $crudId > 0 ? wc_get_product($crudId) : false;
@@ -79,20 +81,35 @@ try {
         || $crudId !== ($created['_rollback']['payload']['id'] ?? null)) {
         throw new RuntimeException('Native WooCommerce product create identity failed.');
     }
+    $stockPreview = $crudAdapter->productUpdate(array(
+        'id' => (string) $crudId, 'stock_quantity' => 3,
+    ), array('dry_run' => true));
+    if (8.0 !== (float) ($stockPreview['before']['stock_quantity'] ?? null)
+        || true !== ($stockPreview['before']['manage_stock'] ?? null)) {
+        throw new RuntimeException('WooCommerce stock dry-run did not include the exact original stock snapshot.');
+    }
+    if (($stockPreview['_rollback']['action'] ?? null) !== 'woocommerce.product.update'
+        || ($stockPreview['_rollback']['payload'] ?? null) !== $stockPreview['before']) {
+        throw new RuntimeException('WooCommerce product update dry-run did not carry the exact rollback snapshot the managed preflight requires.');
+    }
     $updated = $crudAdapter->productUpdate(array(
-        'id' => (string) $crudId, 'name' => 'Connector identity updated',
+        'id' => (string) $crudId, 'name' => 'Connector identity updated', 'stock_quantity' => 3,
     ), array('dry_run' => false));
     $freshProduct = wc_get_product($crudId);
     if (!$freshProduct instanceof WC_Product_Simple || $crudId !== ($updated['after']['id'] ?? null)
         || 'simple' !== ($updated['after']['type'] ?? null)
-        || 'Connector identity updated' !== $freshProduct->get_name()) {
-        throw new RuntimeException('Native WooCommerce product update identity failed.');
+        || 'Connector identity updated' !== $freshProduct->get_name()
+        || 3.0 !== (float) $freshProduct->get_stock_quantity()
+        || true !== ($updated['readback_verified'] ?? false)) {
+        throw new RuntimeException('Native WooCommerce product and stock update readback failed.');
     }
     $restoredProduct = $crudAdapter->productUpdate($updated['_rollback']['payload'], array('dry_run' => false));
     $freshProduct = wc_get_product($crudId);
     if (!$freshProduct instanceof WC_Product_Simple || $crudId !== ($restoredProduct['after']['id'] ?? null)
-        || 'Connector identity fixture' !== $freshProduct->get_name()) {
-        throw new RuntimeException('Native WooCommerce product rollback failed.');
+        || 'Connector identity fixture' !== $freshProduct->get_name()
+        || 8.0 !== (float) $freshProduct->get_stock_quantity()
+        || true !== ($restoredProduct['readback_verified'] ?? false)) {
+        throw new RuntimeException('Native WooCommerce product and stock rollback failed.');
     }
     echo "WooCommerce native product create/update and rollback identity OK\n";
 } finally {
@@ -100,6 +117,60 @@ try {
         $crudProduct = wc_get_product($crudId);
         if ($crudProduct instanceof WC_Product) {
             $crudProduct->delete(true);
+        }
+    }
+}
+
+// Managed product delete/restore lifecycle: delete captures the complete
+// snapshot package, restore recreates the product under a new ID.
+$deleteAdapter = new WooCommerceAdapter();
+$deleteId = 0;
+$restoredId = 0;
+try {
+    $fixture = $deleteAdapter->productCreate(array(
+        'type' => 'simple', 'status' => 'draft',
+        'name' => 'Connector delete fixture', 'sku' => 'WPC-DELETE-FIXTURE',
+        'regular_price' => '4.25',
+        'manage_stock' => true, 'stock_quantity' => 5, 'stock_status' => 'instock',
+    ), array('dry_run' => false));
+    $deleteId = (int) ($fixture['product']['id'] ?? 0);
+    if ($deleteId <= 0 || true !== ($fixture['readback_verified'] ?? false)
+        || 'woocommerce.product.delete' !== ($fixture['_rollback']['action'] ?? null)
+        || $deleteId !== ($fixture['_rollback']['payload']['id'] ?? null)) {
+        throw new RuntimeException('Managed product create did not return a verified delete rollback record.');
+    }
+    $preview = $deleteAdapter->productDelete(array('id' => (string) $deleteId), array('dry_run' => true));
+    if (($preview['before']['id'] ?? null) !== $deleteId
+        || ($preview['after'] ?? null) !== array('id' => $deleteId, 'current' => null)
+        || 'woocommerce.product.create' !== ($preview['_rollback']['action'] ?? null)
+        || $deleteId !== ($preview['_rollback']['payload']['restored_from_id'] ?? null)) {
+        throw new RuntimeException('Managed product delete preview did not carry the complete restore package.');
+    }
+    $deleted = $deleteAdapter->productDelete(array('id' => (string) $deleteId), array('dry_run' => false));
+    if (true !== ($deleted['deleted'] ?? false) || true !== ($deleted['readback_verified'] ?? false)
+        || wc_get_product($deleteId) instanceof WC_Product || null !== get_post($deleteId)) {
+        throw new RuntimeException('Managed product delete was not independently verified.');
+    }
+    $restored = $deleteAdapter->productCreate($deleted['_rollback']['payload'], array('dry_run' => false, 'rollback_mode' => true));
+    $restoredId = (int) ($restored['product']['id'] ?? 0);
+    $freshRestored = $restoredId > 0 ? wc_get_product($restoredId) : false;
+    if (true !== ($restored['restored'] ?? false) || $deleteId !== ($restored['restored_from_id'] ?? null)
+        || $restoredId <= 0 || $restoredId === $deleteId
+        || !$freshRestored instanceof WC_Product
+        || 'Connector delete fixture' !== $freshRestored->get_name()
+        || 'WPC-DELETE-FIXTURE' !== $freshRestored->get_sku()
+        || '4.25' !== (string) $freshRestored->get_regular_price('edit')
+        || 5.0 !== (float) $freshRestored->get_stock_quantity()) {
+        throw new RuntimeException('Managed product restore did not recreate the deleted product under a new ID.');
+    }
+    echo "WooCommerce managed product delete/restore lifecycle OK\n";
+} finally {
+    foreach (array($deleteId, $restoredId) as $cleanupId) {
+        if ($cleanupId > 0) {
+            $cleanupProduct = wc_get_product($cleanupId);
+            if ($cleanupProduct instanceof WC_Product) {
+                $cleanupProduct->delete(true);
+            }
         }
     }
 }

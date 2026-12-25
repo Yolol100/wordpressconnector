@@ -188,47 +188,152 @@ final class AcfAdapter {
 		if ( ! $fields ) {
 			throw new RuntimeException( 'acf.update requires payload.fields.' );
 		}
+		foreach ( $fields as $field => $value ) {
+			if ( ! is_string( $field ) || '' === trim( $field ) ) {
+				throw new RuntimeException( 'ACF field identifiers must be nonempty strings.' );
+			}
+		}
+
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			if ( array_diff( array_keys( $payload ), array( 'target', 'post_id', 'fields', 'expected_after_fingerprint', 'expected_restored_fingerprint' ) ) ) {
+				throw new RuntimeException( 'Unexpected ACF rollback payload property.' );
+			}
+			$before = array();
+			foreach ( $fields as $field => $value ) {
+				$before[ (string) $field ] = get_field( (string) $field, $target, false );
+			}
+			$legacy_rollback   = ! array_key_exists( 'expected_after_fingerprint', $payload );
+			$expected_after    = $payload['expected_after_fingerprint'] ?? null;
+			$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
+			if ( $legacy_rollback && ! empty( $context['management_execution'] ) ) {
+				throw new RuntimeException( 'Central ACF recovery requires the fingerprint-bound rollback snapshot.' );
+			}
+			if ( ! $legacy_rollback && ( ! is_string( $expected_after ) || ! hash_equals( Fingerprint::make( $before ), $expected_after ) ) ) {
+				throw new RuntimeException( 'ACF field values changed since the original write.' );
+			}
+			if ( null !== $expected_restored && ! is_string( $expected_restored ) ) {
+				throw new RuntimeException( 'Invalid ACF original-state fingerprint.' );
+			}
+			if ( ! empty( $context['dry_run'] ) ) {
+				return array(
+					'would_restore'        => array_keys( $fields ),
+					'_current_fingerprint' => Fingerprint::make( $before ),
+				);
+			}
+			try {
+				foreach ( $fields as $field => $value ) {
+					if ( false === update_field( (string) $field, $value, $target ) ) {
+						throw new RuntimeException( 'ACF rollback write was rejected.' );
+					}
+				}
+				$restored = array();
+				foreach ( $fields as $field => $value ) {
+					$restored[ (string) $field ] = get_field( (string) $field, $target, false );
+				}
+				if ( ! hash_equals( Fingerprint::make( $fields ), Fingerprint::make( $restored ) ) ||
+					( is_string( $expected_restored ) && ! hash_equals( $expected_restored, Fingerprint::make( $restored ) ) ) ) {
+					throw new RuntimeException( 'ACF rollback readback fingerprint mismatch.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				try {
+					foreach ( $before as $field => $value ) {
+						update_field( (string) $field, $value, $target );
+					}
+					$recovered = array();
+					foreach ( $before as $field => $value ) {
+						$recovered[ (string) $field ] = get_field( (string) $field, $target, false );
+					}
+					if ( ! hash_equals( Fingerprint::make( $before ), Fingerprint::make( $recovered ) ) ) {
+						throw new RuntimeException( 'ACF rollback compensation fingerprint mismatch.' );
+					}
+				} catch ( \Throwable $compensation_error ) {
+					throw new RuntimeException( 'ACF rollback outcome is unknown; manual reconciliation is required.' );
+				}
+				throw new RuntimeException( 'ACF rollback failed; updated fields restored and independently verified.' );
+			}
+			return array(
+				'restored'          => true,
+				'readback_verified' => true,
+				'fingerprint'       => Fingerprint::make( $restored ),
+				'fields'            => array_keys( $fields ),
+			);
+		}
 
 		$before = array();
 		foreach ( $fields as $field => $value ) {
 			$before[ (string) $field ] = get_field( (string) $field, $target, false );
 		}
-
-		$result = array(
+		$before_hash = Fingerprint::make( $before );
+		$after       = $fields;
+		$result      = array(
 			'target'               => $target,
 			'before'               => $before,
-			'after'                => $fields,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+			'after'                => $after,
+			'_current_fingerprint' => $before_hash,
+			'_rollback'            => array(
+				'action'  => 'acf.update',
+				'payload' => array(
+					'target'                        => $target,
+					'fields'                        => $before,
+					'expected_after_fingerprint'    => Fingerprint::make( $after ),
+					'expected_restored_fingerprint' => $before_hash,
+				),
+			),
 		);
-
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
-
 		Fingerprint::assert_prewrite_state( $before, $context );
-
-		foreach ( $fields as $field => $value ) {
-			if ( false === update_field( (string) $field, $value, $target ) ) {
-				$current = get_field( (string) $field, $target, false );
-				if ( $current !== $value ) {
-					throw new RuntimeException( 'ACF update failed for a requested field.' );
+		$successful_writes     = 0;
+		$provider_failed_first = false;
+		try {
+			foreach ( $fields as $field => $value ) {
+				try {
+					$updated = update_field( (string) $field, $value, $target );
+				} catch ( \Throwable $provider_error ) {
+					$provider_failed_first = 0 === $successful_writes;
+					throw new RuntimeException( 'ACF update failed for a requested field.', 0, $provider_error );
+				}
+				if ( false === $updated ) {
+					$current = get_field( (string) $field, $target, false );
+					if ( $current !== $value ) {
+						$provider_failed_first = 0 === $successful_writes;
+						throw new RuntimeException( 'ACF update failed for a requested field.' );
+					}
+				} else {
+					++$successful_writes;
 				}
 			}
+			$readback = array();
+			foreach ( $fields as $field => $value ) {
+				$readback[ (string) $field ] = get_field( (string) $field, $target, false );
+			}
+			if ( ! hash_equals( Fingerprint::make( $fields ), Fingerprint::make( $readback ) ) ) {
+				throw new RuntimeException( 'ACF update readback verification failed.' );
+			}
+		} catch ( \Throwable $write_error ) {
+			try {
+				foreach ( $before as $field => $value ) {
+					update_field( (string) $field, $value, $target );
+				}
+				$restored = array();
+				foreach ( $before as $field => $value ) {
+					$restored[ (string) $field ] = get_field( (string) $field, $target, false );
+				}
+				if ( ! hash_equals( $before_hash, Fingerprint::make( $restored ) ) ) {
+					throw new RuntimeException( 'ACF recovery fingerprint mismatch.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				throw new RuntimeException( 'ACF update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
+			}
+			if ( $provider_failed_first ) {
+				throw new RuntimeException( 'ACF update failed for a requested field.' );
+			}
+			throw new RuntimeException( 'ACF update failed; original fields restored and independently verified.' );
 		}
-
-		$result['after'] = array();
-		foreach ( $fields as $field => $value ) {
-			$result['after'][ (string) $field ] = get_field( (string) $field, $target, false );
-		}
-		$result['fingerprint']       = Fingerprint::make( $result['after'] );
-		$result['readback_verified'] = hash_equals( Fingerprint::make( $fields ), $result['fingerprint'] );
-		$result['_rollback']         = array(
-			'action'  => 'acf.update',
-			'payload' => array(
-				'target' => $target,
-				'fields' => $before,
-			),
-		);
+		$result['after']             = $readback;
+		$result['fingerprint']       = Fingerprint::make( $readback );
+		$result['readback_verified'] = true;
 		return $result;
 	}
 

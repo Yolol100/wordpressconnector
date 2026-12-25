@@ -1,6 +1,6 @@
 // One-click browser handoff. All registration challenges/proofs stay on the
 // two servers; only a short-lived PKCE authorization code crosses the browser.
-import { STAGING,managementExecutionOriginAllowed } from '../../staging-config.mjs';
+import { STAGING,managementExecutionTargets,managementExecutionTargetAllowed } from '../../staging-config.mjs';
 import { createEnrollmentSessionStore } from './enrollment-session.mjs';
 import { challenge, randomHex, exact, HEX, digestHex } from '../../src/wordpress-oauth-contract.mjs';
 import {outboundOrigin,outboundPublicKey} from '../../src/outbound-sites.mjs';
@@ -72,12 +72,12 @@ function checkedStart(temp,env){
 }
 function managementBrowserReady(env){
   return firstBrowserReady(env)&&env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
-    managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&
+    managementExecutionTargets(env)!==null&&
     typeof env.OUTBOUND_FIRST_SETUP?.managementGrantPreview==='function'&&typeof env.OUTBOUND_FIRST_SETUP?.managementGrantConfirm==='function';
 }
 function checkedManagementStart(temp,env){
   if(!managementBrowserReady(env)||!exact(temp,['purpose','origin','verifier'])||temp.purpose!=='management'||
-    temp.origin!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!HEX.test(temp.verifier))no();
+    !managementExecutionTargetAllowed(env,temp.origin)||!HEX.test(temp.verifier))no();
   return temp;
 }
 function checkedOwnerSnapshot(s,origin){
@@ -130,9 +130,9 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
   async function managementHome(r,u){
     if(!managementBrowserReady(env)||r.method!=='GET')no();
     if(u.search&&u.search!=='?utm_source=chatgpt.com'&&
-       ([...u.searchParams.keys()].join(',')!=='site'||u.searchParams.get('site')!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN))no();
+       ([...u.searchParams.keys()].join(',')!=='site'||!managementExecutionTargetAllowed(env,u.searchParams.get('site'))))no();
     await limit();
-    const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
+    const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=u.searchParams.get('site')??env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
     await (await store()).put(state,sid,'central',now()+300000,{purpose:'management',origin,verifier});
     const next=new URL(STAGING.issuer+'/authorize');
     next.search=new URLSearchParams({client_id:client,redirect_uri:callback,resource:STAGING.resource,
@@ -180,7 +180,7 @@ async function managementConfirm(r){
     await limit();
     const saved=await (await store()).take(form.handle,cookieValue(r),'central');
     if(!exact(saved,['purpose','origin','credential','snapshot'])||saved.purpose!=='management-confirm'||
-      saved.origin!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!token(saved.credential))no();
+      !managementExecutionTargetAllowed(env,saved.origin)||!token(saved.credential))no();
     const snapshot=checkedOwnerSnapshot(saved.snapshot,saved.origin);
     identity(await validateCentral(saved.credential));
     let message='Geen toestemming gewijzigd.';

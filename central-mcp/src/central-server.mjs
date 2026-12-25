@@ -19,7 +19,7 @@ export function createCentralServer({registry, broker, requestActor, profile}) {
   const server = new McpServer({name: 'Webactueel Central WordPress', version: '0.1.0'});
 
   server.registerTool('wordpress_sites_list', {
-    description: 'Find the exact approved WordPress website by its HTTPS root site_url when the user names a website. Without site_url, list up to 100 approved sites; pass next_cursor as cursor for the next page. Use only one of site_url or cursor. Installation alone grants no access.',
+    description: 'Find the exact approved WordPress website by its HTTPS root site_url when the user names a website. Without site_url, list up to 100 approved sites; pass next_cursor as cursor for the next page. Use only one of site_url or cursor. Installation alone grants no access. Returned access: read describes only site-identity read enrollment; it does not indicate whether separate central management or write grants are active. Verify those with the site-specific owner management screen and the appropriate management preview; never infer permission or denial from this listing.',
     annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
     _meta: {securitySchemes: [{type: 'oauth2', scopes: ['sites:read']}]},
     inputSchema: {

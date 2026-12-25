@@ -32,6 +32,7 @@ final class WooCommerceAdapter {
 		product_get as productGet;
 		product_create as productCreate;
 		product_update as productUpdate;
+		product_delete as productDelete;
 		variation_list as variationList;
 		variation_get as variationGet;
 		variation_create as variationCreate;
@@ -134,6 +135,16 @@ final class WooCommerceAdapter {
 			array(
 				'mutation'    => true,
 				'description' => 'Update a WooCommerce product.',
+			)
+		);
+		$registry->register(
+			'woocommerce.product.delete',
+			array( $this, 'productDelete' ),
+			array(
+				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'manage_woocommerce',
+				'description' => 'Delete a WooCommerce product only after its complete state is captured as a restorable snapshot package; restore recreates the product under a new ID.',
 			)
 		);
 		$registry->register( 'woocommerce.variation.list', array( $this, 'variationList' ), array( 'description' => 'List product variations.' ) );
@@ -1157,6 +1168,35 @@ final class WooCommerceAdapter {
 	 */
 	private function product_rollback_payload( array $snapshot ): array {
 		return $snapshot;
+	}
+
+	/**
+	 * Compare one saved product field against the value a create payload
+	 * requested, using the normalization WooCommerce itself applies.
+	 *
+	 * @param mixed $actual   Saved snapshot value.
+	 * @param mixed $expected Requested payload value.
+	 *
+	 * @return bool Whether the saved value matches the requested value.
+	 */
+	private function product_field_matches( $actual, $expected ): bool {
+		if ( is_array( $expected ) ) {
+			if ( ! is_array( $actual ) || count( $actual ) !== count( $expected ) ) {
+				return false;
+			}
+			$actual_ids   = array_map( 'intval', $actual );
+			$expected_ids = array_map( 'intval', $expected );
+			sort( $actual_ids );
+			sort( $expected_ids );
+			return $actual_ids === $expected_ids;
+		}
+		if ( is_bool( $expected ) ) {
+			return (bool) $actual === $expected;
+		}
+		if ( is_numeric( $expected ) && is_numeric( $actual ) ) {
+			return (float) $actual === (float) $expected;
+		}
+		return (string) $actual === (string) $expected;
 	}
 
 	/**

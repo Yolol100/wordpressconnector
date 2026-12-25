@@ -54,8 +54,14 @@ try {
   await assert.rejects(q.enqueue({...actor,subject:'67890'},site,OUTBOUND_ACTION));
   const first=await q.enqueue(actor,site,OUTBOUND_ACTION);
   await assert.rejects(q.enqueue(actor,site,OUTBOUND_ACTION)); // one pending job
-  const p1=await sign('poll',{nonce:nonce()});
-  const candidates=await Promise.all(Array.from({length:5},()=>q.poll(grant,...p1)));
+  const qWake=createOutboundReadQueue({db,jobKey:signer.privateKey,resultKey:cipher,now:()=>t,
+    serverPublicKey:(await crypto.subtle.exportKey('jwk',signer.publicKey)).x,wakeOrigin:origin});
+  await assert.rejects(q.poll(grant,...await sign('poll',{nonce:nonce(),wake_job:first}))); // opt-in only
+  assert.equal(await qWake.poll(grant,...await sign('poll',{nonce:nonce(),wake_job:'0'.repeat(32)})),null);
+  assert.equal((await get('SELECT state FROM outbound_read_jobs WHERE id=?',first)).state,'queued');
+  t+=1;
+  const p1=await sign('poll',{nonce:nonce(),wake_job:first});
+  const candidates=await Promise.all(Array.from({length:5},()=>qWake.poll(grant,...p1)));
   assert.equal(candidates.filter(Boolean).length,1);
   const j1=JSON.parse(candidates.find(Boolean).body);
   assert.equal(j1.job,first);

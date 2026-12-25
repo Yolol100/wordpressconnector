@@ -106,6 +106,9 @@ final class MediaAdapter {
 		if ( ! wp_attachment_is_image( $id ) ) {
 			throw new RuntimeException( 'Only WordPress image attachments can be renamed.' );
 		}
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			return $this->media_rename_restore( $id, $payload, $context );
+		}
 		$requested = isset( $payload['filename'] ) && is_string( $payload['filename'] ) ? $payload['filename'] : '';
 		if ( strlen( $requested ) < 5 || strlen( $requested ) > 150 || ! preg_match( '/^[a-z0-9]+(?:-[a-z0-9]+)*\\.(?:jpg|jpeg|png|webp|gif)$/D', $requested ) ) {
 			throw new RuntimeException( 'Use a lowercase descriptive hyphen-separated image filename with the original extension.' );
@@ -126,10 +129,20 @@ final class MediaAdapter {
 		}
 		$old_name = basename( $source_real );
 		if ( $requested === $old_name ) {
+			$current = $this->snapshot( $id );
 			return array(
 				'unchanged'            => true,
 				'attachment_id'        => $id,
-				'_current_fingerprint' => Fingerprint::make( $this->snapshot( $id ) ),
+				'_current_fingerprint' => Fingerprint::make( $current ),
+				'_rollback'            => array(
+					'action'  => 'media.rename',
+					'payload' => array(
+						'id'                            => $id,
+						'filename'                      => $old_name,
+						'expected_restored_fingerprint' => Fingerprint::make( $current ),
+						'metadata'                      => $current['metadata'],
+					),
+				),
 			);
 		}
 		$metadata = $this->validate_rename_metadata( wp_get_attachment_metadata( $id ), $old_name );
@@ -168,6 +181,15 @@ final class MediaAdapter {
 			return array(
 				'would_rename'         => $plan,
 				'_current_fingerprint' => Fingerprint::make( $before ),
+				'_rollback'            => array(
+					'action'  => 'media.rename',
+					'payload' => array(
+						'id'                            => $id,
+						'filename'                      => $old_name,
+						'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						'metadata'                      => $before['metadata'],
+					),
+				),
 			);
 		}
 		$created = array();
@@ -256,8 +278,19 @@ final class MediaAdapter {
 			return array(
 				'renamed'            => $plan,
 				'after'              => $readback,
-				'rollback_supported' => false,
+				'rollback_supported' => true,
+				'readback_verified'  => true,
 				'old_urls_preserved' => true,
+				'_rollback'          => array(
+					'action'  => 'media.rename',
+					'payload' => array(
+						'id'                            => $id,
+						'filename'                      => $old_name,
+						'expected_after_fingerprint'    => Fingerprint::make( $readback ),
+						'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						'metadata'                      => $before['metadata'],
+					),
+				),
 			);
 		} catch ( \Throwable $error ) {
 			// A metadata write can fail after another part already committed.
@@ -283,12 +316,78 @@ final class MediaAdapter {
 			if ( ! $this->remove_created_copies( $created ) ) {
 				throw new RuntimeException( 'Image rename aborted; original attachment state verified as restored, but a new path changed or could not be removed; manual recovery required.' );
 			}
-			$failure = ChainedFailure::create( 'Image rename aborted; original attachment state verified as restored: ' . $error->getMessage(), $error );
+			$failure = ChainedFailure::create( 'Media rename failed; original file name restored and independently verified.', $error );
 			throw $failure;
 		} finally {
 			// Retain exclusive handles until the final identity/cleanup checks.
 			$created = array();
 		}
+	}
+
+	/**
+	 * Restore the original image file name in rollback mode.
+	 *
+	 * Runs only as the compensating action of a managed media.rename: the
+	 * current attachment state must still match the recorded after-state,
+	 * then the attachment is pointed back at the recorded original file
+	 * and metadata (both preserved by the copy-based rename) and the
+	 * restored snapshot must match the recorded original fingerprint.
+	 *
+	 * @param int   $id Attachment ID.
+	 * @param array $payload Recorded rollback payload.
+	 * @param array $context Authorized execution context.
+	 *
+	 * @return array Operation result.
+	 *
+	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 */
+	private function media_rename_restore( int $id, array $payload, array $context ): array {
+		$filename          = isset( $payload['filename'] ) && is_string( $payload['filename'] ) ? $payload['filename'] : '';
+		$metadata          = $payload['metadata'] ?? null;
+		$expected_after    = $payload['expected_after_fingerprint'] ?? null;
+		$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
+		if ( '' === $filename || ! is_array( $metadata ) || ! is_string( $metadata['file'] ?? null ) ||
+			basename( (string) $metadata['file'] ) !== $filename || ! is_string( $expected_restored ) ||
+			( null !== $expected_after && ! is_string( $expected_after ) ) ) {
+			throw new RuntimeException( 'Media rename recovery state is missing its file name, metadata or fingerprint.' );
+		}
+		$current = $this->snapshot( $id );
+		if ( is_string( $expected_after ) && ! hash_equals( $expected_after, Fingerprint::make( $current ) ) ) {
+			throw new RuntimeException( 'Media rename recovery state changed since the managed write.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array(
+				'would_restore'        => $id,
+				'_current_fingerprint' => Fingerprint::make( $current ),
+			);
+		}
+		if ( ! hash_equals( $expected_restored, Fingerprint::make( $current ) ) ) {
+			// The copy-based rename preserved the original files, so the
+			// restore points the attachment back at the recorded original
+			// file and metadata instead of copying again (the guarded
+			// rename path would refuse the still-existing original name).
+			$uploads  = wp_upload_dir();
+			$basedir  = is_array( $uploads ) && is_string( $uploads['basedir'] ?? null ) ? realpath( $uploads['basedir'] ) : false;
+			$original = is_string( $basedir ) ? realpath( $basedir . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, (string) $metadata['file'] ) ) : false;
+			if ( ! is_string( $basedir ) || ! is_string( $original ) || ! is_file( $original ) ||
+				0 !== strpos( $original, $basedir . DIRECTORY_SEPARATOR ) || is_link( $original ) ) {
+				throw new RuntimeException( 'Media rename recovery original file is missing.' );
+			}
+			if ( ! update_attached_file( $id, $original ) || ! wp_update_attachment_metadata( $id, $metadata ) ) {
+				throw new RuntimeException( 'Media rename rollback could not restore the original attachment state.' );
+			}
+			clean_post_cache( $id );
+			$current = $this->snapshot( $id );
+		}
+		if ( ! hash_equals( $expected_restored, Fingerprint::make( $current ) ) ) {
+			throw new RuntimeException( 'Media rename rollback readback did not match the original state.' );
+		}
+		return array(
+			'restored'          => true,
+			'readback_verified' => true,
+			'fingerprint'       => $expected_restored,
+			'attachment_id'     => $id,
+		);
 	}
 
 	/**
@@ -435,11 +534,15 @@ final class MediaAdapter {
 	/**
 	 * Process the apply update operation in the Media adapter.
 	 *
-	 * @param array $payload Requested action payload.
+	 * @param array     $payload          Requested action payload.
+	 * @param bool|null $write_confirmed  Whether a provider write was confirmed.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	private function apply_update( array $payload ): void {
+	private function apply_update( array $payload, ?bool &$write_confirmed = null ): void {
+		if ( null !== $write_confirmed ) {
+			$write_confirmed = false;
+		}
 		$id          = $this->attachment_id( $payload );
 		$post_fields = array( 'ID' => $id );
 		if ( array_key_exists( 'title', $payload ) ) {
@@ -459,9 +562,24 @@ final class MediaAdapter {
 			if ( is_wp_error( $updated ) || $id !== $updated ) {
 				throw new RuntimeException( 'WordPress media attachment update failed.' );
 			}
+			if ( null !== $write_confirmed ) {
+				$write_confirmed = true;
+			}
 		}
 		if ( array_key_exists( 'alt', $payload ) ) {
-			update_post_meta( $id, '_wp_attachment_image_alt', sanitize_text_field( (string) $payload['alt'] ) );
+			$alt_value  = sanitize_text_field( (string) $payload['alt'] );
+			$meta_write = update_post_meta( $id, '_wp_attachment_image_alt', $alt_value );
+			if ( null !== $write_confirmed ) {
+				if ( (string) get_post_meta( $id, '_wp_attachment_image_alt', true ) !== $alt_value ) {
+					if ( false !== $meta_write ) {
+						$write_confirmed = true;
+					}
+					throw new RuntimeException( 'WordPress media attachment update failed.' );
+				}
+				if ( false !== $meta_write ) {
+					$write_confirmed = true;
+				}
+			}
 		}
 	}
 }

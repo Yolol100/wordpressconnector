@@ -140,6 +140,7 @@ final class Plugin {
 			},
 			30
 		);
+		OutboundManagementRead::register_wake( $registry, $runner );
 		( new Settings( $registry ) )->register();
 		( new ElementorJsonExport() )->register();
 		( new ElementorJsonImport() )->register();

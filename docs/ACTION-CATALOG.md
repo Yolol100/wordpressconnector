@@ -129,6 +129,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `post.update` | mutation | Update a post, page or custom post type object. |
 | `post.literal_replace` | mutation | Replace one bounded literal phrase on an existing published page; dry-run fingerprint, verified readback and site-local rollback. |
 | `site_editor.global_styles.inspect` | privileged | Read active-theme global styles through WordPress Core Site Editor REST permissions; no writes. |
+| `site_editor.global_styles.restore` | mutation, privileged | Rollback-only restore of a previously customized global styles configuration after exact state check. |
+| `site_editor.global_styles.update` | mutation, privileged | Modify previously customized global styles via Core REST with explicit server opt-in, fingerprint, readback and guarded rollback. |
 | `site_editor.template.inspect` | privileged | Read one active-theme Site Editor template or part, including safe current fingerprint. |
 | `site_editor.template.list` | privileged | List bounded active-theme Site Editor templates or parts. |
 | `site_editor.template.restore` | mutation, privileged | Rollback-only restore of a previously customized template after exact state check. |
@@ -181,6 +183,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `woocommerce.coupon.list` | privileged | List WooCommerce coupons without customer/order data. |
 | `woocommerce.coupon.update` | mutation, privileged | Update a WooCommerce coupon. |
 | `woocommerce.product.create` | mutation | Create a WooCommerce product. |
+| `woocommerce.product.delete` | mutation, privileged | Delete a WooCommerce product only after its complete state is captured as a restorable snapshot package; restore recreates the product under a new ID. |
 | `woocommerce.product.get` | read-only | Read a WooCommerce product. |
 | `woocommerce.fulfillment.locations.inspect` | privileged | Read shipping zone country/state/postcode coverage through WooCommerce REST. |
 | `woocommerce.fulfillment.locations.update` | mutation, privileged | Update locations of one shipping zone with strict JSON, confirmed restore, fingerprint and rollback. |
@@ -194,6 +197,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `woocommerce.settings.catalog` | privileged | Discover actual WooCommerce core REST settings groups and available admin tabs/subtabs without exposing credentials or setting values. |
 | `woocommerce.settings.inspect` | privileged | Bounded paged REST settings-group inspection; redact secrets and report per-field write eligibility. |
 | `woocommerce.settings.section.inspect` | privileged | Discover a WooCommerce admin tab's actual subtab fields, including plugin-defined fields, without disclosing sensitive options. |
+| `woocommerce.settings.value.inspect` | privileged | Independently read one allowlisted nonsecret WooCommerce setting and its fingerprint for guarded recovery verification. |
 | `woocommerce.settings.update` | mutation, privileged | Apply one allowlisted low-risk WooCommerce-owned setting through provider REST, with dry-run, readback, rollback. |
 | `woocommerce.settings.restore` | mutation, privileged | Internal rollback-only restore of one setting, fingerprint-guarded. |
 | `woocommerce.product.list` | read-only | List WooCommerce products through WooCommerce CRUD. |

@@ -27,6 +27,7 @@ $GLOBALS['acf_test_groups'] = array(
     ),
 );
 $GLOBALS['acf_test_fields'] = array();
+$GLOBALS['acf_test_values'] = array();
 $GLOBALS['acf_test_next_id'] = 1000;
 $GLOBALS['acf_test_fail_key'] = '';
 $GLOBALS['acf_value_calls'] = array();
@@ -51,11 +52,24 @@ function get_fields($target, $format = false): array
 function update_field($key, $value, $target): bool
 {
     $GLOBALS['acf_value_calls'][] = array('update_field', $target);
-    return empty($GLOBALS['acf_test_update_failure']);
+    if (! empty($GLOBALS['acf_test_update_failure'])) {
+        return false;
+    }
+    $targetKey = (string) $target;
+    if (! isset($GLOBALS['acf_test_values'][$targetKey])) {
+        $GLOBALS['acf_test_values'][$targetKey] = array();
+    }
+    $GLOBALS['acf_test_values'][$targetKey][(string) $key] = $value;
+    return true;
 }
 function delete_field($key, $target): bool
 {
     $GLOBALS['acf_value_calls'][] = array('delete_field', $target);
+    $targetKey = (string) $target;
+    unset($GLOBALS['acf_test_values'][$targetKey][(string) $key]);
+    if (isset($GLOBALS['acf_test_values'][$targetKey]) && array() === $GLOBALS['acf_test_values'][$targetKey]) {
+        unset($GLOBALS['acf_test_values'][$targetKey]);
+    }
     return true;
 }
 function esc_html($value): string
@@ -65,7 +79,8 @@ function esc_html($value): string
 function get_field($key, $target, $format = false)
 {
     $GLOBALS['acf_value_calls'][] = array('get_field', $target);
-    return null;
+    $targetKey = (string) $target;
+    return $GLOBALS['acf_test_values'][$targetKey][(string) $key] ?? null;
 }
 function wp_json_encode($value): string
 {
@@ -387,23 +402,60 @@ $groupPayload = array(
     ),
 );
 $groupPreview = $adapter->createFieldGroup($groupPayload, array('dry_run' => true));
-if (empty($groupPreview['would_create']) || ! preg_match('/^[a-f0-9]{64}$/D', (string) ($groupPreview['_current_fingerprint'] ?? ''))) {
-    fwrite(STDERR, "Complex ACF field-group dry-run failed.\n");
+if (empty($groupPreview['would_create']) || ! preg_match('/^[a-f0-9]{64}$/D', (string) ($groupPreview['_current_fingerprint'] ?? ''))
+    || 'acf.schema.delete_field_group' !== ($groupPreview['_rollback']['action'] ?? '')) {
+    fwrite(STDERR, "Complex ACF field-group dry-run or recovery preview failed.\n");
     exit(1);
 }
 $groupCreated = $adapter->createFieldGroup($groupPayload, array('dry_run' => false));
-if (empty($groupCreated['created']) || ! is_array(acf_get_field_group('group_landing123'))) {
+if (empty($groupCreated['created']) || true !== ($groupCreated['readback_verified'] ?? false)
+    || ! is_array(acf_get_field_group('group_landing123'))) {
     fwrite(STDERR, "Complex ACF field-group creation failed.\n");
     exit(1);
 }
 $rollback = $groupCreated['_rollback']['payload'] ?? array();
-$groupDeleted = $adapter->deleteFieldGroup($rollback, array('dry_run' => false));
-if (empty($groupDeleted['deleted']) || is_array(acf_get_field_group('group_landing123'))) {
+if (! is_string($rollback['expected_after_fingerprint'] ?? null)
+    || ! is_string($rollback['expected_restored_fingerprint'] ?? null)) {
+    fwrite(STDERR, "ACF field-group create rollback is not fingerprint-bound.\n");
+    exit(1);
+}
+$groupDeleted = $adapter->deleteFieldGroup($rollback, array('dry_run' => false, 'rollback_mode' => true));
+if (empty($groupDeleted['restored']) || true !== ($groupDeleted['readback_verified'] ?? false)
+    || is_array(acf_get_field_group('group_landing123'))) {
     fwrite(STDERR, "Complex ACF field-group rollback deletion failed.\n");
     exit(1);
 }
-if (empty($groupDeleted['_rollback']) || 'acf.schema.create_field_group' !== ($groupDeleted['_rollback']['action'] ?? '')) {
-    fwrite(STDERR, "Complex ACF field-group restore rollback was not produced.\n");
+
+$groupCreatedAgain = $adapter->createFieldGroup($groupPayload, array('dry_run' => false));
+$deletePayload = array(
+    'group_key'       => 'group_landing123',
+    'expected_schema' => $groupPayload,
+);
+$deletePreview = $adapter->deleteFieldGroup($deletePayload, array('dry_run' => true));
+if (! is_array($deletePreview['_rollback']['payload']['group'] ?? null)
+    || ! is_array($deletePreview['_rollback']['payload']['fields'] ?? null)
+    || ! is_string($deletePreview['_rollback']['payload']['expected_after_fingerprint'] ?? null)
+    || ! is_string($deletePreview['_rollback']['payload']['expected_restored_fingerprint'] ?? null)) {
+    fwrite(STDERR, "ACF field-group delete dry-run lacks its fingerprint-bound restore snapshot.\n");
+    exit(1);
+}
+$directDeleted = $adapter->deleteFieldGroup($deletePayload, array('dry_run' => false));
+if (empty($directDeleted['deleted']) || true !== ($directDeleted['readback_verified'] ?? false)
+    || ! is_array($directDeleted['_rollback'] ?? null)) {
+    fwrite(STDERR, "Direct ACF field-group deletion failed its readback contract.\n");
+    exit(1);
+}
+$groupRestored = $adapter->createFieldGroup($directDeleted['_rollback']['payload'], array('dry_run' => false, 'rollback_mode' => true));
+if (empty($groupRestored['restored']) || true !== ($groupRestored['readback_verified'] ?? false)
+    || ! is_array(acf_get_field_group('group_landing123'))) {
+    fwrite(STDERR, "ACF field-group delete rollback did not recreate and verify the original schema.\n");
+    exit(1);
+}
+$cleanupRollback = $groupCreatedAgain['_rollback']['payload'];
+$cleanupRollback['expected_after_fingerprint'] = $groupRestored['fingerprint'];
+$finalDelete = $adapter->deleteFieldGroup($cleanupRollback, array('dry_run' => false, 'rollback_mode' => true));
+if (empty($finalDelete['restored']) || is_array(acf_get_field_group('group_landing123'))) {
+    fwrite(STDERR, "ACF field-group fixture cleanup failed.\n");
     exit(1);
 }
 

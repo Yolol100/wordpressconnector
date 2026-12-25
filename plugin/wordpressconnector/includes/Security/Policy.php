@@ -19,8 +19,31 @@ require_once __DIR__ . '/trait-policymethods.php';
 final class Policy {
 	/** Exact write-to-restore bindings supported by the signed central queue. */
 	public const MANAGEMENT_RESTORE_ACTIONS = array(
-		'site.identity.update' => 'site.identity.restore',
-		'yoast.snippet.update' => 'yoast.snippet.restore',
+		'site.identity.update'             => 'site.identity.restore',
+		'yoast.snippet.update'             => 'yoast.snippet.restore',
+		'acf.update'                       => 'acf.update',
+		'acf.schema.create_field_group'    => 'acf.schema.delete_field_group',
+		'acf.schema.delete_field_group'    => 'acf.schema.create_field_group',
+		'elementor.patch_element'          => 'elementor.replace_document',
+		'elementor.replace_document'       => 'elementor.replace_document',
+		'elementor.form_upsert'            => 'elementor.replace_document',
+		'yoast.update'                     => 'yoast.update',
+		'yoast.site_representation.update' => 'yoast.site_representation.restore',
+		'gtranslate.settings.update'       => 'gtranslate.settings.restore',
+		'optimizer.settings.update'        => 'optimizer.settings.restore',
+		'woocommerce.settings.update'      => 'woocommerce.settings.restore',
+		'woocommerce.product.update'       => 'woocommerce.product.update',
+		'woocommerce.product.create'       => 'woocommerce.product.delete',
+		'woocommerce.product.delete'       => 'woocommerce.product.create',
+		'media.update'                     => 'media.update',
+		'media.assign'                     => 'media.assign',
+		'media.import'                     => 'post.trash',
+		'media.rename'                     => 'media.rename',
+		'media.regenerate'                 => 'media.regenerate',
+		'gutenberg.patch'                  => 'gutenberg.replace',
+		'gutenberg.replace'                => 'gutenberg.replace',
+		'site_editor.template.update'      => 'site_editor.template.restore',
+		'site_editor.global_styles.update' => 'site_editor.global_styles.restore',
 	);
 
 	use PolicyMethods {

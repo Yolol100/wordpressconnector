@@ -307,6 +307,14 @@ trait CoreAdapterActions {
 			'action'  => 'post.restore',
 			'payload' => array( 'id' => (int) $post->ID ),
 		);
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			if ( 'trash' !== ( $result['post']['status'] ?? null ) ) {
+				throw new RuntimeException( 'Post trash rollback readback did not reach the trash status.' );
+			}
+			$result['restored']          = true;
+			$result['readback_verified'] = true;
+			$result['fingerprint']       = Fingerprint::make( $result['post'] );
+		}
 		return $result;
 	}
 
@@ -727,32 +735,151 @@ trait CoreAdapterActions {
 				throw new RuntimeException( 'terms must contain positive term IDs.' );
 			}
 		}
+		$managed = ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] );
+		if ( $managed ) {
+			$this->require_managed_term_assignment_target( $object_id, $taxonomy, $term_ids );
+		}
 		$before = wp_get_object_terms( $object_id, $taxonomy, array( 'fields' => 'ids' ) );
-		if ( is_wp_error( $before ) ) {
+		if ( ! is_array( $before ) ) {
 			throw new RuntimeException( 'WordPress term assignment lookup failed.' );
 		}
-		$result = array(
+		$canonical_before = $this->term_assignment_ids( $before );
+		$expected_hash    = Fingerprint::make( $canonical_before );
+		$this->assert_managed_native_prewrite( $context, $expected_hash );
+		if ( ! empty( $context['rollback_mode'] ) &&
+			( ! is_string( $payload['_expected_assignment_fingerprint'] ?? null ) ||
+				! hash_equals( $expected_hash, $payload['_expected_assignment_fingerprint'] ) )
+		) {
+			throw new RuntimeException( 'WordPress term assignment rollback state changed.' );
+		}
+		$result          = array(
 			'before'               => $before,
 			'after'                => $append ? array_values( array_unique( array_merge( $before, $term_ids ) ) ) : $term_ids,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_current_fingerprint' => $managed ? $expected_hash : Fingerprint::make( $before ),
 		);
+		$canonical_after = $this->term_assignment_ids( $result['after'] );
+		$after_hash      = Fingerprint::make( $canonical_after );
+		$rollback        = array(
+			'action'  => 'term.assign',
+			'payload' => array(
+				'object_id'                        => $object_id,
+				'taxonomy'                         => $taxonomy,
+				'terms'                            => $canonical_before,
+				'append'                           => false,
+				'_expected_assignment_fingerprint' => $after_hash,
+				'_expected_restored_assignment_fingerprint' => $expected_hash,
+			),
+		);
+		if ( $managed && ! empty( $context['rollback_mode'] ) &&
+			( ! is_string( $payload['_expected_restored_assignment_fingerprint'] ?? null ) ||
+				! hash_equals( $after_hash, $payload['_expected_restored_assignment_fingerprint'] ) )
+		) {
+			throw new RuntimeException( 'WordPress term assignment rollback state changed.' );
+		}
+		if ( $managed ) {
+			$this->require_managed_term_assignment_target( $object_id, $taxonomy, $canonical_before );
+			$result['_rollback'] = $rollback;
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
+		$preflight = wp_get_object_terms( $object_id, $taxonomy, array( 'fields' => 'ids' ) );
+		if ( ! $this->term_assignment_matches( $preflight, $canonical_before ) ) {
+			throw new RuntimeException( 'WordPress term assignment preflight state changed.' );
+		}
 		$assigned = wp_set_object_terms( $object_id, $term_ids, $taxonomy, $append );
-		if ( is_wp_error( $assigned ) ) {
+		$observed = wp_get_object_terms( $object_id, $taxonomy, array( 'fields' => 'ids' ) );
+		if ( is_wp_error( $assigned ) && $this->term_assignment_matches( $observed, $canonical_before ) ) {
 			throw new RuntimeException( 'WordPress term assignment failed.' );
 		}
-		$result['_rollback'] = array(
-			'action'  => 'term.assign',
-			'payload' => array(
-				'object_id' => $object_id,
-				'taxonomy'  => $taxonomy,
-				'terms'     => array_map( 'intval', $before ),
-				'append'    => false,
-			),
-		);
+		if ( ! is_array( $assigned ) || ! $this->term_assignment_matches( $observed, $canonical_after ) ) {
+			throw new RuntimeException( 'WordPress term assignment outcome is unknown; persisted terms could not be independently verified.' );
+		}
+		$result['readback_verified'] = true;
+		$result['_rollback']         = $rollback;
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			$result['restored'] = true;
+		}
 		return $result;
+	}
+
+	/**
+	 * Bind native managed writes to the Runner's final preview, not a later state.
+	 *
+	 * @param array  $context Authorized execution context.
+	 * @param string $observed Fresh native state fingerprint.
+	 * @throws RuntimeException When the state changed after preflight.
+	 */
+	private function assert_managed_native_prewrite( array $context, string $observed ): void {
+		if ( ! empty( $context['management_execution'] ) && empty( $context['dry_run'] ) && empty( $context['rollback_mode'] ) &&
+			( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) ||
+				! hash_equals( $context['expected_prewrite_fingerprint'], $observed ) )
+		) {
+			throw new RuntimeException( 'WordPress native management pre-write state changed.' );
+		}
+	}
+
+	/**
+	 * Bound managed assignment to editable posts and existing built-in terms.
+	 *
+	 * @param int    $object_id Exact post ID.
+	 * @param string $taxonomy Registered taxonomy.
+	 * @param array  $term_ids Exact validated terms.
+	 * @throws RuntimeException When the site principal or target cannot be verified.
+	 */
+	private function require_managed_term_assignment_target( int $object_id, string $taxonomy, array $term_ids ): void {
+		$post       = get_post( $object_id );
+		$descriptor = get_taxonomy( $taxonomy );
+		if ( ! in_array( $taxonomy, array( 'category', 'post_tag' ), true ) ||
+			! $post instanceof \WP_Post || $object_id !== (int) $post->ID ||
+			! is_object_in_taxonomy( $post->post_type, $taxonomy ) ||
+			! is_string( $descriptor->cap->assign_terms ?? null ) ||
+			! current_user_can( 'edit_post', $object_id ) ||
+			! current_user_can( $descriptor->cap->assign_terms )
+		) {
+			throw new RuntimeException( 'WordPress term assignment target is not authorized.' );
+		}
+		foreach ( $term_ids as $id ) {
+			$term = get_term( $id, $taxonomy );
+			if ( ! $term instanceof \WP_Term || $id !== (int) $term->term_id || $taxonomy !== $term->taxonomy ) {
+				throw new RuntimeException( 'WordPress term assignment target is not authorized.' );
+			}
+		}
+	}
+
+	/**
+	 * Normalize an assignment set to a stable list of exact native term IDs.
+	 *
+	 * @param array $ids Term IDs supplied by WordPress or the validated request.
+	 * @return array
+	 * @throws RuntimeException When a term identifier is invalid.
+	 */
+	private function term_assignment_ids( array $ids ): array {
+		$normalized = array();
+		foreach ( $ids as $id ) {
+			$normalized[] = Input::positive_id( $id );
+		}
+		$normalized = array_values( array_unique( $normalized ) );
+		sort( $normalized, SORT_NUMERIC );
+		return $normalized;
+	}
+
+	/**
+	 * Compare a newly read provider assignment with the bound expected set.
+	 *
+	 * @param mixed $observed Provider response.
+	 * @param array $expected Canonical expected term IDs.
+	 * @return bool
+	 */
+	private function term_assignment_matches( $observed, array $expected ): bool {
+		if ( ! is_array( $observed ) ) {
+			return false;
+		}
+		try {
+			return $expected === $this->term_assignment_ids( $observed );
+		} catch ( RuntimeException $error ) {
+			return false;
+		}
 	}
 
 	/**
@@ -861,7 +988,12 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_update( array $payload, array $context ): array {
-		$id     = $this->require_menu_id( $payload );
+		$id = $this->require_menu_id( $payload );
+		if ( ! empty( $context['management_execution'] ) ||
+			( ! empty( $context['rollback_mode'] ) && array_key_exists( '_menu_restore', $payload ) )
+		) {
+			return $this->managed_menu_update( $id, $payload, $context );
+		}
 		$menu   = $this->require_exact_menu( $id );
 		$name   = isset( $payload['name'] ) ? sanitize_text_field( (string) $payload['name'] ) : (string) $menu->name;
 		$before = array(
@@ -889,6 +1021,193 @@ trait CoreAdapterActions {
 				'payload' => $before,
 			),
 		);
+	}
+
+	/**
+	 * Read the complete bounded nav-menu term state without slug or name fallback.
+	 *
+	 * @param int $id Exact menu ID.
+	 * @return array Native term state.
+	 * @throws RuntimeException When the target or its identity cannot be verified.
+	 */
+	private function managed_menu_state( int $id ): array {
+		$term = get_term( $id, 'nav_menu' );
+		if ( ! $term instanceof \WP_Term || $id !== (int) $term->term_id ||
+			'nav_menu' !== $term->taxonomy || wp_term_is_shared( $id ) ||
+			! is_string( $term->name ) || '' === $term->name ||
+			! is_string( $term->slug ) || '' === $term->slug ||
+			! is_string( $term->description ) ||
+			sanitize_text_field( $term->name ) !== $term->name ||
+			sanitize_title( $term->slug ) !== $term->slug
+		) {
+			throw new RuntimeException( 'WordPress menu term state cannot be safely restored.' );
+		}
+		return array(
+			'id'               => $id,
+			'term_taxonomy_id' => Input::positive_id( $term->term_taxonomy_id ),
+			'taxonomy'         => $term->taxonomy,
+			'name'             => $term->name,
+			'slug'             => $term->slug,
+			'description'      => $term->description,
+			'parent'           => Input::non_negative_id( $term->parent ),
+			'term_group'       => Input::non_negative_id( $term->term_group ),
+			'count'            => Input::non_negative_id( $term->count ),
+		);
+	}
+
+	/**
+	 * Reject a duplicate name or slug rather than asking WordPress to uniquify it.
+	 *
+	 * @param array $state Proposed native menu state.
+	 * @throws RuntimeException When the requested name or slug is not available.
+	 */
+	private function assert_managed_menu_available( array $state ): void {
+		foreach ( array( 'name', 'slug' ) as $field ) {
+			$existing = get_term_by( $field, $state[ $field ], 'nav_menu' );
+			if ( false !== $existing && ( ! $existing instanceof \WP_Term ||
+				'nav_menu' !== $existing->taxonomy || $state['id'] !== (int) $existing->term_id )
+			) {
+				throw new RuntimeException( 'WordPress menu name or slug conflicts with another term.' );
+			}
+		}
+	}
+
+	/**
+	 * Rename a known unshared term without implicit term creation or slug generation.
+	 *
+	 * A central rollback uses the saved original slug, not a recomputed slug.
+	 * The direct legacy menu API remains unchanged.
+	 *
+	 * @param int   $id Exact menu ID.
+	 * @param array $payload Authorized rename or internal rollback payload.
+	 * @param array $context Authorized execution context.
+	 * @return array Preview or readback-verified result.
+	 * @throws RuntimeException When state, authorization or readback cannot be verified.
+	 */
+	private function managed_menu_update( int $id, array $payload, array $context ): array {
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_menu_restore'] ?? null;
+		$allowed   = $restoring ? array( 'id', 'name', '_menu_restore' ) : array( 'id', 'name' );
+		if ( array_diff( array_keys( $payload ), $allowed ) || ! is_string( $payload['name'] ?? null ) ||
+			! current_user_can( 'edit_theme_options' ) || ! current_user_can( 'edit_term', $id )
+		) {
+			throw new RuntimeException( 'WordPress menu rename target is not authorized.' );
+		}
+		$before = $this->managed_menu_state( $id );
+		$hash   = Fingerprint::make( $before );
+		$this->assert_managed_native_prewrite( $context, $hash );
+		$name = $restoring ? $payload['name'] : sanitize_text_field( $payload['name'] );
+		$slug = $restoring ? ( $restore['slug'] ?? null ) :
+			( $name === $before['name'] ? $before['slug'] : sanitize_title( $name ) );
+		if ( '' === $name || ! is_string( $slug ) || '' === $slug ||
+			sanitize_text_field( $name ) !== $name || sanitize_title( $slug ) !== $slug
+		) {
+			throw new RuntimeException( 'WordPress menu name or slug cannot be safely restored.' );
+		}
+		$after         = array_merge(
+			$before,
+			array(
+				'name' => $name,
+				'slug' => $slug,
+			)
+		);
+		$expected_hash = Fingerprint::make( $after );
+		if ( $restoring && ( ! is_array( $restore ) ||
+			! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+			! hash_equals( $hash, $restore['expected_current_fingerprint'] ) ||
+			! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+			! hash_equals( $expected_hash, $restore['expected_restored_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'WordPress menu rename rollback state changed.' );
+		}
+		$this->assert_managed_menu_available( $before );
+		$this->assert_managed_menu_available( $after );
+		$rollback = array(
+			'action'  => 'menu.update',
+			'payload' => array(
+				'id'            => $id,
+				'name'          => $before['name'],
+				'_menu_restore' => array(
+					'slug'                          => $before['slug'],
+					'expected_current_fingerprint'  => $expected_hash,
+					'expected_restored_fingerprint' => $hash,
+				),
+			),
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array(
+				'before'               => $before,
+				'after'                => $after,
+				'_current_fingerprint' => $hash,
+				'_rollback'            => $rollback,
+			);
+		}
+		if ( ! hash_equals( $hash, Fingerprint::make( $this->managed_menu_state( $id ) ) ) ) {
+			throw new RuntimeException( 'WordPress menu rename preflight state changed.' );
+		}
+		try {
+			if ( $before !== $after ) {
+				$updated = wp_update_term(
+					$id,
+					'nav_menu',
+					wp_slash(
+						array(
+							'name' => $name,
+							'slug' => $slug,
+						)
+					)
+				);
+				if ( is_wp_error( $updated ) || ! is_array( $updated ) ||
+					array( $id, $before['term_taxonomy_id'] ) !== array( $updated['term_id'] ?? null, $updated['term_taxonomy_id'] ?? null )
+				) {
+					throw new RuntimeException( 'WordPress menu rename provider outcome could not be verified.' );
+				}
+			}
+			$observed = $this->managed_menu_state( $id );
+			if ( ! hash_equals( $expected_hash, Fingerprint::make( $observed ) ) ) {
+				throw new RuntimeException( 'WordPress menu rename readback failed.' );
+			}
+		} catch ( \Throwable $error ) {
+			if ( ! $restoring ) {
+				$this->recover_managed_menu_failure( $id, $rollback['payload'], $context, $hash, $expected_hash );
+			}
+			throw new RuntimeException( 'WordPress menu rename outcome is unknown; manual review required.' );
+		}
+		return array(
+			'menu_id'           => $id,
+			'after'             => $observed,
+			'readback_verified' => true,
+			'_rollback'         => $rollback,
+			'restored'          => $restoring,
+		);
+	}
+
+	/**
+	 * Compensate for a provider exception only against the exact written candidate.
+	 *
+	 * A third state may be a concurrent edit or hook effect and must not be replaced.
+	 * This proves the bounded term state only, never reversal of arbitrary hooks.
+	 *
+	 * @param int    $id Exact menu ID.
+	 * @param array  $payload Recorded original term identity and fingerprints.
+	 * @param array  $context Authorized execution context.
+	 * @param string $before Saved original state fingerprint.
+	 * @param string $after Exact proposed state fingerprint.
+	 * @throws RuntimeException Always reports the failed mutation, even if recovered.
+	 */
+	private function recover_managed_menu_failure( int $id, array $payload, array $context, string $before, string $after ): void {
+		try {
+			$observed = Fingerprint::make( $this->managed_menu_state( $id ) );
+			if ( ! hash_equals( $before, $observed ) && hash_equals( $after, $observed ) ) {
+				$this->managed_menu_update( $id, $payload, array_merge( $context, array( 'rollback_mode' => true ) ) );
+				$observed = Fingerprint::make( $this->managed_menu_state( $id ) );
+			}
+		} catch ( \Throwable $error ) {
+			throw new RuntimeException( 'WordPress menu rename outcome is unknown; manual review required.' );
+		}
+		if ( hash_equals( $before, $observed ) ) {
+			throw new RuntimeException( 'WordPress menu rename failed; original term state independently verified.' );
+		}
+		throw new RuntimeException( 'WordPress menu rename outcome is unknown; manual review required.' );
 	}
 
 	/**
@@ -1018,11 +1337,39 @@ trait CoreAdapterActions {
 		if ( 0 !== $menu_id ) {
 			$this->require_exact_menu( $menu_id );
 		}
-		$locations = get_nav_menu_locations();
+		$theme            = get_stylesheet();
+		$locations        = get_nav_menu_locations();
+		$original_present = array_key_exists( $location, $locations );
+		$original_value   = $locations[ $location ] ?? 0;
+		$managed          = ! empty( $context['management_execution'] );
+		$state_hash       = static fn( array $map ): string => Fingerprint::make(
+			$managed ? array(
+				'theme'     => $theme,
+				'locations' => $map,
+			) : $map
+		);
+		$original_hash    = $state_hash( $locations );
+		$this->assert_managed_native_prewrite( $context, $original_hash );
+		$restoring     = ! empty( $context['rollback_mode'] );
+		$restore_state = $payload['_location_restore'] ?? null;
+		if ( $restoring &&
+			( ! is_array( $restore_state ) ||
+				( $restore_state['theme'] ?? null ) !== $theme ||
+				! is_bool( $restore_state['location_present'] ?? null ) ||
+				! is_string( $restore_state['expected_current_fingerprint'] ?? null ) ||
+				! hash_equals( $original_hash, $restore_state['expected_current_fingerprint'] ) ||
+				! is_string( $restore_state['expected_restored_fingerprint'] ?? null )
+			)
+		) {
+			throw new RuntimeException( 'WordPress menu location rollback state changed.' );
+		}
 		try {
 			$before = Input::non_negative_id( $locations[ $location ] ?? 0 );
 		} catch ( RuntimeException $error ) {
 			throw new RuntimeException( 'Existing menu location state is malformed.' );
+		}
+		if ( $managed && ! current_user_can( 'edit_theme_options' ) ) {
+			throw new RuntimeException( 'WordPress menu location target is not authorized.' );
 		}
 		$rollback_supported = true;
 		if ( 0 !== $before && $menu_id !== $before ) {
@@ -1032,20 +1379,52 @@ trait CoreAdapterActions {
 				$rollback_supported = false;
 			}
 		}
+		if ( $restoring && ! $restore_state['location_present'] ) {
+			unset( $locations[ $location ] );
+		} elseif ( $restoring ) {
+			$locations[ $location ] = $restore_state['original_value'] ?? null;
+		} else {
+			$locations[ $location ] = $menu_id;
+		}
+		$target_hash = $state_hash( $locations );
+		$rollback    = array(
+			'action'  => 'menu.location_set',
+			'payload' => array(
+				'location'          => $location,
+				'menu_id'           => $before,
+				'_location_restore' => array(
+					'theme'                         => $theme,
+					'location_present'              => $original_present,
+					'original_value'                => $original_value,
+					'expected_current_fingerprint'  => $target_hash,
+					'expected_restored_fingerprint' => $original_hash,
+				),
+			),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			$preview = array(
 				'before'               => $before,
 				'after'                => $menu_id,
-				'_current_fingerprint' => Fingerprint::make( $locations ),
+				'_current_fingerprint' => $original_hash,
 			);
 			if ( ! $rollback_supported ) {
 				$preview['rollback_supported'] = false;
+			} elseif ( $managed ) {
+				$preview['_rollback'] = $rollback;
 			}
 			return $preview;
 		}
-		$locations[ $location ] = $menu_id;
+		if ( $restoring &&
+			( ! hash_equals( $target_hash, $restore_state['expected_restored_fingerprint'] ) ||
+				( $restore_state['location_present'] && Input::non_negative_id( $locations[ $location ] ) !== $menu_id ) )
+		) {
+			throw new RuntimeException( 'WordPress menu location rollback state changed.' );
+		}
+		if ( get_stylesheet() !== $theme || ! hash_equals( $original_hash, $state_hash( get_nav_menu_locations() ) ) ) {
+			throw new RuntimeException( 'WordPress menu location preflight state changed.' );
+		}
 		set_theme_mod( 'nav_menu_locations', $locations );
-		if ( Fingerprint::make( $locations ) !== Fingerprint::make( get_nav_menu_locations() ) ) {
+		if ( get_stylesheet() !== $theme || ! hash_equals( $target_hash, $state_hash( get_nav_menu_locations() ) ) ) {
 			throw new RuntimeException( 'WordPress menu location readback failed.' );
 		}
 		if ( ! $rollback_supported ) {
@@ -1056,15 +1435,11 @@ trait CoreAdapterActions {
 			);
 		}
 		return array(
-			'location'  => $location,
-			'menu_id'   => $menu_id,
-			'_rollback' => array(
-				'action'  => 'menu.location_set',
-				'payload' => array(
-					'location' => $location,
-					'menu_id'  => $before,
-				),
-			),
+			'location'          => $location,
+			'menu_id'           => $menu_id,
+			'readback_verified' => true,
+			'_rollback'         => $rollback,
+			'restored'          => $restoring,
 		);
 	}
 
@@ -1091,8 +1466,14 @@ trait CoreAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 * @throws RuntimeException When managed recovery cannot be verified.
 	 */
 	public function option_update( array $payload, array $context ): array {
+		// The native Options API does not expose the exact stored autoload
+		// token. A value/effective-autoload preview cannot prove exact undo.
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			throw new RuntimeException( 'Managed option update cannot verify exact stored autoload recovery.' );
+		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
 		$before = get_option( $name, null );
@@ -1268,30 +1649,110 @@ trait CoreAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 * @throws RuntimeException When preflight, save, or recovery cannot be verified.
 	 */
 	public function theme_mod_update( array $payload, array $context ): array {
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertKeyAllowed( $name );
-		$before = get_theme_mod( $name, null );
-		$value  = $payload['value'] ?? null;
-		if ( ! empty( $context['dry_run'] ) ) {
-			return array(
-				'before'               => $before,
-				'after'                => $value,
-				'_current_fingerprint' => Fingerprint::make( $before ),
-			);
+		$managed = ! empty( $context['management_execution'] );
+		if ( $managed && ( 'custom_logo' !== $name || ! current_user_can( 'edit_theme_options' ) ) ) {
+			throw new RuntimeException( 'WordPress theme modification target is not authorized.' );
 		}
-		set_theme_mod( $name, $value );
-		return array(
-			'name'      => $name,
-			'value'     => get_theme_mod( $name, null ),
-			'_rollback' => array(
-				'action'  => 'theme_mod.update',
-				'payload' => array(
-					'name'  => $name,
-					'value' => $before,
+		$before    = $this->theme_mod_contract_state( $name );
+		$value     = $payload['value'] ?? null;
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_theme_mod_restore'] ?? null;
+		if ( $managed &&
+			( ( ( ! $restoring || null !== $value ) && ( ! is_int( $value ) || $value < 0 ) ) ||
+				( is_int( $value ) && 0 < $value && ! wp_attachment_is_image( $value ) ) ||
+				( null !== $before['value'] && ! is_int( $before['value'] ) ) ||
+				( is_int( $before['value'] ) && ( $before['value'] < 0 || ( 0 < $before['value'] && ! wp_attachment_is_image( $before['value'] ) ) ) )
+			)
+		) {
+			throw new RuntimeException( 'WordPress theme modification target is not authorized.' );
+		}
+		$after                = array(
+			'theme'   => $before['theme'],
+			'name'    => $name,
+			'present' => true,
+			'value'   => $value,
+		);
+		$original_fingerprint = Fingerprint::make( $before );
+		$this->assert_managed_native_prewrite( $context, $original_fingerprint );
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) ||
+				! is_bool( $restore['present'] ?? null ) ||
+				! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+				! hash_equals( $original_fingerprint, $restore['expected_current_fingerprint'] )
+			) {
+				throw new RuntimeException( 'WordPress theme modification rollback state changed.' );
+			}
+			$after['present'] = $restore['present'];
+			$after['value']   = $after['present'] ? $value : null;
+			if ( ! hash_equals( $restore['expected_restored_fingerprint'], Fingerprint::make( $after ) ) ) {
+				throw new RuntimeException( 'WordPress theme modification rollback state changed.' );
+			}
+		}
+		$expected = Fingerprint::make( $after );
+		$rollback = array(
+			'action'  => 'theme_mod.update',
+			'payload' => array(
+				'name'               => $name,
+				'value'              => $before['value'],
+				'_theme_mod_restore' => array(
+					'present'                       => $before['present'],
+					'expected_current_fingerprint'  => $expected,
+					'expected_restored_fingerprint' => $original_fingerprint,
 				),
 			),
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			$preview = array(
+				'before'               => $before['value'],
+				'after'                => $after['value'],
+				'_current_fingerprint' => $original_fingerprint,
+			);
+			if ( $managed ) {
+				$preview['_rollback'] = $rollback;
+			}
+			return $preview;
+		}
+		if ( ! hash_equals( $original_fingerprint, Fingerprint::make( $this->theme_mod_contract_state( $name ) ) ) ) {
+			throw new RuntimeException( 'WordPress theme modification preflight state changed.' );
+		}
+		if ( $after['present'] ) {
+			set_theme_mod( $name, $value );
+		} else {
+			remove_theme_mod( $name );
+		}
+		$observed = $this->theme_mod_contract_state( $name );
+		if ( ! hash_equals( $expected, Fingerprint::make( $observed ) ) ) {
+			throw new RuntimeException( 'WordPress theme modification readback failed.' );
+		}
+		return array(
+			'name'              => $name,
+			'value'             => get_theme_mod( $name, null ),
+			'readback_verified' => true,
+			'_rollback'         => $rollback,
+			'restored'          => $restoring,
+		);
+	}
+
+	/**
+	 * Read the exact persisted theme modification, including key presence.
+	 *
+	 * @param string $name The previously validated key.
+	 * @return array
+	 */
+	private function theme_mod_contract_state( string $name ): array {
+		$theme = get_stylesheet();
+		$mods  = get_theme_mods();
+		return array(
+			'theme'   => $theme,
+			'name'    => $name,
+			'present' => is_array( $mods ) && array_key_exists( $name, $mods ),
+			'value'   => $mods[ $name ] ?? null,
 		);
 	}
 
@@ -1377,45 +1838,96 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function comment_update( array $payload, array $context ): array {
-		$comment = $this->require_comment( $payload );
-		$before  = $this->comment_snapshot( $comment );
-		$fields  = array( 'comment_ID' => (int) $comment->comment_ID );
-		$map     = array(
+		$comment   = $this->require_comment( $payload );
+		$managed   = ! empty( $context['management_execution'] );
+		$restoring = ! empty( $context['rollback_mode'] );
+		if ( $managed &&
+			( ! is_string( $payload['content'] ?? null ) ||
+				array_diff( array_keys( $payload ), $restoring ? array( 'id', 'content', '_comment_restore' ) : array( 'id', 'content' ) ) ||
+				! current_user_can( 'edit_comment', (int) $comment->comment_ID )
+			)
+		) {
+			throw new RuntimeException( 'WordPress comment target is not authorized.' );
+		}
+		$before   = $this->comment_snapshot( $comment );
+		$fields   = array( 'comment_ID' => (int) $comment->comment_ID );
+		$map      = array(
 			'content'      => 'comment_content',
 			'author'       => 'comment_author',
 			'author_email' => 'comment_author_email',
 			'author_url'   => 'comment_author_url',
 			'approved'     => 'comment_approved',
 		);
+		$expected = $before;
 		foreach ( $map as $source => $target ) {
 			if ( isset( $payload[ $source ] ) ) {
-				$fields[ $target ] = (string) $payload[ $source ];
+				$fields[ $target ]   = (string) $payload[ $source ];
+				$expected[ $source ] = $fields[ $target ];
+			}
+		}
+		$before_fingerprint = Fingerprint::make( $before );
+		$this->assert_managed_native_prewrite( $context, $before_fingerprint );
+		$after_fingerprint = Fingerprint::make( $expected );
+		$restore           = $payload['_comment_restore'] ?? null;
+		if ( ! empty( $context['rollback_mode'] ) &&
+			( ! is_array( $restore ) ||
+				! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+				! hash_equals( $before_fingerprint, $restore['expected_current_fingerprint'] ) ||
+				! hash_equals( $after_fingerprint, $restore['expected_restored_fingerprint'] )
+			)
+		) {
+			throw new RuntimeException( 'WordPress comment rollback state changed.' );
+		}
+		$rollback = array(
+			'action'  => 'comment.update',
+			'payload' => array(
+				'id'               => (int) $comment->comment_ID,
+				'content'          => $before['content'],
+				'_comment_restore' => array(
+					'expected_current_fingerprint'  => $after_fingerprint,
+					'expected_restored_fingerprint' => $before_fingerprint,
+				),
+			),
+		);
+		if ( ! $managed ) {
+			foreach ( array( 'author', 'author_email', 'author_url', 'approved' ) as $field ) {
+				$rollback['payload'][ $field ] = $before[ $field ];
 			}
 		}
 		if ( ! empty( $context['dry_run'] ) ) {
-			return array(
+			$preview = array(
 				'before'               => $before,
 				'changes'              => $fields,
-				'_current_fingerprint' => Fingerprint::make( $before ),
+				'_current_fingerprint' => $before_fingerprint,
 			);
+			if ( $managed ) {
+				$preview['_rollback'] = $rollback;
+			}
+			return $preview;
+		}
+		$id        = (int) $comment->comment_ID;
+		$preflight = get_comment( $id );
+		if ( ! $preflight instanceof \WP_Comment || ! hash_equals( $before_fingerprint, Fingerprint::make( $this->comment_snapshot( $preflight ) ) ) ) {
+			throw new RuntimeException( 'WordPress comment preflight state changed.' );
 		}
 		$updated = wp_update_comment( wp_slash( $fields ), true );
 		if ( is_wp_error( $updated ) || ! in_array( $updated, array( 0, 1 ), true ) ) {
 			throw new RuntimeException( 'WordPress comment update failed.' );
 		}
+		$readback = get_comment( $id );
+		if ( ! $readback instanceof \WP_Comment ) {
+			throw new RuntimeException( 'WordPress comment update readback failed.' );
+		}
+		$observed = $this->comment_snapshot( $readback );
+		if ( ! hash_equals( $after_fingerprint, Fingerprint::make( $observed ) ) ) {
+			throw new RuntimeException( 'WordPress comment update readback failed.' );
+		}
 		return array(
-			'comment'   => $this->comment_snapshot( get_comment( (int) $comment->comment_ID ) ),
-			'_rollback' => array(
-				'action'  => 'comment.update',
-				'payload' => array(
-					'id'           => (int) $comment->comment_ID,
-					'content'      => $before['content'],
-					'author'       => $before['author'],
-					'author_email' => $before['author_email'],
-					'author_url'   => $before['author_url'],
-					'approved'     => $before['approved'],
-				),
-			),
+			'comment'           => $observed,
+			'readback_verified' => true,
+			'_rollback'         => $rollback,
+			'restored'          => $restoring,
 		);
 	}
 

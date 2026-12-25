@@ -232,12 +232,18 @@ if (true !== ($nativeResult['readback_verified'] ?? null) || isset($nativePrevie
     'Concurrent' !== $nativeResult['_rollback']['payload']['fields'][$key]) {
     throw new RuntimeException('Native ACF guarded write, readback or rollback changed.');
 }
+// A silently ignored provider write now fails closed: recovery must be verified and no success receipt is returned.
 $GLOBALS['native_acf_guard_ignore_write'] = true;
-$ignored = $nativeAcf->update(array('post_id'=>4470, 'fields'=>array($key=>'Not persisted')), array('dry_run'=>false));
+$ignored_write_rejected = false;
+try {
+    $nativeAcf->update(array('post_id'=>4470, 'fields'=>array($key=>'Not persisted')), array('dry_run'=>false));
+} catch (RuntimeException $error) {
+    $ignored_write_rejected = 'ACF update failed; original fields restored and independently verified.' === $error->getMessage();
+}
 unset($GLOBALS['native_acf_guard_ignore_write']);
-if (false !== ($ignored['readback_verified'] ?? null)
-    || ($ignored['fingerprint'] ?? null) !== $nativeAcf->get(array('post_id'=>4470,'fields'=>array($key)))['fingerprint']
-    || 'Proposed' !== $GLOBALS['native_acf_guard_values'][$key]) {
-    throw new RuntimeException('Ignored ACF write produced a false verified receipt.');
+if ( ! $ignored_write_rejected
+    || 'Proposed' !== $GLOBALS['native_acf_guard_values'][$key]
+    || 'Proposed' !== $nativeAcf->get(array('post_id'=>4470,'fields'=>array($key)))['fields'][$key]) {
+    throw new RuntimeException('Ignored ACF write was not rejected with verified restoration.');
 }
 echo "Public ACF update boundary, native prewrite guard and actual readback receipt contract OK.\n";

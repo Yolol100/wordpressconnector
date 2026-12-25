@@ -32,6 +32,9 @@ Policy::assertActionAllowed($descriptor,true,false);
 $expectFailure(static fn()=>Policy::assertKeyAllowed('api_key'),'secret-like key');
 $expectFailure(static fn()=>Policy::assertMetaKeyAllowed('_edit_lock'),'protected metadata');
 $expectFailure(static fn()=>Policy::assertOptionKeyAllowed('active_plugins'),'system-owned option');
+foreach (array('wp_2_user_roles', 'tenant_user_roles', 'wpconnector_event_' . str_repeat('a',64)) as $key) {
+    $expectFailure(static fn()=>Policy::assertOptionKeyAllowed($key),'protected role or audit state','System-owned option');
+}
 Policy::assertMetaKeyAllowed('public_project_note');
 Policy::assertOptionKeyAllowed('blogdescription');
 

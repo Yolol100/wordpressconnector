@@ -54,6 +54,16 @@ test('exact website lookup returns one approved record from a fleet of 220 in on
   assert.deepEqual([p1.sites.length,p2.sites.length,p3.sites.length],[100,100,20]);
   assert.equal(p3.sites.at(-1).site_id,expected.site_id);
 });
+test('identity-read listing is identical with an inactive or active central write grant',async t=>{
+  const {db,registry}=fixture(t);
+  assert.deepEqual(await loadAuthorizedSitesByOrigin(registry,actor,siteUrl),{sites:[expected]});
+  db.prepare('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?').run(expected.site_id);
+  assert.deepEqual(await loadAuthorizedSitesByOrigin(registry,actor,siteUrl),{sites:[expected]});
+  const writeScoped={...actor,scopes:['sites:read','sites:management-write']};
+  assert.deepEqual(await loadAuthorizedSitesByOrigin(registry,writeScoped,siteUrl),{sites:[expected]});
+  db.prepare('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?').run(expected.site_id);
+  assert.deepEqual(await loadAuthorizedSitesByOrigin(registry,writeScoped,siteUrl),{sites:[expected]});
+});
 test('exact website lookup rechecks grant, site and identity revocation',async t=>{
   const {db,registry}=fixture(t);
   assert.deepEqual(await loadAuthorizedSitesByOrigin(registry,actor,siteUrl),{sites:[expected]});

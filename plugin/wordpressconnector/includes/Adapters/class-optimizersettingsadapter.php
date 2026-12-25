@@ -129,6 +129,16 @@ final class OptimizerSettingsAdapter {
 			'_current_fingerprint' => $fingerprint,
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
+			$out['_rollback'] = array(
+				'action'  => 'optimizer.settings.restore',
+				'payload' => array(
+					'provider'                   => $provider,
+					'field'                      => $key,
+					'exists'                     => true,
+					'value'                      => $old[ $key ],
+					'expected_after_fingerprint' => Fingerprint::make( array_replace( $old, array( $key => $value ) ) ),
+				),
+			);
 			return $out;
 		}
 		// Revalidate the snapshot used by Runner at the actual adapter baseline.
@@ -171,8 +181,9 @@ final class OptimizerSettingsAdapter {
 			}
 			throw new RuntimeException( 'Optimizer did not retain requested setting; previous state restored.' );
 		}
-		$out['after']     = $this->public_fields( $provider, $next );
-		$out['_rollback'] = array(
+		$out['after']             = $this->public_fields( $provider, $next );
+		$out['readback_verified'] = true;
+		$out['_rollback']         = array(
 			'action'  => 'optimizer.settings.restore',
 			'payload' => array(
 				'provider'                   => $provider,
@@ -221,8 +232,17 @@ final class OptimizerSettingsAdapter {
 		if ( 'ewww' === $provider ) {
 			$this->assert_ewww_write_capability();
 		}
+		$expected_state = $current;
+		if ( true === $payload['exists'] ) {
+			$expected_state[ $key ] = $payload['value'];
+		} else {
+			unset( $expected_state[ $key ] );
+		}
 		$this->write( $provider, $current, $key, $payload['value'] ?? null, $payload['exists'] );
 		$readback = $this->state( $provider );
+		if ( $readback !== $expected_state ) {
+			throw new RuntimeException( 'Optimizer rollback changed an unrelated setting or failed full-state readback.' );
+		}
 		if ( true === $payload['exists'] ) {
 			if ( ! array_key_exists( $key, $readback )
 			|| $readback[ $key ] !== $payload['value'] ) {
@@ -232,9 +252,10 @@ final class OptimizerSettingsAdapter {
 			throw new RuntimeException( 'Optimizer rollback failed to remove the new field.' );
 		}
 		return array(
-			'restored' => true,
-			'provider' => $provider,
-			'field'    => $key,
+			'restored'          => true,
+			'readback_verified' => true,
+			'provider'          => $provider,
+			'field'             => $key,
 		);
 	}
 

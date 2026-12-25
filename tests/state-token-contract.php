@@ -255,6 +255,7 @@ $serviceAliases = array(
         'productGet' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_get',
         'productCreate' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_create',
         'productUpdate' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_update',
+        'productDelete' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::product_delete',
         'variationList' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::variation_list',
         'variationGet' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::variation_get',
         'variationCreate' => 'Webactueel\WordPressConnector\Adapters\WooCommerceAdapterActions::variation_create',
@@ -271,6 +272,8 @@ $serviceAliases = array(
     'Webactueel\WordPressConnector\Adapters\SiteEditorAdapter' => array(
         'listTemplates' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::list_templates',
         'globalStyles' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::global_styles',
+        'globalStylesUpdate' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::global_styles_update',
+        'globalStylesRestore' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::global_styles_restore',
     ),
     'Webactueel\WordPressConnector\Runtime\Request' => array(
         'fromFile' => 'Webactueel\WordPressConnector\Runtime\RequestMethods::from_file',

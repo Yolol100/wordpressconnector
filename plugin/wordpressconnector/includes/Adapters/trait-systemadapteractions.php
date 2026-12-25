@@ -113,10 +113,16 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function user_update( array $payload, array $context ): array {
-		$user   = $this->user( $payload );
-		$before = $this->user_snapshot( $user );
-		if ( ( isset( $payload['role'] ) || isset( $payload['add_roles'] ) || isset( $payload['remove_roles'] ) ) && ! current_user_can( 'promote_users' ) ) {
+		$user          = $this->user( $payload );
+		$before        = $this->user_snapshot( $user );
+		$changes_roles = isset( $payload['role'] ) || isset( $payload['add_roles'] ) || isset( $payload['remove_roles'] );
+		if ( $changes_roles && ! current_user_can( 'promote_users' ) ) {
 			throw new RuntimeException( 'Current user is not allowed to change user roles.' );
+		}
+		$removes_administrator = ( isset( $payload['role'] ) && 'administrator' !== sanitize_key( (string) $payload['role'] ) ) ||
+			in_array( 'administrator', array_map( 'sanitize_key', (array) ( $payload['remove_roles'] ?? array() ) ), true );
+		if ( $removes_administrator ) {
+			$this->require_other_administrator( $user );
 		}
 		$after = $before;
 		foreach ( array( 'email', 'display_name', 'first_name', 'last_name', 'description', 'url' ) as $key ) {
@@ -136,6 +142,11 @@ trait SystemAdapterActions {
 			return $result;
 		}
 		$this->apply_user_fields( (int) $user->ID, $payload );
+		if ( $removes_administrator ) {
+			// Profile update hooks may have changed the role or the other administrator.
+			$user = $this->user( $payload );
+			$this->require_other_administrator( $user );
+		}
 		if ( isset( $payload['role'] ) ) {
 			$user->set_role( sanitize_key( (string) $payload['role'] ) );
 		}
@@ -149,19 +160,22 @@ trait SystemAdapterActions {
 				$user->remove_role( sanitize_key( (string) $role ) );
 			}
 		}
-		$result['after']     = $this->user_snapshot( get_user_by( 'id', $user->ID ) );
+		$result['after'] = $this->user_snapshot( get_user_by( 'id', $user->ID ) );
+		if ( $changes_roles ) {
+			// A single role does not restore a user's complete role/capability set or hooks.
+			$result['rollback_supported'] = false;
+			return $result;
+		}
+		$restore = array( 'id' => (int) $user->ID );
+		foreach ( array( 'email', 'display_name', 'first_name', 'last_name', 'description', 'url' ) as $key ) {
+			if ( array_key_exists( $key, $payload ) ) {
+				$restore[ $key ] = $before[ $key ];
+			}
+		}
+		// A profile-only compensating operation must not change any role.
 		$result['_rollback'] = array(
 			'action'  => 'user.update',
-			'payload' => array(
-				'id'           => (int) $user->ID,
-				'email'        => $before['email'],
-				'display_name' => $before['display_name'],
-				'first_name'   => $before['first_name'],
-				'last_name'    => $before['last_name'],
-				'description'  => $before['description'],
-				'url'          => $before['url'],
-				'role'         => $before['roles'][0] ?? 'subscriber',
-			),
+			'payload' => $restore,
 		);
 		return $result;
 	}
@@ -251,6 +265,7 @@ trait SystemAdapterActions {
 		if ( 1 === (int) $user->ID ) {
 			throw new RuntimeException( 'Refusing to delete user ID 1.' );
 		}
+		$this->require_other_administrator( $user );
 		$reassign = null;
 		if ( isset( $payload['reassign'] ) ) {
 			try {
@@ -343,7 +358,11 @@ trait SystemAdapterActions {
 	 */
 	public function role_update( array $payload, array $context ): array {
 		$role_name = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
-		$role      = get_role( $role_name );
+		// Role capabilities affect every holder, including the last administrator.
+		if ( 'administrator' === $role_name ) {
+			throw new RuntimeException( 'Refusing to change the WordPress administrator role through the connector.' );
+		}
+		$role = get_role( $role_name );
 		if ( ! $role ) {
 			throw new RuntimeException( 'Role not found.' );
 		}
@@ -480,6 +499,15 @@ trait SystemAdapterActions {
 		}
 		if ( $network_wide && ( ! is_multisite() || ! current_user_can( 'manage_network_plugins' ) ) ) {
 			throw new RuntimeException( 'Network-wide plugin activation requires network plugin administrator permission.' );
+		}
+		$already_active = $network_wide ? is_plugin_active_for_network( $file ) : $before;
+		if ( $already_active ) {
+			return array(
+				'file'              => $file,
+				'active'            => true,
+				'readback_verified' => true,
+				'changed'           => false,
+			);
 		}
 		// Normal activation must execute register_activation_hook callbacks.
 		// Silent activation is appropriate for Core upgrades, not user-requested activation.
@@ -780,6 +808,13 @@ trait SystemAdapterActions {
 				'before'               => $before,
 				'after'                => $stylesheet,
 				'_current_fingerprint' => Fingerprint::make( $before ),
+			);
+		}
+		if ( $before === $stylesheet ) {
+			return array(
+				'active'            => $stylesheet,
+				'readback_verified' => true,
+				'changed'           => false,
 			);
 		}
 		switch_theme( $stylesheet );
@@ -1432,5 +1467,37 @@ trait SystemAdapterActions {
 	 */
 	private function cron_run_compat( array $payload, array $context ): array {
 		return $this->cron_run( $payload, $context );
+	}
+
+	/**
+	 * Keep an administrator on the current site.
+	 *
+	 * @param \WP_User $user Account targeted by the operation.
+	 * @throws RuntimeException When there is no other administrator.
+	 */
+	private function require_other_administrator( $user ): void {
+		if ( ! in_array( 'administrator', (array) $user->roles, true ) ) {
+			return;
+		}
+		$others = get_users(
+			array(
+				'blog_id' => get_current_blog_id(),
+				'role'    => 'administrator',
+				'exclude' => array( (int) $user->ID ),
+				'number'  => 1,
+				'fields'  => 'ID',
+			)
+		);
+		try {
+			$other_id = Input::positive_id( $others[0] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'The last site administrator must remain an administrator.' );
+		}
+		$other = get_user_by( 'id', $other_id );
+		if ( (int) $user->ID === $other_id || ! $other instanceof \WP_User || (int) $other->ID !== $other_id ||
+			! in_array( 'administrator', (array) $other->roles, true ) ||
+			! user_can( $other, 'manage_options' ) || ! user_can( $other, 'promote_users' ) ) {
+			throw new RuntimeException( 'The last site administrator must remain an administrator.' );
+		}
 	}
 }

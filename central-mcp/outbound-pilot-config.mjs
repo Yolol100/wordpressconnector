@@ -1,5 +1,5 @@
 // Opt-in configuration rendering only. No secrets or cloud resources created.
-import { stagingRegistry,STAGING,managementExecutionOriginAllowed } from './staging-config.mjs';
+import { stagingRegistry,STAGING,managementExecutionOriginAllowed,EXISTING_SHARED_STAGING_ORIGIN } from './staging-config.mjs';
 import {parseRetiredEnrollmentClients} from './auth/src/enrollment-client-retirement.mjs';
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const ref=(env,n,p)=>{
@@ -76,6 +76,23 @@ export function outboundFileCanary(env,staging,pilot) {
 // The existing ChatGPT client receives only separately enabled staging scopes.
 // These switches never create a site grant or a local WordPress owner approval.
 export function outboundManagement(env,staging,pilot) {
+  const profile=env.CENTRAL_OUTBOUND_MANAGEMENT_PROFILE;
+  const additionalOrigins=env.CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS;
+  if(additionalOrigins!==undefined&&(profile!==undefined||!staging||!pilot||additionalOrigins!==EXISTING_SHARED_STAGING_ORIGIN||
+      env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN!=='https://test.vroomrijscholen.nl'||env.CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN!==undefined||env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='true'))
+    throw new Error('Only the already approved exact shared staging origin can be retained');
+  if(profile!==undefined){
+    if(profile!=='owner-v1'||Object.keys(env).some(k=>/^CENTRAL_OUTBOUND_MANAGEMENT_(READ|WRITE|EXECUTION|EXECUTION_WRITE)_ENABLED$/.test(k)))
+      throw new Error('Choose only the managed owner-v1 profile');
+    const origin=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
+    const pin=env.CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN;
+    if(!pilot||!managementExecutionOriginAllowed(origin,pin)||(!staging&&(!pin||pilot.mode!=='production')))
+      throw new Error('Missing isolated transport or exact management origin');
+    const client=ref(env,'CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID',/^https:\/\/chatgpt\.com\/oauth\/client\.json$/);
+    if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)throw new Error('Invalid management client');
+    return {profile,read:true,write:true,executionRead:true,executionWrite:true,executionOrigin:origin,client,
+      ...(pin===undefined?{}:{productionOrigin:pin})};
+  }
   const read=env.CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED??'false';
   const write=env.CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED??'false';
   const execution=env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED??'false';
@@ -105,5 +122,6 @@ export function outboundManagement(env,staging,pilot) {
     throw new Error('Remove the unused management execution origin while the feature is disabled');
   }
   return {read:readEnabled,write:writeEnabled,executionRead:executionReadEnabled,
-    executionWrite:executionWriteEnabled,executionOrigin,client,...(productionOrigin===undefined?{}:{productionOrigin})};
+    executionWrite:executionWriteEnabled,executionOrigin,client,...(productionOrigin===undefined?{}:{productionOrigin}),
+    ...(additionalOrigins===undefined?{}:{additionalOrigins})};
 }

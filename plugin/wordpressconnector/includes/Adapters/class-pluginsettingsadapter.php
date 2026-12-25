@@ -809,47 +809,73 @@ final class PluginSettingsAdapter {
 			throw new RuntimeException( 'plugin.settings.update requires payload.fields.' );
 		}
 
-		$before = $this->read_profile( $plugin );
-		$clean  = $this->validate_updates( $plugin, $updates, $before );
-		$after  = $before;
+		$before      = $this->read_profile( $plugin );
+		$before_safe = Policy::redact( $before );
+		$before_hash = Fingerprint::make( $before_safe );
+		$clean       = $this->validate_updates( $plugin, $updates, $before );
+		$after       = $before;
 		foreach ( $clean as $key => $value ) {
 			$after[ $key ] = $value;
 		}
+		if ( isset( $payload['expected_after_fingerprint'] ) &&
+			( ! is_string( $payload['expected_after_fingerprint'] ) ||
+				! hash_equals( $payload['expected_after_fingerprint'], $before_hash ) ) ) {
+			throw new RuntimeException( 'Plugin settings rollback fingerprint is stale.' );
+		}
 
-		$result = array(
+		$after_safe      = Policy::redact( $after );
+		$rollback_fields = array_intersect_key( $before, $clean );
+		$result          = array(
 			'plugin'               => $plugin,
-			'before'               => Policy::redact( $before ),
-			'after'                => Policy::redact( $after ),
-			'_current_fingerprint' => Fingerprint::make( Policy::redact( $before ) ),
+			'before'               => $before_safe,
+			'after'                => $after_safe,
+			'_current_fingerprint' => $before_hash,
+			'_rollback'            => array(
+				'action'  => 'plugin.settings.update',
+				'payload' => array(
+					'plugin'                        => $plugin,
+					'fields'                        => $rollback_fields,
+					'expected_after_fingerprint'    => Fingerprint::make( $after_safe ),
+					'expected_restored_fingerprint' => $before_hash,
+				),
+			),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
 
-		$this->write_profile( $plugin, $clean );
-		$readback = $this->read_profile( $plugin );
-		foreach ( $clean as $key => $value ) {
-			if ( ! array_key_exists( $key, $readback ) || $this->normalize_for_compare( $readback[ $key ] ) !== $this->normalize_for_compare( $value ) ) {
-				throw new RuntimeException( 'Plugin settings readback verification failed for ' . esc_html( $plugin ) . ':' . esc_html( $key ) . '.' );
+		try {
+			$this->write_profile( $plugin, $clean );
+			$readback = $this->read_profile( $plugin );
+			foreach ( $clean as $key => $value ) {
+				if ( ! array_key_exists( $key, $readback ) ||
+					$this->normalize_for_compare( $readback[ $key ] ) !== $this->normalize_for_compare( $value ) ) {
+					throw new RuntimeException( 'Plugin settings readback verification failed for ' . esc_html( $plugin ) . ':' . esc_html( $key ) . '.' );
+				}
 			}
+		} catch ( \Throwable $write_error ) {
+			$restore_fields = array_intersect_key( $before, $clean );
+			try {
+				$this->write_profile( $plugin, $restore_fields );
+				$restored = $this->read_profile( $plugin );
+				foreach ( $restore_fields as $key => $value ) {
+					if ( ! array_key_exists( $key, $restored ) ||
+						$this->normalize_for_compare( $restored[ $key ] ) !== $this->normalize_for_compare( $value ) ) {
+						throw new RuntimeException( 'Plugin settings recovery readback mismatch.' );
+					}
+				}
+				if ( ! hash_equals( $before_hash, Fingerprint::make( Policy::redact( $restored ) ) ) ) {
+					throw new RuntimeException( 'Plugin settings recovery fingerprint mismatch.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				throw new RuntimeException( 'Plugin settings update outcome is unknown; recovery could not be independently verified. Manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Plugin settings update failed; the original settings were restored and independently verified.' );
 		}
 
-		$rollback = array();
-		foreach ( $clean as $key => $value ) {
-			if ( array_key_exists( $key, $before ) ) {
-				$rollback[ $key ] = $before[ $key ];
-			}
-		}
-		$result['after'] = Policy::redact( $readback );
-		if ( $rollback ) {
-			$result['_rollback'] = array(
-				'action'  => 'plugin.settings.update',
-				'payload' => array(
-					'plugin' => $plugin,
-					'fields' => $rollback,
-				),
-			);
-		}
+		$after_safe                  = Policy::redact( $readback );
+		$result['after']             = $after_safe;
+		$result['readback_verified'] = true;
 		return $result;
 	}
 

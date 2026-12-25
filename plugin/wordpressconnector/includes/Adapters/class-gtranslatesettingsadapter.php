@@ -137,8 +137,10 @@ final class GTranslateSettingsAdapter {
 					throw new RuntimeException( 'GTranslate modified unrelated settings; previous state restoration attempted.' );
 			}
 		}
-		$preview['after']     = $this->public_fields( $actual );
-		$preview['_rollback'] = array(
+		$preview['after']             = $this->public_fields( $actual );
+		$preview['after_fingerprint'] = Fingerprint::make( $actual );
+		$preview['readback_verified'] = true;
+		$preview['_rollback']         = array(
 			'action'  => 'gtranslate.settings.restore',
 			'payload' => array(
 				'previous_fields'            => $old,

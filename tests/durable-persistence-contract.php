@@ -16,7 +16,9 @@ $GLOBALS['durable_fail_scan'] = false;
 
 function current_user_can($capability): bool
 {
-    return 'manage_options' === $capability && $GLOBALS['durable_admin_allowed'];
+    return (in_array($capability, array('manage_options', 'edit_post', 'assign_categories', 'edit_theme_options', 'edit_term', 'edit_comment'), true)
+        || (!empty($GLOBALS['durable_lifecycle_caps']) && in_array($capability, array('activate_plugins', 'switch_themes'), true)))
+        && $GLOBALS['durable_admin_allowed'];
 }
 
 function durableAssert(bool $condition, string $message): void
@@ -492,3 +494,253 @@ durableAssert(($restore['ok']??false)===true&&get_option('blogname')===$original
 durableAssert(ManagementGrant::revoke(),'Could not revoke native standing permission.');
 durableAssert(ManagementWrite::execute($registry,$runner,$writeJob('f',$grant,$expected),$grant)===array('status'=>'denied')&&get_option('blogname')===$originalIdentity['blogname'],'Revoked local write grant still usable.');
 echo "PASS: actual native Runner site identity mutation, stale denial, verified pre-write recovery, durable outcome, independent readback, replay denial and rollback\n";
+
+// Synthetic managed taxonomy fixture. Exercise the native Runner and real exact-grant
+// validator using only fake targets, health response and local WordPress provider.
+require_once $root . '/Support/Input.php';
+require_once $root . '/Adapters/class-coreadapter.php';
+require_once $root . '/Security/class-outboundmanagementread.php';
+class WP_Post {
+    public int $ID = 101;
+    public string $post_type = 'post';
+}
+class WP_Term {
+    public int $term_id;
+    public string $taxonomy = 'category';
+    public int $term_taxonomy_id = 901;
+    public string $name = 'Original Menu';
+    public string $slug = 'custom-original-slug';
+    public string $description = 'Unchanged menu description';
+    public int $parent = 0;
+    public int $term_group = 0;
+    public int $count = 3;
+    public function __construct(int $id) { $this->term_id = $id; }
+}
+function get_current_blog_id(): int { return 1; }
+function get_post($id) { return 101 === $id ? new WP_Post() : null; }
+function taxonomy_exists($id): bool { return 'category' === $id; }
+function get_taxonomy($id) { return 'category' === $id ? (object)array('cap'=>(object)array('assign_terms'=>'assign_categories')) : null; }
+function is_object_in_taxonomy($type,$tax): bool { return 'post' === $type && 'category' === $tax; }
+function get_term($id,$tax) {
+    if ('nav_menu' === $tax && 200 === $id && isset($GLOBALS['durable_menu_term'])) {
+        return clone $GLOBALS['durable_menu_term'];
+    }
+    return 'category' === $tax && in_array($id,array(12,13,14),true) ? new WP_Term($id) : null;
+}
+function sanitize_key($in) { return strtolower((string)$in); }
+function esc_html($input) { return htmlspecialchars((string)$input, ENT_QUOTES, 'UTF-8'); }
+class WP_Error {}
+function is_wp_error($value): bool { return $value instanceof WP_Error; }
+
+function home_url($path) { return 'https://fixture.example.org' . $path; }
+function wp_safe_remote_get($url,$args) {
+    $status = !empty($GLOBALS['durable_term_health_failure']) && array(13) === $GLOBALS['durable_term_membership'] ? 503 : 200;
+    if (!empty($GLOBALS['durable_core_health_failure']) && 2 === ++$GLOBALS['durable_core_health_reads']) { $status = 503; }
+    return array('status'=>$status,'body'=>'fixture only');
+}
+function wp_remote_retrieve_response_code($r) { return $r['status']; }
+function wp_remote_retrieve_body($r) { return $r['body']; }
+$GLOBALS['durable_term_membership'] = array(12);
+$GLOBALS['durable_term_writes'] = 0;
+$GLOBALS['durable_term_drop'] = false;
+$GLOBALS['durable_term_write_snapshot'] = null;
+function wp_get_object_terms($id,$tax,$args) {
+    return get_post($id) && taxonomy_exists($tax) && array('fields'=>'ids') === $args
+        ? $GLOBALS['durable_term_membership'] : new WP_Error();
+}
+function wp_set_object_terms($id,$ids,$tax,$append) {
+    ++$GLOBALS['durable_term_writes'];
+    $GLOBALS['durable_term_write_snapshot'] = (new SnapshotStore())->get('pre-'.($GLOBALS['durable_term_active_request'] ?? 'not-set'));
+    if (!$GLOBALS['durable_term_drop']) {
+        $GLOBALS['durable_term_membership'] = $append
+            ? array_values(array_unique(array_merge($GLOBALS['durable_term_membership'],$ids)))
+            : array_values($ids);
+    }
+    return $ids;
+}
+$core = new \Webactueel\WordPressConnector\Adapters\CoreAdapter();
+$core->register($registry);
+$management_reader = new ReflectionMethod(\Webactueel\WordPressConnector\Security\OutboundManagementRead::class, 'valid_execution_payload');
+if (PHP_VERSION_ID < 80100) {
+    $management_reader->setAccessible(true);
+}
+$term_operation = array('action'=>'term.assign','payload'=>array('object_id'=>101,'taxonomy'=>'category','terms'=>array(13),'append'=>false));
+$term_body = array('operations'=>array($term_operation));
+durableAssert(false === $management_reader->invoke(null,$term_body,'apply',array()), 'Unprovisioned central assignment was accepted.');
+durableAssert(ManagementGrant::approve($registry,array('connector.batch','term.assign')), 'Synthetic exact assignment grant was refused.');
+$term_grants = ManagementGrant::approved_actions($registry);
+durableAssert(true === $management_reader->invoke(null,$term_body,'apply',$term_grants), 'Synthetic native grant did not authorize exact assignment action.');
+$neighbor = array('operations'=>array(array('action'=>'term.delete','payload'=>array())));
+durableAssert(false === $management_reader->invoke(null,$neighbor,'apply',$term_grants), 'Synthetic assignment grant accepted another action.');
+$term_run = static function(string $job, array $operation, bool $dry = false) use ($runner): array {
+    $id = 'management-exec-'.str_repeat($job,32);
+    $GLOBALS['durable_term_active_request'] = $id;
+    return $runner->run(Request::fromArray(array(
+        'version'=>1,'request_id'=>$id,'action'=>'connector.batch','payload'=>array('operations'=>array($operation)),
+        'dry_run'=>$dry,'confirm'=>!$dry,
+    )),array('management_execution'=>true));
+};
+$term_restore = static function(string $job, string $from) use ($runner): array {
+    return $runner->run(Request::fromArray(array(
+        'version'=>1,'request_id'=>'management-exec-'.str_repeat($job,32),'action'=>'connector.rollback',
+        'payload'=>array('request_id'=>'management-exec-'.str_repeat($from,32)),'dry_run'=>false,'confirm'=>true,
+    )),array('management_rollback'=>true,'management_rollback_action'=>'term.assign'));
+};
+$preview_term = $term_run('1',$term_operation,true);
+durableAssert(true === ($preview_term['ok'] ?? false) && 0 === $GLOBALS['durable_term_writes'], 'Preview wrote or was incorrectly refused.');
+$term_operation['expected_fingerprint'] = $preview_term['data']['operations'][0]['expected_fingerprint'] ?? '';
+durableAssert(Fingerprint::make(array(12)) === $term_operation['expected_fingerprint'], 'Assignment preview fingerprint not bound to original exact set.');
+$bad_operation = $term_operation;
+$bad_operation['expected_fingerprint'] = str_repeat('0',64);
+durableAssert(false === ($term_run('2',$bad_operation)['ok'] ?? true) && 0 === $GLOBALS['durable_term_writes'], 'Stale assignment reached provider.');
+$bad_operation = $term_operation;
+$bad_operation['payload']['terms'] = array(999);
+durableAssert(false === ($term_run('3',$bad_operation)['ok'] ?? true) && 0 === $GLOBALS['durable_term_writes'], 'Missing term reached provider.');
+$GLOBALS['durable_fail_update'] = 'wpconnector_snapshot_';
+durableAssert(false === ($term_run('4',$term_operation)['ok'] ?? true) && 0 === $GLOBALS['durable_term_writes'], 'Failed snapshot persistence reached provider.');
+$GLOBALS['durable_fail_update'] = '';
+$applied_term = $term_run('5',$term_operation);
+$prewrite_term = $GLOBALS['durable_term_write_snapshot'];
+durableAssert(true === ($applied_term['ok'] ?? false) && true === ($applied_term['data']['operations'][0]['readback_verified'] ?? false)
+    && array(13) === $GLOBALS['durable_term_membership'] && 1 === $GLOBALS['durable_term_writes'], 'Exact managed term apply failed: '.json_encode($applied_term));
+durableAssert('term.assign' === ($prewrite_term['action'] ?? null) && array(12) === ($prewrite_term['payload']['terms'] ?? null)
+    && Fingerprint::make(array(13)) === ($prewrite_term['payload']['_expected_assignment_fingerprint'] ?? null),
+    'Provider ran before the durable exact before-image and observed-state binding.');
+$restore_record = $snap->getRecord('management-exec-'.str_repeat('5',32));
+durableAssert(array('term.assign') === ($restore_record['management_actions'] ?? null), 'Snapshot was not scoped to one signed leaf.');
+durableAssert(false === ($term_restore('6','5')['ok'] ?? true) && 1 === $GLOBALS['durable_term_writes'],
+    'Native changes must not expose a new signed manual rollback route.');
+$GLOBALS['durable_term_membership'] = array(12);
+$GLOBALS['durable_term_health_failure'] = true;
+$auto_restore = $term_run('7',$term_operation);
+unset($GLOBALS['durable_term_health_failure']);
+durableAssert(false === ($auto_restore['ok'] ?? true) && 3 === $GLOBALS['durable_term_writes'] &&
+    array(12) === $GLOBALS['durable_term_membership'] && false !== strpos($auto_restore['error'] ?? '', 'Post-write health check failed.'),
+    'Automatic restoration did not restore the original exact membership after health failure: '.json_encode($auto_restore));
+$audit_term = get_option('wpconnector_event_'.hash('sha256','management-exec-'.str_repeat('7',32).':0'));
+durableAssert('restored' === ($audit_term['recovery'] ?? null), 'Automatic recovery did not get its independently verified audit state.');
+$GLOBALS['durable_term_drop'] = true;
+durableAssert(false === ($term_run('8',$term_operation)['ok'] ?? true) && array(12) === $GLOBALS['durable_term_membership'],
+    'A dropped managed taxonomy write was certified.');
+$GLOBALS['durable_term_drop'] = false;
+durableAssert(ManagementGrant::revoke(), 'Synthetic exact grant could not be revoked.');
+durableAssert(false === $management_reader->invoke(null,$term_body,'apply',ManagementGrant::approved_actions($registry)), 'A revoked synthetic grant stayed usable.');
+echo "PASS: synthetic exact term grant, actual Runner durable snapshot, guarded apply, independent restore and negative cases\n";
+
+if (!defined('WPCONNECTOR_ALLOW_SENSITIVE')) define('WPCONNECTOR_ALLOW_SENSITIVE',true);
+if (!defined('WPCONNECTOR_ALLOW_PRIVILEGED')) define('WPCONNECTOR_ALLOW_PRIVILEGED',true);
+$GLOBALS['durable_theme_state'] = array('nav_menu_locations'=>array('footer'=>201), 'custom_logo'=>null, 'unrelated'=>'keep');
+$GLOBALS['durable_core_writes'] = 0;
+$GLOBALS['durable_core_health_reads'] = 0;
+$GLOBALS['durable_core_health_failure'] = false;
+$GLOBALS['durable_core_provider_snapshot'] = null;
+$GLOBALS['durable_theme_name'] = 'synthetic-theme';
+function get_stylesheet(): string { return $GLOBALS['durable_theme_name']; }
+function get_theme_mods(): array { return $GLOBALS['durable_theme_state']; }
+function get_theme_mod($name,$default=false) { return $GLOBALS['durable_theme_state'][$name] ?? $default; }
+function get_registered_nav_menus(): array { return array('main'=>'Main', 'footer'=>'Footer'); }
+function get_nav_menu_locations(): array { return $GLOBALS['durable_theme_state']['nav_menu_locations']; }
+function wp_get_nav_menu_object($id) { return in_array($id, array(200,201), true) ? (object)array('term_id'=>$id) : null; }
+function wp_attachment_is_image($id): bool { return 301 === $id; }
+function set_theme_mod($name,$value): void {
+    if (null === $GLOBALS['durable_core_provider_snapshot']) {
+        $GLOBALS['durable_core_provider_snapshot'] = (new SnapshotStore())->get('pre-'.$GLOBALS['durable_core_request']);
+    }
+    ++$GLOBALS['durable_core_writes'];
+    $GLOBALS['durable_theme_state'][$name] = $value;
+}
+function remove_theme_mod($name): void { ++$GLOBALS['durable_core_writes']; unset($GLOBALS['durable_theme_state'][$name]); }
+class WP_Comment {
+    public int $comment_ID = 101;
+    public int $comment_post_ID = 202;
+    public string $comment_author = 'Fixture author';
+    public string $comment_author_email = 'fixture@example.invalid';
+    public string $comment_author_url = '';
+    public string $comment_author_IP = '127.0.0.1';
+    public string $comment_date = '2026-01-01 00:00:00';
+    public string $comment_content = 'Original synthetic content';
+    public string $comment_approved = '1';
+    public string $comment_type = '';
+    public int $comment_parent = 0;
+    public int $user_id = 0;
+}
+$GLOBALS['durable_comment'] = new WP_Comment();
+function get_comment($id) { return 101 === $id ? $GLOBALS['durable_comment'] : null; }
+function wp_slash($fields) { return $fields; }
+function wp_update_comment($fields,$return_error) {
+    if (null === $GLOBALS['durable_core_provider_snapshot']) {
+        $GLOBALS['durable_core_provider_snapshot'] = (new SnapshotStore())->get('pre-'.$GLOBALS['durable_core_request']);
+    }
+    ++$GLOBALS['durable_core_writes'];
+    $GLOBALS['durable_comment']->comment_content = $fields['comment_content'];
+    return 1;
+}
+$durable_job_counter = 100;
+$core_run = static function(array $operation,bool $dry=false) use ($runner,&$durable_job_counter): array {
+    $id = 'management-exec-'.sprintf('%032x',++$durable_job_counter);
+    $GLOBALS['durable_core_request'] = $id;
+    $GLOBALS['durable_core_health_reads'] = 0;
+    return $runner->run(Request::fromArray(array(
+        'version'=>1,'request_id'=>$id,'action'=>'connector.batch','payload'=>array('operations'=>array($operation)),
+        'dry_run'=>$dry,'confirm'=>true,
+    )),array('management_execution'=>true));
+};
+$controls = array('menu.location_set','theme_mod.update','comment.update');
+durableAssert(ManagementGrant::approve($registry,array_merge(array('connector.batch'),$controls)), 'Exact signed fixture grant was not available for the safe subset.');
+foreach (array(
+    array('action'=>'menu.location_set','payload'=>array('location'=>'main','menu_id'=>200)),
+    array('action'=>'theme_mod.update','payload'=>array('name'=>'custom_logo','value'=>301)),
+    array('action'=>'comment.update','payload'=>array('id'=>101,'content'=>'Synthetic new content')),
+) as $operation) {
+    $before_theme = $GLOBALS['durable_theme_state'];
+    $before_comment = $GLOBALS['durable_comment']->comment_content;
+    $before_writes = $GLOBALS['durable_core_writes'];
+    $pending = array('operations'=>array($operation));
+    durableAssert(true === $management_reader->invoke(null,$pending,'apply',ManagementGrant::approved_actions($registry)),
+        'Exact scope did not admit fixture action '.$operation['action']);
+    $preview_safe = $core_run($operation,true);
+    durableAssert(true === ($preview_safe['ok'] ?? false) && $before_writes === $GLOBALS['durable_core_writes'],
+        'Managed safe preview failed: '.json_encode($preview_safe));
+    $operation['expected_fingerprint'] = $preview_safe['data']['operations'][0]['expected_fingerprint'] ?? '';
+    $stale = $operation;
+    $stale['expected_fingerprint'] = str_repeat('f',64);
+    durableAssert(false === ($core_run($stale)['ok'] ?? true) && $before_writes === $GLOBALS['durable_core_writes'],
+        'Stale safe action reached its provider.');
+    $GLOBALS['durable_core_health_failure'] = true;
+    $GLOBALS['durable_core_provider_snapshot'] = null;
+    $failed_safe = $core_run($operation);
+    $GLOBALS['durable_core_health_failure'] = false;
+    $snap_safe = $GLOBALS['durable_core_provider_snapshot'];
+    $audit_safe = get_option('wpconnector_event_'.hash('sha256',$failed_safe['request_id'].':0'));
+    durableAssert(false === ($failed_safe['ok'] ?? true) && false !== strpos($failed_safe['error'] ?? '', 'Post-write health check failed.')
+        && $before_writes + 2 === $GLOBALS['durable_core_writes']
+        && 'restored' === ($audit_safe['recovery'] ?? null)
+        && $before_theme === $GLOBALS['durable_theme_state'] && $before_comment === $GLOBALS['durable_comment']->comment_content,
+        'Provider failure did not restore exact original native state: '.json_encode($failed_safe));
+    durableAssert(($snap_safe['action'] ?? null) === $operation['action'] && is_array($snap_safe['payload'] ?? null),
+        'Provider ran before a durable action-bound before-image.');
+    if ('comment.update' === $operation['action']) {
+        durableAssert(!isset($snap_safe['payload']['author_email'],$snap_safe['payload']['author_url'],$snap_safe['payload']['author']),
+            'Managed content-only recovery recorded unnecessary author data.');
+    }
+}
+durableAssert(ManagementGrant::revoke(), 'Synthetic safe grants could not be revoked.');
+echo "PASS: exact synthetic native menu location, logo and comment grants; durable state, stale rejection and independently verified automatic restore\n";
+
+$restricted_calls = 0;
+foreach (array('option.update','user.update','role.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
+    if (!isset($registry->catalog()[$blocked])) {
+        $registry->register($blocked, static function () use (&$restricted_calls): array {
+            ++$restricted_calls;
+            return array('changed'=>true);
+        }, array('mutation'=>true));
+    }
+    $r = $core_run(array('action'=>$blocked,'payload'=>array(),'expected_fingerprint'=>str_repeat('b',64)));
+    durableAssert(false === ($r['ok'] ?? true) && false !== strpos($r['error'] ?? '', 'No verified pre-write recovery adapter'),
+        'Central uncertified user, network or lifecycle mutation not denied at the recovery boundary: '.json_encode($r));
+}
+durableAssert(0 === $restricted_calls,'Uncertified central mutation entered its provider.');
+echo "PASS: uncertified option, user, role, network settings and plugin/theme lifecycle denied before provider\n";
+
+require __DIR__ . '/fixtures/management-menu-rename-fixture.php';
+require __DIR__ . '/fixtures/management-lifecycle-denial-fixture.php';

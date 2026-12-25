@@ -50,10 +50,17 @@ class WP_Post {
     }
 }
 $GLOBALS['media_test_lookups'] = array();
+$GLOBALS['media_test_posts'] = array(
+    101 => new WP_Post(101),
+    102 => new WP_Post(102, 'page'),
+);
+$GLOBALS['media_test_meta'] = array();
 function get_post($id) {
     $GLOBALS['media_test_lookups'][] = $id;
-    return 101 === $id ? new WP_Post(101) : (102 === $id ? new WP_Post(102, 'page') : null);
+    return $GLOBALS['media_test_posts'][$id] ?? null;
 }
+require_once $root . '/plugin/wordpressconnector/includes/Support/Json.php';
+require_once $root . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
 require_once $root . '/plugin/wordpressconnector/includes/Support/Input.php';
 require_once $root . '/plugin/wordpressconnector/includes/Adapters/class-mediaadapter.php';
 $adapter = new \Webactueel\WordPressConnector\Adapters\MediaAdapter();
@@ -92,7 +99,88 @@ try {
 // product-gallery target IDs before fetching or changing another post.
 function current_user_can($capability, ...$args): bool { return true; }
 function sanitize_key($value): string { return is_string($value) ? strtolower($value) : ''; }
-function get_post_thumbnail_id($id): int { return 0; }
+$GLOBALS['media_test_thumbnails'] = array(102 => 0);
+$GLOBALS['media_test_thumbnail_mode'] = 'save';
+
+$logoPreview = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'custom_logo',
+), array('dry_run' => true));
+if (($logoPreview['before'] ?? null) !== 0
+    || ($logoPreview['after'] ?? null) !== 101
+    || ($logoPreview['_current_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0))) {
+    throw new RuntimeException('Custom-logo dry-run must expose the wrapped scalar snapshot and fingerprint.');
+}
+$logoWrite = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'custom_logo',
+), array(
+    'dry_run' => false,
+    'expected_prewrite_fingerprint' => \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0)),
+));
+if (101 !== get_theme_mod('custom_logo', 0)
+    || ($logoWrite['after'] ?? null) !== 101
+    || true !== ($logoWrite['readback_verified'] ?? null)) {
+    throw new RuntimeException('Custom-logo assignment must write and verify the wrapped state.');
+}
+$logoRestore = $adapter->mediaAssign($logoWrite['_rollback']['payload'], array(
+    'dry_run' => false, 'rollback_mode' => true,
+));
+if (0 !== get_theme_mod('custom_logo', 0) || true !== ($logoRestore['readback_verified'] ?? null)) {
+    throw new RuntimeException('Custom-logo rollback must restore the original wrapped state.');
+}
+$iconPreview = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'site_icon',
+), array('dry_run' => true));
+if (($iconPreview['before'] ?? null) !== 0
+    || ($iconPreview['after'] ?? null) !== 101
+    || ($iconPreview['_current_fingerprint'] ?? null) !== \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0))) {
+    throw new RuntimeException('Site-icon dry-run must expose the wrapped scalar snapshot and fingerprint.');
+}
+$iconWrite = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'site_icon',
+), array(
+    'dry_run' => false,
+    'expected_prewrite_fingerprint' => \Webactueel\WordPressConnector\Support\Fingerprint::make(array('value' => 0)),
+));
+if (101 !== get_option('site_icon', 0)
+    || ($iconWrite['after'] ?? null) !== 101
+    || true !== ($iconWrite['readback_verified'] ?? null)) {
+    throw new RuntimeException('Site-icon assignment must write and verify the wrapped state.');
+}
+$iconRestore = $adapter->mediaAssign($iconWrite['_rollback']['payload'], array(
+    'dry_run' => false, 'rollback_mode' => true,
+));
+if (0 !== get_option('site_icon', 0) || true !== ($iconRestore['readback_verified'] ?? null)) {
+    throw new RuntimeException('Site-icon rollback must restore the original wrapped state.');
+}
+
+function get_post_thumbnail_id($id): int { return (int) ($GLOBALS['media_test_thumbnails'][$id] ?? 0); }
+function set_post_thumbnail($id, $attachmentId): bool {
+    if ('reject' === $GLOBALS['media_test_thumbnail_mode']) { return false; }
+    if ('ignore' !== $GLOBALS['media_test_thumbnail_mode']) {
+        $GLOBALS['media_test_thumbnails'][$id] = $attachmentId;
+    }
+    return true;
+}
+function delete_post_thumbnail($id): bool {
+    $GLOBALS['media_test_thumbnails'][$id] = 0;
+    return true;
+}
+$GLOBALS['media_test_theme_mods'] = array('custom_logo' => 0);
+$GLOBALS['media_test_options'] = array('site_icon' => 0);
+function get_theme_mod($name, $default = false) {
+    return $GLOBALS['media_test_theme_mods'][$name] ?? $default;
+}
+function set_theme_mod($name, $value) {
+    $GLOBALS['media_test_theme_mods'][$name] = $value;
+}
+function get_option($name, $default = false) {
+    return $GLOBALS['media_test_options'][$name] ?? $default;
+}
+function update_option($name, $value, $autoload = null): bool {
+    $before = $GLOBALS['media_test_options'][$name] ?? null;
+    $GLOBALS['media_test_options'][$name] = $value;
+    return $before !== $value;
+}
 require_once $root . '/plugin/wordpressconnector/includes/Support/Json.php';
 require_once $root . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
 $badTargets = array(true, 102.5, '102junk', '1.02e2', ' 102', -102,
@@ -127,9 +215,60 @@ if (($preview['before'] ?? null) !== 0 || ($preview['after'] ?? null) !== 101) {
 $rollbackPreview = $adapter->mediaAssign(array(
     'id' => 0, 'target_type' => 'featured_image', 'target_id' => 102,
 ), array('dry_run' => true, 'rollback_mode' => true));
-if (($rollbackPreview['before'] ?? null) !== 0 || ($rollbackPreview['after'] ?? null) !== 0) {
+if (($rollbackPreview['before'] ?? null) !== 0
+    || ($rollbackPreview['after'] ?? null) !== 0
+    || empty($rollbackPreview['_current_fingerprint'])) {
     throw new RuntimeException('Featured-image rollback zero-ID contract regressed.');
 }
+
+$assignedFeatured = $adapter->mediaAssign(array(
+    'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
+), array('dry_run' => false));
+if (0 !== ($assignedFeatured['before'] ?? null)
+    || empty($assignedFeatured['_rollback']['payload']['expected_restored_fingerprint'])) {
+    throw new RuntimeException('Featured-image snapshots and rollback fingerprint must use the same wrapped state.');
+}
+if (101 !== get_post_thumbnail_id(102)
+    || 101 !== ($assignedFeatured['after'] ?? null)
+    || true !== ($assignedFeatured['readback_verified'] ?? null)
+    || 'media.assign' !== ($assignedFeatured['_rollback']['action'] ?? null)
+    || 0 !== ($assignedFeatured['_rollback']['payload']['id'] ?? null)) {
+    throw new RuntimeException('Featured-image assignment did not return its verified original-state rollback snapshot.');
+}
+$restoredFeatured = $adapter->mediaAssign($assignedFeatured['_rollback']['payload'], array(
+    'dry_run' => false, 'rollback_mode' => true,
+));
+if (0 !== get_post_thumbnail_id(102) || true !== ($restoredFeatured['readback_verified'] ?? null)) {
+    throw new RuntimeException('Featured-image rollback did not independently restore the original assignment.');
+}
+$GLOBALS['media_test_thumbnail_mode'] = 'reject';
+try {
+    $adapter->mediaAssign(array(
+        'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
+    ), array('dry_run' => false));
+    throw new RuntimeException('Rejected featured-image write was accepted.');
+} catch (RuntimeException $error) {
+    if ('Could not assign featured image.' !== $error->getMessage()) { throw $error; }
+}
+if (0 !== get_post_thumbnail_id(102)) {
+    throw new RuntimeException('Rejected featured-image write changed the original assignment.');
+}
+$GLOBALS['media_test_thumbnail_mode'] = 'ignore';
+try {
+    $adapter->mediaAssign(array(
+        'id' => 101, 'target_type' => 'featured_image', 'target_id' => 102,
+    ), array('dry_run' => false));
+    throw new RuntimeException('Ignored featured-image write was accepted.');
+} catch (RuntimeException $error) {
+    if ('Media assignment failed; original assignment was restored and independently verified.' !== $error->getMessage()) {
+        throw $error;
+    }
+}
+if (0 !== get_post_thumbnail_id(102)) {
+    throw new RuntimeException('Ignored featured-image write did not restore the original assignment.');
+}
+$GLOBALS['media_test_thumbnail_mode'] = 'save';
+
 
 
 // Exact media parent IDs must be checked before a dry-run or real write.
@@ -190,7 +329,7 @@ if (count($GLOBALS['media_test_lookups']) !== $lookups + 1) {
 }
 // Existing snapshot fields are still returned, but malformed parents are
 // rejected before preview can promise an unsafe future media write.
-function get_post_meta($id, $key, $single): string { return ''; }
+function get_post_meta($id, $key, $single): string { return (string) ($GLOBALS['media_test_meta'][$id][$key] ?? ''); }
 function wp_get_attachment_url($id): string { return 'https://example.test/image.jpg'; }
 function get_attached_file($id): string { return '/tmp/image.jpg'; }
 function wp_get_attachment_metadata($id): array { return array(); }
@@ -221,11 +360,23 @@ function sanitize_text_field($value): string { return trim((string)$value); }
 function wp_slash($value) { return $value; }
 function wp_update_post($fields, $return_error = false) {
     ++$GLOBALS['media_test_update_calls'];
+    if (101 === $GLOBALS['media_test_update_result'] && is_array($fields)) {
+        foreach (array('post_title' => 'post_title', 'post_excerpt' => 'post_excerpt', 'post_content' => 'post_content', 'post_parent' => 'post_parent') as $key => $property) {
+            if (array_key_exists($key, $fields)) {
+                $GLOBALS['media_test_posts'][101]->{$property} = $fields[$key];
+            }
+        }
+    }
     return $GLOBALS['media_test_update_result'];
 }
+$GLOBALS['media_test_meta_mode'] = 'save';
 function update_post_meta($id, $key, $value) {
     ++$GLOBALS['media_test_alt_calls'];
-    return true;
+    $before = $GLOBALS['media_test_meta'][$id][$key] ?? '';
+    if ('ignore' !== $GLOBALS['media_test_meta_mode']) {
+        $GLOBALS['media_test_meta'][$id][$key] = $value;
+    }
+    return $before === $value ? false : 1;
 }
 $GLOBALS['media_test_update_calls'] = 0;
 $GLOBALS['media_test_alt_calls'] = 0;
@@ -246,8 +397,27 @@ foreach (array(new WP_Error(), 0, false, 102, '101') as $providerResult) {
 }
 $GLOBALS['media_test_update_result'] = 101;
 $updated = $adapter->mediaUpdate(array('id'=>101, 'title'=>'New title', 'alt'=>'New alt'), array('dry_run'=>false));
-if (1 !== $GLOBALS['media_test_alt_calls'] || ($updated['_rollback']['action'] ?? '') !== 'media.update') {
-    throw new RuntimeException('Successful native media update no longer preserves alt and rollback contract.');
+if (1 !== $GLOBALS['media_test_alt_calls'] || ($updated['_rollback']['action'] ?? '') !== 'media.update'
+    || true !== ($updated['readback_verified'] ?? null)
+    || 'New title' !== ($updated['after']['title'] ?? null)
+    || 'New alt' !== ($updated['after']['alt'] ?? null)) {
+    throw new RuntimeException('Successful native media update no longer preserves verified readback and rollback contract.');
 }
+
+$GLOBALS['media_test_meta_mode'] = 'ignore';
+try {
+    $adapter->mediaUpdate(array('id'=>101, 'title'=>'Partially changed title', 'alt'=>'Ignored alt'), array('dry_run'=>false));
+    throw new RuntimeException('Silently ignored media alt-text write was accepted.');
+} catch (RuntimeException $error) {
+    if ('Media update failed; original attachment metadata was restored and independently verified.' !== $error->getMessage()) {
+        throw $error;
+    }
+}
+if ('New title' !== get_post(101)->post_title
+    || 'New alt' !== get_post_meta(101, '_wp_attachment_image_alt', true)) {
+    throw new RuntimeException('Media metadata mismatch did not restore the original attachment snapshot.');
+}
+$GLOBALS['media_test_meta_mode'] = 'save';
+
 
 echo "Media assignment, guarded rollback and rename safety contract OK\n";

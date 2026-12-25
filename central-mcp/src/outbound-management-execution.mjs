@@ -1,8 +1,10 @@
+import {managementEnvironment} from './management-environment.mjs';
 // Default-off general management queue over the existing signed outbound site binding.
 // ChatGPT never sends a native action directly to WordPress: the resource validates
 // domain scopes and grants, encrypts a bounded intent, then signs a one-use job for
 // the WordPress cron Runner. Unknown writes are never re-leased or retried.
-import {STAGING,managementExecutionOriginAllowed} from '../staging-config.mjs';
+import {managementExecutionTargets,managementExecutionTargetAllowed,managementExecutionOriginAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
+import {managementWriteGrantedSql} from './management-site-consent.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
@@ -28,9 +30,9 @@ const deny=()=>new AccessDenied('Central management execution unavailable; inspe
 const MAX_REQUEST=262144,FRESH=1800,TTL=1800,RESULT_TTL=300,PREVIEW_RESULT_TTL=900,RECOVERY_TTL=86400;
 
 export function managementExecutionReady(env){
- return outboundReady(env)&&env.DEPLOYMENT_MODE==='staging'&&
+ return outboundReady(env)&&managementEnvironment(env)!==null&&
   env.OUTBOUND_MANAGEMENT_READ_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
-  managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN);
+  managementExecutionTargets(env)!==null;
 }
 export function managementExecutionWriteReady(env){
  return managementExecutionReady(env)&&env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&
@@ -62,14 +64,14 @@ async function decryptResult(key,row){
  return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(parts[0]),additionalData:aad(row)},key,unb64(parts[1]))));
 }
 function hasScopes(actor,scopes){return Array.isArray(actor?.scopes)&&scopes.every(scope=>actor.scopes.includes(scope));}
-function scopeChallenge(scopes){
+function scopeChallenge(env,scopes){
  const required=[...new Set(['sites:read',...scopes])].join(' ');
  return {isError:true,content:[{type:'text',text:'Separate OAuth consent is required for the requested WordPress management domain and action classes. No job was created.'}],
-  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href+'", error="insufficient_scope", scope="'+required+'"']}};
+  _meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+new URL('/.well-known/oauth-protected-resource/mcp',managementEnvironment(env).resource).href+'", error="insufficient_scope", scope="'+required+'"']}};
 }
 async function selected(env,actor,siteUrl,domainKey,mode,operations){
- if(!managementExecutionReady(env)||siteUrl!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||
-  !managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)||!record(actor)||actor.tenantId!==STAGING.tenant)throw deny();
+ if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,siteUrl)||
+  (!managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&!managementExplicitApprovalRequired(env,siteUrl))||!record(actor)||actor.tenantId!==managementEnvironment(env).tenant)throw deny();
  assertReadPrincipal(actor);
  const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
  if(!domain)throw deny();
@@ -78,7 +80,7 @@ async function selected(env,actor,siteUrl,domainKey,mode,operations){
  if(sites.length!==1||sites[0].site_url!==siteUrl)throw deny();
  const t=now();
  const row=await env.REGISTRY.prepare(
-  'SELECT b.id AS binding_id,g.epoch,g.expires_at,g.actions,s.read_granted,s.write_granted FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL'
+  `SELECT b.id AS binding_id,g.epoch,g.expires_at,g.actions,s.read_granted,CASE WHEN ${managementWriteGrantedSql(env,siteUrl)} THEN 1 ELSE 0 END AS write_granted FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL`
  ).bind(actor.tenantId,actor.subject,sites[0].site_id,siteUrl,t,t-FRESH).first();
  if(!row||!hex(row.binding_id)||!hex(row.epoch,64)||!Number.isSafeInteger(row.expires_at)||row.expires_at<=t)throw deny();
  let granted;
@@ -89,9 +91,9 @@ async function selected(env,actor,siteUrl,domainKey,mode,operations){
  return {site_id:sites[0].site_id,binding_id:row.binding_id,epoch:row.epoch,expires_at:row.expires_at,
   domain,tenant_id:actor.tenantId,subject:actor.subject};
 }
-function validateScopes(actor,domain,operations,mode){
+function validateScopes(env,actor,domain,operations,mode){
  const scopes=managementScopesForOperations(domain,operations,mode);
- return hasScopes(actor,scopes)?null:scopeChallenge(scopes);
+ return hasScopes(actor,scopes)?null:scopeChallenge(env,scopes);
 }
 function previewApplicable(domainKey,operations,result){
  const batch=result?.data;
@@ -124,7 +126,7 @@ async function retireExpired(db,binding,epoch,origin,t){
 async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId,confirm,rollbackOf=null){
  if(typeof confirm!=='boolean'||(confirmationRequired(operations,mode)&&!confirm))throw deny();
  const selectedSite=await selected(env,actor,siteUrl,domainKey,mode,operations);
- const challenge=validateScopes(actor,domainKey,operations,mode);
+ const challenge=validateScopes(env,actor,domainKey,operations,mode);
  if(challenge)return challenge;
  const db=env.REGISTRY,t=now(),job=id(),resultKey=await keys(env);
  const expiresAt=Math.min(t+TTL,selectedSite.expires_at);
@@ -137,11 +139,32 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
  }
  const row={id:job,binding_id:selectedSite.binding_id,epoch:selectedSite.epoch,mode};
  await retireExpired(db,selectedSite.binding_id,selectedSite.epoch,siteUrl,t);
+ // A new request ID, refreshed grant or reconnected epoch must not bypass an
+ // unresolved write. Unknown results require independent manual reconciliation.
+ if(mode==='apply'){
+  const unresolved=await db.prepare("SELECT id FROM outbound_management_execution_jobs WHERE tenant_id=? AND site_id=? AND origin=? AND mode='apply' AND state IN ('unknown','dispatched') LIMIT 1")
+   .bind(selectedSite.tenant_id,selectedSite.site_id,siteUrl).first();
+  if(unresolved)throw new AccessDenied('An earlier management write has an unknown outcome; reconcile it before another write');
+ }
  const ciphertext=await encrypt(resultKey,row,{operations,confirm,...(rollbackOf?{rollback_of:rollbackOf}:{})});
  const inserted=await db.prepare(
-  "INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id"
+  `INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,siteUrl)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id`
  ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(operations.map(x=>x.action)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
- if(inserted?.id!==job)throw deny();
+ if(inserted?.id!==job){
+  // A guarded insert can lose the site-wide queue slot. Expose only an
+  // already authorized same-actor/same-binding/same-domain preview, never
+  // another tenant's identifiers or another domain's pending work.
+  if(mode==='preview'){
+   const pending=await db.prepare("SELECT j.* FROM outbound_management_execution_jobs j JOIN outbound_current_bindings b ON b.id=j.binding_id JOIN outbound_management_read_grants g ON g.binding_id=b.id AND g.epoch=j.epoch JOIN central_site_grants s ON s.site_id=b.site_id AND s.tenant_id=b.tenant_id AND s.subject=b.subject WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.tenant_id=? AND j.subject=? AND j.site_id=? AND j.domain=? AND j.mode='preview' AND j.state IN ('queued','dispatched') AND j.expires_at>? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL LIMIT 1")
+    .bind(selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,t,t,t-FRESH).first();
+   if(pending&&hex(pending.id)&&typeof pending.request_id==='string'){
+    const priorChallenge=await authorizeJob(env,actor,siteUrl,domainKey,pending,'preview');
+    if(priorChallenge)throw deny();
+    return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,status:'preview_already_pending',executed:false,existing_request_id:pending.request_id,existing_job_id:pending.id,existing_status:pending.state};
+   }
+  }
+  throw deny();
+ }
  return {site_id:selectedSite.site_id,domain:domainKey,request_id:requestId,job_id:job,status:'queued',executed:false,expires_in_seconds:expiresAt-t};
 }
 async function loadJob(env,actor,siteUrl,domainKey,jobId,requestId,mode){
@@ -169,7 +192,7 @@ async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
   }else if(row.state==='complete')throw deny();
  }else if(row.state==='complete')throw deny();
  await selected(env,actor,siteUrl,domainKey,mode,operations);
- return validateScopes(actor,domainKey,operations,mode);
+ return validateScopes(env,actor,domainKey,operations,mode);
 }
 // Separate recovery command. The only initially eligible adapter has a native
 // after-state guard and verified restore readback. Never accept caller-supplied
@@ -187,7 +210,7 @@ export async function managementRollbackTool(env,actor,input,domainKey='settings
  if(Object.keys(input).some(k=>!['site_url','source_job_id','confirm'].includes(k))||input.confirm!==true)throw deny();
  const ops=[{action,payload:{}}];
  const site=await selected(env,actor,input.site_url,domainKey,'apply',ops);
- const challenge=validateScopes(actor,domainKey,ops,'apply');
+ const challenge=validateScopes(env,actor,domainKey,ops,'apply');
  if(challenge)return challenge;
  const source=await env.REGISTRY.prepare(
   "SELECT receipt FROM outbound_management_execution_jobs WHERE id=? AND binding_id=? AND epoch=? AND origin=? AND tenant_id=? AND subject=? AND site_id=? AND domain=? AND mode='apply' AND state='complete' AND created_at>=?"
@@ -244,7 +267,7 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
   if(!preview)throw deny();
   const resultKey=await keys(env),original=await decryptPayload(resultKey,preview),previewResult=await decryptResult(resultKey,preview);
   const operations=validateManagementOperations(domainKey,original.operations,'preview');
-  const challenge=validateScopes(actor,domainKey,operations,'apply');
+  const challenge=validateScopes(env,actor,domainKey,operations,'apply');
   if(challenge)return challenge;
   const payload=applyPayload(domainKey,operations,previewResult);
   return enqueue(env,actor,input.site_url,domainKey,input.request_id,'apply',payload.operations,input.preview_id,true);
@@ -253,12 +276,12 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
 }
 
 export async function dispatchManagementExecution(env,v,attempt,lease,resultKey){
- if(!managementExecutionReady(env)||v.site!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!Array.isArray(v.actions)||!v.actions.includes('connector.batch'))return null;
+ if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,v.site)||!Array.isArray(v.actions)||!v.actions.includes('connector.batch'))return null;
  const db=env.REGISTRY,t=now();
  await retireExpired(db,v.grant,v.epoch,v.site,t);
  const row=await db.prepare(
-  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='queued' AND j.expires_at>? AND (j.mode='preview' OR ?=1) AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) ORDER BY j.created_at LIMIT 1"
- ).bind(v.grant,v.epoch,v.site,t,managementExecutionWriteReady(env)?1:0,t,t-FRESH,attempt).first();
+  `SELECT j.* FROM outbound_management_execution_jobs j WHERE j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='queued' AND j.expires_at>? AND (? IS NULL OR j.id=?) AND (j.mode='preview' OR ?=1) AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch')) ORDER BY j.created_at LIMIT 1`
+ ).bind(v.grant,v.epoch,v.site,t,v.wake_job??null,v.wake_job??null,managementExecutionWriteReady(env)?1:0,t,t-FRESH,attempt).first();
  if(!row||(row.mode==='apply'&&!managementExecutionWriteReady(env)))return null;
  const payload=await decryptPayload(resultKey,row);
  if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||
@@ -269,23 +292,23 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
   Object.keys(normalized[0].payload).length!==0||Object.keys(normalized[0]).length!==2))return null;
  if(typeof payload.confirm!=='boolean'||(confirmationRequired(normalized,row.mode)&&!payload.confirm))return null;
  const actionNames=normalized.map(op=>op.action);
- const currentGrant=await db.prepare("SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))")
+ const currentGrant=await db.prepare(`SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))`)
   .bind(row.binding_id,row.origin,row.epoch,now(),now()-FRESH,row.mode,JSON.stringify(actionNames)).first();
  if(!currentGrant)return null;
  const stamp=now(),deadline=Math.min(stamp+25,v.consent_exp??stamp+25,row.expires_at);
  if(deadline<=stamp||v.ts<stamp-30||(row.mode==='apply'&&!managementExecutionWriteReady(env)))return null;
  const claimed=await db.prepare(
-  "UPDATE outbound_management_execution_jobs SET state='dispatched',lease=?,deadline=? WHERE id=? AND state='queued' AND expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (outbound_management_execution_jobs.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) RETURNING id"
+  `UPDATE outbound_management_execution_jobs SET state='dispatched',lease=?,deadline=? WHERE id=? AND state='queued' AND expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (outbound_management_execution_jobs.mode='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) RETURNING id`
  ).bind(lease,deadline,row.id,stamp,row.binding_id,row.origin,row.epoch,stamp,stamp-FRESH,attempt,JSON.stringify(actionNames)).first();
  if(claimed?.id!==row.id)return null;
  return {aud:v.aud,site:v.site,grant:v.grant,nonce:v.nonce,epoch:v.epoch,job:row.id,lease,exp:deadline,
   action:'connector.batch',mode:row.mode,confirm:payload.confirm,payload:{operations:normalized},...(payload.rollback_of?{rollback_of:payload.rollback_of}:{})};
 }
 export async function submitManagementExecution(env,v){
- if(!managementExecutionReady(env)||v.site!==env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN||!hex(v.job)||!hex(v.lease)||v.action!=='connector.batch'||!record(v.data))return false;
+ if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,v.site)||!hex(v.job)||!hex(v.lease)||v.action!=='connector.batch'||!record(v.data))return false;
  const db=env.REGISTRY,t=now();
  const row=await db.prepare(
-  "SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='dispatched' AND j.lease=? AND j.deadline>? AND j.expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch'))"
+  `SELECT j.* FROM outbound_management_execution_jobs j WHERE j.id=? AND j.binding_id=? AND j.epoch=? AND j.origin=? AND j.state='dispatched' AND j.lease=? AND j.deadline>? AND j.expires_at>? AND EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=j.binding_id AND b.origin=j.origin AND g.epoch=j.epoch AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (j.mode='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch'))`
  ).bind(v.job,v.grant,v.epoch,v.site,v.lease,t,t,t,t-FRESH).first();
  if(!row)return false;
  const result=v.data,requestId='management-exec-'+row.id;
@@ -325,7 +348,7 @@ export async function submitManagementExecution(env,v){
   else receipt={status:'unknown',executed:null,reason:'Native readback or recovery verification was not returned',actions:original.operations.map(x=>x.action)};
  }
  if(actionNames.length){
-  const currentGrant=await db.prepare("SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR s.write_granted=1) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))")
+  const currentGrant=await db.prepare(`SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))`)
    .bind(row.binding_id,row.origin,row.epoch,stamp,stamp-FRESH,row.mode,JSON.stringify(actionNames)).first();
   if(!currentGrant)return false;
  }
