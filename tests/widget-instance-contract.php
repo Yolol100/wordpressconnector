@@ -22,6 +22,8 @@ foreach (array('expected_fingerprint','_register_one','save_settings','wp_set_si
     $assert(strpos($widget, $needle) !== false, 'Widget state or native lifecycle boundary is missing: ' . $needle);
 }
 $assert(strpos($policy, "'widget.instance'") !== false, 'Widget instance mutations must have a restore mapping.');
+$assert(strpos($core, "'menu.delete_restore'") !== false && strpos($core, 'function menu_delete_restore') !== false,
+    'Whole-menu deletion must restore the menu and its original locations.');
 $assert(strpos($core, "'menu.item_delete'") !== false && strpos($core, "'menu.item_restore'") !== false,
     'Menu item deletion and restoration must both be registered.');
 echo "Widget/menu lifecycle contract PASS: exact instance identity, bounded CRUD, placement and restore.\n";
