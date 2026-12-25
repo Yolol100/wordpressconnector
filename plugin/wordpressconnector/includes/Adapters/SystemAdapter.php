@@ -57,6 +57,20 @@ final class SystemAdapter {
 		site_delete as siteDelete;
 	}
 
+
+	/**
+	 * Require a provider-verified recovery point before a package or Core change.
+	 *
+	 * @param array  $context Authorized execution context.
+	 * @param string $action Action being guarded.
+	 * @throws RuntimeException If no verified recovery point is bound to this request.
+	 */
+	private function require_verified_recovery_point( array $context, string $action ): void {
+		$id = $context['recovery_point_id'] ?? null;
+		if ( empty( $context['recovery_point_verified'] ) || ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{64}$/D', $id ) ) {
+			throw new RuntimeException( $action . ' requires a provider-verified recovery point before execution.' );
+		}
+	}
 	/**
 	 * Register connector actions and their handlers.
 	 *
