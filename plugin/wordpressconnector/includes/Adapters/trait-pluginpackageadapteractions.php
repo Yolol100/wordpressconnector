@@ -258,6 +258,7 @@ trait PluginPackageAdapterActions {
 	 * @return array Staged path and sanitized source host.
 	 * @throws RuntimeException If the URL, response or staged package is unsafe.
 	 */
+	/* phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations -- A private bounded temporary ZIP is staged and removed within this one request. */
 	private function stage_package_url( string $url, array $context, string $folder ): array {
 		if ( Policy::publicRepositoryContext() || ! Policy::flag( 'WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS' ) ) {
 			throw new RuntimeException( 'Remote package URLs require private transport and WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS=1.' );
