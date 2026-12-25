@@ -12,7 +12,7 @@ $assert = static function (bool $ok, string $message): void {
 foreach (array('post.revisions_prune','post.revisions_restore') as $action) {
     $assert(strpos($core, "'" . $action . "'") !== false, 'Missing revision action registration: ' . $action);
 }
-foreach (array('wp_get_post_revisions','wp_delete_post_revision','post_revision_snapshot','restore_revision_snapshots','wp_post_revision_meta_keys','5242880') as $needle) {
+foreach (array('wp_get_post_revisions','wp_delete_post_revision','post_revision_snapshot','restore_revision_snapshots','wp_post_revision_meta_keys','5242880', '10485760', 'snapshot_json', 'prune_json') as $needle) {
     $assert(strpos($actions, $needle) !== false, 'Revision pruning/restore boundary missing: ' . $needle);
 }
 $assert(strpos($actions, "'action' => 'post.revisions_restore'") !== false, 'Pruning must save a revision restore package.');
