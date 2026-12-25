@@ -51,6 +51,10 @@ final class WidgetAdapter {
 				'widgets' => array_values( array_filter( (array) ( $layout[ $id ] ?? array() ), 'is_string' ) ),
 			);
 		}
+		$sidebars['wp_inactive_widgets'] = array(
+			'name' => __( 'Inactive widgets', 'wordpressconnector' ),
+			'widgets' => array_values( array_filter( (array) ( $layout['wp_inactive_widgets'] ?? array() ), 'is_string' ) ),
+		);
 		$instances = array();
 		foreach ( (array) $wp_registered_widgets as $id => $registered ) {
 			$callback = $registered['callback'] ?? null;
@@ -94,11 +98,15 @@ final class WidgetAdapter {
 		$before = wp_get_sidebars_widgets();
 		$next = $before;
 		$registered_sidebar_ids = array_keys( (array) $wp_registered_sidebars );
+		$registered_sidebar_ids[] = 'wp_inactive_widgets';
 		$registered_widget_ids = array_keys( (array) $wp_registered_widgets );
 		$seen = array();
 		foreach ( $payload['sidebars'] as $sidebar_id => $widget_ids ) {
 			if ( ! is_string( $sidebar_id ) || ! in_array( $sidebar_id, $registered_sidebar_ids, true ) || ! is_array( $widget_ids ) ) {
 				throw new RuntimeException( 'widget.update contains an unknown sidebar or invalid widget list.' );
+			}
+			if ( count( $widget_ids ) > 100 ) {
+				throw new RuntimeException( 'widget.update is limited to 100 instances per sidebar.' );
 			}
 			$next[ $sidebar_id ] = array();
 			foreach ( $widget_ids as $widget_id ) {
@@ -108,6 +116,9 @@ final class WidgetAdapter {
 				$seen[ $widget_id ] = true;
 				$next[ $sidebar_id ][] = $widget_id;
 			}
+		}
+		if ( count( $seen ) > 500 ) {
+			throw new RuntimeException( 'widget.update is limited to 500 moved instances per request.' );
 		}
 		// A widget not mentioned by the caller stays in its original sidebar.
 		foreach ( $before as $sidebar_id => $widget_ids ) {
