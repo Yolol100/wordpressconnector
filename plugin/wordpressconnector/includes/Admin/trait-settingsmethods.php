@@ -274,6 +274,7 @@ trait SettingsMethods {
 		global $wpdb;
 		if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_col' ) ) {
 			$event_like = $wpdb->esc_like( 'wpconnector_event_' ) . '%';
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded, read-only projection of the Connector event log; payloads are not selected.
 			$event_names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT 8", $event_like ) );
 			foreach ( is_array( $event_names ) ? $event_names : array() as $name ) {
 				$event = get_option( (string) $name, null );
@@ -288,6 +289,7 @@ trait SettingsMethods {
 				}
 			}
 			$snapshot_like = $wpdb->esc_like( 'wpconnector_snapshot_' ) . '%';
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded, read-only projection of recovery point metadata; rollback payloads are not selected.
 			$snapshot_names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT 8", $snapshot_like ) );
 			foreach ( is_array( $snapshot_names ) ? $snapshot_names : array() as $name ) {
 				$snapshot = get_option( (string) $name, null );
