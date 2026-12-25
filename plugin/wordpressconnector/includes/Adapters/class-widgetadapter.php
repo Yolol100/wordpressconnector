@@ -125,6 +125,11 @@ final class WidgetAdapter {
 			&& ( ! is_string( $payload['expected_fingerprint'] ?? null ) || ! hash_equals( $fingerprint, $payload['expected_fingerprint'] ) ) ) {
 			throw new RuntimeException( 'Widget sidebar layout changed since the original mutation; restore refused.' );
 		}
+		if ( ! empty( $context['expected_prewrite_fingerprint'] )
+			&& ( ! is_string( $context['expected_prewrite_fingerprint'] )
+				|| ! hash_equals( $context['expected_prewrite_fingerprint'], $fingerprint ) ) ) {
+			throw new RuntimeException( 'Widget layout changed after the confirmed preview.' );
+		}
 		$result = array(
 			'before' => $before,
 			'after' => $next,
@@ -211,6 +216,11 @@ final class WidgetAdapter {
 		$position = null === $sidebar ? null : array_search( $widget_id, $layout[ $sidebar ], true );
 		$state = array( 'id_base' => $id_base, 'number' => $number, 'widget_id' => $widget_id, 'instance' => $before, 'sidebar_id' => $sidebar, 'position' => false === $position ? null : $position );
 		$fingerprint = Fingerprint::make( $state );
+		if ( ! empty( $context['expected_prewrite_fingerprint'] )
+			&& ( ! is_string( $context['expected_prewrite_fingerprint'] )
+				|| ! hash_equals( $context['expected_prewrite_fingerprint'], $fingerprint ) ) ) {
+			throw new RuntimeException( 'Widget instance changed after the confirmed preview.' );
+		}
 		if ( $restore || ( 'delete' === $operation && ! empty( $context['rollback_mode'] ) ) ) {
 			if ( ! is_string( $payload['expected_fingerprint'] ?? null ) || ! hash_equals( $fingerprint, $payload['expected_fingerprint'] ) ) {
 				throw new RuntimeException( 'Widget instance changed after the original mutation.' );
