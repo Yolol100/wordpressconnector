@@ -5,6 +5,11 @@
 declare(strict_types=1);
 
 $GLOBALS['managed_menu_capability'] = true;
+$GLOBALS['managed_menu'] = new WP_Term();
+$GLOBALS['managed_menu_writes'] = 0;
+$GLOBALS['managed_menu_shared'] = false;
+$GLOBALS['managed_menu_conflict'] = null;
+$GLOBALS['managed_menu_fault'] = '';
 $GLOBALS['menu_lookups'] = array();
 $GLOBALS['menu_updates'] = 0;
 $GLOBALS['menu_deletes'] = 0;
