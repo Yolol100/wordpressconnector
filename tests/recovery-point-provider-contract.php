@@ -12,8 +12,8 @@ $assert = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 };
 foreach (array(
-    'move_to_temp_backup_dir',
-    'restore_temp_backup',
+    'copy_directory',
+    'backup_root',
     'directory_fingerprint',
     'hash_hmac',
     'expires_at',
@@ -28,8 +28,8 @@ foreach (array('recovery.issue','recovery.restore') as $action) {
     $assert(strpos($system, "'" . $action . "'") !== false, 'Recovery action not registered: ' . $action);
 }
 foreach (array(
-    "'plugin.update', 'plugin', $file",
-    "'theme.update', 'theme', $stylesheet",
+    "'plugin.update', 'plugin', \$file",
+    "'theme.update', 'theme', \$stylesheet",
     "'core.update', 'core', 'wordpress-core'",
 ) as $needle) {
     $assert(strpos($actions, $needle) !== false, 'Update handler does not verify its recovery target: ' . $needle);
@@ -42,5 +42,5 @@ foreach (array(
 ) as $needle) {
     $assert(strpos($policy, $needle) !== false, 'Update action is not bound to recovery restore.');
 }
-$assert(strpos($provider, "if ( 'core' === $type )") !== false, 'Core updates must use an external full-site backup provider.');
+$assert(strpos($provider, "if ( 'core' === \$type )") !== false, 'Core updates must use an external full-site backup provider.');
 echo "Recovery point provider contract PASS: signed target binding, native file backup verification and external Core provider gate.\n";
