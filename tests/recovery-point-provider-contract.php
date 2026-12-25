@@ -25,6 +25,11 @@ foreach (array(
     'cleanup_expired',
     "'backup' => array( 'path' => \$id )",
     'valid_external_reference',
+    'is_link( $root )',
+    'return $path;',
+    '$had_target = file_exists( $target_path )',
+    'Persisted recovery restore state failed its signature readback.',
+
     "hash_equals( (string) \$external['id'], \$id )",
     "hash_equals( (string) \$external['signature'], \$signature )",
 ) as $needle) {
