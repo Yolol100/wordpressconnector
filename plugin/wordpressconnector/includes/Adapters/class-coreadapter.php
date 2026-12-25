@@ -109,6 +109,8 @@ final class CoreAdapter {
 			)
 		);
 		$registry->register( 'post.revisions', array( $this, 'post_revisions' ), array( 'description' => 'List WordPress revisions for a post.' ) );
+		$registry->register( 'post.revisions_prune', array( $this, 'post_revisions_prune' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_posts', 'description' => 'Prune older WordPress revisions while storing a verified restore package.' ) );
+		$registry->register( 'post.revisions_restore', array( $this, 'post_revisions_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_posts', 'description' => 'Restore pruned WordPress revisions through Connector rollback.' ) );
 		$registry->register(
 			'post.restore_revision',
 			array( $this, 'post_restore_revision' ),
