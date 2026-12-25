@@ -1604,11 +1604,26 @@ trait CoreAdapterActions {
 			'locations' => $locations_after,
 			'theme' => get_stylesheet(),
 		);
+		$preview_rollback = $preview['_rollback']['payload'] ?? null;
+		if ( ! is_array( $preview_rollback ) ) {
+			throw new RuntimeException( 'Menu deletion preview did not produce a recoverable term snapshot.' );
+		}
+		$menu_restore_payload = array(
+			'term' => $preview_rollback['term'],
+			'assignments_before' => $preview_rollback['assignments_before'],
+			'assignments_after' => $preview_rollback['assignments_after'],
+			'expected_fingerprint' => $preview_rollback['expected_fingerprint'],
+			'menu_id' => $id,
+			'locations_before' => $locations_before,
+			'locations_after' => $locations_after,
+			'theme' => $before_state['theme'],
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'before' => $before_state,
 				'after' => $after_state,
 				'_current_fingerprint' => Fingerprint::make( $before_state ),
+				'_rollback' => array( 'action' => 'menu.delete_restore', 'payload' => $menu_restore_payload ),
 				'would_clear_locations' => array_keys( array_diff_key( $locations_before, $locations_after ) ),
 				'reassign_to' => $preview['reassign_to'] ?? null,
 			);
@@ -1649,16 +1664,7 @@ trait CoreAdapterActions {
 		$result['deleted'] = $id;
 		$result['_rollback'] = array(
 			'action' => 'menu.delete_restore',
-			'payload' => array(
-				'term' => $term_rollback['term'],
-				'assignments_before' => $term_rollback['assignments_before'],
-				'assignments_after' => $term_rollback['assignments_after'],
-				'expected_fingerprint' => $term_rollback['expected_fingerprint'],
-				'menu_id' => $id,
-				'locations_before' => $locations_before,
-				'locations_after' => $locations_after,
-				'theme' => $before_state['theme'],
-			),
+			'payload' => array_replace( $menu_restore_payload, $term_rollback ),
 		);
 		$result['_current_fingerprint'] = Fingerprint::make( $before_state );
 		$result['readback_verified'] = true;
