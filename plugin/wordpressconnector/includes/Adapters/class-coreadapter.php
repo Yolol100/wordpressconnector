@@ -594,7 +594,9 @@ final class CoreAdapter {
 			$original = $before[ $index ] ?? null;
 			if ( ! is_array( $assignment ) || ! is_array( $original )
 				|| ! is_int( $assignment['object_id'] ?? null ) || $assignment['object_id'] !== ( $original['object_id'] ?? null )
-				|| ! is_array( $assignment['terms'] ?? null ) || ! is_array( $original['terms'] ?? null ) ) {
+				|| ! is_array( $assignment['terms'] ?? null ) || ! is_array( $original['terms'] ?? null )
+				|| ! in_array( $old_id, $original['terms'], true ) || in_array( $old_id, $assignment['terms'], true )
+				|| count( $original['terms'] ) > 1000 || count( $assignment['terms'] ) > 1000 ) {
 				throw new RuntimeException( 'Stored term assignment rows do not match.' );
 			}
 			$current = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
