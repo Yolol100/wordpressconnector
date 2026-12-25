@@ -26,7 +26,8 @@ function taxonomy_exists($taxonomy): bool { return 'category' === $taxonomy; }
 function sanitize_text_field($v): string { return (string) $v; }
 function sanitize_title($v): string { return (string) $v; }
 function sanitize_textarea_field($v): string { return (string) $v; }
-function get_taxonomy($taxonomy) { return (object) array('public' => 'category' === $taxonomy); }
+function get_taxonomy($taxonomy) { return (object) array('public' => 'category' === $taxonomy, 'cap' => (object) array('delete_terms' => 'delete_categories', 'assign_terms' => 'assign_categories')); }
+function get_objects_in_term($term_id, $taxonomy) { return array(); }
 function get_term($id, $taxonomy = '') {
     ++$GLOBALS['term_reads'];
     if (! is_int($id)) { throw new RuntimeException('Term lookup received a coerced ID.'); }
