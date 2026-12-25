@@ -48,6 +48,7 @@ trait PluginPackageAdapterActions {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 * @throws \Throwable If the updater raises an unexpected failure.
 	 */
 	public function install_theme_package( array $payload, array $context ): array {
 		if ( isset( $payload['source_url'] ) ) {
@@ -256,6 +257,7 @@ trait PluginPackageAdapterActions {
 	 * @param string $folder Exact private asset folder.
 	 * @return array Staged path and sanitized source host.
 	 * @throws RuntimeException If the URL, response or staged package is unsafe.
+	 * @throws \Throwable If the HTTP or filesystem provider raises an unexpected failure.
 	 */
 	private function stage_package_url( string $url, array $context, string $folder ): array {
 		if ( Policy::publicRepositoryContext() || ! Policy::flag( 'WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS' ) ) {
