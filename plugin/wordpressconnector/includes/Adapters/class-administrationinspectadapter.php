@@ -39,6 +39,8 @@ final class AdministrationInspectAdapter {
 			'description' => 'Read bounded WordPress configuration without secrets.',
 		);
 		$registry->register( 'settings.inspect', array( $this, 'settings' ), $metadata );
+		$registry->register( 'settings.update', array( $this, 'update_settings' ), array_merge( $metadata, array( 'mutation' => true, 'description' => 'Update an explicit nonsecret WordPress settings allowlist with a before-image restore point.' ) ) );
+		$registry->register( 'settings.restore', array( $this, 'restore_settings' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'manage_options', 'description' => 'Restore a settings before-image only through Connector rollback.' ) );
 		$registry->register(
 			'core.inspect',
 			array( $this, 'core' ),
@@ -74,6 +76,144 @@ final class AdministrationInspectAdapter {
 			'fields'      => $values,
 			'fingerprint' => Fingerprint::make( $values ),
 		);
+	}
+
+
+	/**
+	 * Update an explicit nonsecret WordPress settings allowlist.
+	 *
+	 * @param array $payload Requested settings fields.
+	 * @param array $context Execution context.
+	 * @return array Update result with a durable before-image.
+	 */
+	public function update_settings( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'fields' ) ) ) {
+			throw new RuntimeException( 'settings.update accepts only fields.' );
+		}
+		$fields = $this->validate_settings_fields( $payload['fields'] ?? null );
+		$before = $this->settings_snapshot();
+		$after  = array_replace( $before, $fields );
+		$result = array(
+			'before'               => $before,
+			'after'                => $after,
+			'_current_fingerprint' => Fingerprint::make( $before ),
+			'_rollback'            => array(
+				'action'  => 'settings.restore',
+				'payload' => array(
+					'fields'                     => $before,
+					'expected_after_fingerprint' => Fingerprint::make( $after ),
+				),
+			),
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		foreach ( $fields as $key => $value ) {
+			update_option( $key, $value );
+		}
+		if ( $this->settings_snapshot() !== $after ) {
+			foreach ( $before as $key => $value ) {
+				if ( array_key_exists( $key, $fields ) ) {
+					update_option( $key, $value );
+				}
+			}
+			throw new RuntimeException( 'WordPress settings readback failed; before-image restoration was attempted.' );
+		}
+		if ( array_key_exists( 'permalink_structure', $fields ) ) {
+			flush_rewrite_rules( false );
+		}
+		$result['after']             = $this->settings_snapshot();
+		$result['readback_verified'] = true;
+		$result['_rollback']['payload']['expected_after_fingerprint'] = Fingerprint::make( $result['after'] );
+		return $result;
+	}
+
+	/**
+	 * Restore a settings before-image only through the Connector rollback path.
+	 *
+	 * @param array $payload Stored restore package.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 */
+	public function restore_settings( array $payload, array $context ): array {
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'fields', 'expected_after_fingerprint' ) ) ) {
+			throw new RuntimeException( 'settings.restore is available only through a validated Connector rollback.' );
+		}
+		$before   = $this->settings_snapshot();
+		$expected = $payload['expected_after_fingerprint'] ?? '';
+		if ( ! is_string( $expected ) || ! preg_match( '/^[a-f0-9]{64}$/D', $expected )
+			|| ! hash_equals( $expected, Fingerprint::make( $before ) ) ) {
+			throw new RuntimeException( 'WordPress settings changed after the original update; restore refused.' );
+		}
+		$fields = $payload['fields'] ?? null;
+		if ( ! is_array( $fields ) || array_diff( array_keys( $fields ), self::SETTINGS )
+			|| array_diff( self::SETTINGS, array_keys( $fields ) ) ) {
+			throw new RuntimeException( 'WordPress settings restore package is incomplete.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true, '_current_fingerprint' => Fingerprint::make( $before ) );
+		}
+		foreach ( $fields as $key => $value ) {
+			update_option( $key, $value );
+		}
+		if ( $this->settings_snapshot() !== $fields ) {
+			throw new RuntimeException( 'WordPress settings restore readback failed.' );
+		}
+		flush_rewrite_rules( false );
+		return array( 'restored' => true, 'readback_verified' => true );
+	}
+
+	/** Read the complete safe settings snapshot. */
+	private function settings_snapshot(): array {
+		$values = array();
+		foreach ( self::SETTINGS as $key ) {
+			$value = get_option( $key, '' );
+			if ( ! is_scalar( $value ) ) {
+				throw new RuntimeException( 'Unsupported WordPress settings value.' );
+			}
+			$values[ $key ] = is_bool( $value ) || is_int( $value ) ? $value : (string) $value;
+		}
+		return $values;
+	}
+
+	/**
+	 * Validate the bounded settings payload.
+	 *
+	 * @param mixed $fields Requested fields.
+	 * @return array Validated fields.
+	 */
+	private function validate_settings_fields( $fields ): array {
+		if ( ! is_array( $fields ) || ! $fields || count( $fields ) > count( self::SETTINGS )
+			|| array_keys( $fields ) === range( 0, count( $fields ) - 1 ) ) {
+			throw new RuntimeException( 'settings.update requires named fields.' );
+		}
+		$validated = array();
+		foreach ( $fields as $key => $value ) {
+			if ( ! in_array( $key, self::SETTINGS, true ) ) {
+				throw new RuntimeException( 'Protected or unsupported WordPress setting.' );
+			}
+			if ( in_array( $key, array( 'comments_notify', 'moderation_notify' ), true ) ) {
+				if ( ! is_bool( $value ) ) {
+					throw new RuntimeException( 'Discussion flags must be booleans.' );
+				}
+			} elseif ( in_array( $key, array( 'thumbnail_size_w', 'thumbnail_size_h', 'medium_size_w', 'medium_size_h', 'large_size_w', 'large_size_h', 'posts_per_page', 'default_category', 'page_on_front', 'page_for_posts' ), true ) ) {
+				if ( ! is_int( $value ) || $value < 0 || $value > 10000 ) {
+					throw new RuntimeException( 'Numeric WordPress setting is outside its allowed range.' );
+				}
+			} elseif ( 'show_on_front' === $key ) {
+				if ( ! in_array( $value, array( 'posts', 'page' ), true ) ) {
+					throw new RuntimeException( 'show_on_front must be posts or page.' );
+				}
+			} elseif ( in_array( $key, array( 'default_comment_status', 'default_ping_status' ), true ) ) {
+				if ( ! in_array( $value, array( 'open', 'closed' ), true ) ) {
+					throw new RuntimeException( 'Discussion status must be open or closed.' );
+				}
+			} elseif ( ! is_string( $value ) || strlen( $value ) > 200 || preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+				throw new RuntimeException( 'WordPress setting must be bounded plain text.' );
+			}
+			$validated[ $key ] = $value;
+		}
+		return $validated;
 	}
 
 	/**
