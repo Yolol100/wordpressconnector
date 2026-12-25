@@ -46,6 +46,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `core.inspect` | privileged, public-safe |
 | `menu.inspect` | read-only |
 | `menu.item_delete` | mutation, privileged | Move one exact menu item to Trash with a verified restore action. |
+| `menu.item_restore` | mutation, privileged | Restore a trashed menu item through its exact saved snapshot. |
 | `menu.item_restore` | mutation, privileged | Restore one menu item only through Connector rollback. |
 | `maintenance.cleanup` | mutation, privileged |
 | `plugin.inspect` | privileged |
