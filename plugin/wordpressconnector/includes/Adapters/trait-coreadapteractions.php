@@ -1648,6 +1648,9 @@ trait CoreAdapterActions {
 		if ( array_diff( array_keys( $payload ), $allowed ) || ! current_user_can( 'edit_theme_options' ) ) {
 			throw new RuntimeException( 'menu.item_upsert contains unsupported fields or the current user lacks edit_theme_options.' );
 		}
+		if ( empty( $context['rollback_mode'] ) && ( isset( $payload['_restore'] ) || isset( $payload['_expected_current_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'Internal menu item restore fields are not accepted in ordinary requests.' );
+		}
 		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
 		try {
 			$item_id = Input::non_negative_id( $payload['item_id'] ?? 0 );
@@ -1690,6 +1693,9 @@ trait CoreAdapterActions {
 					throw new RuntimeException( 'object_id, parent and position must be non-negative integers.' );
 				}
 			}
+		}
+		if ( ! $args ) {
+			throw new RuntimeException( 'menu.item_upsert requires at least one item field to change.' );
 		}
 		if ( 0 === $item_id && ( ! isset( $args['menu-item-title'], $args['menu-item-url'] ) || '' === $args['menu-item-title'] || '' === $args['menu-item-url'] ) ) {
 			throw new RuntimeException( 'Creating a menu item requires a nonempty title and URL.' );
