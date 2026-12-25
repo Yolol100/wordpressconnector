@@ -206,7 +206,8 @@ final class RecoveryPointProvider {
 		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
 		$rollback_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.restore-' . $record['id'];
-		if ( file_exists( $rollback_path ) || ! rename( $target_path, $rollback_path ) ) {
+		$had_target = file_exists( $target_path );
+		if ( file_exists( $rollback_path ) || ( $had_target && ! rename( $target_path, $rollback_path ) ) ) {
 			throw new RuntimeException( 'Current update files could not be quarantined before recovery.' );
 		}
 		try {
@@ -220,12 +221,16 @@ final class RecoveryPointProvider {
 				throw new RuntimeException( 'Recovery failed and the partial target could not be quarantined; manual filesystem recovery is required.' );
 			}
 			$this->remove_directory( $failed_path );
-			if ( ! rename( $rollback_path, $target_path ) ) {
+			if ( $had_target && ! rename( $rollback_path, $target_path ) ) {
 				throw new RuntimeException( 'Recovery failed and the updated files could not be put back; manual filesystem recovery is required.' );
 			}
-			throw new RuntimeException( 'Recovery copy failed; updated files were restored as the current target.' );
+			throw new RuntimeException( $had_target
+				? 'Recovery copy failed; the previous update target was restored.'
+				: 'Recovery copy failed; the partial target was removed. The original target was already missing.' );
 		}
-		$this->remove_directory( $rollback_path );
+		if ( $had_target ) {
+			$this->remove_directory( $rollback_path );
+		}
 		$record['state'] = 'restored';
 		$record['restored_at'] = time();
 		unset( $record['signature'] );
@@ -294,16 +299,22 @@ final class RecoveryPointProvider {
 
 	/** Resolve the exact target directory. */
 	private function target_path( string $type, string $target ): string {
-		$path = 'plugin' === $type
-			? WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . dirname( $target )
-			: trailingslashit( get_theme_root( $target ) ) . $target;
-		$real = realpath( $path );
+		$root = realpath( 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $target ) );
 		$content_root = realpath( WP_CONTENT_DIR );
-		if ( false === $real || ! is_dir( $real ) || false === $content_root
-			|| 0 !== strpos( $real, rtrim( $content_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Recovery target directory is missing or outside the WordPress content filesystem.' );
+		if ( false === $root || false === $content_root
+			|| 0 !== strpos( $root, rtrim( $content_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Recovery target root is missing or outside the WordPress content filesystem.' );
 		}
-		return $real;
+		$relative = 'plugin' === $type ? dirname( $target ) : $target;
+		$path = $root . DIRECTORY_SEPARATOR . $relative;
+		if ( file_exists( $path ) ) {
+			$real = realpath( $path );
+			if ( is_link( $path ) || false === $real || ! is_dir( $real ) || dirname( $real ) !== $root ) {
+				throw new RuntimeException( 'Recovery target directory is unsafe or outside its WordPress root.' );
+			}
+			return $real;
+		}
+		return $path;
 	}
 
 
@@ -322,7 +333,7 @@ final class RecoveryPointProvider {
 		}
 		$real = realpath( $root );
 		$content = realpath( WP_CONTENT_DIR );
-		if ( is_link( $path ) || false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+		if ( is_link( $root ) || false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
 			throw new RuntimeException( 'Recovery storage resolved outside the WordPress content directory.' );
 		}
 		$rules = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n";
