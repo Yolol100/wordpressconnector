@@ -148,6 +148,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `post.restore` | mutation | Restore a trashed post object. |
 | `post.restore_revision` | mutation | Restore a WordPress post revision. |
 | `post.revisions` | read-only | List WordPress revisions for a post. |
+| `post.revisions_prune` | mutation, privileged |
+| `post.revisions_restore` | mutation, privileged |
 | `post.trash` | mutation | Move a post object to Trash. |
 | `post.update` | mutation | Update a post, page or custom post type object. |
 | `post.literal_replace` | mutation | Replace one bounded literal phrase on an existing published page; dry-run fingerprint, verified readback and site-local rollback. |
