@@ -779,7 +779,6 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
 						if ( $native_restore_invalid || $core_update_probe_invalid || $contract_restore_probe_invalid || $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || $woocommerce_product_probe_invalid || $woocommerce_product_create_probe_invalid || $woocommerce_product_delete_probe_invalid || $media_update_probe_invalid || $media_assign_probe_invalid || $media_import_probe_invalid || $media_rename_probe_invalid || $media_regenerate_probe_invalid || $gutenberg_probe_invalid || $site_editor_template_probe_invalid || $site_editor_global_styles_probe_invalid || ( ! $native_restore_candidate && ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'post.revisions_prune', 'core.update' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
-							( 'core.update' === $action ? false : (
 							( 'woocommerce.settings.update' === $action
 								? ( ! is_array( $probe['_rollback'] ?? null ) ||
 									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
