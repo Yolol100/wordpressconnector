@@ -308,7 +308,7 @@ final class Policy {
 	 * @param array  $payload Source payload.
 	 * @return string|null Required recovery action.
 	 */
-	public static function managementRestoreAction( string $action, array $payload = array() ): ?string {
+	public static function management_restore_action( string $action, array $payload = array() ): ?string {
 		if ( 'menu.item_upsert' === $action ) {
 			return (int) ( $payload['item_id'] ?? 0 ) > 0 ? 'menu.item_upsert' : 'menu.item_delete';
 		}
