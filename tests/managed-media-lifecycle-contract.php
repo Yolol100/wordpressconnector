@@ -54,6 +54,7 @@ $contains($compactCore, "\$result['restored']=true;\$result['readback_verified']
 // restore package; rollback mode renames back through the guarded path.
 $contains($compactAdapter, "'rollback_supported'=>true", 'Media rename must declare rollback support.');
 $contains($compactAdapter, "'filename'=>\$old_name,'expected_restored_fingerprint'=>Fingerprint::make(\$before)", 'Media rename preview must bind the original file name and fingerprint.');
+$contains($compactAdapter, "'metadata'=>\$before['metadata']", 'Media rename restore package must carry the complete original metadata.');
 $contains($compactAdapter, "'expected_after_fingerprint'=>Fingerprint::make(\$readback)", 'Media rename must bind the renamed-state fingerprint for recovery.');
 $contains($compactAdapter, "privatefunctionmedia_rename_restore(int\$id,array\$payload,array\$context):array", 'Media rename rollback restore handler is missing.');
 $contains($adapter, 'Media rename recovery state changed since the managed write.', 'Media rename recovery must fail closed on after-state drift.');

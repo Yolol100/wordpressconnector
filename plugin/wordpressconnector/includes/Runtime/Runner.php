@@ -686,6 +686,9 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['filename'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null ) ||
 							! hash_equals( $probe['_current_fingerprint'], $probe['_rollback']['payload']['expected_restored_fingerprint'] ) ||
+							! is_array( $probe['_rollback']['payload']['metadata'] ?? null ) ||
+							! is_string( $probe['_rollback']['payload']['metadata']['file'] ?? null ) ||
+							basename( (string) $probe['_rollback']['payload']['metadata']['file'] ) !== $probe['_rollback']['payload']['filename'] ||
 							( ! is_array( $probe['would_rename'] ?? null ) && true !== ( $probe['unchanged'] ?? false ) )
 						);
 						$media_regenerate_probe_invalid           = 'media.regenerate' === $action && (

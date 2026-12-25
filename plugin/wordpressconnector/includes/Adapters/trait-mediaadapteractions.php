@@ -659,16 +659,18 @@ trait MediaAdapterActions {
 		}
 		require_once ABSPATH . 'wp-admin/includes/image.php';
 		$metadata = wp_generate_attachment_metadata( $id, $file );
-		if ( ! is_array( $metadata ) || ! wp_update_attachment_metadata( $id, $metadata ) ) {
+		if ( ! is_array( $metadata ) ) {
 			throw new RuntimeException( 'Image metadata regeneration failed.' );
 		}
+		// Generation may already have persisted the identical metadata
+		// while creating sub-sizes, in which case the update call reports
+		// false for "no change"; the readback comparison below is the gate.
+		wp_update_attachment_metadata( $id, $metadata );
 		$readback = wp_get_attachment_metadata( $id );
 		if ( ! hash_equals( Fingerprint::make( $metadata ), Fingerprint::make( $readback ) ) ) {
 			$write_error = new RuntimeException( 'Image metadata regeneration readback did not match the generated metadata.' );
 			try {
-				if ( ! wp_update_attachment_metadata( $id, $before ) ) {
-					throw new RuntimeException( 'Image metadata regeneration compensation failed.' );
-				}
+				wp_update_attachment_metadata( $id, $before );
 				$restored = $this->snapshot( $id );
 				if ( ! hash_equals( Fingerprint::make( $before_snapshot ), Fingerprint::make( $restored ) ) ) {
 					throw new RuntimeException( 'Image metadata regeneration recovery readback did not match the original state.' );
@@ -724,9 +726,7 @@ trait MediaAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $current ),
 			);
 		}
-		if ( ! wp_update_attachment_metadata( $id, $metadata ) ) {
-			throw new RuntimeException( 'Image metadata regeneration rollback failed.' );
-		}
+		wp_update_attachment_metadata( $id, $metadata );
 		$restored = $this->snapshot( $id );
 		if ( ! hash_equals( $expected_restored, Fingerprint::make( $restored ) ) ) {
 			throw new RuntimeException( 'Media regenerate rollback readback did not match the original state.' );

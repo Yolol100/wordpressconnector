@@ -140,6 +140,7 @@ final class MediaAdapter {
 						'id'                            => $id,
 						'filename'                      => $old_name,
 						'expected_restored_fingerprint' => Fingerprint::make( $current ),
+						'metadata'                      => $current['metadata'],
 					),
 				),
 			);
@@ -186,6 +187,7 @@ final class MediaAdapter {
 						'id'                            => $id,
 						'filename'                      => $old_name,
 						'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						'metadata'                      => $before['metadata'],
 					),
 				),
 			);
@@ -286,6 +288,7 @@ final class MediaAdapter {
 						'filename'                      => $old_name,
 						'expected_after_fingerprint'    => Fingerprint::make( $readback ),
 						'expected_restored_fingerprint' => Fingerprint::make( $before ),
+						'metadata'                      => $before['metadata'],
 					),
 				),
 			);
@@ -326,9 +329,9 @@ final class MediaAdapter {
 	 *
 	 * Runs only as the compensating action of a managed media.rename: the
 	 * current attachment state must still match the recorded after-state,
-	 * then the rename back to the recorded original name is executed through
-	 * the guarded rename path and the restored snapshot must match the
-	 * recorded original fingerprint.
+	 * then the attachment is pointed back at the recorded original file
+	 * and metadata (both preserved by the copy-based rename) and the
+	 * restored snapshot must match the recorded original fingerprint.
 	 *
 	 * @param int   $id Attachment ID.
 	 * @param array $payload Recorded rollback payload.
@@ -340,11 +343,13 @@ final class MediaAdapter {
 	 */
 	private function media_rename_restore( int $id, array $payload, array $context ): array {
 		$filename          = isset( $payload['filename'] ) && is_string( $payload['filename'] ) ? $payload['filename'] : '';
+		$metadata          = $payload['metadata'] ?? null;
 		$expected_after    = $payload['expected_after_fingerprint'] ?? null;
 		$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
-		if ( '' === $filename || ! is_string( $expected_restored ) ||
+		if ( '' === $filename || ! is_array( $metadata ) || ! is_string( $metadata['file'] ?? null ) ||
+			basename( (string) $metadata['file'] ) !== $filename || ! is_string( $expected_restored ) ||
 			( null !== $expected_after && ! is_string( $expected_after ) ) ) {
-			throw new RuntimeException( 'Media rename recovery state is missing its file name or fingerprint.' );
+			throw new RuntimeException( 'Media rename recovery state is missing its file name, metadata or fingerprint.' );
 		}
 		$current = $this->snapshot( $id );
 		if ( is_string( $expected_after ) && ! hash_equals( $expected_after, Fingerprint::make( $current ) ) ) {
@@ -356,14 +361,22 @@ final class MediaAdapter {
 				'_current_fingerprint' => Fingerprint::make( $current ),
 			);
 		}
-		if ( basename( (string) $current['file'] ) !== $filename ) {
-			$this->media_rename(
-				array(
-					'id'       => $id,
-					'filename' => $filename,
-				),
-				array()
-			);
+		if ( ! hash_equals( $expected_restored, Fingerprint::make( $current ) ) ) {
+			// The copy-based rename preserved the original files, so the
+			// restore points the attachment back at the recorded original
+			// file and metadata instead of copying again (the guarded
+			// rename path would refuse the still-existing original name).
+			$uploads  = wp_upload_dir();
+			$basedir  = is_array( $uploads ) && is_string( $uploads['basedir'] ?? null ) ? realpath( $uploads['basedir'] ) : false;
+			$original = is_string( $basedir ) ? realpath( $basedir . DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, (string) $metadata['file'] ) ) : false;
+			if ( ! is_string( $basedir ) || ! is_string( $original ) || ! is_file( $original ) ||
+				0 !== strpos( $original, $basedir . DIRECTORY_SEPARATOR ) || is_link( $original ) ) {
+				throw new RuntimeException( 'Media rename recovery original file is missing.' );
+			}
+			if ( ! update_attached_file( $id, $original ) || ! wp_update_attachment_metadata( $id, $metadata ) ) {
+				throw new RuntimeException( 'Media rename rollback could not restore the original attachment state.' );
+			}
+			clean_post_cache( $id );
 			$current = $this->snapshot( $id );
 		}
 		if ( ! hash_equals( $expected_restored, Fingerprint::make( $current ) ) ) {
