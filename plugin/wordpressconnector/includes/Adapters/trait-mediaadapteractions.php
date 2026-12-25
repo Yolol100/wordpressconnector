@@ -293,6 +293,7 @@ trait MediaAdapterActions {
 		$result['fingerprint']       = Fingerprint::make( $readback );
 		$result['readback_verified'] = true;
 		if ( ! empty( $context['rollback_mode'] ) ) {
+			$result['restored'] = true;
 			return $result;
 		}
 		$result['_rollback'] = array(
