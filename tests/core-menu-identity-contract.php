@@ -98,19 +98,38 @@ function wp_delete_term($id, $taxonomy) {
     $GLOBALS['managed_menu_deleted'] = true;
     return true;
 }
+class WP_Post {
+    public $ID;
+    public $post_type = 'nav_menu_item';
+    public $post_title = 'Existing menu item';
+    public $post_status = 'publish';
+    public $menu_order = 1;
+    public function __construct($id) { $this->ID = $id; }
+}
 function get_post($id) {
     ++$GLOBALS['menu_item_reads'];
     if (! is_int($id) || ! in_array($id, array(202, 303), true)) {
         throw new RuntimeException('Incorrect menu item lookup target.');
     }
-    return (object) array('ID' => $id, 'post_type' => 'nav_menu_item');
+    return new WP_Post($id);
 }
-function get_post_meta($id): array {
+function get_post_meta($id, $key = '', $single = false) {
     ++$GLOBALS['menu_item_meta_reads'];
     if (! in_array($id, array(202, 303), true)) {
         throw new RuntimeException('Incorrect menu item metadata target.');
     }
-    return array('_menu_item_type' => array('post_type'));
+    $values = array(
+        '_menu_item_url' => 'https://example.test/existing',
+        '_menu_item_description' => '',
+        '_menu_item_attr_title' => '',
+        '_menu_item_target' => '',
+        '_menu_item_xfn' => '',
+        '_menu_item_type' => 'custom',
+        '_menu_item_object' => 'custom',
+        '_menu_item_object_id' => 0,
+        '_menu_item_menu_item_parent' => 0,
+    );
+    return '' === $key ? $values : ($values[$key] ?? '');
 }
 function wp_get_object_terms($id, $taxonomy, $args = array()) {
     if (! in_array($id, array(202, 303), true) || 'nav_menu' !== $taxonomy) {
