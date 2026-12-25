@@ -1075,7 +1075,7 @@ trait SystemAdapterActions {
 				'rollback_supported' => false,
 			);
 		}
-		$upgrader = new \\Core_Upgrader( new \\Automatic_Upgrader_Skin() );
+		$upgrader = new \Core_Upgrader( new \Automatic_Upgrader_Skin() );
 		$updated = $upgrader->upgrade( $candidate );
 		if ( is_wp_error( $updated ) || false === $updated ) {
 			throw new RuntimeException( 'Core update failed.' );
