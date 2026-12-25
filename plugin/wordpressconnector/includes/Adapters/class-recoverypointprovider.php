@@ -34,20 +34,14 @@ final class RecoveryPointProvider {
 		$type   = isset( $payload['type'] ) && is_string( $payload['type'] ) ? $payload['type'] : '';
 		$target = isset( $payload['target'] ) && is_string( $payload['target'] ) ? $payload['target'] : '';
 		if ( array_diff( array_keys( $payload ), array( 'action', 'type', 'target' ) )
-			|| ! in_array( $action, array( 'plugin.update', 'theme.update', 'core.update' ), true )
-			|| ! in_array( $type, array( 'plugin', 'theme', 'core' ), true )
+			|| ! in_array( $action, array( 'plugin.update', 'theme.update' ), true )
+			|| ! in_array( $type, array( 'plugin', 'theme' ), true )
 			|| ( 'plugin' === $type && 'plugin.update' !== $action )
 			|| ( 'theme' === $type && 'theme.update' !== $action )
-			|| ( 'core' === $type && 'core.update' !== $action )
 			|| '' === $target ) {
 			throw new RuntimeException( 'recovery.issue requires an exact supported update action and target.' );
 		}
-		if ( 'core' === $type && 'wordpress-core' !== $target ) {
-			throw new RuntimeException( 'Core recovery target must be the exact wordpress-core identity.' );
-		}
-		if ( 'core' !== $type ) {
-			$target = $this->normalize_target( $type, $target );
-		}
+		$target = $this->normalize_target( $type, $target );
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_issue' => true,
@@ -56,19 +50,6 @@ final class RecoveryPointProvider {
 				'target' => $target,
 				'target_fingerprint' => hash( 'sha256', $action . ':' . $type . ':' . $target ),
 			);
-		}
-		if ( 'core' === $type ) {
-			$external = apply_filters( 'wpconnector_recovery_point_issue', null, $action, $type, $target, $context );
-			if ( ! is_array( $external ) || ! $this->valid_external_reference( $external, $action, $type, $target ) ) {
-				throw new RuntimeException( 'Core update requires a configured external full-site backup provider with a verifiable restore point.' );
-			}
-			$verified = apply_filters( 'wpconnector_recovery_point_verify', null, $external['id'], $external['signature'], $action, $type, $target );
-			if ( ! is_array( $verified ) || ! $this->valid_external_reference( $verified, $action, $type, $target )
-				|| ! hash_equals( (string) $external['id'], (string) $verified['id'] )
-				|| ! hash_equals( (string) $external['signature'], (string) $verified['signature'] ) ) {
-				throw new RuntimeException( 'External full-site recovery point did not pass immediate exact-scope verification.' );
-			}
-			return $external;
 		}
 		$this->cleanup_expired();
 		$normalized = $this->normalize_target( $type, $target );
@@ -135,18 +116,6 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If the record or backup is missing or changed.
 	 */
 	public function verify( string $id, string $signature, string $action, string $type, string $target ): array {
-		if ( 'core' === $type ) {
-			if ( 'wordpress-core' !== $target ) {
-				throw new RuntimeException( 'External Core recovery target identity is invalid.' );
-			}
-			$external = apply_filters( 'wpconnector_recovery_point_verify', null, $id, $signature, $action, $type, $target );
-			if ( ! is_array( $external ) || ! $this->valid_external_reference( $external, $action, $type, $target )
-				|| ! hash_equals( (string) $external['id'], $id )
-				|| ! hash_equals( (string) $external['signature'], $signature ) ) {
-				throw new RuntimeException( 'External full-site recovery point could not be verified for this exact action and target.' );
-			}
-			return $external;
-		}
 		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) || ! preg_match( '/^[a-f0-9]{64}$/D', $signature ) ) {
 			throw new RuntimeException( 'Recovery point reference is malformed.' );
 		}
@@ -192,16 +161,6 @@ final class RecoveryPointProvider {
 			(string) ( $payload['type'] ?? '' ),
 			(string) ( $payload['target'] ?? '' )
 		);
-		if ( 'core' === $record['type'] ) {
-			$external = apply_filters( 'wpconnector_recovery_point_restore', null, $record, $context );
-			if ( ! is_array( $external ) || true !== ( $external['readback_verified'] ?? false )
-				|| ! $this->valid_external_reference( $external, $record['action'], $record['type'], $record['target'] )
-				|| ! hash_equals( (string) $record['id'], (string) $external['id'] )
-				|| ! hash_equals( (string) $record['signature'], (string) $external['signature'] ) ) {
-				throw new RuntimeException( 'External full-site recovery provider did not verify the exact restore target and reference.' );
-			}
-			return $external + array( 'restored' => true );
-		}
 		$this->filesystem_ready();
 		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
@@ -280,20 +239,6 @@ final class RecoveryPointProvider {
 				// Keep the record and backup if safe cleanup cannot be verified.
 			}
 		}
-	}
-
-	/** Validate an external provider response without trusting its labels. */
-	private function valid_external_reference( array $reference, string $action, string $type, string $target ): bool {
-		return true === ( $reference['verified'] ?? false )
-			&& is_string( $reference['id'] ?? null )
-			&& preg_match( '/^[A-Za-z0-9_-]{8,128}$/D', $reference['id'] )
-			&& is_string( $reference['signature'] ?? null )
-			&& preg_match( '/^[a-f0-9]{64}$/D', $reference['signature'] )
-			&& ( $reference['action'] ?? null ) === $action
-			&& ( $reference['type'] ?? null ) === $type
-			&& ( $reference['target'] ?? null ) === $target
-			&& is_int( $reference['expires_at'] ?? null )
-			&& $reference['expires_at'] > time();
 	}
 
 	/** Normalize and validate an installed plugin file or theme stylesheet. */
