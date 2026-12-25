@@ -22,6 +22,7 @@ foreach (array(
     'wpconnector_recovery_point_verify',
     'wpconnector_recovery_point_restore',
     'wpconnector_recovery_storage_is_private',
+    'chmod( $real, 0700 )',
     'cleanup_expired',
     "'backup' => array( 'path' => \$id )",
     'valid_external_reference',
