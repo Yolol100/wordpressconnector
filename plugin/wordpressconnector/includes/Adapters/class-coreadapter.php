@@ -172,6 +172,7 @@ final class CoreAdapter {
 				'description' => 'Delete a taxonomy term.',
 			)
 		);
+		$registry->register( 'term.delete_restore', array( $this, 'term_delete_restore' ), array( 'mutation' => true, 'privileged' => true, 'description' => 'Restore a deleted taxonomy term and its original object assignments through Connector rollback.' ) );
 		$registry->register(
 			'term.assign',
 			array( $this, 'term_assign' ),
@@ -547,6 +548,102 @@ final class CoreAdapter {
 			'parent' => (int) $meta( 'menu_item_parent' ),
 			'position' => (int) $item->menu_order,
 		);
+	}
+
+
+	/**
+	 * Restore a deleted term and the exact object-to-term relationships.
+	 *
+	 * @param array $payload Stored term and assignment before-image.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException If the term or its assignments cannot be restored exactly.
+	 */
+	public function term_delete_restore( array $payload, array $context ): array {
+		$allowed = array( 'term', 'assignments_before', 'assignments_after', 'expected_fingerprint' );
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), $allowed )
+			|| ! is_array( $payload['term'] ?? null ) || ! is_array( $payload['assignments_before'] ?? null )
+			|| ! is_array( $payload['assignments_after'] ?? null ) ) {
+			throw new RuntimeException( 'term.delete_restore is available only through a validated Connector rollback.' );
+		}
+		$term = $payload['term'];
+		$old_id = isset( $term['id'] ) ? (int) $term['id'] : 0;
+		$taxonomy = isset( $term['taxonomy'] ) && is_string( $term['taxonomy'] ) ? sanitize_key( $term['taxonomy'] ) : '';
+		$tax = get_taxonomy( $taxonomy );
+		if ( $old_id <= 0 || ! $tax || ! is_string( $term['name'] ?? null ) || ! is_string( $term['slug'] ?? null )
+			|| ! is_string( $term['description'] ?? null ) || ! is_int( $term['parent'] ?? null )
+			|| ! current_user_can( $tax->cap->delete_terms ) || ! current_user_can( $tax->cap->assign_terms ) ) {
+			throw new RuntimeException( 'Stored taxonomy term identity or permissions are invalid.' );
+		}
+		if ( term_exists( $term['slug'], $taxonomy ) ) {
+			throw new RuntimeException( 'A term with the original slug already exists; automatic restore refused.' );
+		}
+		$before = $payload['assignments_before'];
+		$after = $payload['assignments_after'];
+		if ( count( $before ) > 1000 || count( $before ) !== count( $after ) ) {
+			throw new RuntimeException( 'Stored term assignment package is incomplete or exceeds the safety limit.' );
+		}
+		$after_state = array( 'term_deleted' => array( 'id' => $old_id, 'taxonomy' => $taxonomy ), 'assignments' => $after );
+		$expected = $payload['expected_fingerprint'] ?? null;
+		if ( ! is_string( $expected ) || ! hash_equals( Fingerprint::make( $after_state ), $expected ) ) {
+			throw new RuntimeException( 'Stored term deletion fingerprint is invalid.' );
+		}
+		foreach ( $after as $index => $assignment ) {
+			$original = $before[ $index ] ?? null;
+			if ( ! is_array( $assignment ) || ! is_array( $original )
+				|| ! is_int( $assignment['object_id'] ?? null ) || $assignment['object_id'] !== ( $original['object_id'] ?? null )
+				|| ! is_array( $assignment['terms'] ?? null ) || ! is_array( $original['terms'] ?? null ) ) {
+				throw new RuntimeException( 'Stored term assignment rows do not match.' );
+			}
+			$current = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+			if ( is_wp_error( $current ) || ! is_array( $current ) || $this->term_assignment_ids( $current ) !== $assignment['terms'] ) {
+				throw new RuntimeException( 'Object term assignments changed after deletion; restore refused.' );
+			}
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true, 'objects' => count( $before ) );
+		}
+		$created = wp_insert_term(
+			$term['name'],
+			$taxonomy,
+			array( 'slug' => $term['slug'], 'description' => $term['description'], 'parent' => $term['parent'] )
+		);
+		if ( is_wp_error( $created ) || ! is_array( $created ) || empty( $created['term_id'] ) ) {
+			throw new RuntimeException( 'WordPress could not recreate the deleted taxonomy term.' );
+		}
+		$new_id = (int) $created['term_id'];
+		$changed = array();
+		try {
+			foreach ( $before as $assignment ) {
+				$terms = array_map( 'intval', $assignment['terms'] );
+				$terms = array_map( static function ( int $term_id ) use ( $old_id, $new_id ): int {
+					return $old_id === $term_id ? $new_id : $term_id;
+				}, $terms );
+				$terms = array_values( array_unique( $terms ) );
+				sort( $terms );
+				$set = wp_set_object_terms( $assignment['object_id'], $terms, $taxonomy, false );
+				if ( is_wp_error( $set ) ) {
+					throw new RuntimeException( 'WordPress failed to restore an object taxonomy assignment.' );
+				}
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $terms ) {
+					throw new RuntimeException( 'Restored object taxonomy assignment failed readback.' );
+				}
+				$changed[] = array( 'object_id' => $assignment['object_id'], 'terms' => $assignment['terms'] );
+			}
+		} catch ( \\Throwable $error ) {
+			foreach ( $changed as $assignment ) {
+				$reverted = wp_set_object_terms( $assignment['object_id'], $after_state['assignments'][0]['terms'] ?? array(), $taxonomy, false );
+				unset( $reverted );
+			}
+			wp_delete_term( $new_id, $taxonomy );
+			throw new RuntimeException( 'Term restore failed; best-effort assignment compensation was attempted. ' . $error->getMessage() );
+		}
+		$restored = get_term( $new_id, $taxonomy );
+		if ( ! $restored instanceof \\WP_Term || $restored->name !== $term['name'] || $restored->slug !== $term['slug'] ) {
+			throw new RuntimeException( 'Recreated taxonomy term failed independent readback.' );
+		}
+		return array( 'restored' => true, 'readback_verified' => true, 'term_id' => $new_id, 'objects_restored' => count( $changed ) );
 	}
 
 	/**
