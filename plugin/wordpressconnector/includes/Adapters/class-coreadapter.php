@@ -342,6 +342,12 @@ final class CoreAdapter {
 				'description' => 'Trash a comment.',
 			)
 		);
+		// Contract 22-24 canonical inspection/moderation names reuse Core handlers.
+		$registry->register( 'menu.inspect', array( $this, 'menu_list' ), array( 'description' => 'Inspect classic menus and their locations.' ) );
+		$registry->register( 'comment.inspect', array( $this, 'comment_list' ), array( 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Inspect comments.' ) );
+		$registry->register( 'comment.moderate', array( $this, 'comment_update' ), array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Moderate a comment using the native comment update handler.' ) );
+		$registry->register( 'term.inspect', array( $this, 'term_list' ), array( 'description' => 'Inspect terms in registered taxonomies.' ) );
+
 	}
 
 	/**
