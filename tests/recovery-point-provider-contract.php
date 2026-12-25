@@ -30,8 +30,6 @@ foreach (array(
     '$had_target = file_exists( $target_path )',
     'Persisted recovery restore state failed its signature readback.',
 
-    "hash_equals( (string) \$external['id'], \$id )",
-    "hash_equals( (string) \$external['signature'], \$signature )",
 ) as $needle) {
     $assert(strpos($provider, $needle) !== false, 'Recovery provider boundary missing: ' . $needle);
 }
@@ -60,9 +58,9 @@ foreach (array(
 ) as $needle) {
     $assert(strpos($policy, $needle) !== false, 'Plugin/theme update action is not bound to recovery restore.');
 }
-$assert(strpos($provider, "if ( 'core' === \$type )") !== false, 'External recovery provider remains available only to explicitly supported host integrations.');
 $assert(strpos($runner, "'core.update'") !== false
     && strpos($runner, "'core.update' === \\$action") !== false
     && strpos($runner, 'Management preflight failed.') !== false,
     'Core updates must retain managed confirmation and audit preflight without requiring recovery.');
+$assert(strpos($provider, "'core.update'") === false && strpos($provider, 'wpconnector_recovery_point_issue') === false, 'Recovery provider must not issue or verify Core recovery points.');
 echo "Recovery point provider contract PASS: plugin/theme recovery, direct Core update and managed confirmation.\n";
