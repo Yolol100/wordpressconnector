@@ -65,7 +65,7 @@ trait PluginPackageAdapterActions {
 				return $result;
 			} finally {
 				if ( is_file( $staged['absolute_path'] ) ) {
-					unlink( $staged['absolute_path'] );
+					$this->package_filesystem()->delete( $staged['absolute_path'], false, 'f' );
 				}
 			}
 		}
@@ -372,7 +372,7 @@ trait PluginPackageAdapterActions {
 				return $result;
 			} finally {
 				if ( is_file( $staged['absolute_path'] ) ) {
-					unlink( $staged['absolute_path'] );
+					$this->package_filesystem()->delete( $staged['absolute_path'], false, 'f' );
 				}
 			}
 		}
