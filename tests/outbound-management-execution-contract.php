@@ -32,6 +32,7 @@ $securityPolicy = $read('plugin/wordpressconnector/includes/Security/Policy.php'
 $acfAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-acfadapter.php');
 $acfSchemaActions = $read('plugin/wordpressconnector/includes/Adapters/trait-acfadapteractions.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
+$settings .= $read('plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
 $resource = $read('central-mcp/src/worker.mjs');
