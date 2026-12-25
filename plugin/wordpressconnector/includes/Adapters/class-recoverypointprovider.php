@@ -236,6 +236,16 @@ final class RecoveryPointProvider {
 		unset( $record['signature'] );
 		$record['signature'] = $this->sign( $record );
 		update_option( self::OPTION_PREFIX . $record['id'], $record, false );
+		$saved = get_option( self::OPTION_PREFIX . $record['id'], null );
+		$saved_signature = is_array( $saved ) ? (string) ( $saved['signature'] ?? '' ) : '';
+		if ( ! is_array( $saved ) || 'restored' !== ( $saved['state'] ?? null )
+			|| ! hash_equals( (string) $record['signature'], $saved_signature ) ) {
+			throw new RuntimeException( 'Recovery restore state did not persist; manual reconciliation is required.' );
+		}
+		unset( $saved['signature'] );
+		if ( ! hash_equals( $saved_signature, $this->sign( $saved ) ) ) {
+			throw new RuntimeException( 'Persisted recovery restore state failed its signature readback.' );
+		}
 		return array( 'restored' => true, 'readback_verified' => true, 'target' => $record['target'] );
 	}
 
