@@ -99,13 +99,13 @@ This catalog is generated from the connector action registrations. Security labe
 | `media.update` | mutation | Update attachment title, alt text, caption, description and parent. |
 | `maintenance.cache_capabilities` | privileged | Inspect bounded cache-maintenance availability for Elementor, WP Rocket and Asset CleanUp. |
 | `maintenance.cache_flush` | mutation, privileged | Flush exactly one bounded cache layer: Elementor generated files/data, WP Rocket domain cache or Asset CleanUp CSS/JS cache metadata. |
-| `menu.create` | mutation | Create a classic navigation menu. |
+| `menu.create` | mutation, privileged | Create a classic navigation menu. |
 | `menu.delete` | mutation, privileged | Delete a classic navigation menu. |
 | `menu.get` | read-only | Read a classic navigation menu and items. |
 | `menu.item_upsert` | mutation, privileged | Create, update or reorder a classic navigation menu item with rollback. |
 | `menu.list` | read-only | List classic navigation menus and locations. |
-| `menu.location_set` | mutation | Assign a classic menu to a theme location. |
-| `menu.update` | mutation | Rename a classic navigation menu. |
+| `menu.location_set` | mutation, privileged | Assign a classic menu to a theme location. |
+| `menu.update` | mutation, privileged | Rename a classic navigation menu. |
 | `meta.delete` | mutation, privileged | Delete generic post, term, user or comment metadata. |
 | `meta.get` | privileged | Read generic post, term, user or comment metadata. |
 | `meta.update` | mutation, privileged | Update generic post, term, user or comment metadata. |
