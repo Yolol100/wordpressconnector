@@ -161,6 +161,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `gtranslate.settings.inspect` / `gtranslate.settings.update` | privileged, public-safe | Inspect or update only provider-supported Dutch/English language choices with manage_options, fingerprints, redacted receipts and rollback. |
 | `yoast.site_representation.inspect` / `yoast.site_representation.update` | privileged, public-safe | Inspect Yoast organization and patch only company_name/org_description via the guarded public runtime. Logos and arbitrary options remain blocked. |
 | `rewrite.flush` | mutation, privileged | Flush rewrite rules. |
+| `recovery.issue` | mutation, privileged, system_update |
+| `recovery.restore` | mutation, privileged, system_update |
 | `role.create` | mutation, privileged | Create a WordPress role. |
 | `role.delete` | mutation, privileged | Delete a WordPress role. |
 | `role.list` | privileged | List roles and capabilities. |
