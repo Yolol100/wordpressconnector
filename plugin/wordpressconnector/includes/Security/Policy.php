@@ -48,6 +48,7 @@ final class Policy {
 		'widget.update'                  => 'widget.update',
 		'menu.item_delete'               => 'menu.item_restore',
 		'menu.item_upsert'               => 'menu.item_upsert',
+		'term.delete'                    => 'term.delete_restore',
 		'widget.instance'                => 'widget.instance',
 		'comment.moderate'               => 'comment.update',
 		'term.delete'                    => 'term.create',
