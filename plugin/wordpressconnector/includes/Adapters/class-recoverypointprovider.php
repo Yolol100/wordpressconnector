@@ -505,6 +505,7 @@ final class RecoveryPointProvider {
 	 * Get WordPress' direct filesystem adapter for validated local paths.
 	 *
 	 * @return \WP_Filesystem_Direct Direct filesystem adapter.
+	 * @throws RuntimeException If the direct filesystem adapter cannot be loaded.
 	 */
 	private function filesystem(): \WP_Filesystem_Direct {
 		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
