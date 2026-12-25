@@ -561,6 +561,10 @@ final class Runner {
 					if ( ! add_option( $audit_key, $event, '', false ) ) {
 						throw new RuntimeException( 'Duplicate or unavailable management audit record.' );
 					}
+					$event_index   = get_option( 'wpconnector_event_index', array() );
+					$event_index   = is_array( $event_index ) ? $event_index : array();
+					$event_index[] = $audit_key;
+					update_option( 'wpconnector_event_index', array_slice( array_values( array_unique( $event_index ) ), -100 ), false );
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
 						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|term(?=\.assign|\.delete)|menu(?=\.location_set|\.update|\.delete|\.item_upsert|\.item_delete)|widget(?=\.update|\.instance)|post(?=\.revisions_prune)|comment(?=\.update)|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|woocommerce(?=\.product\.(update|create|delete))|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update|\.global_styles\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
