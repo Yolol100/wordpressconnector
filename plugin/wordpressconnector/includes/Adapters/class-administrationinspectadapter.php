@@ -45,9 +45,10 @@ final class AdministrationInspectAdapter {
 			'core.inspect',
 			array( $this, 'core' ),
 			array(
-				'privileged'  => true,
-				'capability'  => 'update_core',
-				'description' => 'Read installed WordPress version and available core update.',
+				'privileged'             => true,
+				'public_repository_safe' => true,
+				'capability'             => 'update_core',
+				'description'            => 'Read installed WordPress version, cached Site Health counts and update availability.',
 			)
 		);
 	}
