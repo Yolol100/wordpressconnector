@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Webactueel\WordPressConnector;
 
 use Webactueel\WordPressConnector\Adapters\AbilitiesAdapter;
+use Webactueel\WordPressConnector\Adapters\AdministrationInspectAdapter;
 use Webactueel\WordPressConnector\Adapters\AcfAdapter;
 use Webactueel\WordPressConnector\Adapters\AutoImageAttributesAdapter;
 use Webactueel\WordPressConnector\Adapters\ConnectorUpdateAdapter;
@@ -83,6 +84,7 @@ final class Plugin {
 		$registry = new Registry();
 		$adapters = array(
 			new DiscoveryAdapter(),
+			new AdministrationInspectAdapter(),
 			new ConnectionReadinessAdapter(),
 			new AbilitiesAdapter(),
 			new CoreAdapter(),
