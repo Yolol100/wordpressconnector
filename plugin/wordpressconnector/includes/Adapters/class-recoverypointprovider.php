@@ -92,7 +92,13 @@ final class RecoveryPointProvider {
 			$this->remove_directory( $backup_path );
 			throw new RuntimeException( 'Recovery point metadata did not persist.' );
 		}
-		$this->verify( $id, $signature, $action, $type, $normalized );
+		try {
+			$this->verify( $id, $signature, $action, $type, $normalized );
+		} catch ( \Throwable $error ) {
+			delete_option( self::OPTION_PREFIX . $id );
+			$this->remove_directory( $backup_path );
+			throw $error;
+		}
 		return array(
 			'id' => $id,
 			'signature' => $signature,
@@ -310,7 +316,7 @@ final class RecoveryPointProvider {
 	/** Copy a bounded directory without following symbolic links. */
 	private function copy_directory( string $source, string $destination ): bool {
 		$source_real = realpath( $source );
-		if ( false === $source_real || ! is_dir( $source_real ) || file_exists( $destination ) || ! mkdir( $destination, 0700, true ) ) {
+		if ( false === $source_real || ! is_dir( $source_real ) || file_exists( $destination ) || ! mkdir( $destination, ( fileperms( $source_real ) & 0777 ), true ) ) {
 			return false;
 		}
 		$bytes = 0;
@@ -327,7 +333,7 @@ final class RecoveryPointProvider {
 				$relative = ltrim( substr( $entry->getPathname(), strlen( $source_real ) ), DIRECTORY_SEPARATOR );
 				$target = $destination . DIRECTORY_SEPARATOR . $relative;
 				if ( $entry->isDir() ) {
-					if ( ! is_dir( $target ) && ! mkdir( $target, 0700, true ) ) {
+					if ( ! is_dir( $target ) && ! mkdir( $target, ( $entry->getPerms() & 0777 ), true ) ) {
 						throw new RuntimeException( 'Recovery directory could not be copied.' );
 					}
 					continue;
@@ -337,7 +343,6 @@ final class RecoveryPointProvider {
 				if ( $count > self::MAX_FILES || $bytes > self::MAX_BYTES || ! copy( $entry->getPathname(), $target ) ) {
 					throw new RuntimeException( 'Recovery source exceeds its copy budget or a file could not be copied.' );
 				}
-				chmod( $target, 0600 );
 			}
 			return true;
 		} catch ( \Throwable $error ) {
