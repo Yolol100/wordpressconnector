@@ -1703,17 +1703,6 @@ trait CoreAdapterActions {
 		} catch ( RuntimeException $error ) {
 			throw new RuntimeException( 'item_id must be a non-negative integer.' );
 		}
-		$this->require_exact_menu( $menu_id );
-		$before = array();
-		if ( $item_id > 0 ) {
-			$item = get_post( $item_id );
-			$menu_ids = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
-			if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
-				|| is_wp_error( $menu_ids ) || ! in_array( $menu_id, array_map( 'intval', (array) $menu_ids ), true ) ) {
-				throw new RuntimeException( 'The requested menu item does not belong to the exact menu.' );
-			}
-			$before = $this->menu_item_snapshot( $item_id );
-		}
 		$map = array(
 			'title' => 'menu-item-title',
 			'url' => 'menu-item-url',
@@ -1745,6 +1734,19 @@ trait CoreAdapterActions {
 		}
 		if ( 0 === $item_id && ( ! isset( $args['menu-item-title'], $args['menu-item-url'] ) || '' === $args['menu-item-title'] || '' === $args['menu-item-url'] ) ) {
 			throw new RuntimeException( 'Creating a menu item requires a nonempty title and URL.' );
+		}
+		// Validate every scalar identifier and field before asking WordPress
+		// to resolve the menu or inspect an existing menu item.
+		$this->require_exact_menu( $menu_id );
+		$before = array();
+		if ( $item_id > 0 ) {
+			$item = get_post( $item_id );
+			$menu_ids = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+			if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
+				|| is_wp_error( $menu_ids ) || ! in_array( $menu_id, array_map( 'intval', (array) $menu_ids ), true ) ) {
+				throw new RuntimeException( 'The requested menu item does not belong to the exact menu.' );
+			}
+			$before = $this->menu_item_snapshot( $item_id );
 		}
 		if ( 0 === $item_id && ! isset( $args['menu-item-position'] ) ) {
 			$args['menu-item-position'] = count( (array) wp_get_nav_menu_items( $menu_id ) ) + 1;
