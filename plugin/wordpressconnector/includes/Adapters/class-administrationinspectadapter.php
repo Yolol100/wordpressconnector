@@ -167,7 +167,12 @@ final class AdministrationInspectAdapter {
 		return array( 'restored' => true, 'readback_verified' => true );
 	}
 
-	/** Read the complete safe settings snapshot. */
+	/**
+	 * Read the complete safe settings snapshot.
+	 *
+	 * @return array Nonsecret settings.
+	 * @throws \\RuntimeException If a stored value is not scalar.
+	 */
 	private function settings_snapshot(): array {
 		$values = array();
 		foreach ( self::SETTINGS as $key ) {
