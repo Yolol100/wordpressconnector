@@ -17,7 +17,19 @@ namespace {
             'wp_id' => 44, 'slug' => 'header', 'title' => array('raw' => 'Header'),
             'source' => 'custom', 'modified' => '2026-10-18T10:00:00',
             'content' => array('raw' => '<!-- wp:paragraph --><p>Original</p><!-- /wp:paragraph -->')),
+        'gs_post_id' => 63, 'gs_drop_once' => false, 'gs_drop_always' => false,
+        'gs' => array('id' => 63,
+            'settings' => array('color' => array('text' => true)),
+            'styles' => array('typography' => array('fontSize' => '16px'))),
     );
+
+    class WP_Theme_JSON_Resolver
+    {
+        public static function get_user_global_styles_post_id(): int
+        {
+            return (int) ($GLOBALS['site_editor_test']['gs_post_id'] ?? 0);
+        }
+    }
 
     class WP_REST_Request
     {
@@ -54,7 +66,7 @@ namespace {
     function current_user_can(string $capability, $id = null): bool
     {
         if ('edit_post' === $capability) {
-            return $GLOBALS['site_editor_test']['post'] && $id === 44;
+            return $GLOBALS['site_editor_test']['post'] && in_array($id, array(44, 63), true);
         }
         return $GLOBALS['site_editor_test']['admin'] && 'edit_theme_options' === $capability;
     }
@@ -68,6 +80,22 @@ namespace {
         if ($path === '/wp/v2/global-styles/themes/testtheme') {
             return new WP_REST_Response(array('settings' => array('color' => array()),
                 'styles' => array('typography' => array('fontSize' => '16px'))));
+        }
+        if ($path === '/wp/v2/global-styles/63') {
+            if ('POST' === $request->get_method()) {
+                ++$GLOBALS['site_editor_test']['post_calls'];
+                if ($GLOBALS['site_editor_test']['failure_post']) {
+                    return new WP_REST_Response(array('code' => 'rest_forbidden'), 403);
+                }
+                $styles = $request->get_param('styles');
+                if ($GLOBALS['site_editor_test']['gs_drop_always'] || $GLOBALS['site_editor_test']['gs_drop_once']) {
+                    unset($styles['typography']['fontSize']);
+                    $GLOBALS['site_editor_test']['gs_drop_once'] = false;
+                }
+                $GLOBALS['site_editor_test']['gs']['settings'] = $request->get_param('settings');
+                $GLOBALS['site_editor_test']['gs']['styles'] = $styles;
+            }
+            return new WP_REST_Response($GLOBALS['site_editor_test']['gs']);
         }
         if ($path === '/wp/v2/templates' || $path === '/wp/v2/template-parts') {
             return new WP_REST_Response(array($GLOBALS['site_editor_test']['record']));
@@ -103,13 +131,16 @@ namespace {
     };
     foreach (array('site_editor.template.list', 'site_editor.template.inspect',
         'site_editor.template.update', 'site_editor.template.restore',
-        'site_editor.global_styles.inspect') as $name) {
+        'site_editor.global_styles.inspect', 'site_editor.global_styles.update',
+        'site_editor.global_styles.restore') as $name) {
         $desc = $registry->descriptor($name);
         $assert($desc['privileged'] && $desc['capability'] === 'edit_theme_options'
             && ! $desc['public_repository_safe'], 'Site Editor must stay private and privileged: ' . $name);
     }
     $assert($registry->descriptor('site_editor.template.update')['mutation']
-        && $registry->descriptor('site_editor.template.restore')['mutation'],
+        && $registry->descriptor('site_editor.template.restore')['mutation']
+        && $registry->descriptor('site_editor.global_styles.update')['mutation']
+        && $registry->descriptor('site_editor.global_styles.restore')['mutation'],
         'Site Editor mutations must be classified as writes.');
 
     $items = $adapter->listTemplates(array('kind' => 'template_part'));
@@ -244,6 +275,60 @@ namespace {
     $GLOBALS['site_editor_test']['normalize_write'] = false;
     $assert($GLOBALS['site_editor_test']['record']['content']['raw'] !== $before['content'],
         'Persistent provider transformation fixture did not retain its mismatched state.');
+
+    // Contract 17: global styles write route with exact restore package.
+    $gsOriginal = $GLOBALS['site_editor_test']['gs'];
+    $gsRequest = array(
+        'settings' => array('color' => array('text' => true)),
+        'styles' => array('typography' => array('fontSize' => '18px')),
+    );
+    $gsPreview = $adapter->globalStylesUpdate($gsRequest, array('dry_run' => true));
+    $assert($gsPreview['would_change'] === true
+        && 'site_editor.global_styles.restore' === ($gsPreview['_rollback']['action'] ?? null)
+        && $gsPreview['_rollback']['payload']['styles'] === $gsOriginal['styles']
+        && $GLOBALS['site_editor_test']['gs'] === $gsOriginal,
+        'Global styles dry run must expose the exact rollback package without mutating state.');
+    $fails(static function () use ($adapter, $gsRequest): void {
+        $bad = $gsRequest;
+        $bad['styles'] = array('typography' => array('fontFamily' => '<script>alert(1)</script>'));
+        $adapter->globalStylesUpdate($bad, array('dry_run' => true));
+    }, 'executable markup in global styles');
+    $gsResult = $adapter->globalStylesUpdate($gsRequest, array('dry_run' => false));
+    $assert($gsResult['updated'] === true && true === ($gsResult['readback_verified'] ?? false)
+        && ($GLOBALS['site_editor_test']['gs']['styles']['typography']['fontSize'] ?? null) === '18px',
+        'Global styles confirmed mutation failed.');
+    $gsRollback = $gsResult['_rollback']['payload'];
+    $fails(static function () use ($adapter, $gsRollback): void {
+        $adapter->globalStylesRestore($gsRollback, array('rollback_mode' => false));
+    }, 'direct global styles rollback');
+    $gsRestored = $adapter->globalStylesRestore($gsRollback, array('rollback_mode' => true));
+    $assert($gsRestored['restored'] === true && $gsRestored['readback_verified'] === true
+        && $GLOBALS['site_editor_test']['gs'] === $gsOriginal,
+        'Global styles rollback did not restore the exact original package.');
+
+    // A confirmed write whose readback loses a requested value must restore.
+    $GLOBALS['site_editor_test']['gs_drop_once'] = true;
+    try {
+        $adapter->globalStylesUpdate($gsRequest, array('dry_run' => false));
+        throw new RuntimeException('Transformed global styles write was accepted.');
+    } catch (RuntimeException $error) {
+        $assert('Global styles update failed; original settings and styles were restored and independently verified.' === $error->getMessage(),
+            'Confirmed global styles readback mismatch must report verified recovery.');
+    }
+    $assert($GLOBALS['site_editor_test']['gs'] === $gsOriginal,
+        'Global styles mismatch recovery did not restore the original package.');
+
+    // If Core keeps dropping the value on the recovery write too, report unknown.
+    $GLOBALS['site_editor_test']['gs_drop_always'] = true;
+    try {
+        $adapter->globalStylesUpdate($gsRequest, array('dry_run' => false));
+        throw new RuntimeException('Persistently transformed global styles write was accepted.');
+    } catch (RuntimeException $error) {
+        $assert('Global styles update outcome is unknown; original settings and styles could not be independently verified.' === $error->getMessage(),
+            'Failed global styles recovery must fail closed with the unknown-outcome message.');
+    }
+    $GLOBALS['site_editor_test']['gs_drop_always'] = false;
+    $GLOBALS['site_editor_test']['gs'] = $gsOriginal;
 
     echo "Site Editor Core REST, permission, opt-in, dry-run, rollback contract OK\n";
 }

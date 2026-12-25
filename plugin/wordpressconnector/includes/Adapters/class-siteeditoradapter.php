@@ -27,6 +27,8 @@ final class SiteEditorAdapter {
 	use SiteEditorActions {
 		list_templates as listTemplates;
 		global_styles as globalStyles;
+		global_styles_update as globalStylesUpdate;
+		global_styles_restore as globalStylesRestore;
 	}
 
 	private const MAX_CONTENT_BYTES = 65536;
@@ -66,6 +68,16 @@ final class SiteEditorAdapter {
 			'site_editor.global_styles.inspect',
 			array( $this, 'global_styles' ),
 			$read + array( 'description' => 'Read the current block theme global style configuration via core REST without changing it.' )
+		);
+		$registry->register(
+			'site_editor.global_styles.update',
+			array( $this, 'global_styles_update' ),
+			$write + array( 'description' => 'Guarded update of previously customized global styles using core REST validation and exact rollback.' )
+		);
+		$registry->register(
+			'site_editor.global_styles.restore',
+			array( $this, 'global_styles_restore' ),
+			$write + array( 'description' => 'Rollback-only restore for an exact previously customized global styles configuration.' )
 		);
 	}
 

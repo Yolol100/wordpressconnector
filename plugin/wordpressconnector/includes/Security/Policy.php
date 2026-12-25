@@ -43,6 +43,7 @@ final class Policy {
 		'gutenberg.patch'                  => 'gutenberg.replace',
 		'gutenberg.replace'                => 'gutenberg.replace',
 		'site_editor.template.update'      => 'site_editor.template.restore',
+		'site_editor.global_styles.update' => 'site_editor.global_styles.restore',
 	);
 
 	use PolicyMethods {

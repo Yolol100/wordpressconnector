@@ -272,6 +272,8 @@ $serviceAliases = array(
     'Webactueel\WordPressConnector\Adapters\SiteEditorAdapter' => array(
         'listTemplates' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::list_templates',
         'globalStyles' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::global_styles',
+        'globalStylesUpdate' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::global_styles_update',
+        'globalStylesRestore' => 'Webactueel\WordPressConnector\Adapters\SiteEditorActions::global_styles_restore',
     ),
     'Webactueel\WordPressConnector\Runtime\Request' => array(
         'fromFile' => 'Webactueel\WordPressConnector\Runtime\RequestMethods::from_file',

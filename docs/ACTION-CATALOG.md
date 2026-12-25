@@ -129,6 +129,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `post.update` | mutation | Update a post, page or custom post type object. |
 | `post.literal_replace` | mutation | Replace one bounded literal phrase on an existing published page; dry-run fingerprint, verified readback and site-local rollback. |
 | `site_editor.global_styles.inspect` | privileged | Read active-theme global styles through WordPress Core Site Editor REST permissions; no writes. |
+| `site_editor.global_styles.restore` | mutation, privileged | Rollback-only restore of a previously customized global styles configuration after exact state check. |
+| `site_editor.global_styles.update` | mutation, privileged | Modify previously customized global styles via Core REST with explicit server opt-in, fingerprint, readback and guarded rollback. |
 | `site_editor.template.inspect` | privileged | Read one active-theme Site Editor template or part, including safe current fingerprint. |
 | `site_editor.template.list` | privileged | List bounded active-theme Site Editor templates or parts. |
 | `site_editor.template.restore` | mutation, privileged | Rollback-only restore of a previously customized template after exact state check. |
