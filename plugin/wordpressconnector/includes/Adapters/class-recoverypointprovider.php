@@ -53,6 +53,10 @@ final class RecoveryPointProvider {
 			if ( ! is_array( $external ) || ! $this->valid_external_reference( $external, $action, $type, $target ) ) {
 				throw new RuntimeException( 'Core update requires a configured external full-site backup provider with a verifiable restore point.' );
 			}
+			$verified = apply_filters( 'wpconnector_recovery_point_verify', null, $external['id'], $external['signature'], $action, $type, $target );
+			if ( ! is_array( $verified ) || empty( $verified['verified'] ) ) {
+				throw new RuntimeException( 'External full-site recovery point did not pass immediate verification.' );
+			}
 			return $external;
 		}
 		$normalized = $this->normalize_target( $type, $target );
@@ -88,6 +92,7 @@ final class RecoveryPointProvider {
 			$this->remove_directory( $backup_path );
 			throw new RuntimeException( 'Recovery point metadata did not persist.' );
 		}
+		$this->verify( $id, $signature, $action, $type, $normalized );
 		return array(
 			'id' => $id,
 			'signature' => $signature,
