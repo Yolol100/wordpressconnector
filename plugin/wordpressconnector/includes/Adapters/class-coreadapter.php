@@ -346,7 +346,7 @@ final class CoreAdapter {
 			)
 		);
 		// Contract 22-24 canonical inspection/moderation names reuse Core handlers.
-		$registry->register( 'menu.inspect', array( $this, 'menu_list' ), array( 'description' => 'Inspect classic menus and their locations.' ) );
+		$registry->register( 'menu.inspect', array( $this, 'menu_inspect' ), array( 'description' => 'Inspect classic menus, their items and registered locations.' ) );
 		$registry->register( 'comment.inspect', array( $this, 'comment_list' ), array( 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Inspect comments.' ) );
 		$registry->register( 'comment.moderate', array( $this, 'comment_moderate' ), array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Approve, reject, mark as spam or trash a comment.' ) );
 		$registry->register( 'term.inspect', array( $this, 'term_list' ), array( 'description' => 'Inspect terms in registered taxonomies.' ) );
@@ -467,6 +467,40 @@ final class CoreAdapter {
 			throw new RuntimeException( 'Menu item restore readback failed.' );
 		}
 		return array( 'restored' => $item_id, 'readback_verified' => true );
+	}
+
+
+	/**
+	 * Inspect all classic menus and their bounded item lists.
+	 *
+	 * @param array $payload Empty request.
+	 * @param array $context Execution context.
+	 * @return array Menu inventory.
+	 * @throws RuntimeException If a menu cannot be read exactly.
+	 */
+	public function menu_inspect( array $payload, array $context ): array {
+		unset( $context );
+		if ( $payload ) {
+			throw new RuntimeException( 'menu.inspect requires an empty payload.' );
+		}
+		$inventory = $this->menu_list();
+		$menus = array();
+		foreach ( (array) ( $inventory['menus'] ?? array() ) as $menu ) {
+			$id = isset( $menu['term_id'] ) ? (int) $menu['term_id'] : 0;
+			if ( $id <= 0 ) {
+				continue;
+			}
+			$detail = $this->menu_get( array( 'id' => $id ) );
+			$menus[] = array(
+				'menu' => $detail['menu'],
+				'items' => $detail['items'],
+			);
+		}
+		return array(
+			'menus' => $menus,
+			'locations' => $inventory['locations'] ?? array(),
+			'registered_locations' => $inventory['registered_locations'] ?? array(),
+		);
 	}
 
 	/**
