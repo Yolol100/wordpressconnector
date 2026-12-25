@@ -57,6 +57,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `shop.order_update` | mutation, privileged, sensitive |
 | `shop.coupon` | mutation, privileged, sensitive |
 | `term.inspect` | read-only |
+| `term.delete_restore` | mutation, privileged |
 | `theme.inspect` | privileged |
 | `theme.activate` | mutation, privileged |
 | `user.inspect` | privileged, sensitive |
