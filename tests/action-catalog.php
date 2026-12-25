@@ -55,6 +55,7 @@ $expected = array(
     'site_editor.global_styles.update' => 'mutation, privileged',
     'rewrite.flush' => 'mutation, privileged',
     'recovery.issue' => 'mutation, privileged, system_update',
+    'recovery.verify' => 'privileged',
     'recovery.restore' => 'mutation, privileged, system_update',
     'role.create' => 'mutation, privileged',
     'role.delete' => 'mutation, privileged',
