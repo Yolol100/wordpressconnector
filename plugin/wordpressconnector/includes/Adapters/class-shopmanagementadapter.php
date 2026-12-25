@@ -104,7 +104,7 @@ final class ShopManagementAdapter {
 				throw new RuntimeException( 'Coupon restore is available only through a validated Connector rollback.' );
 			}
 			$restored = wp_untrash_post( $payload['id'] );
-			if ( ! $restored || 'shop_coupon' !== get_post_type( $payload['id'] ) || 'publish' !== get_post_status( $payload['id'] ) ) {
+			if ( ! $restored || 'shop_coupon' !== get_post_type( $payload['id'] ) || 'trash' === get_post_status( $payload['id'] ) ) {
 				throw new RuntimeException( 'Coupon restore could not be verified.' );
 			}
 			return array( 'restored' => $payload['id'], 'readback_verified' => true );
@@ -164,12 +164,16 @@ final class ShopManagementAdapter {
 			throw new RuntimeException( 'WooCommerce coupon save readback failed.' );
 		}
 		$snapshot = $this->coupon_snapshot( $readback );
+		$restore_fields = $before;
+		if ( is_array( $restore_fields ) ) {
+			unset( $restore_fields['id'] );
+		}
 		return array(
 			'coupon' => $snapshot,
 			'readback_verified' => true,
 			'_rollback' => 'create' === $operation
 				? array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'delete', 'id' => (int) $saved_id ) )
-				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $before ) ),
+				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $restore_fields ) ),
 		);
 	}
 
