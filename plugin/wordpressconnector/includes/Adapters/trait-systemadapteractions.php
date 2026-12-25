@@ -961,6 +961,19 @@ trait SystemAdapterActions {
 		if ( ! $theme->exists() ) {
 			throw new RuntimeException( 'Theme not found.' );
 		}
+		$has_default_fallback = false;
+		foreach ( wp_get_themes() as $installed_stylesheet => $installed_theme ) {
+			if ( 0 === strpos( (string) $installed_stylesheet, 'twentytwenty' )
+				&& $installed_theme->exists()
+				&& ! $installed_theme->errors()
+				&& $installed_stylesheet !== $stylesheet ) {
+				$has_default_fallback = true;
+				break;
+			}
+		}
+		if ( ! $has_default_fallback ) {
+			throw new RuntimeException( 'Refusing to delete the last installed Twenty Twenty fallback theme.' );
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_delete'         => $stylesheet,
