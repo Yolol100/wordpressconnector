@@ -438,7 +438,7 @@ final class CoreAdapter {
 		$result = array(
 			'before' => $before,
 			'_current_fingerprint' => $fingerprint,
-			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status ) ),
+			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status, 'expected_snapshot' => $before['item'] ) ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			$result['would_delete'] = true;
@@ -462,7 +462,7 @@ final class CoreAdapter {
 	 * @throws RuntimeException When the restore cannot be independently verified.
 	 */
 	public function menu_item_restore( array $payload, array $context ): array {
-		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'menu_id', 'item_id', 'expected_status' ) ) ) {
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'menu_id', 'item_id', 'expected_status', 'expected_snapshot' ) ) ) {
 			throw new RuntimeException( 'menu.item_restore is available only through a validated Connector rollback.' );
 		}
 		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
@@ -479,6 +479,8 @@ final class CoreAdapter {
 			|| ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true )
 			|| ! is_string( $payload['expected_status'] ?? null )
 			|| ! in_array( $payload['expected_status'], array( 'publish', 'draft', 'pending', 'private' ), true )
+			|| ! is_array( $payload['expected_snapshot'] ?? null )
+			|| Fingerprint::make( $this->menu_item_snapshot( $item_id ) ) !== Fingerprint::make( $payload['expected_snapshot'] )
 			|| get_post_meta( $item_id, '_wp_trash_meta_status', true ) !== $payload['expected_status'] ) {
 			throw new RuntimeException( 'Trashed menu item restore target changed.' );
 		}
