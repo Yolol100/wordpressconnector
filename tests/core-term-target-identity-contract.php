@@ -120,13 +120,13 @@ if ($GLOBALS['term_updates'] !== 1
     throw new RuntimeException('Valid term update or rollback changed.');
 }
 $dryDelete = $adapter->termDelete($valid, array('dry_run' => true));
-if (($dryDelete['before']['name'] ?? '') !== 'Updated term' || $GLOBALS['term_deletes'] !== 0) {
+if (($dryDelete['before']['term']['name'] ?? '') !== 'Updated term' || $GLOBALS['term_deletes'] !== 0) {
     throw new RuntimeException('Term delete dry-run called WordPress delete.');
 }
 $deleted = $adapter->termDelete($valid, array('dry_run' => false));
 if ($GLOBALS['term_deletes'] !== 1
     || ($deleted['_rollback']['action'] ?? '') !== 'term.create'
-    || ($deleted['_rollback']['payload']['name'] ?? '') !== 'Updated term') {
+    || ($deleted['_rollback']['payload']['term']['name'] ?? '') !== 'Updated term') {
     throw new RuntimeException('Term delete rollback contract changed.');
 }
 // Taxonomy parent IDs must be validated before any mutation, including on
