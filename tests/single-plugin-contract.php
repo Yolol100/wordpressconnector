@@ -88,7 +88,7 @@ if(strpos($settings,'WPCONNECTOR_SITE_URL')!==false||strpos($settings,'WPCONNECT
     fwrite(STDERR,"Manual connector credentials, repository configuration or checkboxes must not be stored in WordPress settings.\n");
     exit(1);
 }
-foreach(array('wpconnector-admin-root','wrap wpconnector-admin',"wp_localize_script('wpconnector-admin-ui','WPConnectorAdminUI',\$config)") as $needle) {
+foreach(array('wpconnector-admin-root','wrap wpconnector-admin',"wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', \$config )") as $needle) {
     if(strpos($settings,$needle)===false) {
         fwrite(STDERR,"React admin mount/localization contract is missing: {$needle}.\n");
         exit(1);
