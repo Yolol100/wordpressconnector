@@ -61,8 +61,10 @@ final class RecoveryPointProvider {
 				throw new RuntimeException( 'Core update requires a configured external full-site backup provider with a verifiable restore point.' );
 			}
 			$verified = apply_filters( 'wpconnector_recovery_point_verify', null, $external['id'], $external['signature'], $action, $type, $target );
-			if ( ! is_array( $verified ) || empty( $verified['verified'] ) ) {
-				throw new RuntimeException( 'External full-site recovery point did not pass immediate verification.' );
+			if ( ! is_array( $verified ) || ! $this->valid_external_reference( $verified, $action, $type, $target )
+				|| ! hash_equals( (string) $external['id'], (string) $verified['id'] )
+				|| ! hash_equals( (string) $external['signature'], (string) $verified['signature'] ) ) {
+				throw new RuntimeException( 'External full-site recovery point did not pass immediate exact-scope verification.' );
 			}
 			return $external;
 		}
@@ -190,8 +192,11 @@ final class RecoveryPointProvider {
 		);
 		if ( 'core' === $record['type'] ) {
 			$external = apply_filters( 'wpconnector_recovery_point_restore', null, $record, $context );
-			if ( ! is_array( $external ) || empty( $external['readback_verified'] ) ) {
-				throw new RuntimeException( 'External full-site recovery provider did not verify the restore.' );
+			if ( ! is_array( $external ) || true !== ( $external['readback_verified'] ?? false )
+				|| ( $external['action'] ?? null ) !== $record['action']
+				|| ( $external['type'] ?? null ) !== $record['type']
+				|| ( $external['target'] ?? null ) !== $record['target'] ) {
+				throw new RuntimeException( 'External full-site recovery provider did not verify the exact restore target.' );
 			}
 			return $external + array( 'restored' => true );
 		}
