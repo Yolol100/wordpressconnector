@@ -345,9 +345,34 @@ final class CoreAdapter {
 		// Contract 22-24 canonical inspection/moderation names reuse Core handlers.
 		$registry->register( 'menu.inspect', array( $this, 'menu_list' ), array( 'description' => 'Inspect classic menus and their locations.' ) );
 		$registry->register( 'comment.inspect', array( $this, 'comment_list' ), array( 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Inspect comments.' ) );
-		$registry->register( 'comment.moderate', array( $this, 'comment_update' ), array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Moderate a comment using the native comment update handler.' ) );
+		$registry->register( 'comment.moderate', array( $this, 'comment_moderate' ), array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Approve, reject, mark as spam or trash a comment.' ) );
 		$registry->register( 'term.inspect', array( $this, 'term_list' ), array( 'description' => 'Inspect terms in registered taxonomies.' ) );
 
+	}
+
+
+	/**
+	 * Moderate a comment using WordPress' native status field.
+	 *
+	 * @param array $payload Comment ID and moderation decision.
+	 * @param array $context Execution context.
+	 * @return array Moderation result.
+	 */
+	public function comment_moderate( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'id', 'status' ) ) || ! is_string( $payload['status'] ?? null ) ) {
+			throw new RuntimeException( 'comment.moderate requires id and status.' );
+		}
+		$statuses = array(
+			'approve' => '1',
+			'reject'  => '0',
+			'spam'    => 'spam',
+			'delete'  => 'trash',
+		);
+		$decision = $payload['status'];
+		if ( ! isset( $statuses[ $decision ] ) ) {
+			throw new RuntimeException( 'Comment status must be approve, reject, spam or delete.' );
+		}
+		return $this->comment_update( array( 'id' => $payload['id'], 'approved' => $statuses[ $decision ] ), $context );
 	}
 
 	/**
