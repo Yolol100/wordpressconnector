@@ -518,7 +518,7 @@ final class CoreAdapter {
 	 */
 	private function menu_item_snapshot( int $item_id ): array {
 		$item = get_post( $item_id );
-		if ( ! $item instanceof \\WP_Post || 'nav_menu_item' !== $item->post_type ) {
+		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type ) {
 			throw new RuntimeException( 'Menu item snapshot target is invalid.' );
 		}
 		$meta = static function ( string $key ) use ( $item_id ) {
