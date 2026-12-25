@@ -52,7 +52,6 @@ final class Policy {
 		'term.delete'                    => 'term.delete_restore',
 		'widget.instance'                => 'widget.instance',
 		'comment.moderate'               => 'comment.update',
-		'term.delete'                    => 'term.create',
 		'shop.order_update'              => 'shop.order_update',
 		'shop.coupon'                    => 'shop.coupon',
 		'plugin.update'                  => 'recovery.restore',
