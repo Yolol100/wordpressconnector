@@ -348,7 +348,7 @@ final class WidgetAdapter {
 			if ( $observed !== $after_state ) {
 				throw new RuntimeException( 'Widget instance placement readback failed.' );
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			try {
 				$widget->save_settings( $settings );
 				if ( null !== $before ) {
@@ -362,7 +362,7 @@ final class WidgetAdapter {
 				if ( $widget->get_settings() !== $settings || wp_get_sidebars_widgets() !== $layout ) {
 					throw new RuntimeException( 'Widget compensation readback failed.' );
 				}
-			} catch ( \\Throwable $restore_error ) {
+			} catch ( \Throwable $restore_error ) {
 				throw new RuntimeException( 'Widget mutation failed and automatic restoration could not be verified; manual review required.' );
 			}
 			throw new RuntimeException( 'Widget mutation failed; the previous instance and placement were restored.' );
