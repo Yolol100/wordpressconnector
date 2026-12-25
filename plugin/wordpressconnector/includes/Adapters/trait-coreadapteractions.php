@@ -1599,7 +1599,7 @@ trait CoreAdapterActions {
 		set_theme_mod( 'nav_menu_locations', $locations_after );
 		if ( get_stylesheet() !== $before_state['theme']
 			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations_after )
-			|| get_term( $id, 'nav_menu' ) instanceof \\WP_Term ) {
+			|| get_term( $id, 'nav_menu' ) instanceof \WP_Term ) {
 			throw new RuntimeException( 'WordPress menu deletion or location readback failed; manual review required.' );
 		}
 		$term_rollback = $result['_rollback']['payload'] ?? null;
