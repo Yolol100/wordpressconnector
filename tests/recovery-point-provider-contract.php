@@ -23,6 +23,10 @@ foreach (array(
     'wpconnector_recovery_point_restore',
     'wpconnector_recovery_storage_is_private',
     'cleanup_expired',
+    "'backup' => array( 'path' => \$id )",
+    'valid_external_reference',
+    "hash_equals( (string) \$external['id'], \$id )",
+    "hash_equals( (string) \$external['signature'], \$signature )",
 ) as $needle) {
     $assert(strpos($provider, $needle) !== false, 'Recovery provider boundary missing: ' . $needle);
 }
