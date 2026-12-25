@@ -24,7 +24,7 @@ final class AdministrationInspectAdapter {
 		'default_comment_status', 'comments_notify', 'moderation_notify',
 		'thumbnail_size_w', 'thumbnail_size_h', 'medium_size_w',
 		'medium_size_h', 'large_size_w', 'large_size_h',
-		'posts_per_page', 'show_on_front', 'default_category',
+		'posts_per_page', 'show_on_front', 'default_category', 'default_ping_status', 'page_on_front', 'page_for_posts',
 	);
 
 	/**
