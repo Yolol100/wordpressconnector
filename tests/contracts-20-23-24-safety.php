@@ -13,8 +13,9 @@ foreach (array("'approve' => '1'","'reject'  => '0'","'spam'    => 'spam'","'del
         throw new RuntimeException('Comment moderation status allowlist is incomplete.');
     }
 }
-if (strpos($coreActions, 'Term contains assigned content; reassign that content to another term before deletion.') === false) {
-    throw new RuntimeException('Terms carrying content must not be deleted without reassignment.');
+if (strpos($coreActions, 'reassign_to') === false || strpos($coreActions, 'get_objects_in_term') === false
+    || strpos($coreActions, 'term.delete_restore') === false || strpos($coreActions, 'wp_set_object_terms') === false) {
+    throw new RuntimeException('Term deletion must reassign content and retain a verified restore package.');
 }
 if (strpos($systemActions, 'current or Connector-paired administrator account') === false) {
     throw new RuntimeException('Current and Connector-paired administrator accounts must be protected.');
