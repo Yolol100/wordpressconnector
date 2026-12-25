@@ -58,31 +58,20 @@ final class RecoveryPointProvider {
 		$normalized = $this->normalize_target( $type, $target );
 		$source     = $this->target_path( $type, $normalized );
 		$before     = $this->directory_fingerprint( $source );
-		$backup     = array(
-			'slug' => 'plugin' === $type ? dirname( $normalized ) : $normalized,
-			'src'  => 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root( $normalized ),
-			'dir'  => 'plugin' === $type ? 'plugins' : 'themes',
-		);
-		$upgrader = $this->upgrader( $type );
-		$upgrader->init();
 		$this->filesystem_ready();
-		global $wp_filesystem;
-		$backup_path = trailingslashit( $wp_filesystem->wp_content_dir() ) . 'upgrade-temp-backup/' . $backup['dir'] . '/' . $backup['slug'];
-		if ( $wp_filesystem->exists( $backup_path ) ) {
-			throw new RuntimeException( 'An unresolved WordPress recovery backup already exists for this target.' );
-		}
-		if ( true !== $upgrader->move_to_temp_backup_dir( $backup ) ) {
-			throw new RuntimeException( 'WordPress Core could not create the temporary recovery backup.' );
+		$id          = bin2hex( random_bytes( 16 ) );
+		$backup_path = $this->backup_root() . DIRECTORY_SEPARATOR . $id;
+		if ( ! $this->copy_directory( $source, $backup_path ) ) {
+			throw new RuntimeException( 'The original plugin or theme could not be copied to protected recovery storage.' );
 		}
 		$backup_fingerprint = $this->directory_fingerprint( $backup_path );
 		if ( ! hash_equals( $before, $backup_fingerprint ) ) {
-			$upgrader->restore_temp_backup( array( $backup ) );
-			throw new RuntimeException( 'WordPress recovery backup failed independent content verification.' );
+			$this->remove_directory( $backup_path );
+			throw new RuntimeException( 'Recovery backup failed independent content verification.' );
 		}
-		$id = bin2hex( random_bytes( 16 ) );
 		$record = array(
 			'id' => $id,
-			'provider' => 'wordpress-core-temp-backup',
+			'provider' => 'wordpress-connector-protected-copy',
 			'action' => $action,
 			'type' => $type,
 			'target' => $normalized,
@@ -96,7 +85,7 @@ final class RecoveryPointProvider {
 		$record['signature'] = $signature;
 		update_option( self::OPTION_PREFIX . $id, $record, false );
 		if ( get_option( self::OPTION_PREFIX . $id, null ) !== $record ) {
-			$upgrader->restore_temp_backup( array( $backup ) );
+			$this->remove_directory( $backup_path );
 			throw new RuntimeException( 'Recovery point metadata did not persist.' );
 		}
 		return array(
@@ -182,13 +171,26 @@ final class RecoveryPointProvider {
 			}
 			return $external + array( 'restored' => true );
 		}
-		$upgrader = $this->upgrader( $record['type'] );
 		$this->filesystem_ready();
-		$restored = $upgrader->restore_temp_backup( array( $record['backup'] ) );
+		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
-		if ( true !== $restored || ! hash_equals( $record['fingerprint'], $this->directory_fingerprint( $target_path ) ) ) {
-			throw new RuntimeException( 'WordPress recovery restore failed independent content verification.' );
+		$rollback_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.restore-' . $record['id'];
+		if ( file_exists( $rollback_path ) || ! rename( $target_path, $rollback_path ) ) {
+			throw new RuntimeException( 'Current update files could not be quarantined before recovery.' );
 		}
+		try {
+			if ( ! $this->copy_directory( $backup_path, $target_path )
+				|| ! hash_equals( $record['fingerprint'], $this->directory_fingerprint( $target_path ) ) ) {
+				throw new RuntimeException( 'Restored files failed independent content verification.' );
+			}
+		} catch ( \\Throwable $error ) {
+			$this->remove_directory( $target_path );
+			if ( ! rename( $rollback_path, $target_path ) ) {
+				throw new RuntimeException( 'Recovery failed and the updated files could not be put back; manual filesystem recovery is required.' );
+			}
+			throw new RuntimeException( 'Recovery copy failed; updated files were restored and verified as the current target.' );
+		}
+		$this->remove_directory( $rollback_path );
 		$record['state'] = 'restored';
 		$record['restored_at'] = time();
 		unset( $record['signature'] );
@@ -234,18 +236,6 @@ final class RecoveryPointProvider {
 		return $real;
 	}
 
-	/** Create the correct native upgrader for one target type. */
-	private function upgrader( string $type ) {
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
-		$upgrader = 'plugin' === $type
-			? new \\Plugin_Upgrader( new \\Automatic_Upgrader_Skin() )
-			: new \\Theme_Upgrader( new \\Automatic_Upgrader_Skin() );
-		if ( ! method_exists( $upgrader, 'move_to_temp_backup_dir' ) || ! method_exists( $upgrader, 'restore_temp_backup' ) ) {
-			throw new RuntimeException( 'This WordPress version does not provide verified temporary backup and restore support.' );
-		}
-		return $upgrader;
-	}
 
 	/** Require direct filesystem access for deterministic backup verification. */
 	private function filesystem_ready(): void {
@@ -254,16 +244,109 @@ final class RecoveryPointProvider {
 		}
 	}
 
-	/** Resolve Core's protected temporary backup directory. */
-	private function backup_path( array $backup ): string {
-		global $wp_filesystem;
-		$base = trailingslashit( $wp_filesystem->wp_content_dir() ) . 'upgrade-temp-backup/' . $backup['dir'] . '/' . $backup['slug'];
-		$real = realpath( $base );
-		if ( false === $real || ! is_dir( $real ) ) {
-			throw new RuntimeException( 'WordPress temporary recovery backup directory is missing.' );
+	/** Resolve the private WordPress temporary recovery directory. */
+	private function backup_root(): string {
+		$root = trailingslashit( WP_CONTENT_DIR ) . 'upgrade-temp-backup/wpconnector-recovery';
+		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
+			throw new RuntimeException( 'Protected WordPress recovery storage could not be created.' );
+		}
+		$real = realpath( $root );
+		$content = realpath( WP_CONTENT_DIR );
+		if ( false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Recovery storage resolved outside the WordPress content directory.' );
+		}
+		$rules = "Options -Indexes\\n<IfModule mod_authz_core.c>\\nRequire all denied\\n</IfModule>\\n<IfModule !mod_authz_core.c>\\nDeny from all\\n</IfModule>\\n";
+		$guard = $real . DIRECTORY_SEPARATOR . '.htaccess';
+		if ( ! is_file( $guard ) && false === file_put_contents( $guard, $rules, LOCK_EX ) ) {
+			throw new RuntimeException( 'Recovery storage web-access protection could not be written.' );
+		}
+		$index = $real . DIRECTORY_SEPARATOR . 'index.php';
+		if ( ! is_file( $index ) && false === file_put_contents( $index, "<?php\\nexit;\\n", LOCK_EX ) ) {
+			throw new RuntimeException( 'Recovery storage index guard could not be written.' );
+		}
+		$web_config = $real . DIRECTORY_SEPARATOR . 'web.config';
+		if ( ! is_file( $web_config ) ) {
+			$xml = '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>';
+			file_put_contents( $web_config, $xml, LOCK_EX );
 		}
 		return $real;
 	}
+
+	/** Resolve and constrain one stored recovery directory. */
+	private function backup_path( array $backup ): string {
+		$id = isset( $backup['path'] ) && is_string( $backup['path'] ) ? $backup['path'] : '';
+		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
+			throw new RuntimeException( 'Recovery backup path reference is invalid.' );
+		}
+		$path = $this->backup_root() . DIRECTORY_SEPARATOR . $id;
+		$real = realpath( $path );
+		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $this->backup_root() ) {
+			throw new RuntimeException( 'Protected recovery backup directory is missing or changed.' );
+		}
+		return $real;
+	}
+
+	/** Copy a bounded directory without following symbolic links. */
+	private function copy_directory( string $source, string $destination ): bool {
+		$source_real = realpath( $source );
+		if ( false === $source_real || ! is_dir( $source_real ) || file_exists( $destination ) || ! mkdir( $destination, 0700, true ) ) {
+			return false;
+		}
+		$bytes = 0;
+		$count = 0;
+		try {
+			$iterator = new \\RecursiveIteratorIterator(
+				new \\RecursiveDirectoryIterator( $source_real, \\FilesystemIterator::SKIP_DOTS ),
+				\\RecursiveIteratorIterator::SELF_FIRST
+			);
+			foreach ( $iterator as $entry ) {
+				if ( $entry->isLink() ) {
+					throw new RuntimeException( 'Recovery source contains a symbolic link.' );
+				}
+				$relative = ltrim( substr( $entry->getPathname(), strlen( $source_real ) ), DIRECTORY_SEPARATOR );
+				$target = $destination . DIRECTORY_SEPARATOR . $relative;
+				if ( $entry->isDir() ) {
+					if ( ! is_dir( $target ) && ! mkdir( $target, 0700, true ) ) {
+						throw new RuntimeException( 'Recovery directory could not be copied.' );
+					}
+					continue;
+				}
+				++$count;
+				$bytes += $entry->getSize();
+				if ( $count > self::MAX_FILES || $bytes > self::MAX_BYTES || ! copy( $entry->getPathname(), $target ) ) {
+					throw new RuntimeException( 'Recovery source exceeds its copy budget or a file could not be copied.' );
+				}
+				chmod( $target, 0600 );
+			}
+			return true;
+		} catch ( \\Throwable $error ) {
+			$this->remove_directory( $destination );
+			return false;
+		}
+	}
+
+	/** Remove one verified local recovery directory recursively. */
+	private function remove_directory( string $directory ): void {
+		$real = realpath( $directory );
+		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $this->backup_root() ) {
+			return;
+		}
+		$iterator = new \\RecursiveIteratorIterator(
+			new \\RecursiveDirectoryIterator( $real, \\FilesystemIterator::SKIP_DOTS ),
+			\\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ( $iterator as $entry ) {
+			if ( $entry->isLink() ) {
+				unlink( $entry->getPathname() );
+			} elseif ( $entry->isDir() ) {
+				rmdir( $entry->getPathname() );
+			} else {
+				unlink( $entry->getPathname() );
+			}
+		}
+		rmdir( $real );
+	}
+
 
 	/** Hash every regular file in a bounded directory tree. */
 	private function directory_fingerprint( string $directory ): string {
