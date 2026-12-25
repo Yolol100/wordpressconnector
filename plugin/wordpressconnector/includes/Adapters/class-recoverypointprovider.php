@@ -504,14 +504,14 @@ final class RecoveryPointProvider {
 	/**
 	 * Get WordPress' direct filesystem adapter for validated local paths.
 	 *
-	 * @return \\WP_Filesystem_Direct Direct filesystem adapter.
+	 * @return \WP_Filesystem_Direct Direct filesystem adapter.
 	 */
-	private function filesystem(): \\WP_Filesystem_Direct {
-		if ( ! class_exists( '\\WP_Filesystem_Direct' ) ) {
+	private function filesystem(): \WP_Filesystem_Direct {
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
 			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
 		}
-		return new \\WP_Filesystem_Direct( null );
+		return new \WP_Filesystem_Direct( null );
 	}
 
 	/**
