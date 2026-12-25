@@ -426,6 +426,11 @@ final class CoreAdapter {
 			'item' => $this->menu_item_snapshot( $item_id ),
 		);
 		$fingerprint = Fingerprint::make( $before );
+		if ( ! empty( $context['expected_prewrite_fingerprint'] )
+			&& ( ! is_string( $context['expected_prewrite_fingerprint'] )
+				|| ! hash_equals( $context['expected_prewrite_fingerprint'], $fingerprint ) ) ) {
+			throw new RuntimeException( 'Menu item changed after the confirmed preview.' );
+		}
 		if ( ! empty( $context['rollback_mode'] )
 			&& ! hash_equals( $fingerprint, (string) $payload['expected_fingerprint'] ) ) {
 			throw new RuntimeException( 'New menu item changed before the create rollback could remove it.' );
