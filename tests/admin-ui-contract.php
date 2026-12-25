@@ -13,7 +13,7 @@ function __($text, $domain = ''): string { return (string)$text; }
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Admin/class-settings.php';
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
-$page = new \Webactueel\WordPressConnector\\Admin\\Settings();
+$page = new \Webactueel\WordPressConnector\Admin\Settings();
 $page->enqueue_admin_interface('settings_page_wordpressconnector');
 $assert(!$GLOBALS['admin_ui_fixture']['scripts'], 'Unprivileged users must not load the admin app.');
 $GLOBALS['admin_ui_fixture']['allow'] = true;
