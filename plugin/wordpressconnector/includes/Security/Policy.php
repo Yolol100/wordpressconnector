@@ -57,7 +57,7 @@ final class Policy {
 		'shop.coupon'                    => 'shop.coupon',
 		'plugin.update'                  => 'recovery.restore',
 		'theme.update'                   => 'recovery.restore',
-		'core.update'                    => 'recovery.restore',
+
 	);
 
 	use PolicyMethods {
