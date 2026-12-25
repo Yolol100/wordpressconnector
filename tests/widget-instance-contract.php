@@ -32,6 +32,14 @@ $assert(strpos($actions, 'array( \'id\', \'reassign_to\' )') !== false
     'Whole-menu deletion must explicitly reassign items and retain the restore package.');
 $assert(strpos($policy, "'menu.delete'                    => 'menu.delete_restore'") !== false,
     'Whole-menu deletion must be bound to its rollback action.');
+$runner = file_get_contents($root . '/plugin/wordpressconnector/includes/Runtime/Runner.php');
+$assert(strpos($runner, 'contract_restore_probe_invalid') !== false
+    && strpos($runner, 'post(?=\\.revisions_prune)') !== false
+    && strpos($runner, 'widget(?=\\.update|\\.instance)') !== false,
+    'Managed menu, widget, term and revision mutations must pass recovery preflight.');
+$assert(strpos($policy, 'managementRestoreAction') !== false
+    && strpos($policy, "'menu.item_upsert' === $action") !== false,
+    'Menu item upsert must bind create/update to their correct restore actions.');
 $assert(strpos($core, "'menu.item_delete'") !== false && strpos($core, "'menu.item_restore'") !== false,
     'Menu item deletion and restoration must both be registered.');
 echo "Widget/menu lifecycle contract PASS: exact instance identity, bounded CRUD, placement and restore.\n";
