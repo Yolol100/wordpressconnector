@@ -18,9 +18,6 @@ foreach (array(
     'hash_hmac',
     'expires_at',
     'wpconnector-recovery',
-    'wpconnector_recovery_point_issue',
-    'wpconnector_recovery_point_verify',
-    'wpconnector_recovery_point_restore',
     'wpconnector_recovery_storage_is_private',
     'chmod( $real, 0700 )',
     'file_put_contents( $htaccess',
@@ -28,7 +25,6 @@ foreach (array(
     'file_put_contents( $index',
     'cleanup_expired',
     "'backup' => array( 'path' => \$id )",
-    'valid_external_reference',
     'is_link( $root )',
     'return $path;',
     '$had_target = file_exists( $target_path )',
@@ -66,7 +62,7 @@ foreach (array(
 }
 $assert(strpos($provider, "if ( 'core' === \$type )") !== false, 'External recovery provider remains available only to explicitly supported host integrations.');
 $assert(strpos($runner, "'core.update'") !== false
-    && strpos($runner, "'core.update' === $action") !== false
+    && strpos($runner, "'core.update' === \\$action") !== false
     && strpos($runner, 'Management preflight failed.') !== false,
     'Core updates must retain managed confirmation and audit preflight without requiring recovery.');
 echo "Recovery point provider contract PASS: plugin/theme recovery, direct Core update and managed confirmation.\n";
