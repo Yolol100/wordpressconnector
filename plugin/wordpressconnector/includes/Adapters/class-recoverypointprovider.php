@@ -214,10 +214,6 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If recovery storage cannot be inspected safely.
 	 */
 	private function cleanup_expired(): void {
-		global $wpdb;
-		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_col' ) ) {
-			return;
-		}
 		$ids = get_option( 'wpconnector_recovery_point_index', array() );
 		if ( ! is_array( $ids ) ) {
 			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
@@ -227,23 +223,24 @@ final class RecoveryPointProvider {
 			if ( ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
 				continue;
 			}
-			$name = self::OPTION_PREFIX . $id;
+			$name   = self::OPTION_PREFIX . $id;
 			$record = get_option( $name, null );
-			if ( ! is_array( $record ) || (int) ( $record['expires_at'] ?? 0 ) >= time()
-				|| 'wordpress-connector-protected-copy' !== ( $record['provider'] ?? null )
-				|| ! is_array( $record['backup'] ?? null ) ) {
+			if ( ! is_array( $record ) ) {
 				continue;
 			}
-			try {
-				$this->remove_directory( $this->backup_path( $record['backup'] ) );
-				delete_option( $name );
-			} catch ( RuntimeException $error ) {
-				$remaining[] = $id;
-				continue;
+			$expired = (int) ( $record['expires_at'] ?? 0 ) < time();
+			if ( $expired && 'wordpress-connector-protected-copy' === ( $record['provider'] ?? null )
+				&& is_array( $record['backup'] ?? null ) ) {
+				try {
+					$this->remove_directory( $this->backup_path( $record['backup'] ) );
+					delete_option( $name );
+					continue;
+				} catch ( RuntimeException $error ) {
+					$remaining[] = $id;
+					continue;
+				}
 			}
-			if ( is_array( $record ) && (int) ( $record['expires_at'] ?? 0 ) >= time() ) {
-				$remaining[] = $id;
-			}
+			$remaining[] = $id;
 		}
 		update_option( 'wpconnector_recovery_point_index', array_values( array_unique( $remaining ) ), false );
 	}
@@ -455,7 +452,7 @@ final class RecoveryPointProvider {
 			} elseif ( $entry->isDir() ) {
 				$this->filesystem()->delete( $entry->getPathname(), false, 'd' );
 			} else {
-				unlink( $entry->getPathname() );
+				$this->filesystem()->delete( $entry->getPathname(), false, 'f' );
 			}
 		}
 		$this->filesystem()->delete( $real, false, 'd' );
