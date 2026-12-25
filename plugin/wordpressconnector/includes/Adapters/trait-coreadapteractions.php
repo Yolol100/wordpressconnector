@@ -1549,22 +1549,80 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_delete( array $payload, array $context ): array {
-		$id       = $this->require_menu_id( $payload );
-		$snapshot = $this->menu_get( array( 'id' => $id ) );
+		if ( array_diff( array_keys( $payload ), array( 'id', 'reassign_to' ) ) || ! current_user_can( 'edit_theme_options' ) ) {
+			throw new RuntimeException( 'menu.delete accepts only id and optional reassign_to with edit_theme_options.' );
+		}
+		$id = $this->require_menu_id( $payload );
+		$menu_state = $this->managed_menu_state( $id );
+		$locations_before = get_nav_menu_locations();
+		$locations_after = $locations_before;
+		foreach ( $locations_after as $location => $menu_id ) {
+			if ( (int) $menu_id === $id ) {
+				unset( $locations_after[ $location ] );
+			}
+		}
+		$term_payload = array(
+			'taxonomy' => 'nav_menu',
+			'id' => $id,
+		);
+		if ( array_key_exists( 'reassign_to', $payload ) ) {
+			$term_payload['reassign_to'] = $payload['reassign_to'];
+		}
+		$preview = $this->term_delete( $term_payload, array_merge( $context, array( 'dry_run' => true ) ) );
+		$before_state = array(
+			'menu' => $menu_state,
+			'assignments' => $preview['before']['assignments'] ?? array(),
+			'locations' => $locations_before,
+			'theme' => get_stylesheet(),
+		);
+		$after_state = array(
+			'menu_deleted' => $id,
+			'assignments' => $preview['after']['assignments'] ?? array(),
+			'locations' => $locations_after,
+			'theme' => get_stylesheet(),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
-				'before'               => $snapshot,
-				'_current_fingerprint' => Fingerprint::make( $snapshot ),
+				'before' => $before_state,
+				'after' => $after_state,
+				'_current_fingerprint' => Fingerprint::make( $before_state ),
+				'would_clear_locations' => array_keys( array_diff_key( $locations_before, $locations_after ) ),
+				'reassign_to' => $preview['reassign_to'] ?? null,
 			);
 		}
-		$deleted = wp_delete_nav_menu( $id );
-		if ( true !== $deleted ) {
-			throw new RuntimeException( 'WordPress menu deletion failed.' );
+		if ( get_stylesheet() !== $before_state['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations_before )
+			|| Fingerprint::make( $this->managed_menu_state( $id ) ) !== Fingerprint::make( $menu_state ) ) {
+			throw new RuntimeException( 'WordPress menu preflight state changed.' );
 		}
-		return array(
-			'deleted'            => $id,
-			'rollback_supported' => false,
+		$result = $this->term_delete( $term_payload, $context );
+		set_theme_mod( 'nav_menu_locations', $locations_after );
+		if ( get_stylesheet() !== $before_state['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations_after )
+			|| get_term( $id, 'nav_menu' ) instanceof \\WP_Term ) {
+			throw new RuntimeException( 'WordPress menu deletion or location readback failed; manual review required.' );
+		}
+		$term_rollback = $result['_rollback']['payload'] ?? null;
+		if ( ! is_array( $term_rollback ) ) {
+			throw new RuntimeException( 'Menu deletion did not produce a recoverable term snapshot.' );
+		}
+		$result['deleted'] = $id;
+		$result['_rollback'] = array(
+			'action' => 'menu.delete_restore',
+			'payload' => array(
+				'term' => $term_rollback['term'],
+				'assignments_before' => $term_rollback['assignments_before'],
+				'assignments_after' => $term_rollback['assignments_after'],
+				'expected_fingerprint' => $term_rollback['expected_fingerprint'],
+				'menu_id' => $id,
+				'locations_before' => $locations_before,
+				'locations_after' => $locations_after,
+				'theme' => $before_state['theme'],
+			),
 		);
+		$result['readback_verified'] = true;
+		$result['rollback_supported'] = true;
+		return $result;
 	}
 
 	/**
