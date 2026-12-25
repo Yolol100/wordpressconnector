@@ -26,7 +26,7 @@ if (strpos($system, 'function require_verified_recovery_point') === false
     || strpos($system, 'RecoveryPointProvider() )->verify') === false) {
     throw new RuntimeException('System updates must verify a signed provider recovery reference.');
 }
-foreach (array('plugin.update','theme.update','core.update') as $action) {
+foreach (array('plugin.update','theme.update') as $action) {
     if (strpos($theme, '$this->require_verified_recovery_point( $context, \'' . $action . '\' )') === false) {
         throw new RuntimeException('Missing recovery point guard for ' . $action);
     }
@@ -38,5 +38,12 @@ foreach (array('settings.inspect','core.inspect') as $action) {
 }
 if (strpos($inspect, "'siteurl'") !== false || strpos($inspect, "'home'") !== false) {
     throw new RuntimeException('Protected URL settings must never enter the inspect allowlist.');
+}
+$coreActions = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/trait-systemadapteractions.php');
+$coreMethod = substr($coreActions, strpos($coreActions, 'public function core_update('), 2400);
+if (strpos($coreMethod, 'require_verified_recovery_point') !== false
+    || strpos($coreMethod, 'RecoveryPointProvider') !== false
+    || strpos($coreMethod, "'_current_fingerprint' =>") === false) {
+    throw new RuntimeException('core.update must require confirmation fingerprint but no Connector-created recovery point.');
 }
 echo "PASS: initial contract action aliases and theme fallback boundary\n";
