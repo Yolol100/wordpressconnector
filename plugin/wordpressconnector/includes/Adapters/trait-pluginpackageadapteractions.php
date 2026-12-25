@@ -324,7 +324,7 @@ trait PluginPackageAdapterActions {
 				'absolute_path' => $staged,
 				'host' => strtolower( (string) $parts['host'] ),
 			);
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			if ( '' !== $staged && is_file( $staged ) ) {
 				unlink( $staged );
 			}
