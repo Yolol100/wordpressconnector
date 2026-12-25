@@ -14,7 +14,7 @@ foreach (array('widget.inspect','widget.update','widget.instance') as $action) {
 foreach (array('create','update','delete','restore') as $operation) {
     $assert(strpos($widget, "'" . $operation . "'") !== false, 'Widget lifecycle operation is missing: ' . $operation);
 }
-$assert(strpos($widget, "Input::positive_id( $payload['number'] ?? null )") !== false,
+$assert(strpos($widget, "Input::positive_id( \\$payload['number'] ?? null )") !== false,
     'Widget restore must read its exact number from the rollback payload.');
 $assert(strpos($widget, '$requested_number = $number;') === false,
     'Widget restore must not read an undefined number before parsing the widget ID.');
