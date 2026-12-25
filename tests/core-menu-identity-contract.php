@@ -441,6 +441,10 @@ if (($updatedItem['item_id'] ?? null) !== 202
     || $GLOBALS['menu_item_writes'] !== 2) {
     throw new RuntimeException('Existing menu item update or rollback changed.');
 }
+// Isolate menu-location tests from the preceding menu deletion lifecycle contract.
+$GLOBALS['menu_location_data'] = array('primary' => 101);
+$GLOBALS['menu_location_reads'] = 0;
+$GLOBALS['menu_location_writes'] = 0;
 // menu.location_set must fail closed for malformed menu IDs, including on a write.
 $badLocationIds = array(true, false, 101.5, -101, '-1', '101junk',
     '1.01e2', ' 101', "101\n", '99999999999999999999999999', array(101));
