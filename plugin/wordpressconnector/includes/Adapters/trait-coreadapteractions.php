@@ -466,7 +466,7 @@ trait CoreAdapterActions {
 			}
 		} catch ( \Throwable $error ) {
 			$this->restore_revision_snapshots( $post_id, $deleted );
-			throw new RuntimeException( 'Revision pruning failed; previously deleted revisions were restored where possible. ' . $error->getMessage() );
+			throw new RuntimeException( 'Revision pruning failed; previously deleted revisions were restored where possible. ' . sanitize_text_field( $error->getMessage() ) );
 		}
 		$observed = array_values( wp_get_post_revisions( $post_id ) );
 		usort( $observed, static function ( \WP_Post $left, \WP_Post $right ): int {
@@ -604,7 +604,7 @@ trait CoreAdapterActions {
 			foreach ( $created as $revision_id ) {
 				wp_delete_post_revision( $revision_id );
 			}
-			throw new RuntimeException( 'Revision restore failed; partially recreated revisions were removed. ' . $error->getMessage() );
+			throw new RuntimeException( 'Revision restore failed; partially recreated revisions were removed. ' . sanitize_text_field( $error->getMessage() ) );
 		}
 		return $created;
 	}
@@ -1044,7 +1044,7 @@ trait CoreAdapterActions {
 			if ( ! $compensated ) {
 				throw new RuntimeException( 'Term deletion failed and one or more original object assignments could not be restored; manual reconciliation is required.' );
 			}
-			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored. ' . $error->getMessage() );
+			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored. ' . sanitize_text_field( $error->getMessage() ) );
 		}
 		$result['readback_verified'] = true;
 		return $result;
