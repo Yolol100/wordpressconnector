@@ -77,7 +77,7 @@ $unsafe = $request;
 $unsafe['payload']['source_url'] = 'https://downloads.example.test/theme.zip';
 list($status) = $run($unsafe);
 if (0 === $status) {
-    fwrite(STDERR, "Public theme URL download must remain blocked.\\n");
+    fwrite(STDERR, "Public theme URL download must remain blocked.\n");
     exit(1);
 }
 
