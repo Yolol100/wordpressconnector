@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 if (!defined('ABSPATH')) define('ABSPATH', dirname(__DIR__) . '/');
 if (!defined('WPCONNECTOR_FILE')) define('WPCONNECTOR_FILE', dirname(__DIR__) . '/plugin/wordpressconnector/wordpressconnector.php');
-if (!defined('WPCONNECTOR_VERSION')) define('WPCONNECTOR_VERSION', '1.21.0-test');
+if (!defined('WPCONNECTOR_VERSION')) define('WPCONNECTOR_VERSION', '1.21.1-test');
 $GLOBALS['admin_ui_fixture'] = array('allow' => false, 'styles' => array(), 'scripts' => array());
 function current_user_can(string $cap): bool { return $GLOBALS['admin_ui_fixture']['allow'] && 'manage_options' === $cap; }
 function plugins_url(string $path, string $file = ''): string { return 'https://fixture.invalid/' . $path; }
@@ -22,7 +22,8 @@ $assert(!$GLOBALS['admin_ui_fixture']['scripts'], 'Admin app must be scoped to t
 $page->enqueue_admin_interface('settings_page_wordpressconnector');
 $assert(count($GLOBALS['admin_ui_fixture']['styles']) === 1, 'Exactly one scoped style is loaded.');
 $assert(count($GLOBALS['admin_ui_fixture']['scripts']) === 1, 'Exactly one scoped script is loaded.');
-$assert($GLOBALS['admin_ui_fixture']['scripts'][0][1] === array('wp-element','wp-components','wp-icons','wp-dataviews'), 'Use WordPress-native runtime, components, icons and DataViews only.');
+$assert($GLOBALS['admin_ui_fixture']['scripts'][0][0] === 'wpconnector-admin-ui', 'The expected admin app handle is enqueued.');
+$assert($GLOBALS['admin_ui_fixture']['scripts'][0][1] === array('wp-element','wp-components'), 'Admin app dependencies must be limited to stock WordPress registered handles.');
 $assert($GLOBALS['admin_ui_fixture']['scripts'][0][2] === true, 'Admin app is loaded in the footer.');
 
 $trait = file_get_contents(dirname(__DIR__) . '/plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
@@ -34,6 +35,8 @@ $assert(strpos($trait, "'events' => \$events") !== false && strpos($trait, "'sna
 $assert(strpos($trait, 'wpconnector_event_index') !== false && strpos($trait, 'wpconnector_recovery_point_index') !== false, 'Recent actions and recovery points are read through bounded option indexes.');
 $assert(strpos($trait, '$wpdb->get_col') === false, 'The admin screen does not query the options table directly.');
 $assert(strpos($trait, "'rollback' =>") === false, 'Raw rollback payloads must never be localized.');
+$assert(strpos($js, 'const Heading = components.Heading || components.__experimentalHeading || function (props) {') !== false, 'Heading must fall back to the WP 7.2 experimental component or semantic HTML.');
+$assert(strpos($js, "return h('h' + level, null, props && props.children);") !== false, 'Heading fallback must render a semantic heading with its children.');
 $assert(strpos($js, 'wp.dataviews') !== false && strpos($js, 'DataViews') !== false, 'Action and recovery lists use WordPress DataViews.');
 $assert(strpos($js, 'wp.icons') !== false && strpos($js, 'wp.components') !== false, 'The UI uses WordPress icons and components.');
 $assert(strpos($js, 'ReactDOM') === false && strpos($js, 'createElement( \'table\'') === false, 'No bundled React or custom table renderer.');

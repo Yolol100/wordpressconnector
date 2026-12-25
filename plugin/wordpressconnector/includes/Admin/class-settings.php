@@ -157,7 +157,7 @@ final class Settings {
 		wp_enqueue_script(
 			'wpconnector-admin-ui',
 			plugins_url( 'assets/admin-ui.js', WPCONNECTOR_FILE ),
-			array( 'wp-element', 'wp-components', 'wp-icons', 'wp-dataviews' ),
+			array( 'wp-element', 'wp-components' ),
 			WPCONNECTOR_VERSION,
 			true
 		);

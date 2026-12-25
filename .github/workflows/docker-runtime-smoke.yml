@@ -531,9 +531,9 @@ jobs:
             }
             $registered = wp_scripts()->registered["wpconnector-admin-ui"] ?? null;
             if (!$registered ||
-                array_diff(array("wp-element", "wp-components", "wp-icons", "wp-dataviews"), (array) $registered->deps) ||
+                (array) $registered->deps !== array("wp-element", "wp-components") ||
                 strpos($registered->extra["data"] ?? "", "WPConnectorAdminUI") === false) {
-              WP_CLI::error("Connector admin app must use WordPress components, icons, DataViews and localized connection state");
+              WP_CLI::error("Connector admin app must use stock WordPress script dependencies and localized connection state");
             }
             WP_CLI::success("Single-screen WordPress-native Connector admin mount and dependencies verified");
           '

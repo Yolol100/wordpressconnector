@@ -13,7 +13,10 @@
 	const Button = components.Button;
 	const Card = components.Card;
 	const CardBody = components.CardBody;
-	const Heading = components.Heading;
+	const Heading = components.Heading || components.__experimentalHeading || function (props) {
+		const level = props && props.level ? props.level : 2;
+		return h('h' + level, null, props && props.children);
+	};
 	const Icon = components.Icon;
 	const DataViews = dataViews && dataViews.DataViews;
 
