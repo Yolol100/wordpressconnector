@@ -184,11 +184,15 @@ final class RecoveryPointProvider {
 				throw new RuntimeException( 'Restored files failed independent content verification.' );
 			}
 		} catch ( \\Throwable $error ) {
-			$this->remove_directory( $target_path );
+			$failed_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.failed-' . $record['id'];
+			if ( is_dir( $target_path ) && ! rename( $target_path, $failed_path ) ) {
+				throw new RuntimeException( 'Recovery failed and the partial target could not be quarantined; manual filesystem recovery is required.' );
+			}
+			$this->remove_directory( $failed_path );
 			if ( ! rename( $rollback_path, $target_path ) ) {
 				throw new RuntimeException( 'Recovery failed and the updated files could not be put back; manual filesystem recovery is required.' );
 			}
-			throw new RuntimeException( 'Recovery copy failed; updated files were restored and verified as the current target.' );
+			throw new RuntimeException( 'Recovery copy failed; updated files were restored as the current target.' );
 		}
 		$this->remove_directory( $rollback_path );
 		$record['state'] = 'restored';
@@ -328,7 +332,24 @@ final class RecoveryPointProvider {
 	/** Remove one verified local recovery directory recursively. */
 	private function remove_directory( string $directory ): void {
 		$real = realpath( $directory );
-		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $this->backup_root() ) {
+		if ( false === $real || ! is_dir( $real ) ) {
+			return;
+		}
+		$roots = array( $this->backup_root() );
+		if ( defined( 'WP_PLUGIN_DIR' ) && is_dir( WP_PLUGIN_DIR ) ) {
+			$roots[] = realpath( WP_PLUGIN_DIR );
+		}
+		if ( function_exists( 'get_theme_root' ) && is_dir( get_theme_root() ) ) {
+			$roots[] = realpath( get_theme_root() );
+		}
+		$allowed = false;
+		foreach ( $roots as $root ) {
+			if ( is_string( $root ) && 0 === strpos( $real, rtrim( $root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+				$allowed = true;
+				break;
+			}
+		}
+		if ( ! $allowed ) {
 			return;
 		}
 		$iterator = new \\RecursiveIteratorIterator(
@@ -346,7 +367,6 @@ final class RecoveryPointProvider {
 		}
 		rmdir( $real );
 	}
-
 
 	/** Hash every regular file in a bounded directory tree. */
 	private function directory_fingerprint( string $directory ): string {
