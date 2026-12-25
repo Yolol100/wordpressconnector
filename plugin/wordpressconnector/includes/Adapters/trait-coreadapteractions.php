@@ -758,6 +758,7 @@ trait CoreAdapterActions {
 		$changed = array();
 		try {
 			foreach ( $assignments_after as $assignment ) {
+				$changed[] = $assignment;
 				$assigned = wp_set_object_terms( $assignment['object_id'], $assignment['terms'], $taxonomy, false );
 				if ( is_wp_error( $assigned ) ) {
 					throw new RuntimeException( 'WordPress could not reassign all objects from the term.' );
@@ -766,22 +767,31 @@ trait CoreAdapterActions {
 				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $assignment['terms'] ) {
 					throw new RuntimeException( 'Term content reassignment readback failed.' );
 				}
-				$changed[] = $assignment;
 			}
 			$deleted = wp_delete_term( $id, $taxonomy );
 			if ( true !== $deleted ) {
 				throw new RuntimeException( 'WordPress could not delete the emptied taxonomy term.' );
 			}
 		} catch ( \\Throwable $error ) {
+			$compensated = true;
 			foreach ( array_reverse( $changed ) as $assignment ) {
 				$original = array_values( array_filter( $assignments_before, static function ( array $row ) use ( $assignment ): bool {
 					return $row['object_id'] === $assignment['object_id'];
 				} ) );
-				if ( $original ) {
-					wp_set_object_terms( $assignment['object_id'], $original[0]['terms'], $taxonomy, false );
+				if ( ! $original ) {
+					$compensated = false;
+					continue;
+				}
+				$restored = wp_set_object_terms( $assignment['object_id'], $original[0]['terms'], $taxonomy, false );
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $restored ) || is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $original[0]['terms'] ) {
+					$compensated = false;
 				}
 			}
-			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored where possible. ' . $error->getMessage() );
+			if ( ! $compensated ) {
+				throw new RuntimeException( 'Term deletion failed and one or more original object assignments could not be restored; manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored. ' . $error->getMessage() );
 		}
 		$result['_rollback'] = array(
 			'action' => 'term.delete_restore',
