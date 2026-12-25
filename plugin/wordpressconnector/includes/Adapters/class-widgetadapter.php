@@ -313,42 +313,59 @@ final class WidgetAdapter {
 			$result['would_' . $operation] = true;
 			return $result;
 		}
-		if ( null === $desired ) {
-			unset( $settings[ $number ] );
-			$widget->save_settings( $settings );
-			$this->remove_widget( $widget_id );
-			if ( function_exists( 'wp_unregister_sidebar_widget' ) ) {
-				wp_unregister_sidebar_widget( $widget_id );
+		try {
+			if ( null === $desired ) {
+				unset( $settings[ $number ] );
+				$widget->save_settings( $settings );
+				$this->remove_widget( $widget_id );
+				if ( function_exists( 'wp_unregister_sidebar_widget' ) ) {
+					wp_unregister_sidebar_widget( $widget_id );
+				}
+			} else {
+				$settings[ $number ] = $desired;
+				$widget->save_settings( $settings );
+				$widget->number = $number;
+				$widget->id = $widget_id;
+				$widget->_register_one( $number );
+				if ( in_array( $operation, array( 'create', 'restore' ), true ) ) {
+					$this->place_widget( $widget_id, (string) ( $payload['sidebar_id'] ?? '' ), isset( $payload['position'] ) ? (int) $payload['position'] : null );
+				}
 			}
-		} else {
-			$settings[ $number ] = $desired;
-			$widget->save_settings( $settings );
-			$widget->number = $number;
-			$widget->id = $widget_id;
-			$widget->_register_one( $number );
-			if ( in_array( $operation, array( 'create', 'restore' ), true ) ) {
-				$this->place_widget( $widget_id, (string) ( $payload['sidebar_id'] ?? '' ), isset( $payload['position'] ) ? (int) $payload['position'] : null );
+			$settings_after = $widget->get_settings();
+			if ( $settings_after !== $settings ) {
+				throw new RuntimeException( 'Widget instance settings did not persist.' );
 			}
-		}
-		$settings_after = $widget->get_settings();
-		if ( null === $desired && isset( $settings_after[ $number ] ) ) {
-			throw new RuntimeException( 'Widget deletion did not remove the saved instance.' );
-		}
-		if ( null !== $desired && ( ! isset( $settings_after[ $number ] ) || $settings_after[ $number ] !== $desired ) ) {
-			throw new RuntimeException( 'Widget instance settings did not persist.' );
-		}
-		$observed_sidebar = null === $desired ? null : $this->find_sidebar( $widget_id, wp_get_sidebars_widgets() );
-		$observed_position = null === $desired ? null : $this->find_position( $widget_id, wp_get_sidebars_widgets() );
-		$observed = array(
-			'id_base' => $id_base,
-			'number' => $number,
-			'widget_id' => $widget_id,
-			'instance' => $desired,
-			'sidebar_id' => $observed_sidebar,
-			'position' => $observed_position,
-		);
-		if ( $observed !== $after_state ) {
-			throw new RuntimeException( 'Widget instance placement readback failed.' );
+			$observed_sidebar = null === $desired ? null : $this->find_sidebar( $widget_id, wp_get_sidebars_widgets() );
+			$observed_position = null === $desired ? null : $this->find_position( $widget_id, wp_get_sidebars_widgets() );
+			$observed = array(
+				'id_base' => $id_base,
+				'number' => $number,
+				'widget_id' => $widget_id,
+				'instance' => $desired,
+				'sidebar_id' => $observed_sidebar,
+				'position' => $observed_position,
+			);
+			if ( $observed !== $after_state ) {
+				throw new RuntimeException( 'Widget instance placement readback failed.' );
+			}
+		} catch ( \\Throwable $error ) {
+			try {
+				$widget->save_settings( $settings );
+				if ( null !== $before ) {
+					$widget->number = $number;
+					$widget->id = $widget_id;
+					$widget->_register_one( $number );
+				} elseif ( function_exists( 'wp_unregister_sidebar_widget' ) ) {
+					wp_unregister_sidebar_widget( $widget_id );
+				}
+				wp_set_sidebars_widgets( $layout );
+				if ( $widget->get_settings() !== $settings || wp_get_sidebars_widgets() !== $layout ) {
+					throw new RuntimeException( 'Widget compensation readback failed.' );
+				}
+			} catch ( \\Throwable $restore_error ) {
+				throw new RuntimeException( 'Widget mutation failed and automatic restoration could not be verified; manual review required.' );
+			}
+			throw new RuntimeException( 'Widget mutation failed; the previous instance and placement were restored.' );
 		}
 		$result['after'] = $observed;
 		$result['readback_verified'] = true;
