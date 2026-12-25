@@ -24,7 +24,7 @@ foreach (array(
 ) as $needle) {
     $assert(strpos($provider, $needle) !== false, 'Recovery provider boundary missing: ' . $needle);
 }
-foreach (array('recovery.issue','recovery.restore') as $action) {
+foreach (array('recovery.issue','recovery.verify','recovery.restore') as $action) {
     $assert(strpos($system, "'" . $action . "'") !== false, 'Recovery action not registered: ' . $action);
 }
 foreach (array(
