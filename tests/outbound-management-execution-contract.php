@@ -163,7 +163,7 @@ $contains($woocommerceActions, "WooCommerce product delete failed; original prod
 $contains($runner, "WooCommerce product create failed; original absence restored and independently verified.", 'Runner failure audit must independently verify the create absence restoration.');
 $contains($runner, "WooCommerce product delete failed; original product state was restored and independently verified.", 'Runner failure audit must independently verify the delete state restoration.');
 $contains($compactWooRunner, '$woocommerce_product_probe_invalid=\'woocommerce.product.update\'===$action', 'WooCommerce product preflight must validate the complete product and stock before-image.');
-$contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element','elementor.replace_document','elementor.form_upsert','woocommerce.product.update','woocommerce.product.create','woocommerce.product.delete','media.update','media.assign','gutenberg.patch','gutenberg.replace','site_editor.template.update'),true)&&", 'WooCommerce product preflight must bypass the unrelated CSS-only snapshot branch.');
+$contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element','elementor.replace_document','elementor.form_upsert','woocommerce.product.update','woocommerce.product.create','woocommerce.product.delete','media.update','media.assign','media.import','media.rename','media.regenerate','gutenberg.patch','gutenberg.replace','site_editor.template.update'),true)&&", 'WooCommerce product preflight must bypass the unrelated CSS-only snapshot branch.');
 $contains($compactWooRunner, "'woocommerce.product.update'===(\$rollback['action']??null)", 'WooCommerce product rollback must have an independent restore inspection route.');
 $contains($compactWooRunner, "woocommerce.product.get", 'WooCommerce product rollback verification must use an independent product read.');
 $contains($compactWooPolicy, "'woocommerce.product.update'=>'woocommerce.product.update'", 'Signed management recovery must bind product updates to their exact restore action.');
@@ -189,10 +189,28 @@ $compactMediaActions = preg_replace('/\s+/', '', $mediaActions);
 $contains($compactMediaRunner, "media(?=\\.update|\\.assign|\\.import|\\.rename|\\.regenerate)", 'All media write routes must enter the protected management boundary.');
 $contains($allowlist, "'media.update'", 'Media metadata updates must be explicitly admitted by the central recovery allowlist.');
 $contains($allowlist, "'media.assign'", 'Media assignments must be explicitly admitted by the central recovery allowlist.');
-if (strpos($allowlist, "'media.import'") !== false || strpos($allowlist, "'media.rename'") !== false
-    || strpos($allowlist, "'media.regenerate'") !== false) {
-    throw new RuntimeException('Media file lifecycle actions without complete central rollback snapshots must remain blocked from signed management execution.');
-}
+$contains($allowlist, "'media.import'", 'Media imports must be explicitly admitted by the central recovery allowlist.');
+$contains($allowlist, "'media.rename'", 'Media renames must be explicitly admitted by the central recovery allowlist.');
+$contains($allowlist, "'media.regenerate'", 'Media regenerations must be explicitly admitted by the central recovery allowlist.');
+$contains($compactMediaRunner, '$media_import_probe_invalid=\'media.import\'===$action', 'Media import preflight must validate the trash rollback template.');
+$contains($compactMediaRunner, '$media_rename_probe_invalid=\'media.rename\'===$action', 'Media rename preflight must validate the exact original-name restore package.');
+$contains($compactMediaRunner, '$media_regenerate_probe_invalid=\'media.regenerate\'===$action', 'Media regenerate preflight must validate the exact original-metadata restore package.');
+$contains($compactMediaRunner, "in_array(\$action,array('media.import','media.rename','media.regenerate'),true)", 'Runner must derive media lifecycle recovery from the exact preview rollback package.');
+$contains($compactMediaPolicy, "'media.import'=>'post.trash'", 'Signed management recovery must bind media imports to their exact trash handler.');
+$contains($compactMediaPolicy, "'media.rename'=>'media.rename'", 'Signed management recovery must bind media renames to their exact restore handler.');
+$contains($compactMediaPolicy, "'media.regenerate'=>'media.regenerate'", 'Signed management recovery must bind media regenerations to their exact restore handler.');
+$contains($compactMediaRunner, "'post.trash'===(\$rollback['action']??null)", 'Media import recovery must independently verify the trashed attachment.');
+$contains($compactMediaRunner, "in_array(\$rollback['action']??null,array('media.update','media.rename','media.regenerate'),true)", 'Media rename and regenerate recovery must independently read back the attachment snapshot.');
+$contains($compactMediaActions, "'_rollback'=>array('action'=>'post.trash','payload'=>array('id'=>0),", 'Media import preview must bind the future trash rollback template.');
+$contains($compactMediaActions, "'readback_verified'=>true", 'Media lifecycle writes must report verified readback.');
+$contains($mediaActions, 'WordPress media import readback verification failed.', 'Media imports must verify the imported attachment against the requested state.');
+$contains($compactMediaAdapter, "'rollback_supported'=>true", 'Media renames must now support the managed rollback contract.');
+$contains($compactMediaAdapter, "privatefunctionmedia_rename_restore(int\$id,array\$payload,array\$context):array", 'Media rename must implement the guarded rollback restore mode.');
+$contains($mediaAdapter, 'Media rename failed; original file name restored and independently verified.', 'Media rename must distinguish verified restoration.');
+$contains($runner, 'Media rename failed; original file name restored and independently verified.', 'Runner failure audit must independently verify the rename restoration.');
+$contains($mediaActions, 'Media regenerate failed; original attachment metadata was restored and independently verified.', 'Media regenerate must distinguish verified restoration.');
+$contains($runner, 'Media regenerate failed; original attachment metadata was restored and independently verified.', 'Runner failure audit must independently verify the regenerate restoration.');
+$contains($mediaActions, 'Media regenerate outcome is unknown; original attachment metadata could not be independently verified.', 'Media regenerate recovery must fail closed when restoration cannot be verified.');
 $contains($compactMediaRunner, '$media_update_probe_invalid=\'media.update\'===$action', 'Media metadata preflight must validate the complete attachment snapshot.');
 $contains($compactMediaRunner, '$media_assign_probe_invalid=\'media.assign\'===$action', 'Media assignment preflight must validate the target and before-image.');
 $contains($compactMediaPolicy, "'media.update'=>'media.update'", 'Signed management recovery must bind media metadata updates to their exact restore handler.');

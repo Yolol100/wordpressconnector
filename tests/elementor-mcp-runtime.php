@@ -497,7 +497,7 @@ try {
         restore_error_handler();
         remove_filter('wp_get_attachment_metadata', $injectCollision, 10);
     }
-    if ($metadataReads < 2 || $collisionError !== 'Image rename aborted; original attachment state verified as restored: New filename already exists or cannot be created.'
+    if ($metadataReads < 2 || $collisionError !== 'Media rename failed; original file name restored and independently verified.'
         || ! is_file($newMediaPath) || file_get_contents($newMediaPath) !== $collision
         || file_get_contents($oldMediaPath) !== $tinyPng
         || realpath((string) get_attached_file((int) $mediaPostId)) !== realpath($oldMediaPath)) {

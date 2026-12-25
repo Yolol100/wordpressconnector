@@ -132,6 +132,10 @@ trait MediaAdapterActions {
 						'mtime'  => filemtime( $real ),
 					)
 				),
+				'_rollback'            => array(
+					'action'  => 'post.trash',
+					'payload' => array( 'id' => 0 ),
+				),
 			);
 		}
 
@@ -164,9 +168,31 @@ trait MediaAdapterActions {
 			$this->apply_update( $update );
 		}
 
+		$readback = $this->snapshot( (int) $attachment_id );
+		$verified = $planned['mime_type'] === $readback['mime_type']
+			&& basename( (string) $readback['file'] ) === $planned['filename']
+			&& $planned['parent'] === $readback['parent'];
+		foreach ( array( 'title', 'alt' ) as $field ) {
+			if ( $verified && array_key_exists( $field, $payload ) ) {
+				$verified = sanitize_text_field( (string) $payload[ $field ] ) === $readback[ $field ];
+			}
+		}
+		foreach ( array( 'caption', 'description' ) as $field ) {
+			if ( $verified && array_key_exists( $field, $payload ) ) {
+				$verified = (string) $payload[ $field ] === $readback[ $field ];
+			}
+		}
+		if ( $verified && array_key_exists( 'parent', $payload ) ) {
+			$verified = $this->validated_parent_id( $payload['parent'], true ) === $readback['parent'];
+		}
+		if ( ! $verified ) {
+			throw new RuntimeException( 'WordPress media import readback verification failed.' );
+		}
+
 		return array(
-			'media'     => $this->snapshot( (int) $attachment_id ),
-			'_rollback' => array(
+			'media'             => $readback,
+			'readback_verified' => true,
+			'_rollback'         => array(
 				'action'  => 'post.trash',
 				'payload' => array( 'id' => (int) $attachment_id ),
 			),
@@ -611,11 +637,24 @@ trait MediaAdapterActions {
 		if ( ! wp_attachment_is_image( $id ) ) {
 			throw new RuntimeException( 'Attachment is not an image.' );
 		}
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			return $this->media_regenerate_restore( $id, $payload, $context );
+		}
+		$before_snapshot = $this->snapshot( $id );
+		$rollback        = array(
+			'action'  => 'media.regenerate',
+			'payload' => array(
+				'id'                            => $id,
+				'metadata'                      => $before,
+				'expected_restored_fingerprint' => Fingerprint::make( $before_snapshot ),
+			),
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_regenerate'     => $id,
 				'before'               => $before,
 				'_current_fingerprint' => Fingerprint::make( $before ),
+				'_rollback'            => $rollback,
 			);
 		}
 		require_once ABSPATH . 'wp-admin/includes/image.php';
@@ -623,10 +662,81 @@ trait MediaAdapterActions {
 		if ( ! is_array( $metadata ) || ! wp_update_attachment_metadata( $id, $metadata ) ) {
 			throw new RuntimeException( 'Image metadata regeneration failed.' );
 		}
+		$readback = wp_get_attachment_metadata( $id );
+		if ( ! hash_equals( Fingerprint::make( $metadata ), Fingerprint::make( $readback ) ) ) {
+			$write_error = new RuntimeException( 'Image metadata regeneration readback did not match the generated metadata.' );
+			try {
+				if ( ! wp_update_attachment_metadata( $id, $before ) ) {
+					throw new RuntimeException( 'Image metadata regeneration compensation failed.' );
+				}
+				$restored = $this->snapshot( $id );
+				if ( ! hash_equals( Fingerprint::make( $before_snapshot ), Fingerprint::make( $restored ) ) ) {
+					throw new RuntimeException( 'Image metadata regeneration recovery readback did not match the original state.' );
+				}
+			} catch ( \Throwable $restore_error ) {
+				$failure = ChainedFailure::create( 'Media regenerate outcome is unknown; original attachment metadata could not be independently verified.', $restore_error );
+				throw $failure;
+			}
+			$failure = ChainedFailure::create( 'Media regenerate failed; original attachment metadata was restored and independently verified.', $write_error );
+			throw $failure;
+		}
+		$after_snapshot                                    = $this->snapshot( $id );
+		$rollback['payload']['expected_after_fingerprint'] = Fingerprint::make( $after_snapshot );
 		return array(
 			'attachment_id'      => $id,
-			'metadata'           => wp_get_attachment_metadata( $id ),
-			'rollback_supported' => false,
+			'metadata'           => $readback,
+			'rollback_supported' => true,
+			'readback_verified'  => true,
+			'_rollback'          => $rollback,
+		);
+	}
+
+	/**
+	 * Restore the pre-regeneration attachment metadata in rollback mode.
+	 *
+	 * Runs only as the compensating action of a managed media.regenerate:
+	 * the recorded before-metadata is written back through WordPress and
+	 * the restored attachment snapshot must match the recorded fingerprint.
+	 *
+	 * @param int   $id Attachment ID.
+	 * @param array $payload Recorded rollback payload.
+	 * @param array $context Authorized execution context.
+	 *
+	 * @return array Operation result.
+	 *
+	 * @throws \RuntimeException If the operation cannot be completed safely.
+	 */
+	private function media_regenerate_restore( int $id, array $payload, array $context ): array {
+		$metadata          = $payload['metadata'] ?? null;
+		$expected_after    = $payload['expected_after_fingerprint'] ?? null;
+		$expected_restored = $payload['expected_restored_fingerprint'] ?? null;
+		if ( ! is_array( $metadata ) || ! is_string( $expected_restored ) ||
+			( null !== $expected_after && ! is_string( $expected_after ) ) ) {
+			throw new RuntimeException( 'Media regenerate recovery state is missing its metadata or fingerprint.' );
+		}
+		$current = $this->snapshot( $id );
+		if ( is_string( $expected_after ) && ! hash_equals( $expected_after, Fingerprint::make( $current ) ) ) {
+			throw new RuntimeException( 'Media regenerate recovery state changed since the managed write.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array(
+				'would_restore'        => $id,
+				'_current_fingerprint' => Fingerprint::make( $current ),
+			);
+		}
+		if ( ! wp_update_attachment_metadata( $id, $metadata ) ) {
+			throw new RuntimeException( 'Image metadata regeneration rollback failed.' );
+		}
+		$restored = $this->snapshot( $id );
+		if ( ! hash_equals( $expected_restored, Fingerprint::make( $restored ) ) ) {
+			throw new RuntimeException( 'Media regenerate rollback readback did not match the original state.' );
+		}
+		return array(
+			'restored'          => true,
+			'readback_verified' => true,
+			'fingerprint'       => $expected_restored,
+			'attachment_id'     => $id,
+			'metadata'          => $restored['metadata'],
 		);
 	}
 

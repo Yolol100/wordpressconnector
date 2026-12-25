@@ -22,7 +22,10 @@ foreach (array(
     "wp_update_attachment_metadata(",
     "update_attached_file(",
     "old_urls_preserved",
-    "rollback_supported' => false",
+    "rollback_supported' => true",
+    "readback_verified' => true",
+    "media_rename_restore",
+    "Media rename failed; original file name restored and independently verified.",
     "Image rename readback verification failed",
     "Images with a separate original_image require manual migration",
 ) as $marker) {

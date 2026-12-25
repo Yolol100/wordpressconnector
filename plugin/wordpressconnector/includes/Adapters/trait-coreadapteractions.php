@@ -307,6 +307,14 @@ trait CoreAdapterActions {
 			'action'  => 'post.restore',
 			'payload' => array( 'id' => (int) $post->ID ),
 		);
+		if ( ! empty( $context['rollback_mode'] ) ) {
+			if ( 'trash' !== ( $result['post']['status'] ?? null ) ) {
+				throw new RuntimeException( 'Post trash rollback readback did not reach the trash status.' );
+			}
+			$result['restored']          = true;
+			$result['readback_verified'] = true;
+			$result['fingerprint']       = Fingerprint::make( $result['post'] );
+		}
 		return $result;
 	}
 
