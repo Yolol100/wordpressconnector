@@ -210,7 +210,6 @@ final class CoreAdapter {
 				'mutation'    => true,
 				'privileged'  => true,
 				'capability'  => 'edit_theme_options',
-				'privileged'  => true,
 				'description' => 'Delete a classic navigation menu.',
 			)
 		);
