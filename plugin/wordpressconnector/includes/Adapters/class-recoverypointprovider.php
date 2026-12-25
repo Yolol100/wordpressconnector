@@ -59,6 +59,7 @@ final class RecoveryPointProvider {
 			}
 			return $external;
 		}
+		$this->cleanup_expired();
 		$normalized = $this->normalize_target( $type, $target );
 		$source     = $this->target_path( $type, $normalized );
 		$before     = $this->directory_fingerprint( $source );
@@ -212,6 +213,39 @@ final class RecoveryPointProvider {
 		$record['signature'] = $this->sign( $record );
 		update_option( self::OPTION_PREFIX . $record['id'], $record, false );
 		return array( 'restored' => true, 'readback_verified' => true, 'target' => $record['target'] );
+	}
+
+
+	/**
+	 * Remove expired local recovery copies and their non-autoloaded records.
+	 *
+	 * @throws RuntimeException If recovery storage cannot be inspected safely.
+	 */
+	private function cleanup_expired(): void {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_col' ) ) {
+			return;
+		}
+		$like = $wpdb->esc_like( self::OPTION_PREFIX ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded read-only discovery of non-autoloaded recovery metadata.
+		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s LIMIT 1000", $like ) );
+		if ( ! is_array( $names ) ) {
+			throw new RuntimeException( 'Recovery point expiry scan failed.' );
+		}
+		foreach ( $names as $name ) {
+			$record = get_option( (string) $name, null );
+			if ( ! is_array( $record ) || (int) ( $record['expires_at'] ?? 0 ) >= time()
+				|| 'wordpress-connector-protected-copy' !== ( $record['provider'] ?? null )
+				|| ! is_array( $record['backup'] ?? null ) ) {
+				continue;
+			}
+			try {
+				$this->remove_directory( $this->backup_path( $record['backup'] ) );
+				delete_option( (string) $name );
+			} catch ( RuntimeException $error ) {
+				// Keep the record and backup if safe cleanup cannot be verified.
+			}
+		}
 	}
 
 	/** Validate an external provider response without trusting its labels. */
