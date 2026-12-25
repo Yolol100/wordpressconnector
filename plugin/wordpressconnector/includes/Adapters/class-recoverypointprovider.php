@@ -218,8 +218,11 @@ final class RecoveryPointProvider {
 		if ( ! is_array( $ids ) ) {
 			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
 		}
+		$safe_ids = array_filter( $ids, static function ( $value ): bool {
+			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
+		} );
 		$remaining = array();
-		foreach ( array_slice( array_unique( $ids ), 0, 1000 ) as $id ) {
+		foreach ( array_slice( array_unique( $safe_ids ), 0, 1000 ) as $id ) {
 			if ( ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
 				continue;
 			}
@@ -519,6 +522,9 @@ final class RecoveryPointProvider {
 	private function index_recovery_point( string $id ): void {
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
 		$index = is_array( $index ) ? $index : array();
+		$index = array_filter( $index, static function ( $value ): bool {
+			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
+		} );
 		$index[] = $id;
 		update_option( 'wpconnector_recovery_point_index', array_slice( array_values( array_unique( $index ) ), -1000 ), false );
 	}
