@@ -488,7 +488,10 @@ final class CoreAdapter {
 			return array( 'would_restore' => true );
 		}
 		$restored = wp_untrash_post( $item_id );
-		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || $payload['expected_status'] !== get_post_status( $item_id ) ) {
+		$expected_snapshot = $payload['expected_snapshot'];
+		$expected_snapshot['status'] = $payload['expected_status'];
+		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || $payload['expected_status'] !== get_post_status( $item_id )
+			|| Fingerprint::make( $this->menu_item_snapshot( $item_id ) ) !== Fingerprint::make( $expected_snapshot ) ) {
 			throw new RuntimeException( 'Menu item restore readback failed.' );
 		}
 		return array( 'restored' => $item_id, 'readback_verified' => true );
