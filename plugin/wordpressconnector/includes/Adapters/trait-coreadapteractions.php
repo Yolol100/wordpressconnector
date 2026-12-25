@@ -681,6 +681,9 @@ trait CoreAdapterActions {
 		$term     = $this->require_term( $payload, $taxonomy );
 		$id       = (int) $term->term_id;
 		$before   = $this->term_snapshot( $term );
+		if ( (int) ( $term->count ?? 0 ) > 0 ) {
+			throw new RuntimeException( 'Term contains assigned content; reassign that content to another term before deletion.' );
+		}
 		$result   = array(
 			'before'               => $before,
 			'_current_fingerprint' => Fingerprint::make( $before ),
