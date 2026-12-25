@@ -40,11 +40,18 @@ final class RecoveryPointProvider {
 			|| '' === $target ) {
 			throw new RuntimeException( 'recovery.issue requires an exact supported update action and target.' );
 		}
+		if ( 'core' === $type && 'wordpress-core' !== $target ) {
+			throw new RuntimeException( 'Core recovery target must be the exact wordpress-core identity.' );
+		}
+		if ( 'core' !== $type ) {
+			$target = $this->normalize_target( $type, $target );
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_issue' => true,
 				'action' => $action,
 				'type' => $type,
+				'target' => $target,
 				'target_fingerprint' => hash( 'sha256', $action . ':' . $type . ':' . $target ),
 			);
 		}
@@ -80,7 +87,7 @@ final class RecoveryPointProvider {
 			'action' => $action,
 			'type' => $type,
 			'target' => $normalized,
-			'backup' => $backup,
+			'backup' => array( 'path' => $id ),
 			'fingerprint' => $before,
 			'created_at' => time(),
 			'expires_at' => time() + DAY_IN_SECONDS * 7,
@@ -125,9 +132,14 @@ final class RecoveryPointProvider {
 	 */
 	public function verify( string $id, string $signature, string $action, string $type, string $target ): array {
 		if ( 'core' === $type ) {
+			if ( 'wordpress-core' !== $target ) {
+				throw new RuntimeException( 'External Core recovery target identity is invalid.' );
+			}
 			$external = apply_filters( 'wpconnector_recovery_point_verify', null, $id, $signature, $action, $type, $target );
-			if ( ! is_array( $external ) || empty( $external['verified'] ) ) {
-				throw new RuntimeException( 'External full-site recovery point could not be verified.' );
+			if ( ! is_array( $external ) || ! $this->valid_external_reference( $external, $action, $type, $target )
+				|| ! hash_equals( (string) $external['id'], $id )
+				|| ! hash_equals( (string) $external['signature'], $signature ) ) {
+				throw new RuntimeException( 'External full-site recovery point could not be verified for this exact action and target.' );
 			}
 			return $external;
 		}
