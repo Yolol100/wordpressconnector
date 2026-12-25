@@ -49,7 +49,7 @@
 					? h(Button, { variant: 'secondary', isDestructive: true, type: 'submit', name: 'wpconnector_outbound_decision', value: 'disconnect' }, config.labels.disconnect)
 					: h(element.Fragment, null,
 						config.ownerIntent ? hidden('wpconnector_outbound_management_nonce', config.ownerNonce) : null,
-						h(Button, { variant: 'primary', type: 'submit', name: 'wpconnector_outbound_decision', value: config.ownerIntent ? 'connect_management' : 'connect' }, config.labels.connect))
+						h(Button, { variant: 'primary', isLarge: true, type: 'submit', name: 'wpconnector_outbound_decision', value: config.ownerIntent ? 'connect_management' : 'connect' }, config.labels.connect))
 			);
 		}
 		if (config.nativeProfile) {
@@ -59,7 +59,7 @@
 					hidden('native_oauth_decision', 'disable'),
 					h(Button, { variant: 'secondary', isDestructive: true, type: 'submit' }, config.labels.disconnect));
 			}
-			return config.connectUrl ? h(Button, { variant: 'primary', href: config.connectUrl, target: '_blank', rel: 'noreferrer' }, config.labels.connect) : null;
+			return config.connectUrl ? h(Button, { variant: 'primary', isLarge: true, href: config.connectUrl, target: '_blank', rel: 'noreferrer' }, config.labels.connect) : null;
 		}
 		if (config.paired) {
 			return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
@@ -73,7 +73,7 @@
 		return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
 			hidden('action', 'wpconnector_site_pairing'), hidden('_wpnonce', config.pairingNonce),
 			hidden('pairing_decision', 'enable'),
-			h(Button, { variant: 'primary', type: 'submit' }, config.labels.connect));
+			h(Button, { variant: 'primary', isLarge: true, type: 'submit' }, config.labels.connect));
 	}
 	function App() {
 		const statusIcon = config.connected ? icons.link : icons.linkOff;
