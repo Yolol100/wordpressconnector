@@ -22,6 +22,8 @@ foreach (array('expected_fingerprint','_register_one','save_settings','wp_set_si
     $assert(strpos($widget, $needle) !== false, 'Widget state or native lifecycle boundary is missing: ' . $needle);
 }
 $assert(strpos($policy, "'widget.instance'") !== false, 'Widget instance mutations must have a restore mapping.');
+$assert(strpos($widget, "'wp_inactive_widgets'") !== false && strpos($widget, '100 instances per sidebar') !== false && strpos($widget, '500 moved instances') !== false,
+    'Widget layout must support the inactive area with bounded placement changes.');
 $assert(strpos($core, "'menu.delete_restore'") !== false && strpos($core, 'function menu_delete_restore') !== false,
     'Whole-menu deletion must restore the menu and its original locations.');
 $actions = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/trait-coreadapteractions.php');
