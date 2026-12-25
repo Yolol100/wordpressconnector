@@ -516,14 +516,15 @@ jobs:
             }
             require_once ABSPATH . "wp-admin/includes/template.php";
             require_once ABSPATH . "wp-admin/includes/plugin.php";
+            $settings = new \Webactueel\WordPressConnector\Admin\Settings();
+            $settings->enqueue_admin_interface("settings_page_wordpressconnector");
             ob_start();
-            (new \Webactueel\WordPressConnector\Admin\Settings())->renderPage();
+            $settings->renderPage();
             $html = (string) ob_get_clean();
             if (strpos($html, "id=\\"wpconnector-admin-root\\"") === false ||
                 strpos($html, "class=\\"wrap wpconnector-admin\\"") === false) {
               WP_CLI::error("Connector admin page must render one React mount point inside .wrap");
             }
-            (new \Webactueel\WordPressConnector\Admin\Settings())->enqueue_admin_interface("settings_page_wordpressconnector");
             if (!wp_script_is("wpconnector-admin-ui", "enqueued") ||
                 !wp_style_is("wpconnector-admin-ui", "enqueued")) {
               WP_CLI::error("WordPress-native Connector admin app assets were not enqueued");
