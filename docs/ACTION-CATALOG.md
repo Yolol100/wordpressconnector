@@ -45,6 +45,8 @@ This catalog is generated from the connector action registrations. Security labe
 | `comment.moderate` | mutation, privileged, sensitive |
 | `core.inspect` | privileged, public-safe |
 | `menu.inspect` | read-only |
+| `menu.item_delete` | mutation, privileged |
+| `menu.item_restore` | mutation, privileged |
 | `maintenance.cleanup` | mutation, privileged |
 | `plugin.inspect` | privileged |
 | `settings.inspect` | privileged |
