@@ -52,6 +52,7 @@ $wpconnector_files = array(
 	'includes/Runtime/class-registry.php',
 	'includes/Adapters/class-discoveryadapter.php',
 	'includes/Adapters/class-administrationinspectadapter.php',
+	'includes/Adapters/class-shopmanagementadapter.php',
 	'includes/Adapters/class-connectionreadinessadapter.php',
 	'includes/Adapters/AbilitiesAdapter.php',
 	'includes/Adapters/class-coreadapter.php',
