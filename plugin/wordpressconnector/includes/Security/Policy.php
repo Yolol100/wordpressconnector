@@ -300,6 +300,21 @@ final class Policy {
 		return $real;
 	}
 
+
+	/**
+	 * Return the exact recovery action for a central managed write.
+	 *
+	 * @param string $action Source action.
+	 * @param array  $payload Source payload.
+	 * @return string|null Required recovery action.
+	 */
+	public static function managementRestoreAction( string $action, array $payload = array() ): ?string {
+		if ( 'menu.item_upsert' === $action ) {
+			return (int) ( $payload['item_id'] ?? 0 ) > 0 ? 'menu.item_upsert' : 'menu.item_delete';
+		}
+		return self::MANAGEMENT_RESTORE_ACTIONS[ $action ] ?? null;
+	}
+
 	/**
 	 * Process the redact operation in the Policy component.
 	 *
