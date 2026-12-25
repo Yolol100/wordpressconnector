@@ -1,0 +1,1 @@
+{"version": 1, "site_url": "https://andrewbaeten.nl", "request_id": "fase8-css-patch-apply-20261225", "action": "custom_css.patch", "dry_run": false, "confirm": true, "expected_fingerprint": "04acff1cde7e799ca952c781265b622741a5722167f5a254c5585cc378f35d0b", "payload": {"patch_id": "fase8-live-proef", "operation": "upsert", "css": ".fase8-live-proef-20261225{display:none;}"}}
