@@ -173,6 +173,7 @@ final class ShopManagementAdapter {
 		return array(
 			'coupon' => $snapshot,
 			'readback_verified' => true,
+			'woocommerce_emails_suppressed' => true,
 			'_rollback' => 'create' === $operation
 				? array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'delete', 'id' => (int) $saved_id ) )
 				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $restore_fields ) ),
@@ -270,7 +271,23 @@ final class ShopManagementAdapter {
 			return array( 'before' => $state, 'after' => $after, '_current_fingerprint' => Fingerprint::make( $state ) );
 		}
 		if ( $before !== $status ) {
-			$order->update_status( $status );
+			$mailer = function_exists( 'WC' ) && WC() && method_exists( WC(), 'mailer' ) ? WC()->mailer() : null;
+			$email_ids = array();
+			if ( is_object( $mailer ) && method_exists( $mailer, 'get_emails' ) ) {
+				foreach ( (array) $mailer->get_emails() as $email ) {
+					if ( is_object( $email ) && isset( $email->id ) && is_string( $email->id ) ) {
+						$email_ids[] = $email->id;
+						add_filter( 'woocommerce_email_enabled_' . $email->id, '__return_false', PHP_INT_MAX );
+					}
+				}
+			}
+			try {
+				$order->update_status( $status );
+			} finally {
+				foreach ( $email_ids as $email_id ) {
+					remove_filter( 'woocommerce_email_enabled_' . $email_id, '__return_false', PHP_INT_MAX );
+				}
+			}
 		}
 		$readback = wc_get_order( $payload['id'] );
 		if ( ! $readback || (string) $readback->get_status() !== $status ) {
