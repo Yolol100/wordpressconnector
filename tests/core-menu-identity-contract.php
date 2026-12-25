@@ -98,36 +98,50 @@ function wp_delete_term($id, $taxonomy) {
     $GLOBALS['managed_menu_deleted'] = true;
     return true;
 }
+$GLOBALS['menu_item_state'] = array(
+    202 => array(
+        'title' => 'Existing menu item', 'url' => 'https://example.test/existing',
+        'description' => '', 'attr_title' => '', 'target' => '', 'xfn' => '',
+        'status' => 'publish', 'type' => 'custom', 'object' => 'custom',
+        'object_id' => 0, 'parent' => 0, 'position' => 1,
+    ),
+);
 class WP_Post {
     public $ID;
     public $post_type = 'nav_menu_item';
-    public $post_title = 'Existing menu item';
-    public $post_status = 'publish';
-    public $menu_order = 1;
-    public function __construct($id) { $this->ID = $id; }
+    public $post_title;
+    public $post_status;
+    public $menu_order;
+    public function __construct($id, array $state) {
+        $this->ID = $id;
+        $this->post_title = $state['title'];
+        $this->post_status = $state['status'];
+        $this->menu_order = $state['position'];
+    }
 }
 function get_post($id) {
     ++$GLOBALS['menu_item_reads'];
-    if (! is_int($id) || ! in_array($id, array(202, 303), true)) {
+    if (! is_int($id) || ! isset($GLOBALS['menu_item_state'][$id])) {
         throw new RuntimeException('Incorrect menu item lookup target.');
     }
-    return new WP_Post($id);
+    return new WP_Post($id, $GLOBALS['menu_item_state'][$id]);
 }
 function get_post_meta($id, $key = '', $single = false) {
     ++$GLOBALS['menu_item_meta_reads'];
-    if (! in_array($id, array(202, 303), true)) {
+    if (! isset($GLOBALS['menu_item_state'][$id])) {
         throw new RuntimeException('Incorrect menu item metadata target.');
     }
+    $state = $GLOBALS['menu_item_state'][$id];
     $values = array(
-        '_menu_item_url' => 'https://example.test/existing',
-        '_menu_item_description' => '',
-        '_menu_item_attr_title' => '',
-        '_menu_item_target' => '',
-        '_menu_item_xfn' => '',
-        '_menu_item_type' => 'custom',
-        '_menu_item_object' => 'custom',
-        '_menu_item_object_id' => 0,
-        '_menu_item_menu_item_parent' => 0,
+        '_menu_item_url' => $state['url'],
+        '_menu_item_description' => $state['description'],
+        '_menu_item_attr_title' => $state['attr_title'],
+        '_menu_item_target' => $state['target'],
+        '_menu_item_xfn' => $state['xfn'],
+        '_menu_item_type' => $state['type'],
+        '_menu_item_object' => $state['object'],
+        '_menu_item_object_id' => $state['object_id'],
+        '_menu_item_menu_item_parent' => $state['parent'],
     );
     return '' === $key ? $values : ($values[$key] ?? '');
 }
@@ -146,7 +160,25 @@ function wp_update_nav_menu_item($menu_id, $item_id, $args) {
         return $GLOBALS['menu_provider_item'];
     }
     $GLOBALS['menu_item_last_write'] = array($menu_id, $item_id, $args);
-    return 0 === $item_id ? 303 : 202;
+    $target_id = 0 === $item_id ? 303 : 202;
+    $state = $GLOBALS['menu_item_state'][$target_id] ?? array(
+        'title' => '', 'url' => '', 'description' => '', 'attr_title' => '',
+        'target' => '', 'xfn' => '', 'status' => 'publish', 'type' => 'custom',
+        'object' => 'custom', 'object_id' => 0, 'parent' => 0, 'position' => 0,
+    );
+    $mapping = array(
+        'menu-item-title' => 'title', 'menu-item-url' => 'url',
+        'menu-item-description' => 'description', 'menu-item-attr-title' => 'attr_title',
+        'menu-item-target' => 'target', 'menu-item-xfn' => 'xfn',
+        'menu-item-status' => 'status', 'menu-item-type' => 'type',
+        'menu-item-object' => 'object', 'menu-item-object-id' => 'object_id',
+        'menu-item-parent-id' => 'parent', 'menu-item-position' => 'position',
+    );
+    foreach ($mapping as $source => $target) {
+        if (array_key_exists($source, $args)) $state[$target] = $args[$source];
+    }
+    $GLOBALS['menu_item_state'][$target_id] = $state;
+    return $target_id;
 }
 
 $root = dirname(__DIR__);
