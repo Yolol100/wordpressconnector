@@ -265,6 +265,12 @@ trait SystemAdapterActions {
 		if ( 1 === (int) $user->ID ) {
 			throw new RuntimeException( 'Refusing to delete user ID 1.' );
 		}
+		$connected_administrator = class_exists( \\Webactueel\\WordPressConnector\\Security\\SitePairing::class )
+			? (int) \\Webactueel\\WordPressConnector\\Security\\SitePairing::pairedAdministratorId()
+			: 0;
+		if ( (int) $user->ID === (int) get_current_user_id() || ( $connected_administrator > 0 && (int) $user->ID === $connected_administrator ) ) {
+			throw new RuntimeException( 'Refusing to delete the current or Connector-paired administrator account.' );
+		}
 		$this->require_other_administrator( $user );
 		$reassign = null;
 		if ( isset( $payload['reassign'] ) ) {
