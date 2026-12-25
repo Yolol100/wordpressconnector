@@ -1,0 +1,1 @@
+{"version": 1, "site_url": "https://andrewbaeten.nl", "request_id": "fase8-rollback-20261225-retry2", "action": "connector.rollback", "dry_run": false, "confirm": true, "expected_fingerprint": "f50c3be4026d8d730e0a6947288468c344dde7ac7be2ed174cf76d60708c5b42", "payload": {"request_id": "fase8-css-patch-apply-20261225-retry"}}
