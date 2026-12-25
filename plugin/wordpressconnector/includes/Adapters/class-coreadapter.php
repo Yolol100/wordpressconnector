@@ -213,7 +213,7 @@ final class CoreAdapter {
 				'mutation'    => true,
 				'privileged'  => true,
 				'capability'  => 'edit_theme_options',
-				'description' => 'Delete a classic navigation menu.',
+				'description' => 'Delete a classic navigation menu after explicit item reassignment; supports rollback.',
 			)
 		);
 		$registry->register(
