@@ -258,7 +258,6 @@ trait PluginPackageAdapterActions {
 	 * @return array Staged path and sanitized source host.
 	 * @throws RuntimeException If the URL, response or staged package is unsafe.
 	 */
-	/* phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations -- A private bounded temporary ZIP is staged and removed within this one request. */
 	private function stage_package_url( string $url, array $context, string $folder ): array {
 		if ( Policy::publicRepositoryContext() || ! Policy::flag( 'WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS' ) ) {
 			throw new RuntimeException( 'Remote package URLs require private transport and WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS=1.' );
@@ -301,11 +300,9 @@ trait PluginPackageAdapterActions {
 				|| false === $size || $size < 22 || $size > $max_bytes ) {
 				throw new RuntimeException( 'Remote package is empty or exceeds the 20 MiB download limit.' );
 			}
-			$handle = fopen( $temp, 'rb' );
-			$magic = false !== $handle ? fread( $handle, 4 ) : false;
-			if ( is_resource( $handle ) ) {
-				fclose( $handle );
-			}
+			$download = $this->package_filesystem()->get_contents( $temp );
+			$magic    = is_string( $download ) ? substr( $download, 0, 4 ) : false;
+			unset( $download );
 			if ( ! is_string( $magic ) || 0 !== strpos( $magic, "PK\x03\x04" ) ) {
 				throw new RuntimeException( 'Remote package does not have a ZIP file signature.' );
 			}
@@ -316,7 +313,7 @@ trait PluginPackageAdapterActions {
 			$name = 'url-' . bin2hex( random_bytes( 12 ) ) . '.zip';
 			$staged = trailingslashit( $directory ) . $name;
 			$staged = Policy::assertLocalAssetPath( $staged, $asset_root );
-			if ( ! copy( $temp, $staged ) || ! chmod( $staged, 0600 ) ) {
+			if ( ! $this->package_filesystem()->copy( $temp, $staged, false, 0600 ) || ! $this->package_filesystem()->chmod( $staged, 0600 ) ) {
 				throw new RuntimeException( 'Downloaded package could not be staged with private file permissions.' );
 			}
 			return array(
@@ -326,17 +323,29 @@ trait PluginPackageAdapterActions {
 			);
 		} catch ( \Throwable $error ) {
 			if ( '' !== $staged && is_file( $staged ) ) {
-				unlink( $staged );
+				$this->package_filesystem()->delete( $staged, false, 'f' );
 			}
 			throw $error;
 		} finally {
 			if ( is_file( $temp ) ) {
-				unlink( $temp );
+				$this->package_filesystem()->delete( $temp, false, 'f' );
 			}
 		}
 	}
 
-	/* phpcs:enable WordPress.WP.AlternativeFunctions.file_system_operations */
+
+	/**
+	 * Get WordPress' direct filesystem adapter for private temporary ZIP files.
+	 *
+	 * @return \\WP_Filesystem_Direct Direct filesystem adapter.
+	 */
+	private function package_filesystem(): \\WP_Filesystem_Direct {
+		if ( ! class_exists( '\\WP_Filesystem_Direct' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+		}
+		return new \\WP_Filesystem_Direct( null );
+	}
 
 	/**
 	 * Process the install package operation in the PluginPackage adapter.
