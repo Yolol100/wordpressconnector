@@ -656,7 +656,7 @@ $GLOBALS['managed_menu_capability'] = true;
 $providerCases = array(
     array('menuCreate', array('name' => 'New'), 'create', 'WordPress menu creation failed.', array(new WP_Error(), false, 0, -1, '404')),
     array('menuUpdate', array('id' => 101, 'name' => 'New'), 'update', 'WordPress menu update failed.', array(new WP_Error(), false, 0, 999, '101')),
-    array('menuDelete', array('id' => 101), 'delete', 'WordPress menu deletion failed.', array(new WP_Error(), false, null, 1)),
+    array('menuDelete', array('id' => 101), 'delete', 'Term deletion failed; previous object assignments were restored.', array(new WP_Error(), false, null, 1)),
     array('menuItemUpsert', array('menu_id' => 101, 'item_id' => 202), 'item', 'WordPress menu item update failed.', array(new WP_Error(), false, 0, 999, '202')),
     array('menuItemUpsert', array('menu_id' => 101), 'item', 'WordPress menu item update failed.', array(new WP_Error(), false, 0, -1, '303')),
 );
