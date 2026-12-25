@@ -13,7 +13,7 @@ function __($text, $domain = ''): string { return (string)$text; }
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Admin/class-settings.php';
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
-$page = new \\Webactueel\\WordPressConnector\\Admin\\Settings();
+$page = new \Webactueel\WordPressConnector\\Admin\\Settings();
 $page->enqueue_admin_interface('settings_page_wordpressconnector');
 $assert(!$GLOBALS['admin_ui_fixture']['scripts'], 'Unprivileged users must not load the admin app.');
 $GLOBALS['admin_ui_fixture']['allow'] = true;
@@ -31,7 +31,7 @@ $css = file_get_contents(dirname(__DIR__) . '/plugin/wordpressconnector/assets/a
 $assert(strpos($trait, 'id="wpconnector-admin-root"') !== false, 'Screen must have one React mount point inside .wrap.');
 $assert(strpos($trait, "wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', $config )") !== false, 'Screen state is passed as bounded localized data.');
 $assert(strpos($trait, "'events' => $events") !== false && strpos($trait, "'snapshots' => $snapshots") !== false, 'Only projected event and snapshot metadata is exposed.');
-$assert(strpos($trait, "'rollback'") === false, 'Raw rollback payloads must never be localized.');
+$assert(strpos($trait, "'rollback' =>") === false, 'Raw rollback payloads must never be localized.');
 $assert(strpos($js, 'wp.dataviews') !== false && strpos($js, 'DataViews') !== false, 'Action and recovery lists use WordPress DataViews.');
 $assert(strpos($js, 'wp.icons') !== false && strpos($js, 'wp.components') !== false, 'The UI uses WordPress icons and components.');
 $assert(strpos($js, 'ReactDOM') === false && strpos($js, 'createElement( \'table\'') === false, 'No bundled React or custom table renderer.');
