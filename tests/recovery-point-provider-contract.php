@@ -21,6 +21,8 @@ foreach (array(
     'wpconnector_recovery_point_issue',
     'wpconnector_recovery_point_verify',
     'wpconnector_recovery_point_restore',
+    'wpconnector_recovery_storage_is_private',
+    'cleanup_expired',
 ) as $needle) {
     $assert(strpos($provider, $needle) !== false, 'Recovery provider boundary missing: ' . $needle);
 }
