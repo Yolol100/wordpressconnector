@@ -271,7 +271,7 @@ $contains($identity, '\'_rollback\'            => array(', 'Site identity previe
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
 $contains($settings, 'OutboundManagementAuthorization::connection_selection( $this->registry )', 'Owner consent UI must derive the bounded owner selection from the live registry.');
 $contains($settings, "echo '<div class=\"wrap wpconnector-admin\"><div id=\"wpconnector-admin-root\"></div></div>'", 'Admin settings must render the single React-owned mount point.');
-$contains($settings, "wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', $config )", 'Admin settings must localize the native WordPress UI state.');
+$contains($settings, "wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', \$config )", 'Admin settings must localize the native WordPress UI state.');
 $contains($settings, "'wpconnector-admin-ui'", 'The native admin interface must enqueue its WordPress UI asset.');
 $contains($policy, 'MANAGEMENT_EXECUTION_DOMAINS', 'Domain-scoped action policy is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SENSITIVE_SCOPE', 'Sensitive action scope is missing.');
