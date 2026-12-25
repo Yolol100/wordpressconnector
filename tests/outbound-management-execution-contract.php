@@ -290,8 +290,8 @@ $contains($oauth, 'managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXEC
 $contains($schema, 'outbound_management_execution_read_retire', 'Read-grant revocation does not retire queued execution jobs.');
 $contains($schema, 'outbound_management_execution_write_retire', 'Write-grant revocation does not retire queued execution jobs.');
 
-$contains($settings, "'ownerIntent' => ! empty( $owner_selection )", 'Owner consent state must be localized from the live eligible registry.');
-$contains($settings, "'ownerNonce' => ! empty( $owner_selection['fingerprint'] )", 'Owner consent must remain bound to the exact registry fingerprint.');
+$contains($settings, "'ownerIntent' => ! empty( \$owner_selection )", 'Owner consent state must be localized from the live eligible registry.');
+$contains($settings, "'ownerNonce' => ! empty( \$owner_selection['fingerprint'] )", 'Owner consent must remain bound to the exact registry fingerprint.');
 $contains($adminUi, "value: config.ownerIntent ? 'connect_management' : 'connect'", 'React UI must expose one explicit owner-consent action.');
 $contains($adminUi, "value: 'disconnect'", 'React UI must preserve the existing revocation action.');
 $contains($adminUi, 'config.outbound', 'React UI must use the outbound connection state.');
