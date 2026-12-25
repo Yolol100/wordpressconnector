@@ -21,6 +21,7 @@ $GLOBALS['term_creates'] = 0;
 $GLOBALS['term_insert_args'] = null;
 $GLOBALS['term_update_args'] = null;
 function sanitize_key($v): string { return strtolower((string) $v); }
+function wp_json_encode($value, $flags = 0, $depth = 512) { return json_encode($value, $flags, $depth); }
 function current_user_can($capability, ...$args): bool { return true; }
 function taxonomy_exists($taxonomy): bool { return 'category' === $taxonomy; }
 function sanitize_text_field($v): string { return (string) $v; }
