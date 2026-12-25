@@ -513,6 +513,9 @@ final class RecoveryPointProvider {
 			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
 			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
 		}
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
+			throw new RuntimeException( 'WordPress direct filesystem adapter is unavailable.' );
+		}
 		return new \WP_Filesystem_Direct( null );
 	}
 
