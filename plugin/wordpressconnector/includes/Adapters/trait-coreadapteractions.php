@@ -369,6 +369,221 @@ trait CoreAdapterActions {
 		return array( 'revisions' => $items );
 	}
 
+
+	/**
+	 * Prune older post revisions while retaining a complete local restore package.
+	 *
+	 * @param array $payload Post ID and retention count.
+	 * @param array $context Execution context.
+	 * @return array Pruning plan and recovery package.
+	 * @throws RuntimeException If revisions cannot be snapshotted or removed safely.
+	 */
+	public function post_revisions_prune( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'post_id', 'keep' ) ) ) {
+			throw new RuntimeException( 'post.revisions_prune accepts only post_id and keep.' );
+		}
+		try {
+			$post_id = Input::positive_id( $payload['post_id'] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Post ID is invalid.' );
+		}
+		$keep = isset( $payload['keep'] ) && is_int( $payload['keep'] ) ? $payload['keep'] : 0;
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \\WP_Post || 'revision' === $post->post_type || ! current_user_can( 'edit_post', $post_id )
+			|| ! post_type_supports( $post->post_type, 'revisions' ) || $keep < 1 || $keep > 100 ) {
+			throw new RuntimeException( 'Post is not revision-enabled, not editable or keep must be between 1 and 100.' );
+		}
+		$revisions = array_values( wp_get_post_revisions( $post_id ) );
+		usort( $revisions, static function ( \\WP_Post $left, \\WP_Post $right ): int {
+			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
+			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
+		} );
+		$snapshots = array_map( array( $this, 'post_revision_snapshot' ), $revisions );
+		$prune = array_slice( $snapshots, $keep );
+		$retained = array_slice( $snapshots, 0, $keep );
+		if ( strlen( (string) wp_json_encode( $prune ) ) > 5242880 ) {
+			throw new RuntimeException( 'Revision recovery package exceeds the 5 MiB safety limit.' );
+		}
+		$before_hash = Fingerprint::make( $snapshots );
+		$after_hash = Fingerprint::make( $retained );
+		$result = array(
+			'post_id' => $post_id,
+			'keep' => $keep,
+			'before_count' => count( $snapshots ),
+			'prune_count' => count( $prune ),
+			'after_count' => count( $retained ),
+			'_current_fingerprint' => $before_hash,
+		);
+		if ( ! $prune ) {
+			$result['pruned'] = 0;
+			$result['readback_verified'] = true;
+			return $result;
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			$result['would_prune_revision_ids'] = array_map( 'intval', array_column( $prune, 'ID' ) );
+			return $result;
+		}
+		$deleted = array();
+		try {
+			foreach ( $prune as $snapshot ) {
+				$revision_id = (int) $snapshot['ID'];
+				if ( ! wp_delete_post_revision( $revision_id ) || wp_get_post_revision( $revision_id ) ) {
+					throw new RuntimeException( 'A selected revision could not be deleted and verified.' );
+				}
+				$deleted[] = $snapshot;
+			}
+		} catch ( \\Throwable $error ) {
+			$this->restore_revision_snapshots( $post_id, $deleted );
+			throw new RuntimeException( 'Revision pruning failed; previously deleted revisions were restored where possible. ' . $error->getMessage() );
+		}
+		$observed = array_values( wp_get_post_revisions( $post_id ) );
+		usort( $observed, static function ( \\WP_Post $left, \\WP_Post $right ): int {
+			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
+			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
+		} );
+		$observed_snapshots = array_map( array( $this, 'post_revision_snapshot' ), $observed );
+		if ( Fingerprint::make( $observed_snapshots ) !== $after_hash ) {
+			$this->restore_revision_snapshots( $post_id, $deleted );
+			throw new RuntimeException( 'Revision pruning readback differed from the retained revision set; recovery was attempted.' );
+		}
+		$result['pruned'] = count( $deleted );
+		$result['readback_verified'] = true;
+		$result['_rollback'] = array(
+			'action' => 'post.revisions_restore',
+			'payload' => array(
+				'post_id' => $post_id,
+				'revisions' => $deleted,
+				'expected_after_fingerprint' => $after_hash,
+			),
+		);
+		return $result;
+	}
+
+	/**
+	 * Restore a verified revision before-image through Connector rollback.
+	 *
+	 * @param array $payload Post ID and saved revision records.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException If the current revision set changed or restoration fails.
+	 */
+	public function post_revisions_restore( array $payload, array $context ): array {
+		if ( empty( $context['rollback_mode'] )
+			|| array_diff( array_keys( $payload ), array( 'post_id', 'revisions', 'expected_after_fingerprint' ) )
+			|| ! is_array( $payload['revisions'] ?? null ) || count( $payload['revisions'] ) > 100 ) {
+			throw new RuntimeException( 'post.revisions_restore is available only through a bounded Connector rollback.' );
+		}
+		$post_id = Input::positive_id( $payload['post_id'] ?? null );
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \\WP_Post || ! current_user_can( 'edit_post', $post_id ) ) {
+			throw new RuntimeException( 'Revision parent post is missing or not editable.' );
+		}
+		$current = array_values( wp_get_post_revisions( $post_id ) );
+		usort( $current, static function ( \\WP_Post $left, \\WP_Post $right ): int {
+			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
+			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
+		} );
+		$current_snapshots = array_map( array( $this, 'post_revision_snapshot' ), $current );
+		$expected = $payload['expected_after_fingerprint'] ?? null;
+		if ( ! is_string( $expected ) || ! hash_equals( Fingerprint::make( $current_snapshots ), $expected )
+			|| strlen( (string) wp_json_encode( $payload['revisions'] ) ) > 5242880 ) {
+			throw new RuntimeException( 'Current revision set or stored recovery package changed; restore refused.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => count( $payload['revisions'] ), 'readback_verified' => false );
+		}
+		$restored = $this->restore_revision_snapshots( $post_id, $payload['revisions'] );
+		return array( 'restored' => count( $restored ), 'revision_ids' => $restored, 'readback_verified' => true );
+	}
+
+	/**
+	 * Capture one revision and its registered revision metadata.
+	 *
+	 * @param \\WP_Post $revision Revision object.
+	 * @return array Revision snapshot.
+	 * @throws RuntimeException If the revision does not belong to a real parent post.
+	 */
+	private function post_revision_snapshot( \\WP_Post $revision ): array {
+		if ( 'revision' !== $revision->post_type || (int) $revision->post_parent <= 0 ) {
+			throw new RuntimeException( 'Revision snapshot target is invalid.' );
+		}
+		$fields = array(
+			'post_author', 'post_date', 'post_date_gmt', 'post_content', 'post_title',
+			'post_excerpt', 'post_status', 'post_name', 'post_modified', 'post_modified_gmt',
+			'post_parent', 'guid', 'menu_order', 'post_type', 'post_mime_type',
+			'comment_status', 'ping_status', 'post_password', 'to_ping', 'pinged', 'post_content_filtered',
+		);
+		$post = array( 'ID' => (int) $revision->ID );
+		foreach ( $fields as $field ) {
+			$post[ $field ] = $revision->{$field};
+		}
+		$parent = get_post( (int) $revision->post_parent );
+		$meta = array();
+		if ( $parent instanceof \\WP_Post && function_exists( 'wp_post_revision_meta_keys' ) ) {
+			foreach ( wp_post_revision_meta_keys( $parent->post_type ) as $key ) {
+				$values = get_post_meta( (int) $revision->ID, $key, false );
+				if ( $values ) {
+					$meta[ $key ] = $values;
+				}
+			}
+		}
+		return array( 'post' => $post, 'meta' => $meta );
+	}
+
+	/**
+	 * Recreate saved revision posts and their registered revision metadata.
+	 *
+	 * @param int   $post_id Parent post ID.
+	 * @param array $snapshots Saved revision records.
+	 * @return array Restored revision IDs.
+	 * @throws RuntimeException If a revision cannot be recreated and verified.
+	 */
+	private function restore_revision_snapshots( int $post_id, array $snapshots ): array {
+		$created = array();
+		try {
+			foreach ( $snapshots as $snapshot ) {
+				$post = isset( $snapshot['post'] ) && is_array( $snapshot['post'] ) ? $snapshot['post'] : array();
+				$meta = isset( $snapshot['meta'] ) && is_array( $snapshot['meta'] ) ? $snapshot['meta'] : array();
+				if ( (int) ( $post['post_parent'] ?? 0 ) !== $post_id || 'revision' !== ( $post['post_type'] ?? null ) ) {
+					throw new RuntimeException( 'Stored revision does not match the expected parent post.' );
+				}
+				unset( $post['ID'] );
+				$post['post_parent'] = $post_id;
+				$new_id = wp_insert_post( $post, true );
+				if ( is_wp_error( $new_id ) || ! is_int( $new_id ) || $new_id <= 0 ) {
+					throw new RuntimeException( 'WordPress could not recreate a deleted revision.' );
+				}
+				$created[] = $new_id;
+				foreach ( $meta as $key => $values ) {
+					if ( ! is_string( $key ) || ! is_array( $values ) ) {
+						throw new RuntimeException( 'Stored revision metadata is malformed.' );
+					}
+					delete_post_meta( $new_id, $key );
+					foreach ( $values as $value ) {
+						add_post_meta( $new_id, $key, $value );
+					}
+				}
+				$readback = wp_get_post_revision( $new_id );
+				if ( ! $readback instanceof \\WP_Post ) {
+					throw new RuntimeException( 'Restored revision could not be read back.' );
+				}
+				$observed = $this->post_revision_snapshot( $readback );
+				$expected_post = $snapshot['post'];
+				unset( $expected_post['ID'] );
+				unset( $observed['post']['ID'] );
+				if ( $observed['post'] !== $expected_post || $observed['meta'] !== $meta ) {
+					throw new RuntimeException( 'Restored revision content or metadata failed readback.' );
+				}
+			}
+		} catch ( \\Throwable $error ) {
+			foreach ( $created as $revision_id ) {
+				wp_delete_post_revision( $revision_id );
+			}
+			throw new RuntimeException( 'Revision restore failed; partially recreated revisions were removed. ' . $error->getMessage() );
+		}
+		return $created;
+	}
+
 	/**
 	 * Handle the post restore revision connector action.
 	 *
