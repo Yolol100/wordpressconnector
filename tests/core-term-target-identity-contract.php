@@ -201,9 +201,9 @@ $cases = array(
     array('termList', new WP_Error(), 'WordPress term listing failed.'),
     array('termCreate', new WP_Error(), 'WordPress term creation failed.'),
     array('termUpdate', new WP_Error(), 'WordPress term update failed.'),
-    array('termDelete', new WP_Error(), 'Term delete failed.'),
-    array('termDelete', false, 'Term delete failed.'),
-    array('termDelete', 0, 'Default taxonomy term cannot be deleted.'),
+    array('termDelete', new WP_Error(), 'Term deletion failed; previous object assignments were restored.'),
+    array('termDelete', false, 'Term deletion failed; previous object assignments were restored.'),
+    array('termDelete', 0, 'Term deletion failed; previous object assignments were restored.'),
 );
 foreach ($cases as $case) {
     list($method, $providerResult, $expected) = $case;
