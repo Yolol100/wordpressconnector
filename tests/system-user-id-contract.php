@@ -46,7 +46,8 @@ function get_user_by($field, $id) {
     if (99 === $id) { return $GLOBALS['user_fixture']; }
     return 77 === $id ? $GLOBALS['other_admin_fixture'] : false;
 }
-function get_current_user_id(): int { return 99; }
+// The target fixture user is not the authenticated operator; current-user deletion is a separate protected boundary.
+function get_current_user_id(): int { return 55; }
 function current_user_can($capability, $id = null): bool { return true; }
 function user_can($user, $capability): bool { return true === ($user->allcaps[$capability] ?? false); }
 function get_current_blog_id(): int { return 42; }
