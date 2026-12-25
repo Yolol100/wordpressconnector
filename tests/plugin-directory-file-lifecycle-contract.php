@@ -139,7 +139,9 @@ function delete_plugins($files) {
 $GLOBALS['wpconn_offer_version'] = '1.1.0';
 $GLOBALS['wpconn_offer_after_refresh'] = null;
 $GLOBALS['wpconn_plugin_upgrade_calls'] = 0;
+$GLOBALS['wpconn_update_plugins_calls'] = 0;
 function wp_update_plugins(): void {
+    ++$GLOBALS['wpconn_update_plugins_calls'];
     if (null !== $GLOBALS['wpconn_offer_after_refresh']) {
         $GLOBALS['wpconn_offer_version'] = $GLOBALS['wpconn_offer_after_refresh'];
         $GLOBALS['wpconn_offer_after_refresh'] = null;
@@ -250,12 +252,11 @@ if (!isset(get_plugins()['hello-dolly/hello.php'])) throw new LogicException('Fa
 $GLOBALS['wpconn_install_result'] = new WP_Error();
 $providerFailure(static function() use($system) { $system->pluginInstall(array('slug'=>'new-plugin'), array('dry_run'=>false)); }, 'WordPress plugin installation failed; check filesystem permissions or existing destination.');
 unset($GLOBALS['wpconn_install_result']);
-foreach (array(new WP_Error(), null, 0, 'true', array()) as $badResult) {
-    $GLOBALS['wpconn_upgrade_result'] = $badResult;
-    $providerFailure(static function() use($system) { $system->pluginUpdate(array('file'=>'sample/sample.php'), array('dry_run'=>false)); }, 'Plugin update failed or no update is available.');
-    if ('1.0.0' !== get_plugins()['sample/sample.php']['Version']) throw new LogicException('Failed upgrade changed state.');
+$providerFailure(static function() use($system) { $system->pluginUpdate(array('file'=>'sample/sample.php'), array('dry_run'=>false)); }, 'Recovery point reference is malformed.');
+if (0 !== $GLOBALS['wpconn_update_plugins_calls'] || 0 !== $GLOBALS['wpconn_plugin_upgrade_calls']
+    || '1.0.0' !== get_plugins()['sample/sample.php']['Version']) {
+    throw new LogicException('Plugin update reached the WordPress updater without a verified recovery point.');
 }
-unset($GLOBALS['wpconn_upgrade_result']);
 
 $hook_effects_before = $GLOBALS['wpconn_lifecycle_hook_effects'];
 $activate = $system->pluginActivate(array('file'=>'hello-dolly/hello.php'),array('dry_run'=>false));
