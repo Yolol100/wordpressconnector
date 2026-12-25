@@ -196,9 +196,9 @@ foreach ($badReassign as $id) {
 foreach (array(77, '77', '00077', 0, '0', '0000') as $id) {
     $expected = in_array($id, array(0, '0', '0000'), true) ? 0 : 77;
     $preview = $adapter->userDelete(
-        array('id' => '00099', 'reassign' => $id), array('dry_run' => true)
+        array('id' => '00077', 'reassign' => $id), array('dry_run' => true)
     );
-    if (($preview['before']['id'] ?? null) !== 99
+    if (($preview['before']['id'] ?? null) !== 77
         || ($preview['reassign'] ?? null) !== $expected) {
         throw new RuntimeException('Valid reassignment preview changed.');
     }
