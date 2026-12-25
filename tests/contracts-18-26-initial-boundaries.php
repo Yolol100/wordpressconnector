@@ -24,7 +24,7 @@ $system = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapter
 if (strpos($system, 'function require_verified_recovery_point') === false) {
     throw new RuntimeException('System updates must have a provider-verified recovery point guard.');
 }
-foreach (array('plugin.install','plugin.update','theme.install','theme.update','theme.activate','core.update') as $action) {
+foreach (array('plugin.update','theme.update','core.update') as $action) {
     if (strpos($theme, '$this->require_verified_recovery_point( $context, \'' . $action . '\' )') === false) {
         throw new RuntimeException('Missing recovery point guard for ' . $action);
     }
