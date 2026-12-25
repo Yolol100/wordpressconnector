@@ -331,7 +331,7 @@ foreach ($bad_ids as $badId) {
 // A zero item ID creates an item; zero-related fields and valid zero-padded
 // IDs must remain available for legacy clients.
 $emptyPreview = $adapter->menuItemUpsert(
-    array('menu_id' => '000101', 'item_id' => '000', 'title' => 'New link',
+    array('menu_id' => '000101', 'item_id' => '000', 'title' => 'New link', 'url' => 'https://example.test',
         'object_id' => '000', 'parent' => 0, 'position' => '000'),
     array('dry_run' => true)
 );
@@ -344,7 +344,7 @@ if (($emptyPreview['would_upsert']['menu_id'] ?? null) !== 101
     throw new RuntimeException('Valid zero/default menu item preview changed.');
 }
 $created = $adapter->menuItemUpsert(
-    array('menu_id' => 101, 'title' => 'New link', 'object_id' => 0,
+    array('menu_id' => 101, 'title' => 'New link', 'url' => 'https://example.test', 'object_id' => 0,
         'parent' => '0', 'position' => 0),
     array('dry_run' => false)
 );
