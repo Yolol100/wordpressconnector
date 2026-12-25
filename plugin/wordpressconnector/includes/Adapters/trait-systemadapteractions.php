@@ -663,7 +663,7 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function plugin_update( array $payload, array $context ): array {
-		$expected_target = $this->expected_update_version( $payload, array( 'file', 'expected_target_version' ) );
+		$expected_target = $this->expected_update_version( $payload, array( 'file', 'expected_target_version', 'recovery_point_id', 'recovery_point_signature' ) );
 		$file            = $this->plugin_file( $payload );
 		if ( 'wordpressconnector/wordpressconnector.php' === $file ) {
 			throw new RuntimeException( 'Update WordPress Connector through connector.update.apply or the verified native Plugins updater.' );
@@ -899,7 +899,7 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function theme_update( array $payload, array $context ): array {
-		$expected_target = $this->expected_update_version( $payload, array( 'stylesheet', 'expected_target_version' ) );
+		$expected_target = $this->expected_update_version( $payload, array( 'stylesheet', 'expected_target_version', 'recovery_point_id', 'recovery_point_signature' ) );
 		$stylesheet      = isset( $payload['stylesheet'] ) ? sanitize_text_field( (string) $payload['stylesheet'] ) : '';
 		$theme           = wp_get_theme( $stylesheet );
 		if ( ! $theme->exists() ) {
@@ -1041,6 +1041,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function core_update( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'recovery_point_id', 'recovery_point_signature' ) ) ) {
+			throw new RuntimeException( 'core.update accepts only a verified recovery point reference.' );
+		}
 		global $wp_version;
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
