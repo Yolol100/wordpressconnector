@@ -8,8 +8,23 @@ This document records the generic ChatGPT -> GitHub -> WordPress Connector contr
 - `WPCONNECTOR_ALLOW_WRITES=1` plus `confirm:true` is required for non-dry-run mutations.
 - `WPCONNECTOR_ALLOW_SENSITIVE=1` is additionally required where an adapter explicitly handles sensitive records/settings.
 - `WPCONNECTOR_ALLOW_SYSTEM_UPDATES=1` remains required for plugin/theme/core install, update and delete actions.
+- `WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS=1` is an additional explicit opt-in for private HTTPS ZIP URL downloads; it is off by default and public GitHub requests cannot use it.
 - `WPCONNECTOR_ALLOW_FILESYSTEM_WRITES=1` is separately required for real `filesystem.write_text`, `filesystem.create_text` and `filesystem.delete_text` operations.
 - Secrets, arbitrary plugin-setting code execution and unrestricted filesystem access are not exposed.
+
+
+## Recovery point provider
+
+The Connector exposes `recovery.issue` and `recovery.restore`. For plugin and theme updates the built-in provider creates a protected copy under `wp-content/wpconnector-recovery`, hashes every file, signs the target-bound record with the site's WordPress auth salt, and verifies the copy again before allowing the update. Restore verifies the same content fingerprint before returning the original directory.
+
+The storage directory is protected with Apache/IIS deny rules. On Nginx or another host where those files are not enforced, the host must explicitly return `true` from the `wpconnector_recovery_storage_is_private` filter after configuring an equivalent deny rule. The provider fails closed if privacy cannot be established. Recovery records expire after seven days.
+
+**WordPress Core update decision (Andrew, 2026-12-25 23:53):** `core.update` runs the native WordPress Core upgrader directly. It does not issue, require, verify or restore a recovery point; it does not create a Connector file/database backup and it does not call a host backup provider. No recovery-provider filter is needed or supported for Core updates. The action remains behind the normal system-update gate, an explicit dry-run, `confirm=true`, an exact `expected_fingerprint`, and the durable action log. It is explicitly non-rollbackable.
+
+The built-in recovery provider is limited to plugin and theme directory updates. Their signed, target-bound recovery points remain required and unchanged.
+
+For plugin/theme updates, issue a point first with `recovery.issue` using the exact action, type and target. Pass the returned `id` as `recovery_point_id` and its `signature` as `recovery_point_signature` in the confirmed update payload. The update handler verifies the signature, expiry, provider and exact target immediately before invoking the WordPress updater. A caller-supplied `recovery_point_verified` flag is never trusted.
+
 
 ## Durable mutation and OIDC replay safety
 

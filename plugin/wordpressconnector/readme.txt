@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.20.48
+Stable tag: 1.21.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -12,8 +12,8 @@ Zero-config controlled WordPress automation bridge over authenticated HTTPS REST
 
 == Description ==
 
-WordPress Connector provides authenticated HTTPS REST, native MCP and optional WP-CLI access to administrator-approved WordPress operations. Supported integrations include Elementor, WooCommerce and SEO tools. Actions use scoped authorization and guarded execution; external hosting backups and a verified full-site restore remain separate requirements for production updates.
-Security: HTTPS and administrator permission checks are required for privileged actions. Confirmed writes use guarded authorization and fingerprint checks; provider-hosted full-site backup and restore must be validated separately before production upgrades. This plugin does not expose a general shell or SQL endpoint.
+WordPress Connector provides authenticated HTTPS REST, native MCP and optional WP-CLI access to administrator-approved WordPress operations. Supported integrations include Elementor, WooCommerce and SEO tools. Actions use scoped authorization and guarded execution. WordPress Core updates run through the native Core upgrader without a Connector recovery point or backup-provider prerequisite; plugin and theme updates retain their target-bound recovery-point requirements.
+Security: HTTPS and administrator permission checks are required for privileged actions. Confirmed writes use guarded authorization and fingerprint checks; the action log records Core updates as non-rollbackable. External full-site backups remain an independent site-owner safety measure, not a precondition for `core.update`. This plugin does not expose a general shell or SQL endpoint.
 
 For full historic release notes and security boundaries, see https://github.com/Yolol100/wordpressconnector/blob/main/docs/connector-release-history.md.
 
@@ -30,6 +30,10 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.21.0 =
+* Add bounded WordPress administration inspections and guarded settings updates with rollback snapshots.
+
 
 = 1.20.44 =
 * Use the exact reviewed private GitHub Control Plane workflow revision for OIDC authentication. No changes to site permissions.

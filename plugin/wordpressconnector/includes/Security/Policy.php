@@ -44,6 +44,20 @@ final class Policy {
 		'gutenberg.replace'                => 'gutenberg.replace',
 		'site_editor.template.update'      => 'site_editor.template.restore',
 		'site_editor.global_styles.update' => 'site_editor.global_styles.restore',
+		'settings.update'                => 'settings.restore',
+		'widget.update'                  => 'widget.update',
+		'menu.item_delete'               => 'menu.item_restore',
+		'menu.delete'                    => 'menu.delete_restore',
+		'menu.item_upsert'               => 'menu.item_upsert',
+		'post.revisions_prune'          => 'post.revisions_restore',
+		'term.delete'                    => 'term.delete_restore',
+		'widget.instance'                => 'widget.instance',
+		'comment.moderate'               => 'comment.update',
+		'shop.order_update'              => 'shop.order_update',
+		'shop.coupon'                    => 'shop.coupon',
+		'plugin.update'                  => 'recovery.restore',
+		'theme.update'                   => 'recovery.restore',
+
 	);
 
 	use PolicyMethods {
@@ -94,6 +108,7 @@ final class Policy {
 	private const PUBLIC_REPOSITORY_ACTIONS = array(
 		'post.list',
 		'post.get',
+		'core.inspect',
 		'post.update',
 		'post.literal_replace',
 		'plugin.audit.inspect',
@@ -283,6 +298,21 @@ final class Policy {
 			throw new RuntimeException( 'Asset path escapes the allowed asset root.' );
 		}
 		return $real;
+	}
+
+
+	/**
+	 * Return the exact recovery action for a central managed write.
+	 *
+	 * @param string $action Source action.
+	 * @param array  $payload Source payload.
+	 * @return string|null Required recovery action.
+	 */
+	public static function management_restore_action( string $action, array $payload = array() ): ?string {
+		if ( 'menu.item_upsert' === $action ) {
+			return (int) ( $payload['item_id'] ?? 0 ) > 0 ? 'menu.item_upsert' : 'menu.item_delete';
+		}
+		return self::MANAGEMENT_RESTORE_ACTIONS[ $action ] ?? null;
 	}
 
 	/**

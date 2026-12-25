@@ -109,6 +109,8 @@ final class CoreAdapter {
 			)
 		);
 		$registry->register( 'post.revisions', array( $this, 'post_revisions' ), array( 'description' => 'List WordPress revisions for a post.' ) );
+		$registry->register( 'post.revisions_prune', array( $this, 'post_revisions_prune' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_posts', 'description' => 'Prune older WordPress revisions while storing a verified restore package.' ) );
+		$registry->register( 'post.revisions_restore', array( $this, 'post_revisions_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_posts', 'description' => 'Restore pruned WordPress revisions through Connector rollback.' ) );
 		$registry->register(
 			'post.restore_revision',
 			array( $this, 'post_restore_revision' ),
@@ -172,6 +174,7 @@ final class CoreAdapter {
 				'description' => 'Delete a taxonomy term.',
 			)
 		);
+		$registry->register( 'term.delete_restore', array( $this, 'term_delete_restore' ), array( 'mutation' => true, 'privileged' => true, 'description' => 'Restore a deleted taxonomy term and its original object assignments through Connector rollback.' ) );
 		$registry->register(
 			'term.assign',
 			array( $this, 'term_assign' ),
@@ -188,6 +191,8 @@ final class CoreAdapter {
 			array( $this, 'menu_create' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
 				'description' => 'Create a classic navigation menu.',
 			)
 		);
@@ -196,6 +201,8 @@ final class CoreAdapter {
 			array( $this, 'menu_update' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
 				'description' => 'Rename a classic navigation menu.',
 			)
 		);
@@ -205,7 +212,8 @@ final class CoreAdapter {
 			array(
 				'mutation'    => true,
 				'privileged'  => true,
-				'description' => 'Delete a classic navigation menu.',
+				'capability'  => 'edit_theme_options',
+				'description' => 'Delete a classic navigation menu after explicit item reassignment; supports rollback.',
 			)
 		);
 		$registry->register(
@@ -213,14 +221,22 @@ final class CoreAdapter {
 			array( $this, 'menu_item_upsert' ),
 			array(
 				'mutation'    => true,
-				'description' => 'Create or update a classic navigation menu item.',
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
+				'description' => 'Create, update or reorder a classic navigation menu item with rollback.',
 			)
 		);
+		$registry->register( 'menu.item_delete', array( $this, 'menu_item_delete' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Move one exact menu item to Trash with a verified restore action.' ) );
+		$registry->register( 'menu.delete_restore', array( $this, 'menu_delete_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Restore a deleted classic menu and its object assignments through Connector rollback.' ) );
+		$registry->register( 'menu.item_restore', array( $this, 'menu_item_restore' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Restore one menu item only through Connector rollback.' ) );
+
 		$registry->register(
 			'menu.location_set',
 			array( $this, 'menu_location_set' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
 				'description' => 'Assign a classic menu to a theme location.',
 			)
 		);
@@ -341,6 +357,373 @@ final class CoreAdapter {
 				'sensitive'   => true,
 				'description' => 'Trash a comment.',
 			)
+		);
+		// Contract 22-24 canonical inspection/moderation names reuse Core handlers.
+		$registry->register( 'menu.inspect', array( $this, 'menu_inspect' ), array( 'description' => 'Inspect classic menus, their items and registered locations.' ) );
+		$registry->register( 'comment.inspect', array( $this, 'comment_list' ), array( 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Inspect comments.' ) );
+		$registry->register( 'comment.moderate', array( $this, 'comment_moderate' ), array( 'mutation' => true, 'privileged' => true, 'sensitive' => true, 'capability' => 'moderate_comments', 'description' => 'Approve, reject, mark as spam or trash a comment.' ) );
+		$registry->register( 'term.inspect', array( $this, 'term_list' ), array( 'description' => 'Inspect terms in registered taxonomies.' ) );
+
+	}
+
+
+	/**
+	 * Moderate a comment using WordPress' native status field.
+	 *
+	 * @param array $payload Comment ID and moderation decision.
+	 * @param array $context Execution context.
+	 * @return array Moderation result.
+	 * @throws \RuntimeException If validation or the requested operation fails.
+	 */
+	public function comment_moderate( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'id', 'status' ) ) || ! is_string( $payload['status'] ?? null ) ) {
+			throw new RuntimeException( 'comment.moderate requires id and status.' );
+		}
+		$statuses = array(
+			'approve' => '1',
+			'reject'  => '0',
+			'spam'    => 'spam',
+			'delete'  => 'trash',
+		);
+		$decision = $payload['status'];
+		if ( ! isset( $statuses[ $decision ] ) ) {
+			throw new RuntimeException( 'Comment status must be approve, reject, spam or delete.' );
+		}
+		return $this->comment_update( array( 'id' => $payload['id'], 'approved' => $statuses[ $decision ] ), $context );
+	}
+
+
+	/**
+	 * Trash one exact item from one classic navigation menu.
+	 *
+	 * @param array $payload Menu and item IDs.
+	 * @param array $context Execution context.
+	 * @return array Delete result and restore point.
+	 * @throws RuntimeException When the menu item cannot be safely changed.
+	 */
+	public function menu_item_delete( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'menu_id', 'item_id', 'expected_fingerprint' ) )
+			|| ( ! empty( $context['rollback_mode'] ) && ! is_string( $payload['expected_fingerprint'] ?? null ) ) ) {
+			throw new RuntimeException( 'menu.item_delete accepts only menu_id, item_id and its rollback fingerprint.' );
+		}
+		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
+		try {
+			$item_id = Input::positive_id( $payload['item_id'] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Menu item ID must be a positive integer.' );
+		}
+		$this->require_exact_menu( $menu_id );
+		$item = get_post( $item_id );
+		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
+			|| is_wp_error( $menus ) || ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true )
+			|| 'trash' === $item->post_status ) {
+			throw new RuntimeException( 'Menu item does not belong to the requested menu.' );
+		}
+		$before = array(
+			'menu_id' => $menu_id,
+			'item_id' => $item_id,
+			'item' => $this->menu_item_snapshot( $item_id ),
+		);
+		$fingerprint = Fingerprint::make( $before );
+		if ( ! empty( $context['expected_prewrite_fingerprint'] )
+			&& ( ! is_string( $context['expected_prewrite_fingerprint'] )
+				|| ! hash_equals( $context['expected_prewrite_fingerprint'], $fingerprint ) ) ) {
+			throw new RuntimeException( 'Menu item changed after the confirmed preview.' );
+		}
+		if ( ! empty( $context['rollback_mode'] )
+			&& ! hash_equals( $fingerprint, (string) $payload['expected_fingerprint'] ) ) {
+			throw new RuntimeException( 'New menu item changed before the create rollback could remove it.' );
+		}
+		$result = array(
+			'before' => $before,
+			'_current_fingerprint' => $fingerprint,
+			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status, 'expected_snapshot' => array_replace( $before['item'], array( 'status' => 'trash' ) ) ) ),
+		);
+		if ( ! empty( $context['dry_run'] ) ) {
+			$result['would_delete'] = true;
+			return $result;
+		}
+		$trashed = wp_trash_post( $item_id );
+		if ( ! $trashed || 'trash' !== get_post_status( $item_id ) ) {
+			throw new RuntimeException( 'Menu item could not be moved to Trash and verified.' );
+		}
+		$result['trashed'] = $item_id;
+		$result['readback_verified'] = true;
+		return $result;
+	}
+
+	/**
+	 * Restore a trashed menu item through the Connector rollback path only.
+	 *
+	 * @param array $payload Menu and item IDs.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException When the restore cannot be independently verified.
+	 */
+	public function menu_item_restore( array $payload, array $context ): array {
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'menu_id', 'item_id', 'expected_status', 'expected_snapshot' ) ) ) {
+			throw new RuntimeException( 'menu.item_restore is available only through a validated Connector rollback.' );
+		}
+		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
+		try {
+			$item_id = Input::positive_id( $payload['item_id'] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Menu item ID must be a positive integer.' );
+		}
+		$this->require_exact_menu( $menu_id );
+		$item = get_post( $item_id );
+		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
+			|| 'trash' !== $item->post_status || is_wp_error( $menus )
+			|| ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true )
+			|| ! is_string( $payload['expected_status'] ?? null )
+			|| ! in_array( $payload['expected_status'], array( 'publish', 'draft', 'pending', 'private' ), true )
+			|| ! is_array( $payload['expected_snapshot'] ?? null )
+			|| Fingerprint::make( $this->menu_item_snapshot( $item_id ) ) !== Fingerprint::make( $payload['expected_snapshot'] )
+			|| get_post_meta( $item_id, '_wp_trash_meta_status', true ) !== $payload['expected_status'] ) {
+			throw new RuntimeException( 'Trashed menu item restore target changed.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true );
+		}
+		$restored = wp_untrash_post( $item_id );
+		$expected_snapshot = $payload['expected_snapshot'];
+		$expected_snapshot['status'] = $payload['expected_status'];
+		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || get_post_status( $item_id ) !== $payload['expected_status']
+			|| Fingerprint::make( $this->menu_item_snapshot( $item_id ) ) !== Fingerprint::make( $expected_snapshot ) ) {
+			throw new RuntimeException( 'Menu item restore readback failed.' );
+		}
+		return array( 'restored' => $item_id, 'readback_verified' => true );
+	}
+
+
+	/**
+	 * Inspect all classic menus and their bounded item lists.
+	 *
+	 * @param array $payload Empty request.
+	 * @param array $context Execution context.
+	 * @return array Menu inventory.
+	 * @throws RuntimeException If a menu cannot be read exactly.
+	 */
+	public function menu_inspect( array $payload, array $context ): array {
+		unset( $context );
+		if ( $payload ) {
+			throw new RuntimeException( 'menu.inspect requires an empty payload.' );
+		}
+		$inventory = $this->menu_list();
+		$menus = array();
+		foreach ( (array) ( $inventory['menus'] ?? array() ) as $menu ) {
+			$id = isset( $menu['term_id'] ) ? (int) $menu['term_id'] : 0;
+			if ( $id <= 0 ) {
+				continue;
+			}
+			$detail = $this->menu_get( array( 'id' => $id ) );
+			$menus[] = array(
+				'menu' => $detail['menu'],
+				'items' => $detail['items'],
+			);
+		}
+		return array(
+			'menus' => $menus,
+			'locations' => $inventory['locations'] ?? array(),
+			'registered_locations' => $inventory['registered_locations'] ?? array(),
+		);
+	}
+
+
+	/**
+	 * Read the exact bounded fields used by the menu item updater.
+	 *
+	 * @param int $item_id Existing menu item ID.
+	 * @return array Menu item snapshot.
+	 * @throws RuntimeException If the item is missing or not a menu item.
+	 */
+	private function menu_item_snapshot( int $item_id ): array {
+		$item = get_post( $item_id );
+		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type ) {
+			throw new RuntimeException( 'Menu item snapshot target is invalid.' );
+		}
+		$meta = static function ( string $key ) use ( $item_id ) {
+			return get_post_meta( $item_id, '_menu_item_' . $key, true );
+		};
+		return array(
+			'title' => (string) $item->post_title,
+			'url' => (string) $meta( 'url' ),
+			'description' => (string) $meta( 'description' ),
+			'attr_title' => (string) $meta( 'attr_title' ),
+			'target' => (string) $meta( 'target' ),
+			'xfn' => (string) $meta( 'xfn' ),
+			'status' => (string) $item->post_status,
+			'type' => (string) $meta( 'type' ),
+			'object' => (string) $meta( 'object' ),
+			'object_id' => (int) $meta( 'object_id' ),
+			'parent' => (int) $meta( 'menu_item_parent' ),
+			'position' => (int) $item->menu_order,
+		);
+	}
+
+
+	/**
+	 * Restore a deleted term and the exact object-to-term relationships.
+	 *
+	 * @param array $payload Stored term and assignment before-image.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException If the term or its assignments cannot be restored exactly.
+	 */
+	public function term_delete_restore( array $payload, array $context ): array {
+		$allowed = array( 'term', 'assignments_before', 'assignments_after', 'expected_fingerprint' );
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), $allowed )
+			|| ! is_array( $payload['term'] ?? null ) || ! is_array( $payload['assignments_before'] ?? null )
+			|| ! is_array( $payload['assignments_after'] ?? null ) ) {
+			throw new RuntimeException( 'term.delete_restore is available only through a validated Connector rollback.' );
+		}
+		$term = $payload['term'];
+		$old_id = isset( $term['id'] ) ? (int) $term['id'] : 0;
+		$taxonomy = isset( $term['taxonomy'] ) && is_string( $term['taxonomy'] ) ? sanitize_key( $term['taxonomy'] ) : '';
+		$tax = get_taxonomy( $taxonomy );
+		if ( $old_id <= 0 || ! $tax || ! is_string( $term['name'] ?? null ) || ! is_string( $term['slug'] ?? null )
+			|| ! is_string( $term['description'] ?? null ) || ! is_int( $term['parent'] ?? null )
+			|| ! current_user_can( $tax->cap->delete_terms ) || ! current_user_can( $tax->cap->assign_terms ) ) {
+			throw new RuntimeException( 'Stored taxonomy term identity or permissions are invalid.' );
+		}
+		if ( term_exists( $term['slug'], $taxonomy ) ) {
+			throw new RuntimeException( 'A term with the original slug already exists; automatic restore refused.' );
+		}
+		$before = $payload['assignments_before'];
+		$after = $payload['assignments_after'];
+		if ( count( $before ) > 1000 || count( $before ) !== count( $after ) ) {
+			throw new RuntimeException( 'Stored term assignment package is incomplete or exceeds the safety limit.' );
+		}
+		$after_state = array( 'term_deleted' => array( 'id' => $old_id, 'taxonomy' => $taxonomy ), 'assignments' => $after );
+		$expected = $payload['expected_fingerprint'] ?? null;
+		if ( ! is_string( $expected ) || ! hash_equals( Fingerprint::make( $after_state ), $expected ) ) {
+			throw new RuntimeException( 'Stored term deletion fingerprint is invalid.' );
+		}
+		foreach ( $after as $index => $assignment ) {
+			$original = $before[ $index ] ?? null;
+			if ( ! is_array( $assignment ) || ! is_array( $original )
+				|| ! is_int( $assignment['object_id'] ?? null ) || ( $original['object_id'] ?? null ) !== $assignment['object_id']
+				|| ! is_array( $assignment['terms'] ?? null ) || ! is_array( $original['terms'] ?? null )
+				|| ! in_array( $old_id, $original['terms'], true ) || in_array( $old_id, $assignment['terms'], true )
+				|| count( $original['terms'] ) > 1000 || count( $assignment['terms'] ) > 1000 ) {
+				throw new RuntimeException( 'Stored term assignment rows do not match.' );
+			}
+			$object = get_post( $assignment['object_id'] );
+			if ( ! $object instanceof \WP_Post || ! is_object_in_taxonomy( $object->post_type, $taxonomy ) ) {
+				throw new RuntimeException( 'Stored taxonomy object no longer exists or does not support the taxonomy.' );
+			}
+			$current = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+			if ( is_wp_error( $current ) || ! is_array( $current ) || $this->term_assignment_ids( $current ) !== $assignment['terms'] ) {
+				throw new RuntimeException( 'Object term assignments changed after deletion; restore refused.' );
+			}
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true, 'objects' => count( $before ) );
+		}
+		$created = wp_insert_term(
+			$term['name'],
+			$taxonomy,
+			array( 'slug' => $term['slug'], 'description' => $term['description'], 'parent' => $term['parent'] )
+		);
+		if ( is_wp_error( $created ) || ! is_array( $created ) || empty( $created['term_id'] ) ) {
+			throw new RuntimeException( 'WordPress could not recreate the deleted taxonomy term.' );
+		}
+		$new_id = (int) $created['term_id'];
+		$changed = array();
+		try {
+			foreach ( $before as $index => $assignment ) {
+				$terms = array_map( 'intval', $assignment['terms'] );
+				$terms = array_map( static function ( int $term_id ) use ( $old_id, $new_id ): int {
+					return $old_id === $term_id ? $new_id : $term_id;
+				}, $terms );
+				$terms = array_values( array_unique( $terms ) );
+				sort( $terms );
+				$changed[] = array( 'object_id' => $assignment['object_id'], 'terms' => $after[ $index ]['terms'] );
+				$set = wp_set_object_terms( $assignment['object_id'], $terms, $taxonomy, false );
+				if ( is_wp_error( $set ) ) {
+					throw new RuntimeException( 'WordPress failed to restore an object taxonomy assignment.' );
+				}
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $terms ) {
+					throw new RuntimeException( 'Restored object taxonomy assignment failed readback.' );
+				}
+			}
+		} catch ( \Throwable $error ) {
+			$compensated = true;
+			foreach ( $changed as $assignment ) {
+				$reverted = wp_set_object_terms( $assignment['object_id'], $assignment['terms'], $taxonomy, false );
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $reverted ) || is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $assignment['terms'] ) {
+					$compensated = false;
+				}
+			}
+			$removed = wp_delete_term( $new_id, $taxonomy );
+			if ( is_wp_error( $removed ) || false === $removed || ! $compensated ) {
+				throw new RuntimeException( 'Term restore failed and assignment compensation was incomplete; manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Term restore failed; best-effort assignment compensation was attempted.' );
+		}
+		$restored = get_term( $new_id, $taxonomy );
+		if ( ! $restored instanceof \WP_Term || $restored->name !== $term['name'] || $restored->slug !== $term['slug'] ) {
+			throw new RuntimeException( 'Recreated taxonomy term failed independent readback.' );
+		}
+		return array( 'restored' => true, 'readback_verified' => true, 'term_id' => $new_id, 'objects_restored' => count( $changed ) );
+	}
+
+
+	/**
+	 * Restore a deleted classic menu and its item assignments.
+	 *
+	 * @param array $payload Stored term, assignment and location before-image.
+	 * @param array $context Execution context.
+	 * @return array Restored menu identity.
+	 * @throws RuntimeException If the menu or its original locations cannot be restored.
+	 */
+	public function menu_delete_restore( array $payload, array $context ): array {
+		$allowed = array( 'term', 'assignments_before', 'assignments_after', 'expected_fingerprint', 'menu_id', 'locations_before', 'locations_after', 'theme' );
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), $allowed )
+			|| ! is_array( $payload['term'] ?? null ) || ! is_array( $payload['assignments_before'] ?? null )
+			|| ! is_array( $payload['assignments_after'] ?? null ) || ! is_array( $payload['locations_before'] ?? null )
+			|| ! is_array( $payload['locations_after'] ?? null ) || ! is_string( $payload['theme'] ?? null )
+			|| ! is_int( $payload['menu_id'] ?? null ) || (int) ( $payload['term']['id'] ?? 0 ) !== $payload['menu_id']
+			|| 'nav_menu' !== ( $payload['term']['taxonomy'] ?? null ) ) {
+			throw new RuntimeException( 'menu.delete_restore is available only through a validated menu rollback.' );
+		}
+		if ( get_stylesheet() !== $payload['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $payload['locations_after'] ) ) {
+			throw new RuntimeException( 'Classic menu locations or active theme changed after deletion; restore refused.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => true, 'menu_id' => $payload['menu_id'] );
+		}
+		$term_payload = array(
+			'term' => $payload['term'],
+			'assignments_before' => $payload['assignments_before'],
+			'assignments_after' => $payload['assignments_after'],
+			'expected_fingerprint' => $payload['expected_fingerprint'],
+		);
+		$restored = $this->term_delete_restore( $term_payload, $context );
+		$new_id = Input::positive_id( $restored['term_id'] ?? null );
+		$locations = $payload['locations_before'];
+		foreach ( $locations as $location => $menu_id ) {
+			if ( (int) $menu_id === $payload['menu_id'] ) {
+				$locations[ $location ] = $new_id;
+			}
+		}
+		set_theme_mod( 'nav_menu_locations', $locations );
+		if ( get_stylesheet() !== $payload['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations )
+			|| ! $this->require_exact_menu( $new_id ) ) {
+			throw new RuntimeException( 'Restored menu or original theme locations failed readback; manual review required.' );
+		}
+		return array(
+			'restored' => true,
+			'menu_id' => $new_id,
+			'original_menu_id' => $payload['menu_id'],
+			'readback_verified' => true,
+			'locations_restored' => true,
 		);
 	}
 

@@ -57,6 +57,31 @@ final class SystemAdapter {
 		site_delete as siteDelete;
 	}
 
+
+	/**
+	 * Require a provider-verified recovery point before a plugin or theme change.
+	 *
+	 * @param array  $payload Confirmed action payload with the signed recovery reference.
+	 * @param string $action Action being guarded.
+	 * @param string $type Recovery target type.
+	 * @param string $target Exact recovery target.
+	 * @throws RuntimeException If no verified recovery point is bound to this request.
+	 */
+	private function require_verified_recovery_point( array $payload, string $action, string $type, string $target ): array {
+		$id        = isset( $payload['recovery_point_id'] ) && is_string( $payload['recovery_point_id'] ) ? $payload['recovery_point_id'] : '';
+		$signature = isset( $payload['recovery_point_signature'] ) && is_string( $payload['recovery_point_signature'] ) ? $payload['recovery_point_signature'] : '';
+		$record    = ( new RecoveryPointProvider() )->verify( $id, $signature, $action, $type, $target );
+		return array(
+			'action'  => 'recovery.restore',
+			'payload' => array(
+				'id'        => $id,
+				'signature' => $signature,
+				'action'    => $action,
+				'type'      => $type,
+				'target'    => $target,
+			),
+		);
+	}
 	/**
 	 * Register connector actions and their handlers.
 	 *
@@ -75,6 +100,9 @@ final class SystemAdapter {
 		);
 
 		$registry->register( 'system.doctor', array( $this, 'doctor' ), array( 'description' => 'Run connector/runtime preflight diagnostics.' ) );
+		$registry->register( 'recovery.issue', array( $this, 'recovery_issue' ), array( 'mutation' => true, 'privileged' => true, 'system_update' => true, 'capability' => 'manage_options', 'description' => 'Create and verify a signed WordPress recovery point before an update.' ) );
+		$registry->register( 'recovery.verify', array( $this, 'recovery_verify' ), array( 'privileged' => true, 'capability' => 'manage_options', 'description' => 'Verify that a signed recovery point still exists and matches its exact update target.' ) );
+		$registry->register( 'recovery.restore', array( $this, 'recovery_restore' ), array( 'mutation' => true, 'privileged' => true, 'system_update' => true, 'capability' => 'manage_options', 'description' => 'Restore a previously issued WordPress recovery point through Connector rollback.' ) );
 
 		$registry->register(
 			'user.list',
@@ -372,6 +400,68 @@ final class SystemAdapter {
 				'description'   => 'Delete a multisite site.',
 			)
 		);
+		// Contract 18-20 and 26 canonical names reuse the existing guarded handlers.
+		$registry->register( 'plugin.inspect', array( $this, 'pluginList' ), $privileged + array( 'capability' => 'activate_plugins', 'description' => 'Inspect installed plugins, versions and update availability.' ) );
+		$registry->register( 'theme.inspect', array( $this, 'themeList' ), $privileged + array( 'capability' => 'switch_themes', 'description' => 'Inspect installed themes and active state.' ) );
+		$registry->register( 'theme.activate', array( $this, 'themeSwitch' ), $privileged + array( 'mutation' => true, 'capability' => 'switch_themes', 'description' => 'Activate an installed theme.' ) );
+		$registry->register( 'user.inspect', array( $this, 'userList' ), $sensitive + array( 'capability' => 'list_users', 'description' => 'Inspect WordPress users.' ) );
+
+	}
+
+
+	/**
+	 * Issue a signed, target-bound recovery point.
+	 *
+	 * @param array $payload Recovery target.
+	 * @param array $context Authorized execution context.
+	 * @return array Recovery point reference.
+	 * @throws RuntimeException If no supported provider can create a verified backup.
+	 */
+	public function recovery_issue( array $payload, array $context ): array {
+		return ( new RecoveryPointProvider() )->issue( $payload, $context );
+	}
+
+
+	/**
+	 * Verify a signed recovery point without changing the site.
+	 *
+	 * @param array $payload Recovery point reference and target.
+	 * @param array $context Execution context.
+	 * @return array Verified recovery metadata.
+	 * @throws RuntimeException If the reference is missing, stale or changed.
+	 */
+	public function recovery_verify( array $payload, array $context ): array {
+		unset( $context );
+		if ( array_diff( array_keys( $payload ), array( 'id', 'signature', 'action', 'type', 'target' ) ) ) {
+			throw new RuntimeException( 'recovery.verify contains unsupported fields.' );
+		}
+		$record = ( new RecoveryPointProvider() )->verify(
+			(string) ( $payload['id'] ?? '' ),
+			(string) ( $payload['signature'] ?? '' ),
+			(string) ( $payload['action'] ?? '' ),
+			(string) ( $payload['type'] ?? '' ),
+			(string) ( $payload['target'] ?? '' )
+		);
+		return array(
+			'verified' => true,
+			'provider' => (string) ( $record['provider'] ?? 'external' ),
+			'action' => (string) ( $record['action'] ?? $payload['action'] ),
+			'type' => (string) ( $record['type'] ?? $payload['type'] ),
+			'target' => (string) ( $record['target'] ?? $payload['target'] ),
+			'expires_at' => (int) ( $record['expires_at'] ?? 0 ),
+		);
+	}
+
+	/**
+	 * Restore a previously issued recovery point.
+	 *
+	 * @param array $payload Recovery reference.
+	 * @param array $context Authorized execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException If the provider cannot verify or restore the backup.
+	 */
+	public function recovery_restore( array $payload, array $context ): array {
+		return ( new RecoveryPointProvider() )->restore( $payload, $context );
 	}
 
 	/**

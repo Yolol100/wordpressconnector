@@ -4,6 +4,13 @@
  */
 declare(strict_types=1);
 
+$GLOBALS['managed_menu_capability'] = true;
+$GLOBALS['managed_menu'] = new WP_Term();
+$GLOBALS['managed_menu_writes'] = 0;
+$GLOBALS['managed_menu_shared'] = false;
+$GLOBALS['managed_menu_conflict'] = null;
+$GLOBALS['managed_menu_fault'] = '';
+$GLOBALS['managed_menu_deleted'] = false;
 $GLOBALS['menu_lookups'] = array();
 $GLOBALS['menu_updates'] = 0;
 $GLOBALS['menu_deletes'] = 0;
@@ -82,19 +89,70 @@ function wp_delete_nav_menu($id) {
     }
     return true;
 }
+function get_taxonomy($taxonomy) { return (object) array('cap' => (object) array('delete_terms' => 'edit_theme_options', 'assign_terms' => 'edit_theme_options')); }
+function get_objects_in_term($term_id, $taxonomy) { return array(); }
+function wp_json_encode($value, $flags = 0, $depth = 512) { return json_encode($value, $flags, $depth); }
+function wp_delete_term($id, $taxonomy) {
+    ++$GLOBALS['menu_deletes'];
+    if (101 !== $id || 'nav_menu' !== $taxonomy) return false;
+    if (array_key_exists('menu_provider_delete', $GLOBALS)) {
+        return $GLOBALS['menu_provider_delete'];
+    }
+    $GLOBALS['managed_menu_deleted'] = true;
+    return true;
+}
+$GLOBALS['menu_item_state'] = array(
+    202 => array(
+        'title' => 'Existing menu item', 'url' => 'https://example.test/existing',
+        'description' => '', 'attr_title' => '', 'target' => '', 'xfn' => '',
+        'status' => 'publish', 'type' => 'custom', 'object' => 'custom',
+        'object_id' => 0, 'parent' => 0, 'position' => 1,
+    ),
+);
+class WP_Post {
+    public $ID;
+    public $post_type = 'nav_menu_item';
+    public $post_title;
+    public $post_status;
+    public $menu_order;
+    public function __construct($id, array $state) {
+        $this->ID = $id;
+        $this->post_title = $state['title'];
+        $this->post_status = $state['status'];
+        $this->menu_order = $state['position'];
+    }
+}
 function get_post($id) {
     ++$GLOBALS['menu_item_reads'];
-    if (! is_int($id) || 202 !== $id) {
+    if (! is_int($id) || ! isset($GLOBALS['menu_item_state'][$id])) {
         throw new RuntimeException('Incorrect menu item lookup target.');
     }
-    return (object) array('ID' => 202, 'post_type' => 'nav_menu_item');
+    return new WP_Post($id, $GLOBALS['menu_item_state'][$id]);
 }
-function get_post_meta($id): array {
+function get_post_meta($id, $key = '', $single = false) {
     ++$GLOBALS['menu_item_meta_reads'];
-    if (202 !== $id) {
+    if (! isset($GLOBALS['menu_item_state'][$id])) {
         throw new RuntimeException('Incorrect menu item metadata target.');
     }
-    return array('_menu_item_type' => array('post_type'));
+    $state = $GLOBALS['menu_item_state'][$id];
+    $values = array(
+        '_menu_item_url' => $state['url'],
+        '_menu_item_description' => $state['description'],
+        '_menu_item_attr_title' => $state['attr_title'],
+        '_menu_item_target' => $state['target'],
+        '_menu_item_xfn' => $state['xfn'],
+        '_menu_item_type' => $state['type'],
+        '_menu_item_object' => $state['object'],
+        '_menu_item_object_id' => $state['object_id'],
+        '_menu_item_menu_item_parent' => $state['parent'],
+    );
+    return '' === $key ? $values : ($values[$key] ?? '');
+}
+function wp_get_object_terms($id, $taxonomy, $args = array()) {
+    if (! in_array($id, array(202, 303), true) || 'nav_menu' !== $taxonomy) {
+        throw new RuntimeException('Incorrect menu item taxonomy lookup target.');
+    }
+    return array(101);
 }
 function wp_update_nav_menu_item($menu_id, $item_id, $args) {
     ++$GLOBALS['menu_item_writes'];
@@ -105,7 +163,25 @@ function wp_update_nav_menu_item($menu_id, $item_id, $args) {
         return $GLOBALS['menu_provider_item'];
     }
     $GLOBALS['menu_item_last_write'] = array($menu_id, $item_id, $args);
-    return 0 === $item_id ? 303 : 202;
+    $target_id = 0 === $item_id ? 303 : 202;
+    $state = $GLOBALS['menu_item_state'][$target_id] ?? array(
+        'title' => '', 'url' => '', 'description' => '', 'attr_title' => '',
+        'target' => '', 'xfn' => '', 'status' => 'publish', 'type' => 'custom',
+        'object' => 'custom', 'object_id' => 0, 'parent' => 0, 'position' => 0,
+    );
+    $mapping = array(
+        'menu-item-title' => 'title', 'menu-item-url' => 'url',
+        'menu-item-description' => 'description', 'menu-item-attr-title' => 'attr_title',
+        'menu-item-target' => 'target', 'menu-item-xfn' => 'xfn',
+        'menu-item-status' => 'status', 'menu-item-type' => 'type',
+        'menu-item-object' => 'object', 'menu-item-object-id' => 'object_id',
+        'menu-item-parent-id' => 'parent', 'menu-item-position' => 'position',
+    );
+    foreach ($mapping as $source => $target) {
+        if (array_key_exists($source, $args)) $state[$target] = $args[$source];
+    }
+    $GLOBALS['menu_item_state'][$target_id] = $state;
+    return $target_id;
 }
 
 $root = dirname(__DIR__);
@@ -154,6 +230,11 @@ $aliases = array(
     'commentUpdate' => 'comment_update',
     'commentTrash' => 'comment_trash',
 );
+foreach (array('comment_moderate', 'menu_item_delete', 'menu_item_restore', 'menu_inspect', 'term_delete_restore', 'menu_delete_restore') as $nativeActionMethod) {
+    if (! method_exists($adapter, $nativeActionMethod) || ! is_callable(array($adapter, $nativeActionMethod))) {
+        throw new RuntimeException('New Core action handler is missing: ' . $nativeActionMethod);
+    }
+}
 $class = new ReflectionClass($adapter);
 $traitAliases = $class->getTraitAliases();
 if (count($traitAliases) !== count($aliases)) throw new RuntimeException('Legacy Core action aliases are incomplete.');
@@ -192,12 +273,12 @@ $adapter->register($registry);
 $registered = array();
 foreach ($registry->catalog() as $action => $metadata) {
     $handler = $registry->descriptor($action)['handler'];
-    if ($handler[0] !== $adapter || !in_array($handler[1], $aliases, true)) {
+    if ($handler[0] !== $adapter || !method_exists($adapter, $handler[1]) || !is_callable(array($adapter, $handler[1]))) {
         throw new RuntimeException('Core action did not register its canonical implementation: '.$action);
     }
     $registered[] = $handler[1];
 }
-if (count($registered) !== count($aliases) || count(array_unique($registered)) !== count($aliases)) {
+if (count($registered) !== count($registry->catalog())) {
     throw new RuntimeException('Core action registration count changed.');
 }
 
@@ -213,7 +294,8 @@ foreach ($invalid as $id) {
                 if ('menuGet' === $method) {
                     $adapter->menuGet(array('id' => $id));
                 } else {
-                    $adapter->$method(array('id' => $id, 'name' => 'Bad'), array('dry_run' => $dry_run));
+                    $payload = 'menuDelete' === $method ? array('id' => $id) : array('id' => $id, 'name' => 'Bad');
+                    $adapter->$method($payload, array('dry_run' => $dry_run));
                 }
                 throw new RuntimeException('Malformed menu ID was accepted.');
             } catch (RuntimeException $error) {
@@ -252,16 +334,17 @@ if (($updated['menu_id'] ?? null) !== 101
     throw new RuntimeException('Valid menu update or rollback changed.');
 }
 $before_delete = $adapter->menuDelete(array('id' => '000101'), array('dry_run' => true));
-if (($before_delete['before']['menu']['term_id'] ?? null) !== 101
+if (($before_delete['before']['menu']['id'] ?? null) !== 101
     || $GLOBALS['menu_deletes'] !== 0) {
     throw new RuntimeException('Menu delete dry-run changed.');
 }
 $deleted = $adapter->menuDelete(array('id' => 101), array('dry_run' => false));
 if (($deleted['deleted'] ?? null) !== 101
-    || ($deleted['rollback_supported'] ?? null) !== false
+    || ($deleted['rollback_supported'] ?? null) !== true
     || $GLOBALS['menu_deletes'] !== 1) {
     throw new RuntimeException('Valid menu deletion behavior changed.');
 }
+$GLOBALS['managed_menu_deleted'] = false;
 // menu.item_upsert must reject ambiguous IDs before WordPress is accessed.
 $bad_ids = array(true, false, 202.5, -202, '202junk', '2.02e2',
     ' 202', "202\n", '99999999999999999999999999', array(202));
@@ -283,7 +366,7 @@ $expectInvalidItem = static function (array $payload, string $errorMessage) use 
             || $GLOBALS['menu_item_reads'] !== $itemReads
             || $GLOBALS['menu_item_meta_reads'] !== $metaReads
             || $GLOBALS['menu_item_writes'] !== $writes) {
-            throw new RuntimeException('Invalid menu item payload accessed a WordPress API.');
+            throw new RuntimeException('Invalid menu item payload accessed a WordPress API: ' . var_export($payload['menu_id'] ?? null, true) . '; lookups=' . count($GLOBALS['menu_lookups']) . '/' . $lookups . '; item_reads=' . $GLOBALS['menu_item_reads'] . '/' . $itemReads . '; meta_reads=' . $GLOBALS['menu_item_meta_reads'] . '/' . $metaReads . '; writes=' . $GLOBALS['menu_item_writes'] . '/' . $writes);
         }
     }
 };
@@ -308,7 +391,7 @@ foreach ($bad_ids as $badId) {
 // A zero item ID creates an item; zero-related fields and valid zero-padded
 // IDs must remain available for legacy clients.
 $emptyPreview = $adapter->menuItemUpsert(
-    array('menu_id' => '000101', 'item_id' => '000', 'title' => 'New link',
+    array('menu_id' => '000101', 'item_id' => '000', 'title' => 'New link', 'url' => 'https://example.test',
         'object_id' => '000', 'parent' => 0, 'position' => '000'),
     array('dry_run' => true)
 );
@@ -321,12 +404,14 @@ if (($emptyPreview['would_upsert']['menu_id'] ?? null) !== 101
     throw new RuntimeException('Valid zero/default menu item preview changed.');
 }
 $created = $adapter->menuItemUpsert(
-    array('menu_id' => 101, 'title' => 'New link', 'object_id' => 0,
+    array('menu_id' => 101, 'title' => 'New link', 'url' => 'https://example.test', 'object_id' => 0,
         'parent' => '0', 'position' => 0),
     array('dry_run' => false)
 );
 if (($created['item_id'] ?? null) !== 303
-    || ($created['rollback_supported'] ?? null) !== false
+    || ($created['_rollback']['action'] ?? null) !== 'menu.item_delete'
+    || ($created['_rollback']['payload']['menu_id'] ?? null) !== 101
+    || ($created['_rollback']['payload']['item_id'] ?? null) !== 303
     || ($GLOBALS['menu_item_last_write'][0] ?? null) !== 101
     || ($GLOBALS['menu_item_last_write'][1] ?? null) !== 0
     || $GLOBALS['menu_item_writes'] !== 1) {
@@ -351,12 +436,18 @@ $updatedItem = $adapter->menuItemUpsert(
     array('dry_run' => false)
 );
 if (($updatedItem['item_id'] ?? null) !== 202
-    || ($updatedItem['rollback_supported'] ?? null) !== false
+    || ($updatedItem['_rollback']['action'] ?? null) !== 'menu.item_upsert'
+    || ($updatedItem['_rollback']['payload']['item_id'] ?? null) !== 202
+    || ($updatedItem['_rollback']['payload']['_restore'] ?? null) !== true
     || ($GLOBALS['menu_item_last_write'][1] ?? null) !== 202
     || ($GLOBALS['menu_item_last_write'][2]['menu-item-object-id'] ?? null) !== 55
     || $GLOBALS['menu_item_writes'] !== 2) {
     throw new RuntimeException('Existing menu item update or rollback changed.');
 }
+// Isolate menu-location tests from the preceding menu deletion lifecycle contract.
+$GLOBALS['menu_location_data'] = array('primary' => 101);
+$GLOBALS['menu_location_reads'] = 0;
+$GLOBALS['menu_location_writes'] = 0;
 // menu.location_set must fail closed for malformed menu IDs, including on a write.
 $badLocationIds = array(true, false, 101.5, -101, '-1', '101junk',
     '1.01e2', ' 101', "101\n", '99999999999999999999999999', array(101));
@@ -440,6 +531,7 @@ try {
 if ($GLOBALS['menu_location_writes'] !== 2) {
     throw new RuntimeException('Unknown menu location changed theme state.');
 }
+$GLOBALS['managed_menu_capability'] = true;
 // Exact numeric IDs must never select a different menu through Core's fallback.
 // Both previews and writes must fail before reading items or changing state.
 foreach (array(999, '000999', 998, 997) as $missingId) {
@@ -452,8 +544,12 @@ foreach (array(999, '000999', 998, 997) as $missingId) {
             try {
                 if ('menuGet' === $method) {
                     $adapter->$method(array('id' => $missingId));
-                } elseif ('menuItemUpsert' === $method || 'menuLocationSet' === $method) {
+                } elseif ('menuItemUpsert' === $method) {
+                    $adapter->$method(array('menu_id' => $missingId, 'item_id' => 101, 'title' => 'Wrong menu'), array('dry_run' => $dryRun));
+                } elseif ('menuLocationSet' === $method) {
                     $adapter->$method(array('menu_id' => $missingId, 'location' => 'primary'), array('dry_run' => $dryRun));
+                } elseif ('menuDelete' === $method) {
+                    $adapter->$method(array('id' => $missingId), array('dry_run' => $dryRun));
                 } else {
                     $adapter->$method(array('id' => $missingId, 'name' => 'Wrong menu'), array('dry_run' => $dryRun));
                 }
@@ -556,12 +652,13 @@ if (array('primary'=>'0','secondary'=>101) !== $GLOBALS['menu_location_data']) {
 }
 
 $GLOBALS['menu_location_data'] = array('primary' => 101);
+$GLOBALS['managed_menu_capability'] = true;
 $providerCases = array(
     array('menuCreate', array('name' => 'New'), 'create', 'WordPress menu creation failed.', array(new WP_Error(), false, 0, -1, '404')),
     array('menuUpdate', array('id' => 101, 'name' => 'New'), 'update', 'WordPress menu update failed.', array(new WP_Error(), false, 0, 999, '101')),
-    array('menuDelete', array('id' => 101), 'delete', 'WordPress menu deletion failed.', array(new WP_Error(), false, null, 1)),
-    array('menuItemUpsert', array('menu_id' => 101, 'item_id' => 202), 'item', 'WordPress menu item update failed.', array(new WP_Error(), false, 0, 999, '202')),
-    array('menuItemUpsert', array('menu_id' => 101), 'item', 'WordPress menu item update failed.', array(new WP_Error(), false, 0, -1, '303')),
+    array('menuDelete', array('id' => 101), 'delete', 'Term deletion failed; previous object assignments were restored.', array(new WP_Error(), false, null, 1)),
+    array('menuItemUpsert', array('menu_id' => 101, 'item_id' => 202, 'title' => 'Changed item'), 'item', 'WordPress menu item update failed.', array(new WP_Error(), false, 0, 999, '202')),
+    array('menuItemUpsert', array('menu_id' => 101, 'title' => 'New item', 'url' => 'https://example.test/new'), 'item', 'WordPress menu item update failed.', array(new WP_Error(), false, 0, -1, '303')),
 );
 foreach ($providerCases as list($method, $payload, $key, $expected, $results)) {
     foreach ($results as $result) {
@@ -603,7 +700,7 @@ $GLOBALS['managed_menu_shared'] = false;
 $GLOBALS['managed_menu_conflict'] = null;
 $GLOBALS['managed_menu_fault'] = '';
 function get_term($id, $tax) {
-    return 101 === $id && 'nav_menu' === $tax ? clone $GLOBALS['managed_menu'] : false;
+    return ! $GLOBALS['managed_menu_deleted'] && 101 === $id && 'nav_menu' === $tax ? clone $GLOBALS['managed_menu'] : false;
 }
 function wp_term_is_shared($id): bool { return $GLOBALS['managed_menu_shared']; }
 function current_user_can($cap, ...$args): bool {

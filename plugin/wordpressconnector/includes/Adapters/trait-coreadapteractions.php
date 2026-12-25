@@ -369,6 +369,246 @@ trait CoreAdapterActions {
 		return array( 'revisions' => $items );
 	}
 
+
+	/**
+	 * Prune older post revisions while retaining a complete local restore package.
+	 *
+	 * @param array $payload Post ID and retention count.
+	 * @param array $context Execution context.
+	 * @return array Pruning plan and recovery package.
+	 * @throws RuntimeException If revisions cannot be snapshotted or removed safely.
+	 */
+	public function post_revisions_prune( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'post_id', 'keep' ) ) ) {
+			throw new RuntimeException( 'post.revisions_prune accepts only post_id and keep.' );
+		}
+		try {
+			$post_id = Input::positive_id( $payload['post_id'] ?? null );
+		} catch ( RuntimeException $error ) {
+			throw new RuntimeException( 'Post ID is invalid.' );
+		}
+		$keep = isset( $payload['keep'] ) && is_int( $payload['keep'] ) ? $payload['keep'] : 0;
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \WP_Post || 'revision' === $post->post_type || ! current_user_can( 'edit_post', $post_id )
+			|| ! post_type_supports( $post->post_type, 'revisions' ) || ! wp_revisions_enabled( $post ) || $keep < 1 || $keep > 100 ) {
+			throw new RuntimeException( 'Post is not revision-enabled, not editable or keep must be between 1 and 100.' );
+		}
+		$revisions = array_values( wp_get_post_revisions( $post_id ) );
+		$autosaves = array();
+		$regular = array();
+		foreach ( $revisions as $revision ) {
+			if ( wp_is_post_autosave( (int) $revision->ID ) ) {
+				$autosaves[] = $revision;
+			} else {
+				$regular[] = $revision;
+			}
+		}
+		$sort_revisions = static function ( \WP_Post $left, \WP_Post $right ): int {
+			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
+			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
+		};
+		usort( $regular, $sort_revisions );
+		usort( $autosaves, $sort_revisions );
+		$pruned_revisions = array_slice( $regular, $keep );
+		$retained_revisions = array_merge( array_slice( $regular, 0, $keep ), $autosaves );
+		usort( $retained_revisions, $sort_revisions );
+		$snapshots = array_map( array( $this, 'post_revision_snapshot' ), array_merge( $regular, $autosaves ) );
+		$prune = array_map( array( $this, 'post_revision_snapshot' ), $pruned_revisions );
+		$retained = array_map( array( $this, 'post_revision_snapshot' ), $retained_revisions );
+		$snapshot_json = wp_json_encode( $snapshots );
+		$prune_json = wp_json_encode( $prune );
+		if ( ! is_string( $snapshot_json ) || strlen( $snapshot_json ) > 10485760
+			|| ! is_string( $prune_json ) || strlen( $prune_json ) > 5242880 ) {
+			throw new RuntimeException( 'Revision recovery package exceeds the 5 MiB safety limit.' );
+		}
+		$before_hash = Fingerprint::make( $snapshots );
+		$after_hash = Fingerprint::make( $retained );
+		$this->assert_managed_native_prewrite( $context, $before_hash );
+		$rollback_payload = array(
+			'post_id' => $post_id,
+			'revisions' => $prune,
+			'expected_after_fingerprint' => $after_hash,
+		);
+		$result = array(
+			'post_id' => $post_id,
+			'keep' => $keep,
+			'before_count' => count( $snapshots ),
+			'prune_count' => count( $prune ),
+			'after_count' => count( $retained ),
+			'_current_fingerprint' => $before_hash,
+			'_rollback' => array( 'action' => 'post.revisions_restore', 'payload' => $rollback_payload ),
+		);
+		if ( ! $prune ) {
+			$result['pruned'] = 0;
+			$result['readback_verified'] = true;
+			return $result;
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			$result['would_prune_revision_ids'] = array_map(
+				static function ( array $snapshot ): int {
+					return (int) ( $snapshot['post']['ID'] ?? 0 );
+				},
+				$prune
+			);
+			return $result;
+		}
+		$deleted = array();
+		try {
+			foreach ( $prune as $snapshot ) {
+				$revision_id = (int) ( $snapshot['post']['ID'] ?? 0 );
+				if ( $revision_id <= 0 ) {
+					throw new RuntimeException( 'Revision recovery snapshot has no exact source revision ID.' );
+				}
+				if ( ! wp_delete_post_revision( $revision_id ) || wp_get_post_revision( $revision_id ) ) {
+					throw new RuntimeException( 'A selected revision could not be deleted and verified.' );
+				}
+				$deleted[] = $snapshot;
+			}
+		} catch ( \Throwable $error ) {
+			$this->restore_revision_snapshots( $post_id, $deleted );
+			throw new RuntimeException( 'Revision pruning failed; previously deleted revisions were restored where possible.' );
+		}
+		$observed = array_values( wp_get_post_revisions( $post_id ) );
+		usort( $observed, static function ( \WP_Post $left, \WP_Post $right ): int {
+			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
+			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
+		} );
+		$observed_snapshots = array_map( array( $this, 'post_revision_snapshot' ), $observed );
+		if ( Fingerprint::make( $observed_snapshots ) !== $after_hash ) {
+			$this->restore_revision_snapshots( $post_id, $deleted );
+			throw new RuntimeException( 'Revision pruning readback differed from the retained revision set; recovery was attempted.' );
+		}
+		$result['pruned'] = count( $deleted );
+		$result['readback_verified'] = true;
+		$result['_rollback']['payload']['revisions'] = $deleted;
+		return $result;
+	}
+
+	/**
+	 * Restore a verified revision before-image through Connector rollback.
+	 *
+	 * @param array $payload Post ID and saved revision records.
+	 * @param array $context Execution context.
+	 * @return array Restore result.
+	 * @throws RuntimeException If the current revision set changed or restoration fails.
+	 */
+	public function post_revisions_restore( array $payload, array $context ): array {
+		if ( empty( $context['rollback_mode'] )
+			|| array_diff( array_keys( $payload ), array( 'post_id', 'revisions', 'expected_after_fingerprint' ) )
+			|| ! is_array( $payload['revisions'] ?? null ) || count( $payload['revisions'] ) > 100 ) {
+			throw new RuntimeException( 'post.revisions_restore is available only through a bounded Connector rollback.' );
+		}
+		$post_id = Input::positive_id( $payload['post_id'] ?? null );
+		$post = get_post( $post_id );
+		if ( ! $post instanceof \WP_Post || ! current_user_can( 'edit_post', $post_id ) ) {
+			throw new RuntimeException( 'Revision parent post is missing or not editable.' );
+		}
+		$current = array_values( wp_get_post_revisions( $post_id ) );
+		usort( $current, static function ( \WP_Post $left, \WP_Post $right ): int {
+			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
+			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
+		} );
+		$current_snapshots = array_map( array( $this, 'post_revision_snapshot' ), $current );
+		$expected = $payload['expected_after_fingerprint'] ?? null;
+		if ( ! is_string( $expected ) || ! hash_equals( Fingerprint::make( $current_snapshots ), $expected )
+			|| strlen( (string) wp_json_encode( $payload['revisions'] ) ) > 5242880 ) {
+			throw new RuntimeException( 'Current revision set or stored recovery package changed; restore refused.' );
+		}
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_restore' => count( $payload['revisions'] ), 'readback_verified' => false );
+		}
+		$restored = $this->restore_revision_snapshots( $post_id, $payload['revisions'] );
+		return array( 'restored' => count( $restored ), 'revision_ids' => $restored, 'readback_verified' => true );
+	}
+
+	/**
+	 * Capture one revision and its registered revision metadata.
+	 *
+	 * @param \WP_Post $revision Revision object.
+	 * @return array Revision snapshot.
+	 * @throws RuntimeException If the revision does not belong to a real parent post.
+	 */
+	private function post_revision_snapshot( \WP_Post $revision ): array {
+		if ( 'revision' !== $revision->post_type || (int) $revision->post_parent <= 0 ) {
+			throw new RuntimeException( 'Revision snapshot target is invalid.' );
+		}
+		$fields = array(
+			'post_author', 'post_date', 'post_date_gmt', 'post_content', 'post_title',
+			'post_excerpt', 'post_status', 'post_name', 'post_modified', 'post_modified_gmt',
+			'post_parent', 'guid', 'menu_order', 'post_type', 'post_mime_type',
+			'comment_status', 'ping_status', 'post_password', 'to_ping', 'pinged', 'post_content_filtered',
+		);
+		$post = array( 'ID' => (int) $revision->ID );
+		foreach ( $fields as $field ) {
+			$post[ $field ] = $revision->{$field};
+		}
+		$parent = get_post( (int) $revision->post_parent );
+		$meta = array();
+		if ( $parent instanceof \WP_Post && function_exists( 'wp_post_revision_meta_keys' ) ) {
+			foreach ( wp_post_revision_meta_keys( $parent->post_type ) as $key ) {
+				$values = get_post_meta( (int) $revision->ID, $key, false );
+				if ( $values ) {
+					$meta[ $key ] = $values;
+				}
+			}
+		}
+		return array( 'post' => $post, 'meta' => $meta );
+	}
+
+	/**
+	 * Recreate saved revision posts and their registered revision metadata.
+	 *
+	 * @param int   $post_id Parent post ID.
+	 * @param array $snapshots Saved revision records.
+	 * @return array Restored revision IDs.
+	 * @throws RuntimeException If a revision cannot be recreated and verified.
+	 */
+	private function restore_revision_snapshots( int $post_id, array $snapshots ): array {
+		$created = array();
+		try {
+			foreach ( $snapshots as $snapshot ) {
+				$post = isset( $snapshot['post'] ) && is_array( $snapshot['post'] ) ? $snapshot['post'] : array();
+				$meta = isset( $snapshot['meta'] ) && is_array( $snapshot['meta'] ) ? $snapshot['meta'] : array();
+				if ( (int) ( $post['post_parent'] ?? 0 ) !== $post_id || 'revision' !== ( $post['post_type'] ?? null ) ) {
+					throw new RuntimeException( 'Stored revision does not match the expected parent post.' );
+				}
+				unset( $post['ID'] );
+				$post['post_parent'] = $post_id;
+				$new_id = wp_insert_post( $post, true );
+				if ( is_wp_error( $new_id ) || ! is_int( $new_id ) || $new_id <= 0 ) {
+					throw new RuntimeException( 'WordPress could not recreate a deleted revision.' );
+				}
+				$created[] = $new_id;
+				foreach ( $meta as $key => $values ) {
+					if ( ! is_string( $key ) || ! is_array( $values ) ) {
+						throw new RuntimeException( 'Stored revision metadata is malformed.' );
+					}
+					delete_post_meta( $new_id, $key );
+					foreach ( $values as $value ) {
+						add_post_meta( $new_id, $key, $value );
+					}
+				}
+				$readback = wp_get_post_revision( $new_id );
+				if ( ! $readback instanceof \WP_Post ) {
+					throw new RuntimeException( 'Restored revision could not be read back.' );
+				}
+				$observed = $this->post_revision_snapshot( $readback );
+				$expected_post = $snapshot['post'];
+				unset( $expected_post['ID'] );
+				unset( $observed['post']['ID'] );
+				if ( $observed['post'] !== $expected_post || $observed['meta'] !== $meta ) {
+					throw new RuntimeException( 'Restored revision content or metadata failed readback.' );
+				}
+			}
+		} catch ( \Throwable $error ) {
+			foreach ( $created as $revision_id ) {
+				wp_delete_post_revision( $revision_id );
+			}
+			throw new RuntimeException( 'Revision restore failed; partially recreated revisions were removed.' );
+		}
+		return $created;
+	}
+
 	/**
 	 * Handle the post restore revision connector action.
 	 *
@@ -676,29 +916,137 @@ trait CoreAdapterActions {
 	 *
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
+	/**
+	 * Delete a term after moving every assigned object to another term.
+	 *
+	 * @param array $payload Taxonomy term and optional reassignment target.
+	 * @param array $context Execution context.
+	 * @return array Deletion result and recovery package.
+	 * @throws RuntimeException If content cannot be moved and verified safely.
+	 */
 	public function term_delete( array $payload, array $context ): array {
+		if ( array_diff( array_keys( $payload ), array( 'taxonomy', 'id', 'slug', 'name', 'reassign_to' ) ) ) {
+			throw new RuntimeException( 'term.delete contains unsupported fields.' );
+		}
 		$taxonomy = isset( $payload['taxonomy'] ) ? sanitize_key( (string) $payload['taxonomy'] ) : '';
-		$term     = $this->require_term( $payload, $taxonomy );
-		$id       = (int) $term->term_id;
-		$before   = $this->term_snapshot( $term );
-		$result   = array(
-			'before'               => $before,
-			'_current_fingerprint' => Fingerprint::make( $before ),
+		$term = $this->require_term( $payload, $taxonomy );
+		$id = (int) $term->term_id;
+		$before = $this->term_snapshot( $term );
+		$tax = get_taxonomy( $taxonomy );
+		if ( ! $tax || ! current_user_can( $tax->cap->delete_terms ) ) {
+			throw new RuntimeException( 'Current user cannot delete terms in this taxonomy.' );
+		}
+		$objects = get_objects_in_term( $id, $taxonomy );
+		if ( is_wp_error( $objects ) || ! is_array( $objects ) || count( $objects ) > 1000 ) {
+			throw new RuntimeException( 'Term content inventory failed or exceeds the 1,000-object safety limit.' );
+		}
+		$replacement_id = 0;
+		if ( $objects ) {
+			try {
+				$replacement_id = Input::positive_id( $payload['reassign_to'] ?? null );
+			} catch ( RuntimeException $error ) {
+				throw new RuntimeException( 'Assigned content requires an explicit reassign_to term ID.' );
+			}
+			$replacement = get_term( $replacement_id, $taxonomy );
+			if ( $replacement_id === $id || ! $replacement instanceof \WP_Term
+				|| $replacement_id !== (int) $replacement->term_id || $replacement->taxonomy !== $taxonomy
+				|| ! current_user_can( $tax->cap->assign_terms ) ) {
+				throw new RuntimeException( 'reassign_to must be another existing term in the same taxonomy and assignable by the current user.' );
+			}
+		} elseif ( isset( $payload['reassign_to'] ) ) {
+			try {
+				$replacement_id = Input::positive_id( $payload['reassign_to'] );
+			} catch ( RuntimeException $error ) {
+				throw new RuntimeException( 'reassign_to must be a positive term ID.' );
+			}
+			$replacement = get_term( $replacement_id, $taxonomy );
+			if ( $replacement_id === $id || ! $replacement instanceof \WP_Term || $replacement->taxonomy !== $taxonomy ) {
+				throw new RuntimeException( 'reassign_to must be another term in the same taxonomy.' );
+			}
+		}
+		$assignments_before = array();
+		$assignments_after = array();
+		foreach ( array_values( array_unique( array_map( 'intval', $objects ) ) ) as $object_id ) {
+			$object = $object_id > 0 ? get_post( $object_id ) : null;
+			if ( ! $object instanceof \WP_Post || ! is_object_in_taxonomy( $object->post_type, $taxonomy ) ) {
+				throw new RuntimeException( 'Term content inventory contains an invalid or unsupported object.' );
+			}
+			$assigned = wp_get_object_terms( $object_id, $taxonomy, array( 'fields' => 'ids' ) );
+			if ( is_wp_error( $assigned ) || ! is_array( $assigned ) ) {
+				throw new RuntimeException( 'Existing object term assignments could not be read.' );
+			}
+			$original = $this->term_assignment_ids( $assigned );
+			if ( ! in_array( $id, $original, true ) ) {
+				throw new RuntimeException( 'Term content inventory changed during preflight.' );
+			}
+			$next = array_values( array_unique( array_merge( array_values( array_diff( $original, array( $id ) ) ), $replacement_id > 0 ? array( $replacement_id ) : array() ) ) );
+			sort( $next );
+			$assignments_before[] = array( 'object_id' => $object_id, 'terms' => $original );
+			$assignments_after[] = array( 'object_id' => $object_id, 'terms' => $next );
+		}
+		$before_state = array( 'term' => $before, 'assignments' => $assignments_before );
+		$after_state = array( 'term_deleted' => array( 'id' => $id, 'taxonomy' => $taxonomy ), 'assignments' => $assignments_after );
+		$this->assert_managed_native_prewrite( $context, Fingerprint::make( $before_state ) );
+		$rollback_payload = array(
+			'term' => $before,
+			'assignments_before' => $assignments_before,
+			'assignments_after' => $assignments_after,
+			'expected_fingerprint' => Fingerprint::make( $after_state ),
+		);
+		$rollback_json = wp_json_encode( $rollback_payload );
+		if ( ! is_string( $rollback_json ) || strlen( $rollback_json ) > 5242880 ) {
+			throw new RuntimeException( 'Term recovery package exceeds the 5 MiB safety limit.' );
+		}
+		$result = array(
+			'before' => $before_state,
+			'after' => $after_state,
+			'_current_fingerprint' => Fingerprint::make( $before_state ),
+			'reassigned_objects' => count( $assignments_before ),
+			'reassign_to' => $replacement_id > 0 ? $replacement_id : null,
+			'_rollback' => array( 'action' => 'term.delete_restore', 'payload' => $rollback_payload ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return $result;
 		}
-		$deleted = wp_delete_term( $id, $taxonomy );
-		if ( 0 === $deleted ) {
-			throw new RuntimeException( 'Default taxonomy term cannot be deleted.' );
+		$changed = array();
+		try {
+			foreach ( $assignments_after as $assignment ) {
+				$changed[] = $assignment;
+				$assigned = wp_set_object_terms( $assignment['object_id'], $assignment['terms'], $taxonomy, false );
+				if ( is_wp_error( $assigned ) ) {
+					throw new RuntimeException( 'WordPress could not reassign all objects from the term.' );
+				}
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $assignment['terms'] ) {
+					throw new RuntimeException( 'Term content reassignment readback failed.' );
+				}
+			}
+			$deleted = wp_delete_term( $id, $taxonomy );
+			if ( true !== $deleted || get_term( $id, $taxonomy ) instanceof \WP_Term ) {
+				throw new RuntimeException( 'WordPress could not delete and verify the emptied taxonomy term.' );
+			}
+		} catch ( \Throwable $error ) {
+			$compensated = true;
+			foreach ( array_reverse( $changed ) as $assignment ) {
+				$original = array_values( array_filter( $assignments_before, static function ( array $row ) use ( $assignment ): bool {
+					return $row['object_id'] === $assignment['object_id'];
+				} ) );
+				if ( ! $original ) {
+					$compensated = false;
+					continue;
+				}
+				$restored = wp_set_object_terms( $assignment['object_id'], $original[0]['terms'], $taxonomy, false );
+				$readback = wp_get_object_terms( $assignment['object_id'], $taxonomy, array( 'fields' => 'ids' ) );
+				if ( is_wp_error( $restored ) || is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $original[0]['terms'] ) {
+					$compensated = false;
+				}
+			}
+			if ( ! $compensated ) {
+				throw new RuntimeException( 'Term deletion failed and one or more original object assignments could not be restored; manual reconciliation is required.' );
+			}
+			throw new RuntimeException( 'Term deletion failed; previous object assignments were restored.' );
 		}
-		if ( true !== $deleted ) {
-			throw new RuntimeException( 'Term delete failed.' );
-		}
-		$result['_rollback'] = array(
-			'action'  => 'term.create',
-			'payload' => array_merge( array( 'taxonomy' => $taxonomy ), $before ),
-		);
+		$result['readback_verified'] = true;
 		return $result;
 	}
 
@@ -811,9 +1159,10 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When the state changed after preflight.
 	 */
 	private function assert_managed_native_prewrite( array $context, string $observed ): void {
-		if ( ! empty( $context['management_execution'] ) && empty( $context['dry_run'] ) && empty( $context['rollback_mode'] ) &&
-			( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) ||
-				! hash_equals( $context['expected_prewrite_fingerprint'], $observed ) )
+		if ( empty( $context['dry_run'] ) && empty( $context['rollback_mode'] )
+			&& ( ! empty( $context['management_execution'] ) || isset( $context['expected_prewrite_fingerprint'] ) )
+			&& ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null )
+				|| ! hash_equals( $context['expected_prewrite_fingerprint'], $observed ) )
 		) {
 			throw new RuntimeException( 'WordPress native management pre-write state changed.' );
 		}
@@ -1221,22 +1570,106 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_delete( array $payload, array $context ): array {
-		$id       = $this->require_menu_id( $payload );
-		$snapshot = $this->menu_get( array( 'id' => $id ) );
+		if ( array_diff( array_keys( $payload ), array( 'id', 'reassign_to' ) ) || ! current_user_can( 'edit_theme_options' ) ) {
+			throw new RuntimeException( 'menu.delete accepts only id and optional reassign_to with edit_theme_options.' );
+		}
+		$id = $this->require_menu_id( $payload );
+		$this->require_exact_menu( $id );
+		$menu_state = $this->managed_menu_state( $id );
+		$locations_before = get_nav_menu_locations();
+		$locations_after = $locations_before;
+		foreach ( $locations_after as $location => $menu_id ) {
+			if ( (int) $menu_id === $id ) {
+				unset( $locations_after[ $location ] );
+			}
+		}
+		$term_payload = array(
+			'taxonomy' => 'nav_menu',
+			'id' => $id,
+		);
+		if ( array_key_exists( 'reassign_to', $payload ) ) {
+			$term_payload['reassign_to'] = $payload['reassign_to'];
+		}
+		$preview = $this->term_delete( $term_payload, array_merge( $context, array( 'dry_run' => true ) ) );
+		$before_state = array(
+			'menu' => $menu_state,
+			'assignments' => $preview['before']['assignments'] ?? array(),
+			'locations' => $locations_before,
+			'theme' => get_stylesheet(),
+		);
+		$this->assert_managed_native_prewrite( $context, Fingerprint::make( $before_state ) );
+		$after_state = array(
+			'menu_deleted' => $id,
+			'assignments' => $preview['after']['assignments'] ?? array(),
+			'locations' => $locations_after,
+			'theme' => get_stylesheet(),
+		);
+		$preview_rollback = $preview['_rollback']['payload'] ?? null;
+		if ( ! is_array( $preview_rollback ) ) {
+			throw new RuntimeException( 'Menu deletion preview did not produce a recoverable term snapshot.' );
+		}
+		$menu_restore_payload = array(
+			'term' => $preview_rollback['term'],
+			'assignments_before' => $preview_rollback['assignments_before'],
+			'assignments_after' => $preview_rollback['assignments_after'],
+			'expected_fingerprint' => $preview_rollback['expected_fingerprint'],
+			'menu_id' => $id,
+			'locations_before' => $locations_before,
+			'locations_after' => $locations_after,
+			'theme' => $before_state['theme'],
+		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
-				'before'               => $snapshot,
-				'_current_fingerprint' => Fingerprint::make( $snapshot ),
+				'before' => $before_state,
+				'after' => $after_state,
+				'_current_fingerprint' => Fingerprint::make( $before_state ),
+				'_rollback' => array( 'action' => 'menu.delete_restore', 'payload' => $menu_restore_payload ),
+				'would_clear_locations' => array_keys( array_diff_key( $locations_before, $locations_after ) ),
+				'reassign_to' => $preview['reassign_to'] ?? null,
 			);
 		}
-		$deleted = wp_delete_nav_menu( $id );
-		if ( true !== $deleted ) {
-			throw new RuntimeException( 'WordPress menu deletion failed.' );
+		if ( get_stylesheet() !== $before_state['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations_before )
+			|| Fingerprint::make( $this->managed_menu_state( $id ) ) !== Fingerprint::make( $menu_state ) ) {
+			throw new RuntimeException( 'WordPress menu preflight state changed.' );
 		}
-		return array(
-			'deleted'            => $id,
-			'rollback_supported' => false,
+		$term_context = array_merge( $context, array( 'expected_prewrite_fingerprint' => $preview['_current_fingerprint'] ) );
+		$result = $this->term_delete( $term_payload, $term_context );
+		$term_rollback = $result['_rollback']['payload'] ?? null;
+		if ( ! is_array( $term_rollback ) ) {
+			throw new RuntimeException( 'Menu deletion did not produce a recoverable term snapshot.' );
+		}
+		set_theme_mod( 'nav_menu_locations', $locations_after );
+		if ( get_stylesheet() !== $before_state['theme']
+			|| Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $locations_after )
+			|| get_term( $id, 'nav_menu' ) instanceof \WP_Term ) {
+			try {
+				$restored = $this->term_delete_restore( $term_rollback, array_merge( $context, array( 'rollback_mode' => true ) ) );
+				$restored_id = Input::positive_id( $restored['term_id'] ?? null );
+				$restore_locations = $locations_before;
+				foreach ( $restore_locations as $location => $menu_id ) {
+					if ( (int) $menu_id === $id ) {
+						$restore_locations[ $location ] = $restored_id;
+					}
+				}
+				set_theme_mod( 'nav_menu_locations', $restore_locations );
+				if ( Fingerprint::make( get_nav_menu_locations() ) !== Fingerprint::make( $restore_locations ) ) {
+					throw new RuntimeException( 'Original menu locations did not recover.' );
+				}
+			} catch ( \Throwable $error ) {
+				throw new RuntimeException( 'Menu deletion readback failed and automatic restoration was incomplete; manual review required.' );
+			}
+			throw new RuntimeException( 'Menu deletion failed readback; original menu and item assignments were restored.' );
+		}
+		$result['deleted'] = $id;
+		$result['_rollback'] = array(
+			'action' => 'menu.delete_restore',
+			'payload' => array_replace( $menu_restore_payload, $term_rollback ),
 		);
+		$result['_current_fingerprint'] = Fingerprint::make( $before_state );
+		$result['readback_verified'] = true;
+		$result['rollback_supported'] = true;
+		return $result;
 	}
 
 	/**
@@ -1249,67 +1682,145 @@ trait CoreAdapterActions {
 	 *
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
+	/**
+	 * Create, update or reorder one exact classic navigation menu item.
+	 *
+	 * @param array $payload Menu item fields.
+	 * @param array $context Execution context.
+	 * @return array Update result and rollback package.
+	 * @throws RuntimeException If the menu item is invalid or cannot be verified.
+	 */
 	public function menu_item_upsert( array $payload, array $context ): array {
+		$allowed = array( 'menu_id', 'item_id', 'object_id', 'parent', 'position', 'title', 'url', 'description', 'attr_title', 'target', 'xfn', 'status', 'type', 'object', '_restore', '_expected_current_fingerprint' );
+		if ( array_diff( array_keys( $payload ), $allowed ) || ! current_user_can( 'edit_theme_options' ) ) {
+			throw new RuntimeException( 'menu.item_upsert contains unsupported fields or the current user lacks edit_theme_options.' );
+		}
+		if ( empty( $context['rollback_mode'] ) && ( isset( $payload['_restore'] ) || isset( $payload['_expected_current_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'Internal menu item restore fields are not accepted in ordinary requests.' );
+		}
 		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
 		try {
-			$item_id = isset( $payload['item_id'] ) ? Input::non_negative_id( $payload['item_id'] ) : 0;
+			$item_id = Input::non_negative_id( $payload['item_id'] ?? 0 );
 		} catch ( RuntimeException $error ) {
 			throw new RuntimeException( 'item_id must be a non-negative integer.' );
 		}
-		$numeric_fields = array(
-			'object_id' => 'menu-item-object-id',
-			'parent'    => 'menu-item-parent-id',
-			'position'  => 'menu-item-position',
+		$map = array(
+			'title' => 'menu-item-title',
+			'url' => 'menu-item-url',
+			'description' => 'menu-item-description',
+			'attr_title' => 'menu-item-attr-title',
+			'target' => 'menu-item-target',
+			'xfn' => 'menu-item-xfn',
+			'status' => 'menu-item-status',
+			'type' => 'menu-item-type',
+			'object' => 'menu-item-object',
 		);
-		$numeric_args   = array();
-		foreach ( $numeric_fields as $source => $target ) {
-			if ( isset( $payload[ $source ] ) ) {
+		$args = array();
+		foreach ( $map as $source => $target ) {
+			if ( array_key_exists( $source, $payload ) ) {
+				$args[ $target ] = sanitize_text_field( (string) $payload[ $source ] );
+			}
+		}
+		foreach ( array( 'object_id' => 'menu-item-object-id', 'parent' => 'menu-item-parent-id', 'position' => 'menu-item-position' ) as $source => $target ) {
+			if ( array_key_exists( $source, $payload ) ) {
 				try {
-					$numeric_args[ $target ] = Input::non_negative_id( $payload[ $source ] );
+					$args[ $target ] = Input::non_negative_id( $payload[ $source ] );
 				} catch ( RuntimeException $error ) {
 					throw new RuntimeException( 'object_id, parent and position must be non-negative integers.' );
 				}
 			}
 		}
+		if ( ! $args ) {
+			throw new RuntimeException( 'menu.item_upsert requires at least one item field to change.' );
+		}
+		if ( 0 === $item_id && ( ! isset( $args['menu-item-title'], $args['menu-item-url'] ) || '' === $args['menu-item-title'] || '' === $args['menu-item-url'] ) ) {
+			throw new RuntimeException( 'Creating a menu item requires a nonempty title and URL.' );
+		}
+		// Validate every scalar identifier and field before asking WordPress
+		// to resolve the menu or inspect an existing menu item.
 		$this->require_exact_menu( $menu_id );
-		$before = $item_id ? get_post( $item_id ) : null;
-		$args   = array();
-		$map    = array(
-			'title'       => 'menu-item-title',
-			'url'         => 'menu-item-url',
-			'description' => 'menu-item-description',
-			'attr_title'  => 'menu-item-attr-title',
-			'target'      => 'menu-item-target',
-			'xfn'         => 'menu-item-xfn',
-			'status'      => 'menu-item-status',
-			'type'        => 'menu-item-type',
-			'object'      => 'menu-item-object',
-		);
-		foreach ( $map as $source => $target ) {
-			if ( isset( $payload[ $source ] ) ) {
-				$args[ $target ] = sanitize_text_field( (string) $payload[ $source ] );
+		$before = array();
+		if ( $item_id > 0 ) {
+			$item = get_post( $item_id );
+			$menu_ids = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
+			if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
+				|| is_wp_error( $menu_ids ) || ! in_array( $menu_id, array_map( 'intval', (array) $menu_ids ), true ) ) {
+				throw new RuntimeException( 'The requested menu item does not belong to the exact menu.' );
 			}
+			$before = $this->menu_item_snapshot( $item_id );
 		}
-		foreach ( $numeric_args as $field => $id ) {
-			$args[ $field ] = $id;
+		if ( 0 === $item_id && ! isset( $args['menu-item-position'] ) ) {
+			$args['menu-item-position'] = count( (array) wp_get_nav_menu_items( $menu_id ) ) + 1;
 		}
+		$after = array_replace( $before, array(
+			'title' => $args['menu-item-title'] ?? ( $before['title'] ?? '' ),
+			'url' => $args['menu-item-url'] ?? ( $before['url'] ?? '' ),
+			'description' => $args['menu-item-description'] ?? ( $before['description'] ?? '' ),
+			'attr_title' => $args['menu-item-attr-title'] ?? ( $before['attr_title'] ?? '' ),
+			'target' => $args['menu-item-target'] ?? ( $before['target'] ?? '' ),
+			'xfn' => $args['menu-item-xfn'] ?? ( $before['xfn'] ?? '' ),
+			'status' => $args['menu-item-status'] ?? ( $before['status'] ?? 'publish' ),
+			'type' => $args['menu-item-type'] ?? ( $before['type'] ?? 'custom' ),
+			'object' => $args['menu-item-object'] ?? ( $before['object'] ?? 'custom' ),
+			'object_id' => $args['menu-item-object-id'] ?? ( $before['object_id'] ?? 0 ),
+			'parent' => $args['menu-item-parent-id'] ?? ( $before['parent'] ?? 0 ),
+			'position' => $args['menu-item-position'] ?? ( $before['position'] ?? 0 ),
+		) );
+		$current_hash = $item_id > 0 ? Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $before ) ) : Fingerprint::make( array( 'menu_id' => $menu_id, 'new_item' => true ) );
+		$this->assert_managed_native_prewrite( $context, $current_hash );
+		$restoring = ! empty( $context['rollback_mode'] ) && Input::bool( $payload, '_restore' );
+		if ( ! empty( $context['rollback_mode'] ) && ! $restoring ) {
+			throw new RuntimeException( 'menu.item_upsert rollback requires its internal restore package.' );
+		}
+		if ( $restoring && ( ! is_string( $payload['_expected_current_fingerprint'] ?? null )
+			|| ! hash_equals( $current_hash, $payload['_expected_current_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'Menu item update rollback state changed.' );
+		}
+		$rollback = $item_id > 0
+			? array( 'action' => 'menu.item_upsert', 'payload' => array_merge(
+				array( 'menu_id' => $menu_id, 'item_id' => $item_id, '_restore' => true, '_expected_current_fingerprint' => Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $after ) ) ),
+				array(
+					'title' => $before['title'], 'url' => $before['url'], 'description' => $before['description'],
+					'attr_title' => $before['attr_title'], 'target' => $before['target'], 'xfn' => $before['xfn'],
+					'status' => $before['status'], 'type' => $before['type'], 'object' => $before['object'],
+					'object_id' => $before['object_id'], 'parent' => $before['parent'], 'position' => $before['position'],
+				)
+			) )
+			: null;
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
-				'would_upsert'         => array(
-					'menu_id' => $menu_id,
-					'item_id' => $item_id,
-					'args'    => $args,
-				),
-				'_current_fingerprint' => Fingerprint::make( $before ? get_post_meta( $item_id ) : array( 'new' => true ) ),
+				'would_upsert' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'args' => $args ),
+				'before' => $before,
+				'after' => $after,
+				'_current_fingerprint' => $current_hash,
+				'_rollback' => $rollback,
 			);
 		}
 		$updated = wp_update_nav_menu_item( $menu_id, $item_id, $args );
 		if ( is_wp_error( $updated ) || ! is_int( $updated ) || $updated <= 0 || ( 0 !== $item_id && $item_id !== $updated ) ) {
 			throw new RuntimeException( 'WordPress menu item update failed.' );
 		}
+		$observed = $this->menu_item_snapshot( (int) $updated );
+		$expected_hash = Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $after ) );
+		if ( ! hash_equals( $expected_hash, Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $observed ) ) ) ) {
+			throw new RuntimeException( 'WordPress menu item readback failed.' );
+		}
+		if ( $item_id <= 0 ) {
+			$rollback = array(
+				'action' => 'menu.item_delete',
+				'payload' => array(
+					'menu_id' => $menu_id,
+					'item_id' => (int) $updated,
+					'expected_fingerprint' => Fingerprint::make( array( 'menu_id' => $menu_id, 'item_id' => (int) $updated, 'item' => $observed ) ),
+				),
+			);
+		}
 		return array(
-			'item_id'            => (int) $updated,
-			'rollback_supported' => false,
+			'item_id' => (int) $updated,
+			'after' => $observed,
+			'readback_verified' => true,
+			'_rollback' => $rollback,
+			'restored' => $restoring,
 		);
 	}
 

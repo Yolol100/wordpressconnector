@@ -32,6 +32,7 @@ $publicActions = array(
     'post.update',
     'post.literal_replace',
     'plugin.audit.inspect',
+    'core.inspect',
     'site.identity.inspect',
     'site.identity.update',
     'gtranslate.settings.inspect',
@@ -287,6 +288,19 @@ if ('elementor.header_links.replace' === $action) {
     return;
 }
 
+if ('core.inspect' === $action) {
+    $payload = $data['payload'] ?? null;
+    if (! is_array($payload) || $payload || ($data['dry_run'] ?? null) !== true
+        || ($data['confirm'] ?? null) !== false
+        || array_key_exists('expected_fingerprint', $data)
+        || array_key_exists('expected_state_token', $data)) {
+        fwrite(STDERR, "core.inspect is a read-only empty dry-run without state tokens.\n");
+        exit(1);
+    }
+    echo 'public runtime request OK: core.inspect' . PHP_EOL;
+    return;
+}
+
 // The full private integration catalog is intentionally NOT available in a
 // public repository. This read-only action publishes only enumerated flags.
 if ('plugin.audit.inspect' === $action) {
@@ -498,7 +512,7 @@ if ('post.literal_replace' === $action) {
 if ('connector.read_batch' === $action) {
     $payload = isset($data['payload']) && is_array($data['payload']) ? $data['payload'] : array();
     $operations = isset($payload['operations']) && is_array($payload['operations']) ? $payload['operations'] : array();
-    $safeReads = array('post.list', 'post.get', 'acf.field_groups', 'elementor.inspect', 'connector.update.check', 'maintenance.cache_capabilities', 'custom_css.inspect');
+    $safeReads = array('post.list', 'post.get', 'acf.field_groups', 'elementor.inspect', 'connector.update.check', 'maintenance.cache_capabilities', 'custom_css.inspect', 'core.inspect');
     if (array_keys($payload) !== array('operations') || ! $operations || count($operations) > 25) {
         fwrite(STDERR, "Public read batch requires 1-25 operations.\n");
         exit(1);

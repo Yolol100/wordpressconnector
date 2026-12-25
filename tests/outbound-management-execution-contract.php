@@ -32,6 +32,8 @@ $securityPolicy = $read('plugin/wordpressconnector/includes/Security/Policy.php'
 $acfAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-acfadapter.php');
 $acfSchemaActions = $read('plugin/wordpressconnector/includes/Adapters/trait-acfadapteractions.php');
 $settings = $read('plugin/wordpressconnector/includes/Admin/class-settings.php');
+$settings .= $read('plugin/wordpressconnector/includes/Admin/trait-settingsmethods.php');
+$adminUi = $read('plugin/wordpressconnector/assets/admin-ui.js');
 $execution = $read('central-mcp/src/outbound-management-execution.mjs');
 $policy = $read('central-mcp/src/management-execution-policy.mjs');
 $resource = $read('central-mcp/src/worker.mjs');
@@ -163,7 +165,7 @@ $contains($woocommerceActions, "WooCommerce product delete failed; original prod
 $contains($runner, "WooCommerce product create failed; original absence restored and independently verified.", 'Runner failure audit must independently verify the create absence restoration.');
 $contains($runner, "WooCommerce product delete failed; original product state was restored and independently verified.", 'Runner failure audit must independently verify the delete state restoration.');
 $contains($compactWooRunner, '$woocommerce_product_probe_invalid=\'woocommerce.product.update\'===$action', 'WooCommerce product preflight must validate the complete product and stock before-image.');
-$contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element','elementor.replace_document','elementor.form_upsert','woocommerce.product.update','woocommerce.product.create','woocommerce.product.delete','media.update','media.assign','media.import','media.rename','media.regenerate','gutenberg.patch','gutenberg.replace','site_editor.template.update','site_editor.global_styles.update'),true)&&", 'WooCommerce product preflight must bypass the unrelated CSS-only snapshot branch.');
+$contains($compactWooRunner, "!in_array(\$action,array('elementor.patch_element','elementor.replace_document','elementor.form_upsert','woocommerce.product.update','woocommerce.product.create','woocommerce.product.delete','media.update','media.assign','media.import','media.rename','media.regenerate','gutenberg.patch','gutenberg.replace','site_editor.template.update','site_editor.global_styles.update','core.update'),true)&&", 'WooCommerce product preflight must bypass the unrelated CSS-only snapshot branch.');
 $contains($compactWooRunner, "'woocommerce.product.update'===(\$rollback['action']??null)", 'WooCommerce product rollback must have an independent restore inspection route.');
 $contains($compactWooRunner, "woocommerce.product.get", 'WooCommerce product rollback verification must use an independent product read.');
 $contains($compactWooPolicy, "'woocommerce.product.update'=>'woocommerce.product.update'", 'Signed management recovery must bind product updates to their exact restore action.');
@@ -268,12 +270,10 @@ $contains($runner, "Yoast feature update failed; original options restored and i
 $contains($runner, "\$this->management_health() ? 'restored' : 'unknown'", 'Yoast feature recovery may be certified only after the site health check.');
 $contains($identity, '\'_rollback\'            => array(', 'Site identity preview does not expose its restore snapshot.');
 $contains($identity, '$result[\'readback_verified\'] = true;', 'Site identity write does not report readback verification.');
-$contains($settings, 'foreach ( $catalog as $action => $descriptor )', 'Owner consent UI does not enumerate the live native registry.');
-$contains($settings, 'OutboundManagementAuthorization::bulk_selection( $this->registry )', 'Default profile must use the current eligible registry.');
-$contains($settings, 'wpconnector_management_all_nonce', 'Default profile must retain exact owner form nonce.');
-if (strpos($settings, 'wpconnector_management_actions[]') !== false || strpos($settings, "'approve' === \$decision") !== false) {
-    throw new RuntimeException('Individual management permission selection must not be exposed or accepted by the settings form.');
-}
+$contains($settings, 'OutboundManagementAuthorization::connection_selection( $this->registry )', 'Owner consent UI must derive the bounded owner selection from the live registry.');
+$contains($settings, "echo '<div class=\"wrap wpconnector-admin\"><div id=\"wpconnector-admin-root\"></div></div>'", 'Admin settings must render the single React-owned mount point.');
+$contains($settings, "wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', \$config )", 'Admin settings must localize the native WordPress UI state.');
+$contains($settings, "'wpconnector-admin-ui'", 'The native admin interface must enqueue its WordPress UI asset.');
 $contains($policy, 'MANAGEMENT_EXECUTION_DOMAINS', 'Domain-scoped action policy is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SENSITIVE_SCOPE', 'Sensitive action scope is missing.');
 $contains($policy, 'MANAGEMENT_EXECUTION_SYSTEM_SCOPE', 'System-update scope is missing.');
@@ -290,18 +290,12 @@ $contains($oauth, 'managementExecutionOriginAllowed(env.OUTBOUND_MANAGEMENT_EXEC
 $contains($schema, 'outbound_management_execution_read_retire', 'Read-grant revocation does not retire queued execution jobs.');
 $contains($schema, 'outbound_management_execution_write_retire', 'Write-grant revocation does not retire queued execution jobs.');
 
-$primaryAction = strpos($settings, 'Beheerverbinding beheren');
-$advancedDetails = strpos($settings, 'echo \'<details class="wpconnector-profile-details"><summary>\'');
-$revokeAction = strpos($settings, 'Beheerrechten intrekken');
-if ( false === $primaryAction || false === $advancedDetails || false === $revokeAction ||
-    ! ( $primaryAction < $advancedDetails && $advancedDetails < $revokeAction ) ) {
-    throw new RuntimeException('The default management screen must expose one primary action and keep revocation available under Advanced.');
-}
-if ( false === strpos($settings, 'value="revoke"') ||
-    false === strpos($settings, 'value="approve_all"') ) {
-    throw new RuntimeException('The unified management UI must preserve both approval and revocation handlers.');
-}
-$contains($settings, 'Centrale schrijftoestemming en OAuth blijven afzonderlijk vereist.', 'Simplified UI must retain separate central write and OAuth authorization requirements.');
+$contains($settings, "'ownerIntent' => ! empty( \$owner_selection )", 'Owner consent state must be localized from the live eligible registry.');
+$contains($settings, "'ownerNonce' => ! empty( \$owner_selection['fingerprint'] )", 'Owner consent must remain bound to the exact registry fingerprint.');
+$contains($adminUi, "value: config.ownerIntent ? 'connect_management' : 'connect'", 'React UI must expose one explicit owner-consent action.');
+$contains($adminUi, "value: 'disconnect'", 'React UI must preserve the existing revocation action.');
+$contains($adminUi, 'config.outbound', 'React UI must use the outbound connection state.');
+$contains($settings, "'nativeProfile' =>", 'React UI must keep native OAuth authorization separate from owner management consent.');
 
 $gutenbergAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-gutenbergadapter.php');
 $siteEditorAdapter = $read('plugin/wordpressconnector/includes/Adapters/class-siteeditoradapter.php');

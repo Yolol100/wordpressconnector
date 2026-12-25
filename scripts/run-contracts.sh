@@ -53,6 +53,7 @@ run_php tests/rest-discovery-contract.php
 run_php tests/plugin-adapter-catalog-contract.php
 run_php tests/plugin-audit-contract.php
 run_php tests/public-plugin-audit-transport-contract.php
+run_php tests/public-core-inspect-transport-contract.php
 run_php tests/abilities-provider-provenance-contract.php
 run_php tests/approved-plugin-abilities-contract.php
 run_php tests/abilities-mutation-idempotency-contract.php
@@ -178,6 +179,13 @@ run_php tests/mutation-lock-contract.php
 run_php tests/durable-persistence-contract.php
 run_php tests/audit-hardening-contract.php
 run_php tests/single-plugin-contract.php
+run_php tests/contracts-18-26-initial-boundaries.php
+run_php tests/recovery-point-provider-contract.php
+run_php tests/contracts-21-22-25-boundaries.php
+run_php tests/contracts-20-23-24-safety.php
+run_php tests/contracts-26-maintenance-boundary.php
+run_php tests/revision-pruning-contract.php
+run_php tests/widget-instance-contract.php
 if command -v pwsh >/dev/null 2>&1; then
   pwsh -NoProfile -NonInteractive -File tests/local-docker-runner-preflight.ps1
 fi

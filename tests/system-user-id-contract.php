@@ -46,6 +46,8 @@ function get_user_by($field, $id) {
     if (99 === $id) { return $GLOBALS['user_fixture']; }
     return 77 === $id ? $GLOBALS['other_admin_fixture'] : false;
 }
+// The target fixture user is not the authenticated operator; current-user deletion is a separate protected boundary.
+function get_current_user_id(): int { return 55; }
 function current_user_can($capability, $id = null): bool { return true; }
 function user_can($user, $capability): bool { return true === ($user->allcaps[$capability] ?? false); }
 function get_current_blog_id(): int { return 42; }
@@ -179,7 +181,7 @@ foreach ($badReassign as $id) {
         $deletes = count($GLOBALS['user_deletes']);
         try {
             $adapter->userDelete(
-                array('id' => 99, 'reassign' => $id), array('dry_run' => $dryRun)
+                array('id' => 77, 'reassign' => $id), array('dry_run' => $dryRun)
             );
             throw new RuntimeException('Malformed reassign ID accepted.');
         } catch (RuntimeException $error) {
@@ -195,9 +197,9 @@ foreach ($badReassign as $id) {
 foreach (array(77, '77', '00077', 0, '0', '0000') as $id) {
     $expected = in_array($id, array(0, '0', '0000'), true) ? 0 : 77;
     $preview = $adapter->userDelete(
-        array('id' => '00099', 'reassign' => $id), array('dry_run' => true)
+        array('id' => '00077', 'reassign' => $id), array('dry_run' => true)
     );
-    if (($preview['before']['id'] ?? null) !== 99
+    if (($preview['before']['id'] ?? null) !== 77
         || ($preview['reassign'] ?? null) !== $expected) {
         throw new RuntimeException('Valid reassignment preview changed.');
     }

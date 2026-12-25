@@ -34,7 +34,7 @@ trait PluginPackageAdapterActions {
 				'privileged'    => true,
 				'system_update' => true,
 				'capability'    => 'install_themes',
-				'description'   => 'Install or replace an inactive theme from a verified, private request ZIP.',
+				'description'   => 'Install or replace an inactive theme from a verified private ZIP upload or explicitly enabled HTTPS URL.',
 			)
 		);
 	}
@@ -48,10 +48,28 @@ trait PluginPackageAdapterActions {
 	 * @return array Operation result.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
-	 * @throws \Throwable If the operation cannot be completed safely.
+	 * @throws \Throwable If the updater raises an unexpected failure.
 	 */
 	public function install_theme_package( array $payload, array $context ): array {
-		if ( array_diff( array_keys( $payload ), array( 'source_path', 'sha256', 'expected_stylesheet', 'overwrite' ) ) ) {
+		if ( isset( $payload['source_url'] ) ) {
+			if ( array_key_exists( 'source_path', $payload ) || ! is_string( $payload['source_url'] ) ) {
+				throw new RuntimeException( 'Theme package must specify exactly one of source_path or source_url.' );
+			}
+			$staged = $this->stage_package_url( $payload['source_url'], $context, 'theme-packages' );
+			try {
+				$next = $payload;
+				unset( $next['source_url'] );
+				$next['source_path'] = $staged['source_path'];
+				$result = $this->install_theme_package( $next, $context );
+				$result['source_url_host'] = $staged['host'];
+				return $result;
+			} finally {
+				if ( is_file( $staged['absolute_path'] ) ) {
+					$this->package_filesystem()->delete( $staged['absolute_path'], false, 'f' );
+				}
+			}
+		}
+		if ( array_diff( array_keys( $payload ), array( 'source_path', 'source_url', 'sha256', 'expected_stylesheet', 'overwrite' ) ) ) {
 			throw new RuntimeException( 'Theme package request contains unsupported fields.' );
 		}
 		$source   = isset( $payload['source_path'] ) && is_string( $payload['source_path'] ) ? $payload['source_path'] : '';
@@ -230,6 +248,110 @@ trait PluginPackageAdapterActions {
 		);
 	}
 
+
+	/**
+	 * Download one HTTPS package URL into the trusted private request asset store.
+	 *
+	 * @param string $url Remote ZIP URL.
+	 * @param array  $context Authorized execution context.
+	 * @param string $folder Exact private asset folder.
+	 * @return array Staged path and sanitized source host.
+	 * @throws RuntimeException If the URL, response or staged package is unsafe.
+	 * @throws \Throwable If the HTTP or filesystem provider raises an unexpected failure.
+	 */
+	private function stage_package_url( string $url, array $context, string $folder ): array {
+		if ( Policy::publicRepositoryContext() || ! Policy::flag( 'WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS' ) ) {
+			throw new RuntimeException( 'Remote package URLs require private transport and WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS=1.' );
+		}
+		$parts = wp_parse_url( $url );
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) )
+			|| empty( $parts['host'] ) || isset( $parts['user'] ) || isset( $parts['pass'] )
+			|| ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] )
+			|| isset( $parts['fragment'] ) || ! function_exists( 'wp_http_validate_url' )
+			|| false === wp_http_validate_url( $url ) ) {
+			throw new RuntimeException( 'Package URL must be a public HTTPS URL without credentials, custom ports or fragments.' );
+		}
+		$asset_root = isset( $context['asset_root'] ) ? (string) $context['asset_root'] : '';
+		if ( '' === $asset_root || ! is_dir( $asset_root ) ) {
+			throw new RuntimeException( 'Remote package download requires the trusted request asset root.' );
+		}
+		$max_bytes = self::MAX_PACKAGE_BYTES;
+		$temp = wp_tempnam( $url );
+		if ( ! is_string( $temp ) || '' === $temp ) {
+			throw new RuntimeException( 'Could not allocate a private temporary package download.' );
+		}
+		$staged = '';
+		try {
+			$response = wp_safe_remote_get(
+				$url,
+				array(
+					'timeout'             => 45,
+					'redirection'         => 3,
+					'stream'              => true,
+					'filename'            => $temp,
+					'limit_response_size' => $max_bytes + 1,
+				)
+			);
+			if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+				throw new RuntimeException( 'Remote package download did not return HTTP 200.' );
+			}
+			$length = wp_remote_retrieve_header( $response, 'content-length' );
+			$size = is_file( $temp ) ? filesize( $temp ) : false;
+			if ( ( is_numeric( $length ) && (int) $length > $max_bytes )
+				|| false === $size || $size < 22 || $size > $max_bytes ) {
+				throw new RuntimeException( 'Remote package is empty or exceeds the 20 MiB download limit.' );
+			}
+			$download = $this->package_filesystem()->get_contents( $temp );
+			$magic    = is_string( $download ) ? substr( $download, 0, 4 ) : false;
+			unset( $download );
+			if ( ! is_string( $magic ) || 0 !== strpos( $magic, "PK\x03\x04" ) ) {
+				throw new RuntimeException( 'Remote package does not have a ZIP file signature.' );
+			}
+			$directory = trailingslashit( $asset_root ) . $folder;
+			if ( ! is_dir( $directory ) && ! wp_mkdir_p( $directory ) ) {
+				throw new RuntimeException( 'Private package asset directory could not be created.' );
+			}
+			$name = 'url-' . bin2hex( random_bytes( 12 ) ) . '.zip';
+			$staged = trailingslashit( $directory ) . $name;
+			$staged = Policy::assertLocalAssetPath( $staged, $asset_root );
+			if ( ! $this->package_filesystem()->copy( $temp, $staged, false, 0600 ) || ! $this->package_filesystem()->chmod( $staged, 0600 ) ) {
+				throw new RuntimeException( 'Downloaded package could not be staged with private file permissions.' );
+			}
+			return array(
+				'source_path' => $folder . '/' . $name,
+				'absolute_path' => $staged,
+				'host' => strtolower( (string) $parts['host'] ),
+			);
+		} catch ( \Throwable $error ) {
+			if ( '' !== $staged && is_file( $staged ) ) {
+				$this->package_filesystem()->delete( $staged, false, 'f' );
+			}
+			throw $error;
+		} finally {
+			if ( is_file( $temp ) ) {
+				$this->package_filesystem()->delete( $temp, false, 'f' );
+			}
+		}
+	}
+
+
+	/**
+	 * Get WordPress' direct filesystem adapter for private temporary ZIP files.
+	 *
+	 * @return \WP_Filesystem_Direct Direct filesystem adapter.
+	 * @throws \RuntimeException If the direct filesystem adapter cannot be loaded.
+	 */
+	private function package_filesystem(): \WP_Filesystem_Direct {
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+			require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+		}
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
+			throw new RuntimeException( 'WordPress direct filesystem adapter is unavailable.' );
+		}
+		return new \WP_Filesystem_Direct( null );
+	}
+
 	/**
 	 * Process the install package operation in the PluginPackage adapter.
 	 *
@@ -241,6 +363,27 @@ trait PluginPackageAdapterActions {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function install_package( array $payload, array $context ): array {
+		if ( isset( $payload['source_url'] ) ) {
+			if ( array_key_exists( 'source_path', $payload ) || ! is_string( $payload['source_url'] ) ) {
+				throw new RuntimeException( 'Plugin package must specify exactly one of source_path or source_url.' );
+			}
+			$staged = $this->stage_package_url( $payload['source_url'], $context, 'plugin-packages' );
+			try {
+				$next = $payload;
+				unset( $next['source_url'] );
+				$next['source_path'] = $staged['source_path'];
+				$result = $this->install_package( $next, $context );
+				$result['source_url_host'] = $staged['host'];
+				return $result;
+			} finally {
+				if ( is_file( $staged['absolute_path'] ) ) {
+					$this->package_filesystem()->delete( $staged['absolute_path'], false, 'f' );
+				}
+			}
+		}
+		if ( array_diff( array_keys( $payload ), array( 'source_path', 'source_url', 'sha256', 'expected_plugin', 'overwrite', 'activate', 'network_wide' ) ) ) {
+			throw new RuntimeException( 'Plugin package request contains unsupported fields.' );
+		}
 		$asset_root = isset( $context['asset_root'] ) ? (string) $context['asset_root'] : '';
 		if ( '' === $asset_root ) {
 			throw new RuntimeException( 'plugin.install_package requires a trusted request asset root.' );

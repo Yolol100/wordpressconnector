@@ -1,241 +1,112 @@
 /* global wp, WPConnectorAdminUI */
-(function (win, doc) {
-    'use strict';
+(function (window, document) {
+	'use strict';
+	const config = window.WPConnectorAdminUI || {};
+	const wp = window.wp || {};
+	const element = wp.element;
+	const components = wp.components;
+	const dataViews = wp.dataviews;
+	const icons = wp.icons || {};
+	const mount = document.getElementById('wpconnector-admin-root');
+	if (!mount || !element || !components) return;
+	const h = element.createElement;
+	const Button = components.Button;
+	const Card = components.Card;
+	const CardBody = components.CardBody;
+	const Heading = components.Heading;
+	const Icon = components.Icon;
+	const DataViews = dataViews && dataViews.DataViews;
 
-    const mount = doc.getElementById('wpconnector-admin-tabs');
-    const config = win.WPConnectorAdminUI;
-    const element = win.wp && win.wp.element;
-    const Button = win.wp && win.wp.components && win.wp.components.Button;
-
-    // Leave the server-rendered navigation and all settings visible if React
-    // is unavailable. No credentials or settings are managed in client state.
-    if (!mount || !config || !Array.isArray(config.tabs) ||
-        !element || !element.useState || !Button) {
-        return;
-    }
-
-    const names = config.tabs.map(function (tab) { return tab.name; });
-    const tabId = function (name) { return 'wpconnector-tab-' + name; };
-    const panelId = function (name) { return 'wpconnector-' + name; };
-
-
-    if (!names.length || names.some(function (name) { return !doc.getElementById(panelId(name)); })) {
-        return;
-    }
-
-    function hashName(hash) {
-        const name = hash.replace(/^#wpconnector-/, '');
-        if (hash === '#' + panelId(name) && names.indexOf(name) !== -1) {
-            return name;
-        }
-        if (hash === '#wpconnector-overview' && names.indexOf('chatgpt') !== -1) {
-            return 'chatgpt';
-        }
-        if (hash === '#wpconnector-github' && names.indexOf('advanced') !== -1) {
-            return 'advanced';
-        }
-        return null;
-    }
-
-    function validHash() {
-        return hashName(win.location.hash) || names[0];
-    }
-
-    function updatePanels(selected) {
-        names.forEach(function (name) {
-            const panel = doc.getElementById(panelId(name));
-            if (!panel) {
-                return;
-            }
-            panel.hidden = selected !== name;
-            panel.setAttribute('role', 'tabpanel');
-            panel.setAttribute('aria-labelledby', tabId(name));
-            panel.setAttribute('tabindex', '0');
-        });
-    }
-
-    function Navigation() {
-        const state = element.useState(validHash);
-        const selected = state[0];
-        const setSelected = state[1];
-        const buttons = element.useRef({});
-        const pendingPanelFocus = element.useRef(null);
-
-        element.useEffect(function () {
-            updatePanels(selected);
-            if (pendingPanelFocus.current === selected) {
-                pendingPanelFocus.current = null;
-                doc.getElementById(panelId(selected)).focus();
-            }
-        }, [selected]);
-
-        element.useEffect(function () {
-            function handleHashChange() {
-                setSelected(validHash());
-            }
-            function handleSectionLink(event) {
-                // Leave modified clicks, external links, forms and disclosure
-                // controls to their native browser behavior.
-                if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
-                    event.ctrlKey || event.shiftKey || event.altKey) {
-                    return;
-                }
-                const link = event.target.closest && event.target.closest('.wpconnector-admin a[href^="#wpconnector-"]');
-                const name = link && hashName(link.getAttribute('href'));
-                if (!name || link.target || link.hasAttribute('download')) {
-                    return;
-                }
-                event.preventDefault();
-                select(name, 'panel');
-            }
-            win.addEventListener('hashchange', handleHashChange);
-            win.addEventListener('popstate', handleHashChange);
-            doc.addEventListener('click', handleSectionLink);
-            return function () {
-                win.removeEventListener('hashchange', handleHashChange);
-                win.removeEventListener('popstate', handleHashChange);
-                doc.removeEventListener('click', handleSectionLink);
-            };
-        }, [selected]);
-
-        function select(name, focus) {
-            if (names.indexOf(name) === -1) {
-                return;
-            }
-            // Pointer navigation adds history; keyboard roaming replaces the
-            // entry so traversing tabs does not flood browser history.
-            if (win.location.hash !== '#' + panelId(name)) {
-                const method = focus === 'tab' ? 'replaceState' : 'pushState';
-                if (win.history && win.history[method]) {
-                    win.history[method](null, '', '#' + panelId(name));
-                } else {
-                    win.location.hash = panelId(name);
-                }
-            }
-            if (focus === 'panel') {
-                if (name === selected) {
-                    doc.getElementById(panelId(name)).focus();
-                } else {
-                    pendingPanelFocus.current = name;
-                }
-            }
-            setSelected(name);
-            if (focus === 'tab' && buttons.current[name]) {
-                buttons.current[name].focus();
-            }
-        }
-
-        function onKeyDown(event, name) {
-            const index = names.indexOf(name);
-            let next = index;
-            const direction = typeof win.getComputedStyle === 'function' && win.getComputedStyle(mount).direction === 'rtl' ? -1 : 1;
-            if (event.key === 'ArrowRight') {
-                next = (index + names.length + direction) % names.length;
-            } else if (event.key === 'ArrowLeft') {
-                next = (index + names.length - direction) % names.length;
-            } else if (event.key === 'Home') {
-                next = 0;
-            } else if (event.key === 'End') {
-                next = names.length - 1;
-            } else {
-                return;
-            }
-            event.preventDefault();
-            select(names[next], 'tab');
-        }
-
-        return element.createElement(
-            'div',
-            { role: 'tablist', className: 'wpconnector-tabs', 'aria-label': config.navLabel },
-            config.tabs.map(function (tab) {
-                const isActive = selected === tab.name;
-                return element.createElement(
-                    Button,
-                    {
-                        key: tab.name,
-                        ref: function (node) { buttons.current[tab.name] = node; },
-                        id: tabId(tab.name),
-                        role: 'tab',
-                        type: 'button',
-                        variant: 'tertiary',
-                        tabIndex: isActive ? 0 : -1,
-                        'aria-selected': isActive ? 'true' : 'false',
-                        'aria-controls': panelId(tab.name),
-                        className: 'wpconnector-tab' + (isActive ? ' is-active' : ''),
-                        onClick: function () { select(tab.name, null); },
-                        onKeyDown: function (event) { onKeyDown(event, tab.name); }
-                    },
-                    tab.title
-                );
-            })
-        );
-    }
-
-    // Use WordPress components for the filter toolbar. The full escaped
-    // server-rendered table stays available when scripts or components fail.
-    const table = doc.getElementById('wpconnector-catalog');
-    const filters = doc.getElementById('wpconnector-catalog-controls');
-    const SearchControl = win.wp.components.SearchControl;
-    const SelectControl = win.wp.components.SelectControl;
-    if (table && filters && SearchControl && SelectControl) {
-        const rows = Array.from(table.querySelectorAll('tbody tr[data-group][data-kind]'));
-        const groups = Array.from(new Set(rows.map(function (row) {
-            return row.dataset.group;
-        }))).sort();
-        const groupOptions = [{ label: config.all, value: '' }].concat(groups.map(function (name) {
-            return { label: name.replace(/_/g, ' '), value: name };
-        }));
-        function CatalogFilters() {
-            const [query, setQuery] = element.useState('');
-            const [group, setGroup] = element.useState('');
-            const [kind, setKind] = element.useState('');
-            const term = query.trim().toLocaleLowerCase();
-            const visible = rows.filter(function (row) {
-                return (!group || row.dataset.group === group) &&
-                    (!kind || row.dataset.kind === kind) &&
-                    (!term || row.textContent.toLocaleLowerCase().includes(term));
-            });
-            element.useEffect(function () {
-                const found = new Set(visible);
-                rows.forEach(function (row) { row.hidden = !found.has(row); });
-            }, [query, group, kind]);
-            return element.createElement('div', null,
-                element.createElement('div', { className: 'wpconnector-catalog-filters' },
-                    element.createElement(SearchControl, {
-                        label: config.search, value: query, onChange: setQuery
-                    }),
-                    element.createElement(SelectControl, {
-                        label: config.all, value: group, options: groupOptions, onChange: setGroup
-                    }),
-                    element.createElement(SelectControl, {
-                        label: config.kind, value: kind, onChange: setKind,
-                        options: [
-                            { label: config.allKinds, value: '' },
-                            { label: config.read, value: 'read' },
-                            { label: config.write, value: 'write' }
-                        ]
-                    })
-                ),
-                element.createElement('div', { className: 'wpconnector-filter-summary' },
-                    element.createElement('p', { className: 'description', role: 'status', 'aria-live': 'polite' },
-                        visible.length ? config.visible + ': ' + visible.length + ' / ' + rows.length : config.empty),
-                    (query || group || kind) ? element.createElement(Button, {
-                        variant: 'tertiary', type: 'button',
-                        onClick: function () { setQuery(''); setGroup(''); setKind(''); }
-                    }, config.clear) : null
-                )
-            );
-        }
-        if (element.createRoot) {
-            element.createRoot(filters).render(element.createElement(CatalogFilters));
-        } else if (element.render) {
-            element.render(element.createElement(CatalogFilters), filters);
-        }
-    }
-
-    if (element.createRoot) {
-        element.createRoot(mount).render(element.createElement(Navigation));
-    } else if (element.render) {
-        element.render(element.createElement(Navigation), mount);
-    }
+	function hidden(name, value) {
+		return h('input', { type: 'hidden', name: name, value: value || '' });
+	}
+	function DataList(props) {
+		const [view, setView] = element.useState({
+			type: 'table', page: 1, perPage: 8,
+			sort: { field: 'time', direction: 'desc' },
+			fields: props.fields.map(function (field) { return field.id; })
+		});
+		if (DataViews) {
+			return h(DataViews, {
+				data: props.data, fields: props.fields, view: view,
+				onChangeView: setView, isLoading: false,
+				paginationInfo: {
+					totalItems: props.data.length,
+					totalPages: Math.max(1, Math.ceil(props.data.length / (view.perPage || 8)))
+				}
+			});
+		}
+		return h('ul', { className: 'wpconnector-data-fallback' }, props.data.map(function (item) {
+			return h('li', { key: item.id }, h('strong', null, item.action || item.time || ''),
+				h('span', null, [item.time, item.result, item.recovery].filter(Boolean).join(' · ')));
+		}));
+	}
+	function ConnectionActions() {
+		if (config.outbound) {
+			return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
+				hidden('action', 'wpconnector_outbound_connect'), hidden('_wpnonce', config.outboundNonce),
+				config.connected
+					? h(Button, { variant: 'secondary', isDestructive: true, type: 'submit', name: 'wpconnector_outbound_decision', value: 'disconnect' }, config.labels.disconnect)
+					: h(element.Fragment, null,
+						config.ownerIntent ? hidden('wpconnector_outbound_management_nonce', config.ownerNonce) : null,
+						h(Button, { variant: 'primary', isLarge: true, type: 'submit', name: 'wpconnector_outbound_decision', value: config.ownerIntent ? 'connect_management' : 'connect' }, config.labels.connect))
+			);
+		}
+		if (config.nativeProfile) {
+			if (config.nativeEnabled) {
+				return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
+					hidden('action', 'wpconnector_native_oauth_mode'), hidden('_wpnonce', config.nativeNonce),
+					hidden('native_oauth_decision', 'disable'),
+					h(Button, { variant: 'secondary', isDestructive: true, type: 'submit' }, config.labels.disconnect));
+			}
+			return config.connectUrl ? h(Button, { variant: 'primary', isLarge: true, href: config.connectUrl, target: '_blank', rel: 'noreferrer' }, config.labels.connect) : null;
+		}
+		if (config.paired) {
+			return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
+				hidden('action', 'wpconnector_site_pairing'), hidden('_wpnonce', config.pairingNonce),
+				hidden('pairing_decision', 'disable'),
+				h(Button, { variant: 'secondary', isDestructive: true, type: 'submit' }, config.labels.disconnect));
+		}
+		if (config.connectUrl) {
+			return h(Button, { variant: 'primary', href: config.connectUrl, target: '_blank', rel: 'noreferrer' }, config.labels.connect);
+		}
+		return h('form', { className: 'wpconnector-actions', method: 'post', action: config.adminPostUrl },
+			hidden('action', 'wpconnector_site_pairing'), hidden('_wpnonce', config.pairingNonce),
+			hidden('pairing_decision', 'enable'),
+			h(Button, { variant: 'primary', isLarge: true, type: 'submit' }, config.labels.connect));
+	}
+	function App() {
+		const statusIcon = config.connected ? icons.link : icons.linkOff;
+		return h('main', { className: 'wpconnector-app' },
+			h('header', { className: 'wpconnector-app-header' },
+				h('div', null, h(Heading, { level: 1 }, config.labels.title),
+					h('p', { className: 'description' }, 'Verbindingsstatus, recente acties en herstelpunten op één plek.')),
+				h('span', { className: 'wpconnector-status', 'data-connected': config.connected ? 'true' : 'false' },
+					config.connected ? config.labels.connected : config.labels.disconnected)),
+			h(Card, { className: 'wpconnector-connection-card' }, h(CardBody, null,
+				h('div', { className: 'wpconnector-connection-content' },
+					h('div', { className: 'wpconnector-connection-copy' },
+						h(Heading, { level: 2 }, config.connected ? config.labels.connected : config.labels.disconnected),
+						h('p', null, config.outbound ? 'De verbinding kan hier direct worden ingetrokken.' : 'Beheer de toegang voor deze WordPress-website.')),
+					h('div', { className: 'wpconnector-connection-action' },
+						statusIcon && Icon ? h(Icon, { icon: statusIcon, size: 32 }) : null,
+						h(ConnectionActions))))),
+			h('div', { className: 'wpconnector-data-grid' },
+				h(Card, null, h(CardBody, null, h(Heading, { level: 2 }, config.labels.log),
+					config.events && config.events.length ? h(DataList, { data: config.events, fields: [
+						{ id: 'time', label: 'Tijd', type: 'text', enableSorting: true },
+						{ id: 'action', label: 'Actie', type: 'text', enableSorting: true },
+						{ id: 'result', label: 'Resultaat', type: 'text', enableSorting: true },
+						{ id: 'recovery', label: 'Herstel', type: 'text' }
+					] }) : h('p', { className: 'description' }, config.labels.emptyLog))),
+				h(Card, null, h(CardBody, null, h(Heading, { level: 2 }, config.labels.recovery),
+					config.snapshots && config.snapshots.length ? h(DataList, { data: config.snapshots, fields: [
+						{ id: 'time', label: 'Aangemaakt', type: 'text', enableSorting: true },
+						{ id: 'action', label: 'Bronactie', type: 'text', enableSorting: true },
+						{ id: 'available', label: 'Beschikbaar', type: 'boolean' }
+					] }) : h('p', { className: 'description' }, config.labels.emptyRecovery))))
+		);
+	}
+	if (element.createRoot) element.createRoot(mount).render(h(App));
+	else if (element.render) element.render(h(App), mount);
 }(window, document));

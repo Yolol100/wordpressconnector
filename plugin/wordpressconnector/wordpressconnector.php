@@ -3,7 +3,7 @@
  * Plugin Name: WordPress Connector
  * Plugin URI: https://github.com/Yolol100/wordpressconnector
  * Description: Connect WordPress to trusted Webactueel GitHub OIDC runtimes after administrator pairing. Manage WordPress, Elementor, WooCommerce and SEO through guarded native actions; signed releases appear in Plugins as native updates.
- * Version: 1.20.48
+ * Version: 1.21.0
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * Author: Webactueel
@@ -21,7 +21,7 @@ namespace Webactueel\WordPressConnector;
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-define( 'WPCONNECTOR_VERSION', '1.20.48' );
+define( 'WPCONNECTOR_VERSION', '1.21.0' );
 define( 'WPCONNECTOR_FILE', __FILE__ );
 define( 'WPCONNECTOR_PATH', plugin_dir_path( __FILE__ ) );
 $wpconnector_files = array(
@@ -51,6 +51,9 @@ $wpconnector_files = array(
 	'includes/Runtime/ProcessedStore.php',
 	'includes/Runtime/class-registry.php',
 	'includes/Adapters/class-discoveryadapter.php',
+	'includes/Adapters/class-administrationinspectadapter.php',
+	'includes/Adapters/class-shopmanagementadapter.php',
+	'includes/Adapters/class-widgetadapter.php',
 	'includes/Adapters/class-connectionreadinessadapter.php',
 	'includes/Adapters/AbilitiesAdapter.php',
 	'includes/Adapters/class-coreadapter.php',
@@ -81,6 +84,7 @@ $wpconnector_files = array(
 	'includes/Adapters/class-customcssadapter.php',
 	'includes/Adapters/class-filesystemadapter.php',
 	'includes/Adapters/class-pluginpackageadapter.php',
+	'includes/Adapters/class-recoverypointprovider.php',
 	'includes/Adapters/ConnectorUpdateAdapter.php',
 	'includes/Adapters/class-siteidentityadapter.php',
 	'includes/Adapters/SystemAdapter.php',

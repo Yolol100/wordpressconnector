@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace {
     $root = dirname(__DIR__);
+    require_once $root . '/tests/fixtures/theme-recovery-point-provider.php';
     $tmp = sys_get_temp_dir() . '/wpconnector-theme-lifecycle-' . bin2hex(random_bytes(6));
     if (! mkdir($tmp . '/wp-admin/includes', 0700, true)) {
         throw new \RuntimeException('Could not create theme lifecycle test fixture.');
@@ -28,6 +29,7 @@ namespace {
             'active-theme' => '1.0',
             'active-parent' => '1.0',
             'candidate-theme' => '2.0',
+            'twentytwenty' => '1.0',
         ),
         'delete_result' => null,
         'delete_effect' => false,
@@ -333,7 +335,7 @@ namespace {
         'stylesheet' => 'candidate-theme', 'expected_target_version' => '2.5',
     ), array('dry_run' => false));
     if (($updated['version'] ?? '') !== '2.5' || empty($updated['readback_verified'])
-        || ($updated['rollback_supported'] ?? true) !== false) {
+        || ($updated['rollback_supported'] ?? false) !== true) {
         throw new \RuntimeException('Pinned native theme update did not verify the exact version.');
     }
 

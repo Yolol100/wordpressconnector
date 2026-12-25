@@ -43,7 +43,7 @@ final class PluginPackageAdapter {
 				'privileged'    => true,
 				'system_update' => true,
 				'capability'    => 'install_plugins',
-				'description'   => 'Install or overwrite a plugin from a verified ZIP uploaded to the trusted request asset root.',
+				'description'   => 'Install or overwrite a plugin from a verified private ZIP upload or explicitly enabled HTTPS URL.',
 			)
 		);
 		$this->registerThemePackage( $registry );

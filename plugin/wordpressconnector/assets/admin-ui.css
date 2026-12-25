@@ -1,318 +1,40 @@
-/**
- * Connector admin: WordPress Core chrome, form controls and component tokens.
- * Native WordPress React components with a scoped, responsive admin layout.
- */
-.wpconnector-admin {
-    --wpconnector-surface: #fff;
-    --wpconnector-border: #dcdcde;
-    --wpconnector-muted: #50575e;
-    --wpconnector-accent: var(--wp-admin-theme-color, #2271b1);
-    max-width: 1200px;
-    padding-block-end: 32px;
+.wpconnector-admin .wpconnector-app {
+	max-width: 1120px;
+	margin-top: 24px;
 }
-.wpconnector-admin > h1 {
-    margin-block-end: 0;
+.wpconnector-app-header,
+.wpconnector-connection-content,
+.wpconnector-connection-action {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
 }
-.wpconnector-admin > .description {
-    margin-block: 4px 18px;
+.wpconnector-app-header { margin-bottom: 24px; }
+.wpconnector-app-header h1,
+.wpconnector-connection-copy h2 { margin: 0 0 6px; }
+.wpconnector-status {
+	display: inline-flex;
+	align-items: center;
+	border: 1px solid var(--wp-admin-theme-color);
+	border-radius: 999px;
+	padding: 6px 12px;
+	font-weight: 600;
 }
-.wpconnector-admin .wpconnector-admin-tabs {
-    border-block-end: 1px solid #c3c4c7;
-    margin-block: 16px 24px;
+.wpconnector-status[data-connected="true"] { color: var(--wp-admin-theme-color); }
+.wpconnector-connection-card { border-top: 3px solid var(--wp-admin-theme-color); }
+.wpconnector-connection-action { flex-wrap: wrap; }
+.wpconnector-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wpconnector-data-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	margin-top: 16px;
 }
-.wpconnector-admin .wpconnector-tabs,
-.wpconnector-admin .wpconnector-tab-fallback {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: stretch;
-    gap: 4px 12px;
-}
-.wpconnector-admin .wpconnector-tab-fallback a,
-.wpconnector-admin .wpconnector-tabs .wpconnector-tab.components-button {
-    box-sizing: border-box;
-    min-height: 44px;
-    height: auto;
-    align-items: center;
-    display: inline-flex;
-    padding: 8px 12px;
-    margin-block-end: -1px;
-    border: 0;
-    border-block-end: 2px solid transparent;
-    border-radius: 0;
-    color: #3c434a;
-    text-decoration: none;
-    background: transparent;
-    font-weight: 500;
-    box-shadow: none;
-}
-.wpconnector-admin .wpconnector-tabs .wpconnector-tab.is-active {
-    color: var(--wp-admin-theme-color, #2271b1);
-    border-block-end-color: currentColor;
-}
-.wpconnector-admin .wpconnector-panel[hidden],
-.wpconnector-admin #wpconnector-catalog tr[hidden] {
-    display: none !important;
-}
-.wpconnector-admin .wpconnector-panel:focus-visible,
-.wpconnector-admin .wpconnector-tab:focus-visible,
-.wpconnector-admin summary:focus-visible {
-    outline: 2px solid var(--wp-admin-theme-color, #2271b1);
-    outline-offset: 2px;
-}
-.wpconnector-admin .wpconnector-panel > h2 {
-    margin-block: 0 12px;
-}
-.wpconnector-admin .wpconnector-card,
-.wpconnector-admin .wpconnector-disclosure {
-    margin-block: 16px;
-    padding: 16px;
-    background: #fff;
-    border: 1px solid var(--wpconnector-border);
-    border-radius: 4px;
-}
-.wpconnector-admin .wpconnector-card > :first-child {
-    margin-block-start: 0;
-}
-.wpconnector-admin .wpconnector-card > :last-child {
-    margin-block-end: 0;
-}
-.wpconnector-admin .wpconnector-disclosure > summary {
-    cursor: pointer;
-    font-weight: 600;
-    padding-block: 4px;
-}
-.wpconnector-admin .wpconnector-card form {
-    margin-block: 12px 0;
-}
-.wpconnector-admin .wpconnector-card form .submit {
-    margin: 12px 0 0;
-    padding: 0;
-}
-.wpconnector-admin .wpconnector-management-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-block: 16px 24px;
-}
-.wpconnector-admin .wpconnector-management-links li {
-    margin: 0;
-}
-.wpconnector-admin .wpconnector-table-scroll {
-    overflow-x: auto;
-    max-width: 100%;
-}
-.wpconnector-admin .wpconnector-table {
-    margin-block: 8px 16px;
-    table-layout: auto;
-}
-.wpconnector-admin .wpconnector-table th,
-.wpconnector-admin .wpconnector-table td {
-    vertical-align: top;
-    overflow-wrap: anywhere;
-}
-.wpconnector-admin .wpconnector-table th:first-child {
-    width: 30%;
-}
-.wpconnector-admin .wpconnector-table code,
-.wpconnector-admin code {
-    overflow-wrap: anywhere;
-    white-space: normal;
-}
-.wpconnector-admin #wpconnector-catalog-controls {
-    margin-block: 16px 8px;
-}
-.wpconnector-admin .wpconnector-catalog-filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    align-items: flex-end;
-}
-.wpconnector-admin .wpconnector-catalog-filters > * {
-    flex: 1 1 190px;
-    min-width: 0;
-    max-width: 360px;
-}
-.wpconnector-admin .regular-text {
-    max-width: 100%;
-}
+.wpconnector-data-fallback { margin: 0; padding-left: 20px; }
+.wpconnector-data-fallback li { margin: 8px 0; }
 @media (max-width: 782px) {
-    .wpconnector-admin .wpconnector-card,
-    .wpconnector-admin .wpconnector-disclosure {
-        padding: 12px;
-    }
-    .wpconnector-admin .wpconnector-catalog-filters > * {
-        max-width: none;
-    }
-    .wpconnector-admin #wpconnector-catalog {
-        min-width: 560px;
-    }
-    .wpconnector-admin .wpconnector-management-links .button {
-        white-space: normal;
-    }
-}
-@media (forced-colors: active) {
-    .wpconnector-admin .wpconnector-tabs .wpconnector-tab.is-active {
-        border-block-end: 2px solid Highlight;
-    }
-    .wpconnector-admin .wpconnector-tab:focus-visible,
-    .wpconnector-admin .wpconnector-panel:focus-visible,
-    .wpconnector-admin summary:focus-visible {
-        outline-color: Highlight;
-    }
-}
-
-/* WordPress admin visual language: compact surfaces, native controls, clear status. */
-.wpconnector-admin .wpconnector-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    padding-block: 12px 4px;
-}
-.wpconnector-admin .wpconnector-header h1 {
-    margin: 0;
-    font-size: clamp(23px, 2.4vw, 30px);
-    font-weight: 600;
-    line-height: 1.25;
-}
-.wpconnector-admin .wpconnector-header p {
-    margin-block: 6px 0;
-    color: var(--wpconnector-muted);
-}
-.wpconnector-admin .wpconnector-version {
-    border: 1px solid var(--wpconnector-border);
-    border-radius: 3px;
-    padding: 5px 9px;
-    font-size: 12px;
-    color: var(--wpconnector-muted);
-}
-.wpconnector-admin .wpconnector-profile {
-    padding: clamp(16px, 2vw, 24px);
-}
-.wpconnector-admin .wpconnector-card-heading {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-}
-.wpconnector-admin .wpconnector-card-heading h3 {
-    margin-block: 0;
-    font-size: 18px;
-    line-height: 1.4;
-}
-.wpconnector-admin .wpconnector-eyebrow {
-    margin-block: 0 6px;
-    color: var(--wpconnector-muted);
-    font-size: 12px;
-    font-weight: 600;
-}
-.wpconnector-admin .wpconnector-status {
-    display: inline-block;
-    padding: 5px 9px;
-    border: 1px solid currentColor;
-    border-radius: 3px;
-    font-weight: 500;
-    font-size: 12px;
-    line-height: 1.5;
-}
-.wpconnector-admin .wpconnector-status.is-ready { color: #006b3d; }
-.wpconnector-admin .wpconnector-status.is-pending { color: #805000; }
-.wpconnector-admin .wpconnector-metrics {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-    gap: 1px;
-    background: var(--wpconnector-border);
-    border: 1px solid var(--wpconnector-border);
-    border-radius: 4px;
-    overflow: hidden;
-    margin-block: 20px;
-}
-.wpconnector-admin .wpconnector-metrics > div {
-    background: var(--wpconnector-surface);
-    padding: 16px;
-    min-width: 0;
-}
-.wpconnector-admin .wpconnector-metrics dt {
-    color: var(--wpconnector-muted);
-    font-size: 13px;
-}
-.wpconnector-admin .wpconnector-metrics dd {
-    margin: 4px 0 0;
-    color: #1d2327;
-    font-size: 25px;
-    font-weight: 600;
-    line-height: 1.4;
-    font-variant-numeric: tabular-nums;
-}
-.wpconnector-admin .wpconnector-profile-note {
-    max-width: 80ch;
-    color: var(--wpconnector-muted);
-}
-.wpconnector-admin .wpconnector-profile-details {
-    margin-block-start: 20px;
-    padding-block: 10px 0;
-    border-block-start: 1px solid var(--wpconnector-border);
-}
-.wpconnector-admin .wpconnector-profile-details > summary {
-    cursor: pointer;
-    min-height: 32px;
-    line-height: 2.3;
-    font-weight: 500;
-}
-.wpconnector-admin .wpconnector-action-summary {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-    gap: 6px 16px;
-    max-height: 280px;
-    overflow: auto;
-    padding: 8px;
-}
-.wpconnector-admin .wpconnector-action-summary li { margin: 0; }
-.wpconnector-admin .wpconnector-profile-actions,
-.wpconnector-admin .wpconnector-filter-summary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-}
-.wpconnector-admin .wpconnector-profile-actions .button {
-    min-height: 40px;
-    height: auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1.5;
-    padding: 8px 14px;
-    white-space: normal;
-    text-align: center;
-}
-.wpconnector-admin .wpconnector-profile-actions .button:focus-visible,
-.wpconnector-admin .wpconnector-filter-summary .components-button:focus-visible {
-    outline: 2px solid var(--wpconnector-accent);
-    outline-offset: 2px;
-}
-.wpconnector-admin .wpconnector-filter-summary {
-    justify-content: space-between;
-    min-height: 36px;
-}
-.wpconnector-admin .wpconnector-filter-summary p { margin-block: 4px; }
-.wpconnector-admin .wpconnector-table-scroll {
-    background: var(--wpconnector-surface);
-    border: 1px solid var(--wpconnector-border);
-    border-radius: 4px;
-}
-.wpconnector-admin .wpconnector-table-scroll .wpconnector-table {
-    margin: 0;
-    border: 0;
-    box-shadow: none;
-}
-@media (max-width: 480px) {
-    .wpconnector-admin .wpconnector-profile-actions .button { width: 100%; }
-    .wpconnector-admin .wpconnector-header { padding-block-start: 4px; }
-}
-@media (forced-colors: active) {
-    .wpconnector-admin .wpconnector-profile-actions .button:focus-visible,
-    .wpconnector-admin .wpconnector-filter-summary .components-button:focus-visible { outline-color: Highlight; }
+	.wpconnector-app-header,
+	.wpconnector-connection-content { align-items: flex-start; flex-direction: column; }
+	.wpconnector-data-grid { grid-template-columns: minmax(0, 1fr); }
 }

@@ -31,6 +31,14 @@ $adapterRequired = array(
     "ZipArchive",
     "MAX_UNCOMPRESSED_BYTES",
     "MAX_ENTRIES",
+    "source_url",
+    "stage_package_url",
+    "wp_safe_remote_get",
+    "wp_http_validate_url",
+    "limit_response_size",
+    "WPCONNECTOR_ALLOW_REMOTE_PACKAGE_URLS",
+    'chmod( $staged, 0600 )',
+
     "getExternalAttributesIndex",
     "0xA000",
     "duplicate entry paths",
@@ -102,6 +110,9 @@ foreach (array('dry-run consumes', 're-upload', 'expected_state_token') as $need
 // permits only new installs; overwrite and deletion require private approval.
 $themeRequired = array(
     "'theme.install_package'",
+    "source_url",
+    "stage_package_url",
+    "wp_safe_remote_get",
     "registerThemePackage(\$registry)",
     "install_theme_package(array \$payload",
     "theme-packages/",

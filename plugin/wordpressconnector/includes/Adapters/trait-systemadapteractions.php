@@ -265,6 +265,12 @@ trait SystemAdapterActions {
 		if ( 1 === (int) $user->ID ) {
 			throw new RuntimeException( 'Refusing to delete user ID 1.' );
 		}
+		$connected_administrator = class_exists( \Webactueel\WordPressConnector\Security\SitePairing::class )
+			? (int) \Webactueel\WordPressConnector\Security\SitePairing::pairedAdministratorId()
+			: 0;
+		if ( (int) get_current_user_id() === (int) $user->ID || ( $connected_administrator > 0 && (int) $user->ID === $connected_administrator ) ) {
+			throw new RuntimeException( 'Refusing to delete the current or Connector-paired administrator account.' );
+		}
 		$this->require_other_administrator( $user );
 		$reassign = null;
 		if ( isset( $payload['reassign'] ) ) {
@@ -657,7 +663,7 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function plugin_update( array $payload, array $context ): array {
-		$expected_target = $this->expected_update_version( $payload, array( 'file', 'expected_target_version' ) );
+		$expected_target = $this->expected_update_version( $payload, array( 'file', 'expected_target_version', 'recovery_point_id', 'recovery_point_signature' ) );
 		$file            = $this->plugin_file( $payload );
 		if ( 'wordpressconnector/wordpressconnector.php' === $file ) {
 			throw new RuntimeException( 'Update WordPress Connector through connector.update.apply or the verified native Plugins updater.' );
@@ -678,6 +684,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_update_plugins();
@@ -702,7 +709,8 @@ trait SystemAdapterActions {
 			'updated'            => $file,
 			'version'            => $version,
 			'readback_verified'  => true,
-			'rollback_supported' => false,
+			'rollback_supported' => true,
+			'_rollback'          => $recovery_rollback,
 		);
 	}
 
@@ -891,7 +899,7 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function theme_update( array $payload, array $context ): array {
-		$expected_target = $this->expected_update_version( $payload, array( 'stylesheet', 'expected_target_version' ) );
+		$expected_target = $this->expected_update_version( $payload, array( 'stylesheet', 'expected_target_version', 'recovery_point_id', 'recovery_point_signature' ) );
 		$stylesheet      = isset( $payload['stylesheet'] ) ? sanitize_text_field( (string) $payload['stylesheet'] ) : '';
 		$theme           = wp_get_theme( $stylesheet );
 		if ( ! $theme->exists() ) {
@@ -913,6 +921,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_update_themes();
@@ -938,7 +947,8 @@ trait SystemAdapterActions {
 			'updated'            => $stylesheet,
 			'version'            => $version,
 			'readback_verified'  => true,
-			'rollback_supported' => false,
+			'rollback_supported' => true,
+			'_rollback'          => $recovery_rollback,
 		);
 	}
 
@@ -960,6 +970,19 @@ trait SystemAdapterActions {
 		$theme = wp_get_theme( $stylesheet );
 		if ( ! $theme->exists() ) {
 			throw new RuntimeException( 'Theme not found.' );
+		}
+		$has_default_fallback = false;
+		foreach ( wp_get_themes() as $installed_stylesheet => $installed_theme ) {
+			if ( 0 === strpos( (string) $installed_stylesheet, 'twentytwenty' )
+				&& $installed_theme->exists()
+				&& ! $installed_theme->errors()
+				&& $installed_stylesheet !== $stylesheet ) {
+				$has_default_fallback = true;
+				break;
+			}
+		}
+		if ( ! $has_default_fallback ) {
+			throw new RuntimeException( 'Refusing to delete the last installed Twenty Twenty fallback theme.' );
 		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
@@ -1018,12 +1041,17 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function core_update( array $payload, array $context ): array {
+		if ( $payload ) {
+			throw new RuntimeException( 'core.update does not accept a recovery point or backup reference.' );
+		}
 		global $wp_version;
+		$current_fingerprint = Fingerprint::make( $wp_version );
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
-				'current_version'      => $wp_version,
-				'would_update'         => true,
-				'_current_fingerprint' => Fingerprint::make( $wp_version ),
+				'current_version' => $wp_version,
+				'would_update' => true,
+				'rollback_supported' => false,
+				'_current_fingerprint' => $current_fingerprint,
 			);
 		}
 		require_once ABSPATH . 'wp-admin/includes/update.php';
@@ -1044,20 +1072,20 @@ trait SystemAdapterActions {
 			return array(
 				'updated' => false,
 				'message' => 'No core update available.',
+				'rollback_supported' => false,
 			);
 		}
 		$upgrader = new \Core_Upgrader( new \Automatic_Upgrader_Skin() );
-		$updated  = $upgrader->upgrade( $candidate );
+		$updated = $upgrader->upgrade( $candidate );
 		if ( is_wp_error( $updated ) || false === $updated ) {
 			throw new RuntimeException( 'Core update failed.' );
 		}
 		return array(
-			'updated'            => true,
-			'target_version'     => $candidate->current ?? null,
+			'updated' => true,
+			'target_version' => $candidate->current ?? null,
 			'rollback_supported' => false,
 		);
 	}
-
 	/**
 	 * Handle the cron list connector action.
 	 *

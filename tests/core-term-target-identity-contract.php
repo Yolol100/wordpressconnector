@@ -14,6 +14,7 @@ class WP_Term {
     public int $count = 2;
 }
 $GLOBALS['term_fixture'] = new WP_Term();
+$GLOBALS['term_deleted'] = false;
 $GLOBALS['term_reads'] = 0;
 $GLOBALS['term_updates'] = 0;
 $GLOBALS['term_deletes'] = 0;
@@ -21,15 +22,18 @@ $GLOBALS['term_creates'] = 0;
 $GLOBALS['term_insert_args'] = null;
 $GLOBALS['term_update_args'] = null;
 function sanitize_key($v): string { return strtolower((string) $v); }
+function wp_json_encode($value, $flags = 0, $depth = 512) { return json_encode($value, $flags, $depth); }
+function current_user_can($capability, ...$args): bool { return true; }
 function taxonomy_exists($taxonomy): bool { return 'category' === $taxonomy; }
 function sanitize_text_field($v): string { return (string) $v; }
 function sanitize_title($v): string { return (string) $v; }
 function sanitize_textarea_field($v): string { return (string) $v; }
-function get_taxonomy($taxonomy) { return (object) array('public' => 'category' === $taxonomy); }
+function get_taxonomy($taxonomy) { return (object) array('public' => 'category' === $taxonomy, 'cap' => (object) array('delete_terms' => 'delete_categories', 'assign_terms' => 'assign_categories')); }
+function get_objects_in_term($term_id, $taxonomy) { return array(); }
 function get_term($id, $taxonomy = '') {
     ++$GLOBALS['term_reads'];
     if (! is_int($id)) { throw new RuntimeException('Term lookup received a coerced ID.'); }
-    return 101 === $id && ('category' === $taxonomy || '' === $taxonomy)
+    return ! $GLOBALS['term_deleted'] && 101 === $id && ('category' === $taxonomy || '' === $taxonomy)
         ? $GLOBALS['term_fixture'] : null;
 }
 class WP_Error { public function get_error_message(): string { return 'qa_private_provider_diagnostic_9c31'; } }
@@ -53,7 +57,8 @@ function wp_update_term($id, $taxonomy, $args) {
 function wp_delete_term($id, $taxonomy) {
     ++$GLOBALS['term_deletes'];
     if (isset($GLOBALS['term_provider_result'])) { return $GLOBALS['term_provider_result']; }
-    return 101 === $id && 'category' === $taxonomy;
+    if (101 === $id && 'category' === $taxonomy) { $GLOBALS['term_deleted'] = true; return true; }
+    return false;
 }
 function wp_insert_term($name, $taxonomy, $args) {
     ++$GLOBALS['term_creates'];
@@ -117,15 +122,17 @@ if ($GLOBALS['term_updates'] !== 1
     throw new RuntimeException('Valid term update or rollback changed.');
 }
 $dryDelete = $adapter->termDelete($valid, array('dry_run' => true));
-if (($dryDelete['before']['name'] ?? '') !== 'Updated term' || $GLOBALS['term_deletes'] !== 0) {
+if (($dryDelete['before']['term']['name'] ?? '') !== 'Updated term' || $GLOBALS['term_deletes'] !== 0) {
     throw new RuntimeException('Term delete dry-run called WordPress delete.');
 }
 $deleted = $adapter->termDelete($valid, array('dry_run' => false));
 if ($GLOBALS['term_deletes'] !== 1
-    || ($deleted['_rollback']['action'] ?? '') !== 'term.create'
-    || ($deleted['_rollback']['payload']['name'] ?? '') !== 'Updated term') {
+    || ($deleted['_rollback']['action'] ?? '') !== 'term.delete_restore'
+    || ($deleted['_rollback']['payload']['term']['name'] ?? '') !== 'Updated term') {
     throw new RuntimeException('Term delete rollback contract changed.');
 }
+// Restore the in-memory fixture for subsequent independent taxonomy cases.
+$GLOBALS['term_deleted'] = false;
 // Taxonomy parent IDs must be validated before any mutation, including on
 // an actual write. Absent/null parent remains omitted by the existing API.
 $invalid_parents = array(true, false, 101.5, -101, '-1', '', '101wrong',
@@ -194,9 +201,9 @@ $cases = array(
     array('termList', new WP_Error(), 'WordPress term listing failed.'),
     array('termCreate', new WP_Error(), 'WordPress term creation failed.'),
     array('termUpdate', new WP_Error(), 'WordPress term update failed.'),
-    array('termDelete', new WP_Error(), 'Term delete failed.'),
-    array('termDelete', false, 'Term delete failed.'),
-    array('termDelete', 0, 'Default taxonomy term cannot be deleted.'),
+    array('termDelete', new WP_Error(), 'Term deletion failed; previous object assignments were restored.'),
+    array('termDelete', false, 'Term deletion failed; previous object assignments were restored.'),
+    array('termDelete', 0, 'Term deletion failed; previous object assignments were restored.'),
 );
 foreach ($cases as $case) {
     list($method, $providerResult, $expected) = $case;
