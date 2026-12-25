@@ -250,7 +250,7 @@ final class RecoveryPointProvider {
 
 	/** Resolve the private WordPress temporary recovery directory. */
 	private function backup_root(): string {
-		$root = trailingslashit( WP_CONTENT_DIR ) . 'upgrade-temp-backup/wpconnector-recovery';
+		$root = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
 		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
 			throw new RuntimeException( 'Protected WordPress recovery storage could not be created.' );
 		}
@@ -259,20 +259,32 @@ final class RecoveryPointProvider {
 		if ( false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
 			throw new RuntimeException( 'Recovery storage resolved outside the WordPress content directory.' );
 		}
-		$rules = "Options -Indexes\\n<IfModule mod_authz_core.c>\\nRequire all denied\\n</IfModule>\\n<IfModule !mod_authz_core.c>\\nDeny from all\\n</IfModule>\\n";
+		$rules = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n";
 		$guard = $real . DIRECTORY_SEPARATOR . '.htaccess';
 		if ( ! is_file( $guard ) && false === file_put_contents( $guard, $rules, LOCK_EX ) ) {
 			throw new RuntimeException( 'Recovery storage web-access protection could not be written.' );
 		}
+		if ( ! is_file( $guard ) || ! hash_equals( $rules, (string) file_get_contents( $guard ) ) ) {
+			throw new RuntimeException( 'Recovery storage web-access protection is missing or was modified.' );
+		}
 		$index = $real . DIRECTORY_SEPARATOR . 'index.php';
-		if ( ! is_file( $index ) && false === file_put_contents( $index, "<?php\\nexit;\\n", LOCK_EX ) ) {
+		if ( ! is_file( $index ) && false === file_put_contents( $index, "<?php\nexit;\n", LOCK_EX ) ) {
 			throw new RuntimeException( 'Recovery storage index guard could not be written.' );
 		}
 		$web_config = $real . DIRECTORY_SEPARATOR . 'web.config';
-		if ( ! is_file( $web_config ) ) {
-			$xml = '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>';
-			file_put_contents( $web_config, $xml, LOCK_EX );
+		$xml = '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>';
+		if ( ! is_file( $web_config ) && false === file_put_contents( $web_config, $xml, LOCK_EX ) ) {
+			throw new RuntimeException( 'Recovery storage IIS access protection could not be written.' );
 		}
+		if ( ! is_file( $web_config ) || ! hash_equals( $xml, (string) file_get_contents( $web_config ) ) ) {
+			throw new RuntimeException( 'Recovery storage IIS access protection is missing or was modified.' );
+		}
+		$server = isset( $_SERVER['SERVER_SOFTWARE'] ) && is_string( $_SERVER['SERVER_SOFTWARE'] ) ? $_SERVER['SERVER_SOFTWARE'] : '';
+		$default_private = 1 === preg_match( '/Apache|LiteSpeed|Microsoft-IIS/i', $server );
+		if ( ! apply_filters( 'wpconnector_recovery_storage_is_private', $default_private, $real ) ) {
+			throw new RuntimeException( 'Recovery storage needs an explicit host-level private-directory guarantee.' );
+		}
+		chmod( $real, 0700 );
 		return $real;
 	}
 
