@@ -185,6 +185,7 @@ run_php tests/contracts-21-22-25-boundaries.php
 run_php tests/contracts-20-23-24-safety.php
 run_php tests/contracts-26-maintenance-boundary.php
 run_php tests/revision-pruning-contract.php
+run_php tests/widget-instance-contract.php
 if command -v pwsh >/dev/null 2>&1; then
   pwsh -NoProfile -NonInteractive -File tests/local-docker-runner-preflight.ps1
 fi
