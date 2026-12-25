@@ -183,7 +183,7 @@ final class RecoveryPointProvider {
 				|| ! hash_equals( $record['fingerprint'], $this->directory_fingerprint( $target_path ) ) ) {
 				throw new RuntimeException( 'Restored files failed independent content verification.' );
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			$failed_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.failed-' . $record['id'];
 			if ( is_dir( $target_path ) && ! rename( $target_path, $failed_path ) ) {
 				throw new RuntimeException( 'Recovery failed and the partial target could not be quarantined; manual filesystem recovery is required.' );
@@ -311,9 +311,9 @@ final class RecoveryPointProvider {
 		$bytes = 0;
 		$count = 0;
 		try {
-			$iterator = new \\RecursiveIteratorIterator(
-				new \\RecursiveDirectoryIterator( $source_real, \\FilesystemIterator::SKIP_DOTS ),
-				\\RecursiveIteratorIterator::SELF_FIRST
+			$iterator = new \RecursiveIteratorIterator(
+				new \RecursiveDirectoryIterator( $source_real, \FilesystemIterator::SKIP_DOTS ),
+				\RecursiveIteratorIterator::SELF_FIRST
 			);
 			foreach ( $iterator as $entry ) {
 				if ( $entry->isLink() ) {
@@ -335,7 +335,7 @@ final class RecoveryPointProvider {
 				chmod( $target, 0600 );
 			}
 			return true;
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			$this->remove_directory( $destination );
 			return false;
 		}
@@ -364,9 +364,9 @@ final class RecoveryPointProvider {
 		if ( ! $allowed ) {
 			return;
 		}
-		$iterator = new \\RecursiveIteratorIterator(
-			new \\RecursiveDirectoryIterator( $real, \\FilesystemIterator::SKIP_DOTS ),
-			\\RecursiveIteratorIterator::CHILD_FIRST
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $real, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::CHILD_FIRST
 		);
 		foreach ( $iterator as $entry ) {
 			if ( $entry->isLink() ) {
