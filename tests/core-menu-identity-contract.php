@@ -406,7 +406,9 @@ $created = $adapter->menuItemUpsert(
     array('dry_run' => false)
 );
 if (($created['item_id'] ?? null) !== 303
-    || ($created['rollback_supported'] ?? null) !== false
+    || ($created['_rollback']['action'] ?? null) !== 'menu.item_delete'
+    || ($created['_rollback']['payload']['menu_id'] ?? null) !== 101
+    || ($created['_rollback']['payload']['item_id'] ?? null) !== 303
     || ($GLOBALS['menu_item_last_write'][0] ?? null) !== 101
     || ($GLOBALS['menu_item_last_write'][1] ?? null) !== 0
     || $GLOBALS['menu_item_writes'] !== 1) {
