@@ -188,6 +188,8 @@ final class CoreAdapter {
 			array( $this, 'menu_create' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
 				'description' => 'Create a classic navigation menu.',
 			)
 		);
@@ -196,6 +198,8 @@ final class CoreAdapter {
 			array( $this, 'menu_update' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
 				'description' => 'Rename a classic navigation menu.',
 			)
 		);
@@ -205,6 +209,8 @@ final class CoreAdapter {
 			array(
 				'mutation'    => true,
 				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
+				'privileged'  => true,
 				'description' => 'Delete a classic navigation menu.',
 			)
 		);
@@ -213,7 +219,9 @@ final class CoreAdapter {
 			array( $this, 'menu_item_upsert' ),
 			array(
 				'mutation'    => true,
-				'description' => 'Create or update a classic navigation menu item.',
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
+				'description' => 'Create, update or reorder a classic navigation menu item with rollback.',
 			)
 		);
 		$registry->register( 'menu.item_delete', array( $this, 'menu_item_delete' ), array( 'mutation' => true, 'privileged' => true, 'capability' => 'edit_theme_options', 'description' => 'Move one exact menu item to Trash with a verified restore action.' ) );
@@ -224,6 +232,8 @@ final class CoreAdapter {
 			array( $this, 'menu_location_set' ),
 			array(
 				'mutation'    => true,
+				'privileged'  => true,
+				'capability'  => 'edit_theme_options',
 				'description' => 'Assign a classic menu to a theme location.',
 			)
 		);
