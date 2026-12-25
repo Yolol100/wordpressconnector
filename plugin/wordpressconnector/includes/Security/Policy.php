@@ -100,6 +100,7 @@ final class Policy {
 	private const PUBLIC_REPOSITORY_ACTIONS = array(
 		'post.list',
 		'post.get',
+		'core.inspect',
 		'post.update',
 		'post.literal_replace',
 		'plugin.audit.inspect',
