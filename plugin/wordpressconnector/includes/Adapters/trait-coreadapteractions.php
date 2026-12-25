@@ -424,6 +424,11 @@ trait CoreAdapterActions {
 		$before_hash = Fingerprint::make( $snapshots );
 		$after_hash = Fingerprint::make( $retained );
 		$this->assert_managed_native_prewrite( $context, $before_hash );
+		$rollback_payload = array(
+			'post_id' => $post_id,
+			'revisions' => $prune,
+			'expected_after_fingerprint' => $after_hash,
+		);
 		$result = array(
 			'post_id' => $post_id,
 			'keep' => $keep,
@@ -431,6 +436,7 @@ trait CoreAdapterActions {
 			'prune_count' => count( $prune ),
 			'after_count' => count( $retained ),
 			'_current_fingerprint' => $before_hash,
+			'_rollback' => array( 'action' => 'post.revisions_restore', 'payload' => $rollback_payload ),
 		);
 		if ( ! $prune ) {
 			$result['pruned'] = 0;
@@ -474,14 +480,7 @@ trait CoreAdapterActions {
 		}
 		$result['pruned'] = count( $deleted );
 		$result['readback_verified'] = true;
-		$result['_rollback'] = array(
-			'action' => 'post.revisions_restore',
-			'payload' => array(
-				'post_id' => $post_id,
-				'revisions' => $deleted,
-				'expected_after_fingerprint' => $after_hash,
-			),
-		);
+		$result['_rollback']['payload']['revisions'] = $deleted;
 		return $result;
 	}
 
