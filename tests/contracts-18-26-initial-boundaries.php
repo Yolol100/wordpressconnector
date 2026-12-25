@@ -23,7 +23,7 @@ if (strpos($theme, 'last installed Twenty Twenty fallback theme') === false) {
 $system = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php');
 if (strpos($system, 'function require_verified_recovery_point') === false
     || strpos($system, 'recovery_point_signature') === false
-    || strpos($system, 'RecoveryPointProvider() )->verify') === false) {
+    || strpos($system, '->verify( $id, $signature, $action, $type, $target )') === false) {
     throw new RuntimeException('System updates must verify a signed provider recovery reference.');
 }
 foreach (array('plugin.update','theme.update') as $action) {

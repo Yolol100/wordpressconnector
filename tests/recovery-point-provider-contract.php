@@ -61,7 +61,7 @@ foreach (array(
     $assert(strpos($policy, $needle) !== false, 'Plugin/theme update action is not bound to recovery restore.');
 }
 $assert(strpos($runner, "'core.update'") !== false
-    && strpos($runner, "'core.update' === $action") !== false
+    && strpos($runner, "'core.update' === \$action") !== false
     && strpos($runner, 'Management preflight failed.') !== false,
     'Core updates must retain managed confirmation and audit preflight without requiring recovery.');
 $assert(strpos($runner, '$core_update_probe_invalid') !== false

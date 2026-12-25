@@ -1765,7 +1765,7 @@ trait CoreAdapterActions {
 		) );
 		$current_hash = $item_id > 0 ? Fingerprint::make( array( 'menu_id' => $menu_id, 'item' => $before ) ) : Fingerprint::make( array( 'menu_id' => $menu_id, 'new_item' => true ) );
 		$this->assert_managed_native_prewrite( $context, $current_hash );
-		$restoring = ! empty( $context['rollback_mode'] ) && ! empty( $payload['_restore'] );
+		$restoring = ! empty( $context['rollback_mode'] ) && Input::bool( $payload, '_restore' );
 		if ( ! empty( $context['rollback_mode'] ) && ! $restoring ) {
 			throw new RuntimeException( 'menu.item_upsert rollback requires its internal restore package.' );
 		}

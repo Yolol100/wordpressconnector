@@ -35,7 +35,7 @@ $assert(strpos($policy, "'menu.delete'                    => 'menu.delete_restor
 $runner = file_get_contents($root . '/plugin/wordpressconnector/includes/Runtime/Runner.php');
 $assert(strpos($widget, "'_rollback' => \$rollback") !== false,
     'Widget instance dry-run must expose its exact recovery action and payload.');
-$assert(strpos($core, "'_rollback' => array( 'action' => 'menu.delete_restore'") !== false,
+$assert(strpos($actions, "'_rollback' => array( 'action' => 'menu.delete_restore'") !== false,
     'Menu deletion dry-run must expose its complete restore package.');
 $assert(strpos($actions, "'_rollback' => array( 'action' => 'term.delete_restore'") !== false,
     'Term deletion dry-run must expose its complete restore package.');
