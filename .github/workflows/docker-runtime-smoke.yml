@@ -521,8 +521,8 @@ jobs:
             ob_start();
             $settings->renderPage();
             $html = (string) ob_get_clean();
-            if (strpos($html, "id=\\"wpconnector-admin-root\\"") === false ||
-                strpos($html, "class=\\"wrap wpconnector-admin\\"") === false) {
+            if (strpos($html, "id=\"wpconnector-admin-root\"") === false ||
+                strpos($html, "class=\"wrap wpconnector-admin\"") === false) {
               WP_CLI::error("Connector admin page must render one React mount point inside .wrap");
             }
             if (!wp_script_is("wpconnector-admin-ui", "enqueued") ||
