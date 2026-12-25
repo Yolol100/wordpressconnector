@@ -309,9 +309,13 @@ trait SettingsMethods {
 		$config = array(
 			'connected' => $connected,
 			'outbound' => $outbound,
+			'nativeProfile' => \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::central_only_profile(),
+			'nativeEnabled' => \Webactueel\WordPressConnector\\Security\\NativeOAuthServer::is_enabled(),
+			'paired' => (bool) SitePairing::pairedAdministratorId(),
 			'connectUrl' => $connect_url,
 			'adminPostUrl' => admin_url( 'admin-post.php' ),
 			'outboundNonce' => wp_create_nonce( 'wpconnector_outbound_connect' ),
+			'pairingNonce' => wp_create_nonce( 'wpconnector_site_pairing' ),
 			'ownerNonce' => ! empty( $owner_selection['fingerprint'] ) ? wp_create_nonce( 'wpconnector_outbound_owner_v1:' . $owner_selection['fingerprint'] ) : '',
 			'ownerIntent' => ! empty( $owner_selection ),
 			'nativeNonce' => wp_create_nonce( 'wpconnector_native_oauth_mode' ),
