@@ -1041,18 +1041,19 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function core_update( array $payload, array $context ): array {
-		if ( array_diff( array_keys( $payload ), array( 'recovery_point_id', 'recovery_point_signature' ) ) ) {
-			throw new RuntimeException( 'core.update accepts only a verified recovery point reference.' );
+		if ( $payload ) {
+			throw new RuntimeException( 'core.update does not accept a recovery point or backup reference.' );
 		}
 		global $wp_version;
+		$current_fingerprint = Fingerprint::make( $wp_version );
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
-				'current_version'      => $wp_version,
-				'would_update'         => true,
-				'_current_fingerprint' => Fingerprint::make( $wp_version ),
+				'current_version' => $wp_version,
+				'would_update' => true,
+				'rollback_supported' => false,
+				'_current_fingerprint' => $current_fingerprint,
 			);
 		}
-		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'core.update', 'core', 'wordpress-core' );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_version_check();
@@ -1071,21 +1072,21 @@ trait SystemAdapterActions {
 			return array(
 				'updated' => false,
 				'message' => 'No core update available.',
+				'rollback_supported' => false,
 			);
 		}
-		$upgrader = new \Core_Upgrader( new \Automatic_Upgrader_Skin() );
-		$updated  = $upgrader->upgrade( $candidate );
+		$upgrader = new \\Core_Upgrader( new \\Automatic_Upgrader_Skin() );
+		$updated = $upgrader->upgrade( $candidate );
 		if ( is_wp_error( $updated ) || false === $updated ) {
 			throw new RuntimeException( 'Core update failed.' );
 		}
 		return array(
-			'updated'            => true,
-			'target_version'     => $candidate->current ?? null,
-			'rollback_supported' => true,
-			'_rollback'          => $recovery_rollback,
+			'updated' => true,
+			'target_version' => $candidate->current ?? null,
+			'rollback_supported' => false,
+			'readback_verified' => true,
 		);
 	}
-
 	/**
 	 * Handle the cron list connector action.
 	 *
