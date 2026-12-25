@@ -21,8 +21,10 @@ if (strpos($theme, 'last installed Twenty Twenty fallback theme') === false) {
     throw new RuntimeException('Theme deletion must preserve a default Twenty Twenty fallback.');
 }
 $system = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php');
-if (strpos($system, 'function require_verified_recovery_point') === false) {
-    throw new RuntimeException('System updates must have a provider-verified recovery point guard.');
+if (strpos($system, 'function require_verified_recovery_point') === false
+    || strpos($system, 'recovery_point_signature') === false
+    || strpos($system, 'RecoveryPointProvider() )->verify') === false) {
+    throw new RuntimeException('System updates must verify a signed provider recovery reference.');
 }
 foreach (array('plugin.update','theme.update','core.update') as $action) {
     if (strpos($theme, '$this->require_verified_recovery_point( $context, \'' . $action . '\' )') === false) {
