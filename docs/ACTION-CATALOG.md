@@ -43,7 +43,7 @@ This catalog is generated from the connector action registrations. Security labe
 | `custom_css.inspect` | privileged | Read WordPress Additional CSS for one installed theme stylesheet. |
 | `comment.inspect` | privileged, sensitive |
 | `comment.moderate` | mutation, privileged, sensitive |
-| `core.inspect` | privileged |
+| `core.inspect` | privileged, public-safe |
 | `menu.inspect` | read-only |
 | `maintenance.cleanup` | mutation, privileged |
 | `plugin.inspect` | privileged |
