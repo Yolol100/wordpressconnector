@@ -389,12 +389,12 @@ trait CoreAdapterActions {
 		}
 		$keep = isset( $payload['keep'] ) && is_int( $payload['keep'] ) ? $payload['keep'] : 0;
 		$post = get_post( $post_id );
-		if ( ! $post instanceof \\WP_Post || 'revision' === $post->post_type || ! current_user_can( 'edit_post', $post_id )
+		if ( ! $post instanceof \WP_Post || 'revision' === $post->post_type || ! current_user_can( 'edit_post', $post_id )
 			|| ! post_type_supports( $post->post_type, 'revisions' ) || $keep < 1 || $keep > 100 ) {
 			throw new RuntimeException( 'Post is not revision-enabled, not editable or keep must be between 1 and 100.' );
 		}
 		$revisions = array_values( wp_get_post_revisions( $post_id ) );
-		usort( $revisions, static function ( \\WP_Post $left, \\WP_Post $right ): int {
+		usort( $revisions, static function ( \WP_Post $left, \WP_Post $right ): int {
 			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
 			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
 		} );
@@ -432,12 +432,12 @@ trait CoreAdapterActions {
 				}
 				$deleted[] = $snapshot;
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			$this->restore_revision_snapshots( $post_id, $deleted );
 			throw new RuntimeException( 'Revision pruning failed; previously deleted revisions were restored where possible. ' . $error->getMessage() );
 		}
 		$observed = array_values( wp_get_post_revisions( $post_id ) );
-		usort( $observed, static function ( \\WP_Post $left, \\WP_Post $right ): int {
+		usort( $observed, static function ( \WP_Post $left, \WP_Post $right ): int {
 			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
 			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
 		} );
@@ -475,11 +475,11 @@ trait CoreAdapterActions {
 		}
 		$post_id = Input::positive_id( $payload['post_id'] ?? null );
 		$post = get_post( $post_id );
-		if ( ! $post instanceof \\WP_Post || ! current_user_can( 'edit_post', $post_id ) ) {
+		if ( ! $post instanceof \WP_Post || ! current_user_can( 'edit_post', $post_id ) ) {
 			throw new RuntimeException( 'Revision parent post is missing or not editable.' );
 		}
 		$current = array_values( wp_get_post_revisions( $post_id ) );
-		usort( $current, static function ( \\WP_Post $left, \\WP_Post $right ): int {
+		usort( $current, static function ( \WP_Post $left, \WP_Post $right ): int {
 			$date = strcmp( $right->post_date_gmt, $left->post_date_gmt );
 			return 0 !== $date ? $date : ( (int) $right->ID <=> (int) $left->ID );
 		} );
@@ -499,11 +499,11 @@ trait CoreAdapterActions {
 	/**
 	 * Capture one revision and its registered revision metadata.
 	 *
-	 * @param \\WP_Post $revision Revision object.
+	 * @param \WP_Post $revision Revision object.
 	 * @return array Revision snapshot.
 	 * @throws RuntimeException If the revision does not belong to a real parent post.
 	 */
-	private function post_revision_snapshot( \\WP_Post $revision ): array {
+	private function post_revision_snapshot( \WP_Post $revision ): array {
 		if ( 'revision' !== $revision->post_type || (int) $revision->post_parent <= 0 ) {
 			throw new RuntimeException( 'Revision snapshot target is invalid.' );
 		}
@@ -519,7 +519,7 @@ trait CoreAdapterActions {
 		}
 		$parent = get_post( (int) $revision->post_parent );
 		$meta = array();
-		if ( $parent instanceof \\WP_Post && function_exists( 'wp_post_revision_meta_keys' ) ) {
+		if ( $parent instanceof \WP_Post && function_exists( 'wp_post_revision_meta_keys' ) ) {
 			foreach ( wp_post_revision_meta_keys( $parent->post_type ) as $key ) {
 				$values = get_post_meta( (int) $revision->ID, $key, false );
 				if ( $values ) {
@@ -564,7 +564,7 @@ trait CoreAdapterActions {
 					}
 				}
 				$readback = wp_get_post_revision( $new_id );
-				if ( ! $readback instanceof \\WP_Post ) {
+				if ( ! $readback instanceof \WP_Post ) {
 					throw new RuntimeException( 'Restored revision could not be read back.' );
 				}
 				$observed = $this->post_revision_snapshot( $readback );
@@ -575,7 +575,7 @@ trait CoreAdapterActions {
 					throw new RuntimeException( 'Restored revision content or metadata failed readback.' );
 				}
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			foreach ( $created as $revision_id ) {
 				wp_delete_post_revision( $revision_id );
 			}
@@ -923,7 +923,7 @@ trait CoreAdapterActions {
 				throw new RuntimeException( 'Assigned content requires an explicit reassign_to term ID.' );
 			}
 			$replacement = get_term( $replacement_id, $taxonomy );
-			if ( $replacement_id === $id || ! $replacement instanceof \\WP_Term
+			if ( $replacement_id === $id || ! $replacement instanceof \WP_Term
 				|| $replacement_id !== (int) $replacement->term_id || $replacement->taxonomy !== $taxonomy
 				|| ! current_user_can( $tax->cap->assign_terms ) ) {
 				throw new RuntimeException( 'reassign_to must be another existing term in the same taxonomy and assignable by the current user.' );
@@ -935,7 +935,7 @@ trait CoreAdapterActions {
 				throw new RuntimeException( 'reassign_to must be a positive term ID.' );
 			}
 			$replacement = get_term( $replacement_id, $taxonomy );
-			if ( $replacement_id === $id || ! $replacement instanceof \\WP_Term || $replacement->taxonomy !== $taxonomy ) {
+			if ( $replacement_id === $id || ! $replacement instanceof \WP_Term || $replacement->taxonomy !== $taxonomy ) {
 				throw new RuntimeException( 'reassign_to must be another term in the same taxonomy.' );
 			}
 		}
@@ -987,7 +987,7 @@ trait CoreAdapterActions {
 			if ( true !== $deleted ) {
 				throw new RuntimeException( 'WordPress could not delete the emptied taxonomy term.' );
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			$compensated = true;
 			foreach ( array_reverse( $changed ) as $assignment ) {
 				$original = array_values( array_filter( $assignments_before, static function ( array $row ) use ( $assignment ): bool {
