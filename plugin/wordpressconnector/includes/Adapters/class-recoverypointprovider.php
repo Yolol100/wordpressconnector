@@ -382,7 +382,7 @@ final class RecoveryPointProvider {
 	 */
 	private function copy_directory( string $source, string $destination ): bool {
 		$source_real = realpath( $source );
-		if ( false === $source_real || ! is_dir( $source_real ) || file_exists( $destination ) || ! wp_mkdir_p( $destination ) ) {
+		if ( false === $source_real || ! is_dir( $source_real ) || file_exists( $destination ) || ! $this->filesystem()->mkdir( $destination, fileperms( $source_real ) & 0777 ) ) {
 			return false;
 		}
 		$bytes = 0;
@@ -399,7 +399,7 @@ final class RecoveryPointProvider {
 				$relative = ltrim( substr( $entry->getPathname(), strlen( $source_real ) ), DIRECTORY_SEPARATOR );
 				$target = $destination . DIRECTORY_SEPARATOR . $relative;
 				if ( $entry->isDir() ) {
-					if ( ! is_dir( $target ) && ! wp_mkdir_p( $target ) ) {
+					if ( ! is_dir( $target ) && ! $this->filesystem()->mkdir( $target, $entry->getPerms() & 0777 ) ) {
 						throw new RuntimeException( 'Recovery directory could not be copied.' );
 					}
 					continue;
