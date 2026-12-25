@@ -103,12 +103,15 @@ final class ShopManagementAdapter {
 		$operation = isset( $payload['operation'] ) && is_string( $payload['operation'] ) ? $payload['operation'] : '';
 		if ( 'restore' === $operation ) {
 			if ( empty( $context['rollback_mode'] )
-				|| array_diff( array_keys( $payload ), array( 'operation', 'id' ) )
+				|| array_diff( array_keys( $payload ), array( 'operation', 'id', 'expected_status' ) )
+				|| ! is_string( $payload['expected_status'] ?? null )
+				|| ! in_array( $payload['expected_status'], array( 'publish', 'draft', 'private' ), true )
 				|| ! is_int( $payload['id'] ?? null ) || $payload['id'] < 1 ) {
 				throw new RuntimeException( 'Coupon restore is available only through a validated Connector rollback.' );
 			}
 			$restored = wp_untrash_post( $payload['id'] );
-			if ( ! $restored || 'shop_coupon' !== get_post_type( $payload['id'] ) || 'trash' === get_post_status( $payload['id'] ) ) {
+			if ( ! $restored || 'shop_coupon' !== get_post_type( $payload['id'] ) || 'trash' === get_post_status( $payload['id'] )
+				|| get_post_meta( $payload['id'], '_wp_trash_meta_status', true ) !== $payload['expected_status'] ) {
 				throw new RuntimeException( 'Coupon restore could not be verified.' );
 			}
 			return array( 'restored' => $payload['id'], 'readback_verified' => true );
@@ -118,7 +121,7 @@ final class ShopManagementAdapter {
 		}
 		$allowed = array( 'code', 'discount_type', 'amount', 'individual_use', 'product_ids', 'excluded_product_ids', 'usage_limit', 'usage_limit_per_user', 'date_expires', 'description', 'free_shipping' );
 		$fields = isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : array();
-		if ( array_diff( array_keys( $payload ), array( 'operation', 'id', 'fields' ) ) || array_diff( array_keys( $fields ), $allowed ) ) {
+		if ( array_diff( array_keys( $payload ), array( 'operation', 'id', 'fields', 'expected_fingerprint' ) ) || array_diff( array_keys( $fields ), $allowed ) ) {
 			throw new RuntimeException( 'shop.coupon contains unsupported fields.' );
 		}
 		if ( 'delete' === $operation && $fields ) {
@@ -144,6 +147,11 @@ final class ShopManagementAdapter {
 			$coupon = new \WC_Coupon();
 		}
 		$before = 'create' === $operation ? null : $this->coupon_snapshot( $coupon );
+		if ( in_array( $operation, array( 'update', 'delete' ), true ) && ! empty( $context['rollback_mode'] )
+			&& ( ! is_string( $payload['expected_fingerprint'] ?? null )
+				|| ! hash_equals( $payload['expected_fingerprint'], Fingerprint::make( $before ) ) ) ) {
+			throw new RuntimeException( 'WooCommerce coupon changed after the original mutation; rollback refused.' );
+		}
 		$validated = $this->validate_coupon_fields( $fields );
 		$after = array_replace( $before ?? array(), $validated );
 		if ( ! empty( $context['dry_run'] ) ) {
@@ -158,7 +166,7 @@ final class ShopManagementAdapter {
 			return array(
 				'trashed' => $deleted_id,
 				'readback_verified' => true,
-				'_rollback' => array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'restore', 'id' => $deleted_id ) ),
+				'_rollback' => array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'restore', 'id' => $deleted_id, 'expected_status' => (string) get_post_status( $deleted_id ) ) ),
 			);
 		}
 		foreach ( $validated as $key => $value ) {
@@ -186,8 +194,8 @@ final class ShopManagementAdapter {
 			'readback_verified' => true,
 			'woocommerce_emails_suppressed' => true,
 			'_rollback' => 'create' === $operation
-				? array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'delete', 'id' => (int) $saved_id ) )
-				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $restore_fields ) ),
+				? array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'delete', 'id' => (int) $saved_id, 'expected_fingerprint' => Fingerprint::make( $snapshot ) ) )
+				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $restore_fields, 'expected_fingerprint' => Fingerprint::make( $snapshot ) ) ),
 		);
 	}
 
