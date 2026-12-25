@@ -270,37 +270,38 @@ trait SettingsMethods {
 		}
 
 		$events = array();
-		$snapshots = array();
-		global $wpdb;
-		if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_col' ) ) {
-			$event_like = $wpdb->esc_like( 'wpconnector_event_' ) . '%';
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded, read-only projection of the Connector event log; payloads are not selected.
-			$event_names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT 8", $event_like ) );
-			foreach ( is_array( $event_names ) ? $event_names : array() as $name ) {
-				$event = get_option( (string) $name, null );
-				if ( is_array( $event ) ) {
-					$events[] = array(
-						'id' => substr( hash( 'sha256', (string) $name ), 0, 12 ),
-						'time' => isset( $event['time'] ) ? gmdate( 'Y-m-d H:i', (int) $event['time'] ) . ' UTC' : '',
-						'action' => sanitize_text_field( (string) ( $event['action'] ?? '' ) ),
-						'result' => sanitize_key( (string) ( $event['result'] ?? 'unknown' ) ),
-						'recovery' => sanitize_key( (string) ( $event['recovery'] ?? 'none' ) ),
-					);
-				}
+		$event_index = get_option( 'wpconnector_event_index', array() );
+		$event_names = is_array( $event_index ) ? array_slice( array_reverse( $event_index ), 0, 8 ) : array();
+		foreach ( $event_names as $name ) {
+			if ( ! is_string( $name ) || 0 !== strpos( $name, 'wpconnector_event_' ) ) {
+				continue;
 			}
-			$snapshot_like = $wpdb->esc_like( 'wpconnector_snapshot_' ) . '%';
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Bounded, read-only projection of recovery point metadata; rollback payloads are not selected.
-			$snapshot_names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT 8", $snapshot_like ) );
-			foreach ( is_array( $snapshot_names ) ? $snapshot_names : array() as $name ) {
-				$snapshot = get_option( (string) $name, null );
-				if ( is_array( $snapshot ) ) {
-					$snapshots[] = array(
-						'id' => substr( hash( 'sha256', (string) $name ), 0, 12 ),
-						'time' => isset( $snapshot['created_at'] ) ? gmdate( 'Y-m-d H:i', (int) $snapshot['created_at'] ) . ' UTC' : '',
-						'action' => sanitize_text_field( (string) ( $snapshot['source_action'] ?? '' ) ),
-						'available' => isset( $snapshot['rollback'] ) && is_array( $snapshot['rollback'] ),
-					);
-				}
+			$event = get_option( $name, null );
+			if ( is_array( $event ) ) {
+				$events[] = array(
+					'id'       => substr( hash( 'sha256', $name ), 0, 12 ),
+					'time'     => isset( $event['time'] ) ? gmdate( 'Y-m-d H:i', (int) $event['time'] ) . ' UTC' : '',
+					'action'   => sanitize_text_field( (string) ( $event['action'] ?? '' ) ),
+					'result'   => sanitize_key( (string) ( $event['result'] ?? 'unknown' ) ),
+					'recovery' => sanitize_key( (string) ( $event['recovery'] ?? 'none' ) ),
+				);
+			}
+		}
+		$snapshots = array();
+		$recovery_index = get_option( 'wpconnector_recovery_point_index', array() );
+		$recovery_ids = is_array( $recovery_index ) ? array_slice( array_reverse( $recovery_index ), 0, 8 ) : array();
+		foreach ( $recovery_ids as $id ) {
+			if ( ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
+				continue;
+			}
+			$snapshot = get_option( 'wpconnector_recovery_point_' . $id, null );
+			if ( is_array( $snapshot ) ) {
+				$snapshots[] = array(
+					'id'        => substr( hash( 'sha256', $id ), 0, 12 ),
+					'time'      => isset( $snapshot['created_at'] ) ? gmdate( 'Y-m-d H:i', (int) $snapshot['created_at'] ) . ' UTC' : '',
+					'action'    => sanitize_text_field( (string) ( $snapshot['action'] ?? '' ) ),
+					'available' => 'issued' === ( $snapshot['state'] ?? '' ),
+				);
 			}
 		}
 
