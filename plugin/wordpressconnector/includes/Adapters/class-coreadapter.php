@@ -621,6 +621,7 @@ final class CoreAdapter {
 				}, $terms );
 				$terms = array_values( array_unique( $terms ) );
 				sort( $terms );
+				$changed[] = array( 'object_id' => $assignment['object_id'], 'terms' => $after[ $index ]['terms'] );
 				$set = wp_set_object_terms( $assignment['object_id'], $terms, $taxonomy, false );
 				if ( is_wp_error( $set ) ) {
 					throw new RuntimeException( 'WordPress failed to restore an object taxonomy assignment.' );
@@ -629,7 +630,6 @@ final class CoreAdapter {
 				if ( is_wp_error( $readback ) || $this->term_assignment_ids( $readback ) !== $terms ) {
 					throw new RuntimeException( 'Restored object taxonomy assignment failed readback.' );
 				}
-				$changed[] = array( 'object_id' => $assignment['object_id'], 'terms' => $after[ $index ]['terms'] );
 			}
 		} catch ( \\Throwable $error ) {
 			$compensated = true;
@@ -647,7 +647,7 @@ final class CoreAdapter {
 			throw new RuntimeException( 'Term restore failed; best-effort assignment compensation was attempted. ' . $error->getMessage() );
 		}
 		$restored = get_term( $new_id, $taxonomy );
-		if ( ! $restored instanceof \\WP_Term || $restored->name !== $term['name'] || $restored->slug !== $term['slug'] ) {
+		if ( ! $restored instanceof \WP_Term || $restored->name !== $term['name'] || $restored->slug !== $term['slug'] ) {
 			throw new RuntimeException( 'Recreated taxonomy term failed independent readback.' );
 		}
 		return array( 'restored' => true, 'readback_verified' => true, 'term_id' => $new_id, 'objects_restored' => count( $changed ) );
