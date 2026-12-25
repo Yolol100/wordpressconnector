@@ -19,13 +19,9 @@ The Connector exposes `recovery.issue` and `recovery.restore`. For plugin and th
 
 The storage directory is protected with Apache/IIS deny rules. On Nginx or another host where those files are not enforced, the host must explicitly return `true` from the `wpconnector_recovery_storage_is_private` filter after configuring an equivalent deny rule. The provider fails closed if privacy cannot be established. Recovery records expire after seven days.
 
-WordPress Core updates require a host-level full-site backup provider; a plugin/theme directory copy is not a valid Core recovery point. Implement these filters in the trusted host integration:
+**WordPress Core update decision (Andrew, 2026-12-25 23:53):** `core.update` runs the native WordPress Core upgrader directly. It does not issue, require, verify or restore a recovery point; it does not create a Connector file/database backup and it does not call a host backup provider. No recovery-provider filter is needed or supported for Core updates. The action remains behind the normal system-update gate, an explicit dry-run, `confirm=true`, an exact `expected_fingerprint`, and the durable action log. It is explicitly non-rollbackable.
 
-- `wpconnector_recovery_point_issue`: return a signed reference with `id`, `signature`, `provider`, `action`, `type`, `target`, `expires_at`, and `verified=true`.
-- `wpconnector_recovery_point_verify`: verify that exact reference still exists and is restorable; return `verified=true`.
-- `wpconnector_recovery_point_restore`: restore the full-site point and independently verify the site; return `readback_verified=true`.
-
-Until that host provider is configured and tested, `core.update` remains blocked. Do not bypass the recovery gate.
+The built-in recovery provider is limited to plugin and theme directory updates. Their signed, target-bound recovery points remain required and unchanged.
 
 For plugin/theme updates, issue a point first with `recovery.issue` using the exact action, type and target. Pass the returned `id` as `recovery_point_id` and its `signature` as `recovery_point_signature` in the confirmed update payload. The update handler verifies the signature, expiry, provider and exact target immediately before invoking the WordPress updater. A caller-supplied `recovery_point_verified` flag is never trusted.
 
