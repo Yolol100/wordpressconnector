@@ -14,6 +14,7 @@ class WP_Term {
     public int $count = 2;
 }
 $GLOBALS['term_fixture'] = new WP_Term();
+$GLOBALS['term_deleted'] = false;
 $GLOBALS['term_reads'] = 0;
 $GLOBALS['term_updates'] = 0;
 $GLOBALS['term_deletes'] = 0;
@@ -32,7 +33,7 @@ function get_objects_in_term($term_id, $taxonomy) { return array(); }
 function get_term($id, $taxonomy = '') {
     ++$GLOBALS['term_reads'];
     if (! is_int($id)) { throw new RuntimeException('Term lookup received a coerced ID.'); }
-    return 101 === $id && ('category' === $taxonomy || '' === $taxonomy)
+    return ! $GLOBALS['term_deleted'] && 101 === $id && ('category' === $taxonomy || '' === $taxonomy)
         ? $GLOBALS['term_fixture'] : null;
 }
 class WP_Error { public function get_error_message(): string { return 'qa_private_provider_diagnostic_9c31'; } }
@@ -56,7 +57,8 @@ function wp_update_term($id, $taxonomy, $args) {
 function wp_delete_term($id, $taxonomy) {
     ++$GLOBALS['term_deletes'];
     if (isset($GLOBALS['term_provider_result'])) { return $GLOBALS['term_provider_result']; }
-    return 101 === $id && 'category' === $taxonomy;
+    if (101 === $id && 'category' === $taxonomy) { $GLOBALS['term_deleted'] = true; return true; }
+    return false;
 }
 function wp_insert_term($name, $taxonomy, $args) {
     ++$GLOBALS['term_creates'];
@@ -129,6 +131,8 @@ if ($GLOBALS['term_deletes'] !== 1
     || ($deleted['_rollback']['payload']['term']['name'] ?? '') !== 'Updated term') {
     throw new RuntimeException('Term delete rollback contract changed.');
 }
+// Restore the in-memory fixture for subsequent independent taxonomy cases.
+$GLOBALS['term_deleted'] = false;
 // Taxonomy parent IDs must be validated before any mutation, including on
 // an actual write. Absent/null parent remains omitted by the existing API.
 $invalid_parents = array(true, false, 101.5, -101, '-1', '', '101wrong',
