@@ -33,6 +33,14 @@ $assert(strpos($actions, 'array( \'id\', \'reassign_to\' )') !== false
 $assert(strpos($policy, "'menu.delete'                    => 'menu.delete_restore'") !== false,
     'Whole-menu deletion must be bound to its rollback action.');
 $runner = file_get_contents($root . '/plugin/wordpressconnector/includes/Runtime/Runner.php');
+$assert(strpos($widget, "'_rollback' => $rollback") !== false,
+    'Widget instance dry-run must expose its exact recovery action and payload.');
+$assert(strpos($core, "'_rollback' => array( 'action' => 'menu.delete_restore'") !== false,
+    'Menu deletion dry-run must expose its complete restore package.');
+$assert(strpos($actions, "'_rollback' => array( 'action' => 'term.delete_restore'") !== false,
+    'Term deletion dry-run must expose its complete restore package.');
+$assert(strpos($actions, "'_rollback' => array( 'action' => 'post.revisions_restore'") !== false,
+    'Revision pruning dry-run must expose its complete restore package.');
 $assert(strpos($runner, 'contract_restore_probe_invalid') !== false
     && strpos($runner, 'post(?=\\.revisions_prune)') !== false
     && strpos($runner, 'widget(?=\\.update|\\.instance)') !== false,
