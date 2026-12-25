@@ -357,6 +357,7 @@ final class CoreAdapter {
 	 * @param array $payload Comment ID and moderation decision.
 	 * @param array $context Execution context.
 	 * @return array Moderation result.
+	 * @throws \RuntimeException If validation or the requested operation fails.
 	 */
 	public function comment_moderate( array $payload, array $context ): array {
 		if ( array_diff( array_keys( $payload ), array( 'id', 'status' ) ) || ! is_string( $payload['status'] ?? null ) ) {
