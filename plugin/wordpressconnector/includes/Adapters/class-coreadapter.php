@@ -438,7 +438,7 @@ final class CoreAdapter {
 		$result = array(
 			'before' => $before,
 			'_current_fingerprint' => $fingerprint,
-			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status, 'expected_snapshot' => $before['item'] ) ),
+			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status, 'expected_snapshot' => array_replace( $before['item'], array( 'status' => 'trash' ) ) ) ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			$result['would_delete'] = true;
