@@ -415,7 +415,7 @@ final class CoreAdapter {
 		$result = array(
 			'before' => $before,
 			'_current_fingerprint' => Fingerprint::make( $before ),
-			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id ) ),
+			'_rollback' => array( 'action' => 'menu.item_restore', 'payload' => array( 'menu_id' => $menu_id, 'item_id' => $item_id, 'expected_status' => (string) $item->post_status ) ),
 		);
 		if ( ! empty( $context['dry_run'] ) ) {
 			$result['would_delete'] = true;
@@ -439,7 +439,7 @@ final class CoreAdapter {
 	 * @throws RuntimeException When the restore cannot be independently verified.
 	 */
 	public function menu_item_restore( array $payload, array $context ): array {
-		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'menu_id', 'item_id' ) ) ) {
+		if ( empty( $context['rollback_mode'] ) || array_diff( array_keys( $payload ), array( 'menu_id', 'item_id', 'expected_status' ) ) ) {
 			throw new RuntimeException( 'menu.item_restore is available only through a validated Connector rollback.' );
 		}
 		$menu_id = $this->require_menu_id( array( 'id' => $payload['menu_id'] ?? null ) );
@@ -453,14 +453,17 @@ final class CoreAdapter {
 		$menus = wp_get_object_terms( $item_id, 'nav_menu', array( 'fields' => 'ids' ) );
 		if ( ! $item instanceof \WP_Post || 'nav_menu_item' !== $item->post_type
 			|| 'trash' !== $item->post_status || is_wp_error( $menus )
-			|| ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true ) ) {
+			|| ! in_array( $menu_id, array_map( 'intval', (array) $menus ), true )
+			|| ! is_string( $payload['expected_status'] ?? null )
+			|| ! in_array( $payload['expected_status'], array( 'publish', 'draft', 'pending', 'private' ), true )
+			|| get_post_meta( $item_id, '_wp_trash_meta_status', true ) !== $payload['expected_status'] ) {
 			throw new RuntimeException( 'Trashed menu item restore target changed.' );
 		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array( 'would_restore' => true );
 		}
 		$restored = wp_untrash_post( $item_id );
-		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || 'publish' !== get_post_status( $item_id ) ) {
+		if ( ! $restored || 'nav_menu_item' !== get_post_type( $item_id ) || $payload['expected_status'] !== get_post_status( $item_id ) ) {
 			throw new RuntimeException( 'Menu item restore readback failed.' );
 		}
 		return array( 'restored' => $item_id, 'readback_verified' => true );
