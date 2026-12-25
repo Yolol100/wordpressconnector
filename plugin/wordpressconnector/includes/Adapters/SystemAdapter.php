@@ -99,6 +99,7 @@ final class SystemAdapter {
 
 		$registry->register( 'system.doctor', array( $this, 'doctor' ), array( 'description' => 'Run connector/runtime preflight diagnostics.' ) );
 		$registry->register( 'recovery.issue', array( $this, 'recovery_issue' ), array( 'mutation' => true, 'privileged' => true, 'system_update' => true, 'capability' => 'manage_options', 'description' => 'Create and verify a signed WordPress recovery point before an update.' ) );
+		$registry->register( 'recovery.verify', array( $this, 'recovery_verify' ), array( 'privileged' => true, 'capability' => 'manage_options', 'description' => 'Verify that a signed recovery point still exists and matches its exact update target.' ) );
 		$registry->register( 'recovery.restore', array( $this, 'recovery_restore' ), array( 'mutation' => true, 'privileged' => true, 'system_update' => true, 'capability' => 'manage_options', 'description' => 'Restore a previously issued WordPress recovery point through Connector rollback.' ) );
 
 		$registry->register(
@@ -416,6 +417,37 @@ final class SystemAdapter {
 	 */
 	public function recovery_issue( array $payload, array $context ): array {
 		return ( new RecoveryPointProvider() )->issue( $payload, $context );
+	}
+
+
+	/**
+	 * Verify a signed recovery point without changing the site.
+	 *
+	 * @param array $payload Recovery point reference and target.
+	 * @param array $context Execution context.
+	 * @return array Verified recovery metadata.
+	 * @throws RuntimeException If the reference is missing, stale or changed.
+	 */
+	public function recovery_verify( array $payload, array $context ): array {
+		unset( $context );
+		if ( array_diff( array_keys( $payload ), array( 'id', 'signature', 'action', 'type', 'target' ) ) ) {
+			throw new RuntimeException( 'recovery.verify contains unsupported fields.' );
+		}
+		$record = ( new RecoveryPointProvider() )->verify(
+			(string) ( $payload['id'] ?? '' ),
+			(string) ( $payload['signature'] ?? '' ),
+			(string) ( $payload['action'] ?? '' ),
+			(string) ( $payload['type'] ?? '' ),
+			(string) ( $payload['target'] ?? '' )
+		);
+		return array(
+			'verified' => true,
+			'provider' => (string) ( $record['provider'] ?? 'external' ),
+			'action' => (string) ( $record['action'] ?? $payload['action'] ),
+			'type' => (string) ( $record['type'] ?? $payload['type'] ),
+			'target' => (string) ( $record['target'] ?? $payload['target'] ),
+			'expires_at' => (int) ( $record['expires_at'] ?? 0 ),
+		);
 	}
 
 	/**
