@@ -318,7 +318,7 @@ final class RecoveryPointProvider {
 	 */
 	private function backup_root(): string {
 		$document_root = isset( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) && '' !== $_SERVER['DOCUMENT_ROOT']
-			? realpath( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) )
+			? realpath( sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) )
 			: realpath( ABSPATH );
 		if ( false === $document_root || ! is_dir( $document_root ) ) {
 			throw new RuntimeException( 'Recovery storage cannot determine the active document root.' );
@@ -350,7 +350,8 @@ final class RecoveryPointProvider {
 	 */
 	private function legacy_backup_root(): string {
 		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
-		return realpath( $legacy ) ?: $legacy;
+		$real = realpath( $legacy );
+		return false !== $real ? $real : $legacy;
 	}
 
 	/**
