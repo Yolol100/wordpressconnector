@@ -1,5 +1,13 @@
 # WordPress Connector - Complete historical release notes
 
+## Version 1.22.0
+
+- Recovery snapshots now live in a per-site directory under the canonical system temporary filesystem, and fail closed if that filesystem is inside the detected webroot. WP-CLI subdirectory installs resolve the public root separately from ABSPATH. Existing seven-day records retain a legacy-path lookup for safe restoration; cleanup scans both storage layouts and removes expired, indexed-orphan and unindexed-orphan directories before dropping registration. Index capacity no longer silently truncates live recovery IDs.
+- menu.get treats id as canonical and accepts menu_id as a compatibility alias. Both keys are independently validated as positive IDs before equality checks; malformed values return explicit input errors without PHP array-cast warnings.
+- Durable mutation-status coverage explicitly exercises terminal success, pending/unknown, missing, legacy, corrupt, malformed and unauthorized reads. It remains read-only and never authorizes retry.
+- Compatibility scope is documented by runtime evidence; untested PHP/database combinations and multisite remain explicitly unclaimed.
+
+
 Content moved without deletion from the original plugin readme. The WordPress readme keeps a bounded Description and Changelog for plugin directory parsers.
 
 Version 1.20.38 combines first-time connection and explicit full eligible local management approval without a separate local profile step. The initiating native admin nonce and one-use session preserve the exact owner, origin and profile snapshot. Existing or new approved profiles synchronize immediately through a signed announcement with no job lease or native execution; normal cron remains the fallback. No upgrade, page load, read-only reconnect or OAuth refresh grants new permissions. Existing expiry and independent central write/OAuth approval remain in force. The specifically reviewed 1.20.36/1.20.37 to 1.20.38 transition retains only unexpired, exact original approvals whose native action descriptors and current capability/policy still match. The record, epoch, expiry, and action set are never renewed or expanded; every other version transition remains version-bound.

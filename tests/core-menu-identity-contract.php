@@ -325,7 +325,9 @@ foreach ($invalid as $id) {
                 }
                 throw new RuntimeException('Malformed menu ID was accepted.');
             } catch (RuntimeException $error) {
-                if ('Menu not found.' !== $error->getMessage()) {
+                if ('menuGet' === $method) {
+                    if ('Invalid input: id must be a positive integer.' !== $error->getMessage()) throw $error;
+                } elseif ('Menu not found.' !== $error->getMessage()) {
                     throw $error;
                 }
             }
@@ -341,6 +343,45 @@ foreach (array(101, '101', '000101') as $id) {
     $snapshot = $adapter->menuGet(array('id' => $id));
     if (($snapshot['menu']['term_id'] ?? null) !== 101) {
         throw new RuntimeException('Valid menu ID lookup regressed.');
+    }
+}
+// Both documented input names resolve through one canonical exact-ID path.
+$aliasSnapshot = $adapter->menuGet(array('menu_id' => 101));
+if (($aliasSnapshot['menu']['term_id'] ?? null) !== 101) {
+    throw new RuntimeException('menu_id compatibility alias did not resolve the exact menu.');
+}
+try {
+    $adapter->menuGet(array('id' => 101, 'menu_id' => 999));
+    throw new RuntimeException('Conflicting menu identifiers were accepted.');
+} catch (RuntimeException $error) {
+    if ('id and menu_id must identify the same menu.' !== $error->getMessage()) throw $error;
+}
+try {
+    $adapter->menuGet(array());
+    throw new RuntimeException('Missing menu identifier was accepted.');
+} catch (RuntimeException $error) {
+    if ('Menu not found.' !== $error->getMessage()) throw $error;
+}
+foreach ($invalid as $id) {
+    try {
+        $adapter->menuGet(array('menu_id' => $id));
+        throw new RuntimeException('Malformed menu_id alias was accepted.');
+    } catch (RuntimeException $error) {
+        if ('Invalid input: menu_id must be a positive integer.' !== $error->getMessage()) throw $error;
+    }
+}
+foreach (array(
+    array('id' => array(101), 'menu_id' => 101, 'error' => 'Invalid input: id must be a positive integer.'),
+    array('id' => 101, 'menu_id' => array(101), 'error' => 'Invalid input: menu_id must be a positive integer.'),
+    array('id' => null, 'menu_id' => 101, 'error' => 'Invalid input: id must be a positive integer.'),
+    array('id' => '', 'menu_id' => 101, 'error' => 'Invalid input: id must be a positive integer.'),
+    array('id' => 101, 'menu_id' => '', 'error' => 'Invalid input: menu_id must be a positive integer.'),
+) as $case) {
+    try {
+        $adapter->menuGet(array('id' => $case['id'], 'menu_id' => $case['menu_id']));
+        throw new RuntimeException('Invalid menu identifier pair was accepted.');
+    } catch (RuntimeException $error) {
+        if ($case['error'] !== $error->getMessage()) throw $error;
     }
 }
 $by_name = $adapter->menuGet(array('name' => 'Primary'));

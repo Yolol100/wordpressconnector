@@ -181,6 +181,7 @@ run_php tests/audit-hardening-contract.php
 run_php tests/single-plugin-contract.php
 run_php tests/contracts-18-26-initial-boundaries.php
 run_php tests/recovery-point-provider-contract.php
+run_php tests/recovery-point-provider-runtime-contract.php
 run_php tests/contracts-21-22-25-boundaries.php
 run_php tests/contracts-20-23-24-safety.php
 run_php tests/contracts-26-maintenance-boundary.php

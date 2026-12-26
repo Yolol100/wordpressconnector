@@ -56,7 +56,9 @@ final class RecoveryPointProvider {
 		$before     = $this->directory_fingerprint( $source );
 		$this->filesystem_ready();
 		$id          = bin2hex( random_bytes( 16 ) );
-		$backup_path = $this->backup_root() . DIRECTORY_SEPARATOR . $id;
+		$backup_root = $this->backup_root();
+		$backup_path = $backup_root . DIRECTORY_SEPARATOR . $id;
+		$backup_root_kind = $this->is_protected_wp_content_root( $backup_root ) ? 'wp-content-protected-v1' : 'outside-document-root-v1';
 		if ( ! $this->copy_directory( $source, $backup_path ) ) {
 			throw new RuntimeException( 'The original plugin or theme could not be copied to protected recovery storage.' );
 		}
@@ -71,7 +73,10 @@ final class RecoveryPointProvider {
 			'action' => $action,
 			'type' => $type,
 			'target' => $normalized,
-			'backup' => array( 'path' => $id ),
+			'backup' => array(
+				'path' => $id,
+				'root' => $backup_root_kind,
+			),
 			'fingerprint' => $before,
 			'created_at' => time(),
 			'expires_at' => time() + DAY_IN_SECONDS * 7,
@@ -80,16 +85,21 @@ final class RecoveryPointProvider {
 		$signature = $this->sign( $record );
 		$record['signature'] = $signature;
 		update_option( self::OPTION_PREFIX . $id, $record, false );
-		$this->index_recovery_point( $id );
 		if ( get_option( self::OPTION_PREFIX . $id, null ) !== $record ) {
+			delete_option( self::OPTION_PREFIX . $id );
 			$this->remove_directory( $backup_path );
 			throw new RuntimeException( 'Recovery point metadata did not persist.' );
 		}
 		try {
+			$this->index_recovery_point( $id );
 			$this->verify( $id, $signature, $action, $type, $normalized );
 		} catch ( \Throwable $error ) {
 			delete_option( self::OPTION_PREFIX . $id );
 			$this->remove_directory( $backup_path );
+			if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
+				throw new RuntimeException( 'Failed recovery snapshot remains on disk and its index entry was retained for cleanup.' );
+			}
+			$this->unindex_recovery_point( $id );
 			throw $error;
 		}
 		return array(
@@ -164,7 +174,7 @@ final class RecoveryPointProvider {
 		$this->filesystem_ready();
 		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
-		$rollback_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.restore-' . $record['id'];
+		$rollback_path = dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-' . $record['id'];
 		$had_target = file_exists( $target_path );
 		if ( file_exists( $rollback_path ) || ( $had_target && ! $this->filesystem()->move( $target_path, $rollback_path, false ) ) ) {
 			throw new RuntimeException( 'Current update files could not be quarantined before recovery.' );
@@ -175,7 +185,7 @@ final class RecoveryPointProvider {
 				throw new RuntimeException( 'Restored files failed independent content verification.' );
 			}
 		} catch ( \Throwable $error ) {
-			$failed_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.failed-' . $record['id'];
+			$failed_path = dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-failed-' . $record['id'];
 			if ( is_dir( $target_path ) && ! $this->filesystem()->move( $target_path, $failed_path, false ) ) {
 				throw new RuntimeException( 'Recovery failed and the partial target could not be quarantined; manual filesystem recovery is required.' );
 			}
@@ -215,38 +225,88 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If recovery storage cannot be inspected safely.
 	 */
 	private function cleanup_expired(): void {
-		$ids = get_option( 'wpconnector_recovery_point_index', array() );
-		if ( ! is_array( $ids ) ) {
+		$index = get_option( 'wpconnector_recovery_point_index', array() );
+		if ( ! is_array( $index ) ) {
 			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
 		}
-		$safe_ids = array_filter( $ids, static function ( $value ): bool {
-			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
-		} );
-		$remaining = array();
-		foreach ( array_slice( array_unique( $safe_ids ), 0, 1000 ) as $id ) {
-			if ( ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
+		$ids = array();
+		foreach ( $index as $id ) {
+			if ( is_string( $id ) && preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
+				$ids[] = $id;
+			}
+		}
+		$roots = array( $this->backup_root(), $this->protected_wp_content_root( false ), $this->legacy_backup_root() );
+		foreach ( $roots as $root ) {
+			if ( ! is_dir( $root ) ) {
 				continue;
 			}
-			$name   = self::OPTION_PREFIX . $id;
+			$real_root = realpath( $root );
+			if ( false === $real_root || is_link( $root ) ) {
+				throw new RuntimeException( 'Recovery storage root cannot be inspected safely.' );
+			}
+			$entries = new \DirectoryIterator( $real_root );
+			$count = 0;
+			foreach ( $entries as $entry ) {
+				if ( $entry->isDot() ) {
+					continue;
+				}
+				$name = $entry->getFilename();
+				if ( ! preg_match( '/^[a-f0-9]{32}$/D', $name ) ) {
+					continue;
+				}
+				if ( $entry->isLink() || ! $entry->isDir() ) {
+					throw new RuntimeException( 'A recovery storage entry is not a regular directory.' );
+				}
+				$ids[] = $name;
+				++$count;
+				if ( $count > 1000 ) {
+					throw new RuntimeException( 'Recovery cleanup exceeded its bounded directory scan.' );
+				}
+			}
+		}
+		$ids = array_values( array_unique( $ids ) );
+		if ( count( $ids ) > 1000 ) {
+			throw new RuntimeException( 'Recovery cleanup exceeded its bounded record scan.' );
+		}
+		$remaining = array();
+		foreach ( $ids as $id ) {
+			$name = self::OPTION_PREFIX . $id;
 			$record = get_option( $name, null );
 			if ( ! is_array( $record ) ) {
+				// An indexed ID without a record is an orphan candidate. Remove
+				// both known layouts before allowing its index entry to disappear.
+				foreach ( $roots as $root ) {
+					$orphan = $root . DIRECTORY_SEPARATOR . $id;
+					if ( file_exists( $orphan ) || is_link( $orphan ) ) {
+						$this->remove_directory( $orphan );
+						if ( file_exists( $orphan ) || is_link( $orphan ) ) {
+							throw new RuntimeException( 'An unregistered recovery directory could not be removed.' );
+						}
+					}
+				}
 				continue;
 			}
 			$expired = (int) ( $record['expires_at'] ?? 0 ) < time();
 			if ( $expired && 'wordpress-connector-protected-copy' === ( $record['provider'] ?? null )
 				&& is_array( $record['backup'] ?? null ) ) {
-				try {
-					$this->remove_directory( $this->backup_path( $record['backup'] ) );
-					delete_option( $name );
-					continue;
-				} catch ( RuntimeException $error ) {
-					$remaining[] = $id;
-					continue;
+				$backup_path = $this->backup_path( $record['backup'] );
+				$this->remove_directory( $backup_path );
+				if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
+					throw new RuntimeException( 'An expired recovery directory could not be removed.' );
 				}
+				delete_option( $name );
+				if ( null !== get_option( $name, null ) ) {
+					throw new RuntimeException( 'An expired recovery record could not be deleted.' );
+				}
+				continue;
 			}
 			$remaining[] = $id;
 		}
-		update_option( 'wpconnector_recovery_point_index', array_values( array_unique( $remaining ) ), false );
+		$remaining = array_values( array_unique( $remaining ) );
+		update_option( 'wpconnector_recovery_point_index', $remaining, false );
+		if ( get_option( 'wpconnector_recovery_point_index', null ) !== $remaining ) {
+			throw new RuntimeException( 'Recovery point expiry index cleanup did not persist.' );
+		}
 	}
 
 	/**
@@ -313,45 +373,232 @@ final class RecoveryPointProvider {
 	 * @return string Protected recovery root.
 	 * @throws RuntimeException If the root cannot be secured.
 	 */
-	private function backup_root(): string {
-		$root = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+	private function backup_root( ?string $temporary_root_override = null ): string {
+		try {
+			$document_root = $this->document_root();
+			$configured_temporary_root = function_exists( 'apply_filters' )
+				? apply_filters( 'wpconnector_recovery_temporary_root', sys_get_temp_dir() )
+				: sys_get_temp_dir();
+			if ( ! is_string( $configured_temporary_root ) || '' === $configured_temporary_root ) {
+				$configured_temporary_root = sys_get_temp_dir();
+			}
+			$temporary_root = null === $temporary_root_override ? realpath( $configured_temporary_root ) : realpath( $temporary_root_override );
+			if ( false !== $temporary_root && is_dir( $temporary_root ) && ! $this->path_is_within( $temporary_root, $document_root ) ) {
+				$site_key = hash( 'sha256', $this->site_identity() );
+				$root = $temporary_root . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
+				if ( ! is_link( $root ) && ( is_dir( $root ) || wp_mkdir_p( $root ) ) ) {
+					$real = realpath( $root );
+					if ( false !== $real && dirname( $real ) === $temporary_root && ! $this->path_is_within( $real, $document_root )
+						&& $this->filesystem()->chmod( $real, 0700 ) ) {
+						return $real;
+					}
+				}
+			}
+		} catch ( \Throwable $error ) {
+			// The private external location is unavailable; try the protected wp-content fallback.
+		}
+		return $this->protected_wp_content_root();
+	}
+
+	/**
+	 * Create a protected per-site recovery directory inside wp-content as fallback.
+	 *
+	 * @return string Protected recovery root.
+	 * @throws RuntimeException If the fallback cannot be protected and verified.
+	 */
+	private function protected_wp_content_root( bool $create = true ): string {
+		$content = realpath( WP_CONTENT_DIR );
+		if ( false === $content || ! is_dir( $content ) || is_link( WP_CONTENT_DIR ) ) {
+			throw new RuntimeException( 'WordPress content root is unavailable for protected recovery fallback.' );
+		}
+		$base = $content . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
+		if ( is_link( $base ) ) {
+			throw new RuntimeException( 'Protected wp-content recovery fallback cannot use a symbolic link.' );
+		}
+		if ( ! is_dir( $base ) && ! $create ) {
+			return $base . DIRECTORY_SEPARATOR . hash( 'sha256', $this->site_identity() );
+		}
+		if ( ! is_dir( $base ) && ! wp_mkdir_p( $base ) ) {
+			throw new RuntimeException( 'Protected wp-content recovery fallback could not be created.' );
+		}
+		$real_base = realpath( $base );
+		if ( false === $real_base || dirname( $real_base ) !== $content || is_link( $base ) ) {
+			throw new RuntimeException( 'Protected wp-content recovery fallback resolved to an unsafe path.' );
+		}
+		if ( $create ) {
+			$this->write_recovery_protection_files( $real_base );
+		}
+		$site_key = hash( 'sha256', $this->site_identity() );
+		$root = $real_base . DIRECTORY_SEPARATOR . $site_key;
+		if ( is_link( $root ) ) {
+			throw new RuntimeException( 'Per-site wp-content recovery directory cannot use a symbolic link.' );
+		}
+		if ( ! is_dir( $root ) && ! $create ) {
+			return $root;
+		}
 		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
-			throw new RuntimeException( 'Protected WordPress recovery storage could not be created.' );
+			throw new RuntimeException( 'Per-site wp-content recovery directory could not be created.' );
 		}
 		$real = realpath( $root );
-		$content = realpath( WP_CONTENT_DIR );
-		if ( is_link( $root ) || false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Recovery storage resolved outside the WordPress content directory.' );
-		}
-		$rules = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n";
-		$guard = $real . DIRECTORY_SEPARATOR . '.htaccess';
-		if ( ! is_file( $guard ) && false === $this->filesystem()->put_contents( $guard, $rules, FS_CHMOD_FILE ) ) {
-			throw new RuntimeException( 'Recovery storage web-access protection could not be written.' );
-		}
-		if ( ! is_file( $guard ) || ! hash_equals( $rules, (string) $this->filesystem()->get_contents( $guard ) ) ) {
-			throw new RuntimeException( 'Recovery storage web-access protection is missing or was modified.' );
-		}
-		$index = $real . DIRECTORY_SEPARATOR . 'index.php';
-		if ( ! is_file( $index ) && false === $this->filesystem()->put_contents( $index, "<?php\nexit;\n", FS_CHMOD_FILE ) ) {
-			throw new RuntimeException( 'Recovery storage index guard could not be written.' );
-		}
-		$web_config = $real . DIRECTORY_SEPARATOR . 'web.config';
-		$xml = '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>';
-		if ( ! is_file( $web_config ) && false === $this->filesystem()->put_contents( $web_config, $xml, FS_CHMOD_FILE ) ) {
-			throw new RuntimeException( 'Recovery storage IIS access protection could not be written.' );
-		}
-		if ( ! is_file( $web_config ) || ! hash_equals( $xml, (string) $this->filesystem()->get_contents( $web_config ) ) ) {
-			throw new RuntimeException( 'Recovery storage IIS access protection is missing or was modified.' );
-		}
-		$server = isset( $_SERVER['SERVER_SOFTWARE'] ) && is_string( $_SERVER['SERVER_SOFTWARE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ) ) : '';
-		$default_private = 1 === preg_match( '/Apache|LiteSpeed|Microsoft-IIS/i', $server );
-		if ( ! apply_filters( 'wpconnector_recovery_storage_is_private', $default_private, $real ) ) {
-			throw new RuntimeException( 'Recovery storage needs an explicit host-level private-directory guarantee.' );
-		}
-		if ( ! $this->filesystem()->chmod( $real, 0700 ) ) {
-			throw new RuntimeException( 'Recovery storage directory permissions could not be restricted.' );
+		if ( false === $real || dirname( $real ) !== $real_base || is_link( $root ) || ( $create && ! $this->filesystem()->chmod( $real, 0700 ) ) ) {
+			throw new RuntimeException( 'Per-site wp-content recovery directory could not be secured.' );
 		}
 		return $real;
+	}
+
+	/**
+	 * Write and verify web-server denial and silent-index files in the fallback root.
+	 *
+	 * @param string $base Canonical protected recovery base.
+	 * @throws RuntimeException If any protection file cannot be written and verified.
+	 */
+	private function write_recovery_protection_files( string $base ): void {
+		$files = array(
+			'.htaccess' => "Require all denied\\nDeny from all\\n",
+			'index.php' => "<?php\\n// Silence is golden.\\nexit;\\n",
+			'web.config' => '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>',
+		);
+		foreach ( $files as $name => $contents ) {
+			$path = $base . DIRECTORY_SEPARATOR . $name;
+			if ( is_link( $path ) || ( file_exists( $path ) && ! is_file( $path ) ) ) {
+				throw new RuntimeException( 'Recovery fallback protection path is unsafe.' );
+			}
+			if ( ! file_exists( $path ) && ! $this->filesystem()->put_contents( $path, $contents, 0600 ) ) {
+				throw new RuntimeException( 'Recovery fallback protection file could not be written.' );
+			}
+			$observed = $this->filesystem()->get_contents( $path );
+			if ( ! is_string( $observed ) || ! hash_equals( $contents, $observed ) ) {
+				throw new RuntimeException( 'Recovery fallback protection file failed readback.' );
+			}
+		}
+		if ( ! $this->filesystem()->chmod( $base, 0700 ) ) {
+			throw new RuntimeException( 'Recovery fallback base permissions could not be restricted.' );
+		}
+	}
+
+	/**
+	 * Identify the new protected wp-content fallback root.
+	 *
+	 * @param string $root Candidate recovery root.
+	 * @return bool Whether the root is the protected fallback.
+	 */
+	private function is_protected_wp_content_root( string $root ): bool {
+		$content = realpath( WP_CONTENT_DIR );
+		return false !== $content && dirname( dirname( $root ) ) === $content && '.wpconnector-recovery' === basename( dirname( $root ) );
+	}
+
+	/**
+	 * Resolve a stable per-site identity without requiring a full WordPress URL API in contract contexts.
+	 *
+	 * @return string Stable site identity.
+	 */
+	private function site_identity(): string {
+		if ( function_exists( 'home_url' ) ) {
+			$identity = home_url( '/' );
+		} elseif ( function_exists( 'site_url' ) ) {
+			$identity = site_url( '/' );
+		} else {
+			$identity = ABSPATH;
+		}
+		return rtrim( (string) $identity, '/\\' );
+	}
+	/**
+	 * Resolve the active web root for HTTP and WP-CLI requests.
+	 *
+	 * In WP-CLI, the WordPress installation may be nested below the public
+	 * document root. Derive that boundary from the site_url() path and ABSPATH,
+	 * or require an explicit WPCONNECTOR_RECOVERY_DOCUMENT_ROOT override.
+	 *
+	 * @return string Canonical document root.
+	 * @throws RuntimeException If the web root cannot be established.
+	 */
+	private function document_root(): string {
+		$is_cli = ( defined( 'WP_CLI' ) && WP_CLI ) || in_array( PHP_SAPI, array( 'cli', 'phpdbg' ), true );
+		if ( ! $is_cli ) {
+			if ( ! isset( $_SERVER['DOCUMENT_ROOT'] ) || ! is_string( $_SERVER['DOCUMENT_ROOT'] ) || '' === $_SERVER['DOCUMENT_ROOT'] ) {
+				throw new RuntimeException( 'The HTTP document root is unavailable; recovery storage is disabled.' );
+			}
+			$root = realpath( sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) );
+			if ( false !== $root && is_dir( $root ) ) {
+				return $root;
+			}
+			throw new RuntimeException( 'The HTTP document root could not be resolved safely.' );
+		}
+		if ( defined( 'WPCONNECTOR_RECOVERY_DOCUMENT_ROOT' ) && is_string( WPCONNECTOR_RECOVERY_DOCUMENT_ROOT ) && '' !== WPCONNECTOR_RECOVERY_DOCUMENT_ROOT ) {
+			$configured_root = realpath( WPCONNECTOR_RECOVERY_DOCUMENT_ROOT );
+			if ( false !== $configured_root && is_dir( $configured_root ) ) {
+				return $configured_root;
+			}
+			throw new RuntimeException( 'The configured WP-CLI document root could not be resolved safely.' );
+		}
+		$wordpress_root = realpath( ABSPATH );
+		if ( false === $wordpress_root || ! is_dir( $wordpress_root ) ) {
+			throw new RuntimeException( 'The WordPress installation root could not be resolved safely.' );
+		}
+		if ( ! function_exists( 'site_url' ) ) {
+			throw new RuntimeException( 'WP-CLI recovery requires site_url() to establish the public document root.' );
+		}
+		$site_path = parse_url( site_url( '/' ), PHP_URL_PATH );
+		$site_path = is_string( $site_path ) ? trim( rawurldecode( $site_path ), '/' ) : '';
+		if ( '' === $site_path ) {
+			if ( is_file( $wordpress_root . DIRECTORY_SEPARATOR . 'index.php' )
+				&& is_dir( $wordpress_root . DIRECTORY_SEPARATOR . 'wp-admin' )
+				&& is_dir( $wordpress_root . DIRECTORY_SEPARATOR . 'wp-includes' ) ) {
+				return $wordpress_root;
+			}
+			throw new RuntimeException( 'WP-CLI could not establish the public document root for this installation.' );
+		}
+		$suffix = DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $site_path );
+		$matches = DIRECTORY_SEPARATOR === '\\'
+			? 0 === strcasecmp( substr( $wordpress_root, -strlen( $suffix ) ), $suffix )
+			: substr( $wordpress_root, -strlen( $suffix ) ) === $suffix;
+		if ( ! $matches ) {
+			throw new RuntimeException( 'WP-CLI site_url() path does not match ABSPATH; configure WPCONNECTOR_RECOVERY_DOCUMENT_ROOT explicitly.' );
+		}
+		$root_path = substr( $wordpress_root, 0, -strlen( $suffix ) );
+		$root = realpath( $root_path );
+		if ( false === $root || ! is_dir( $root ) ) {
+			throw new RuntimeException( 'WP-CLI could not resolve the public parent directory.' );
+		}
+		return $root;
+	}
+
+	/**
+	 * Check whether a canonical path is the same as or nested under a parent.
+	 *
+	 * @param string $path Candidate path.
+	 * @param string $parent Parent path.
+	 * @return bool Whether the candidate is inside the parent.
+	 */
+	private function path_is_within( string $path, string $parent ): bool {
+		$path = rtrim( $path, DIRECTORY_SEPARATOR );
+		$parent = rtrim( $parent, DIRECTORY_SEPARATOR );
+		if ( '\\' === DIRECTORY_SEPARATOR ) {
+			$path = strtolower( $path );
+			$parent = strtolower( $parent );
+		}
+		if ( DIRECTORY_SEPARATOR === $parent ) {
+			return 0 === strpos( $path, DIRECTORY_SEPARATOR );
+		}
+		return $path === $parent || 0 === strpos( $path, $parent . DIRECTORY_SEPARATOR );
+	}
+
+	/**
+	 * Resolve the pre-1.22 recovery location for still-valid seven-day records.
+	 *
+	 * @return string Legacy recovery root.
+	 */
+	private function legacy_backup_root(): string {
+		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+		$content = realpath( WP_CONTENT_DIR );
+		if ( is_link( $legacy ) || false === $content ) {
+			throw new RuntimeException( 'Legacy recovery storage root is unsafe.' );
+		}
+		$real = realpath( $legacy );
+		if ( false !== $real && dirname( $real ) !== $content ) {
+			throw new RuntimeException( 'Legacy recovery storage resolved outside WordPress content.' );
+		}
+		return false !== $real ? $real : $legacy;
 	}
 
 	/**
@@ -366,9 +613,19 @@ final class RecoveryPointProvider {
 		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
 			throw new RuntimeException( 'Recovery backup path reference is invalid.' );
 		}
-		$path = $this->backup_root() . DIRECTORY_SEPARATOR . $id;
+		$root_kind = $backup['root'] ?? 'legacy-wp-content';
+		if ( 'outside-document-root-v1' === $root_kind ) {
+			$root = $this->backup_root();
+		} elseif ( 'wp-content-protected-v1' === $root_kind ) {
+			$root = $this->protected_wp_content_root();
+		} elseif ( 'legacy-wp-content' === $root_kind ) {
+			$root = $this->legacy_backup_root();
+		} else {
+			throw new RuntimeException( 'Recovery backup root reference is unsupported.' );
+		}
+		$path = $root . DIRECTORY_SEPARATOR . $id;
 		$real = realpath( $path );
-		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $this->backup_root() ) {
+		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $root ) {
 			throw new RuntimeException( 'Protected recovery backup directory is missing or changed.' );
 		}
 		return $real;
@@ -430,7 +687,7 @@ final class RecoveryPointProvider {
 		if ( is_link( $directory ) || false === $real || ! is_dir( $real ) ) {
 			return;
 		}
-		$roots = array( $this->backup_root() );
+		$roots = array( $this->backup_root(), $this->protected_wp_content_root( false ), $this->legacy_backup_root() );
 		if ( defined( 'WP_PLUGIN_DIR' ) && is_dir( WP_PLUGIN_DIR ) ) {
 			$roots[] = realpath( WP_PLUGIN_DIR );
 		}
@@ -527,14 +784,42 @@ final class RecoveryPointProvider {
 	 */
 	private function index_recovery_point( string $id ): void {
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
-		$index = is_array( $index ) ? $index : array();
+		if ( ! is_array( $index ) ) {
+			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
+		}
 		$index = array_filter( $index, static function ( $value ): bool {
 			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
 		} );
+		$index = array_values( array_unique( $index ) );
+		if ( count( $index ) >= 1000 ) {
+			throw new RuntimeException( 'Recovery point capacity is full; existing recovery points must be safely expired first.' );
+		}
 		$index[] = $id;
-		update_option( 'wpconnector_recovery_point_index', array_slice( array_values( array_unique( $index ) ), -1000 ), false );
+		$index = array_values( array_unique( $index ) );
+		update_option( 'wpconnector_recovery_point_index', $index, false );
+		if ( get_option( 'wpconnector_recovery_point_index', null ) !== $index ) {
+			throw new RuntimeException( 'Recovery point index did not persist.' );
+		}
 	}
 
+	/**
+	 * Remove one failed recovery point from the bounded index.
+	 *
+	 * @param string $id Recovery point ID.
+	 */
+	private function unindex_recovery_point( string $id ): void {
+		$index = get_option( 'wpconnector_recovery_point_index', array() );
+		if ( ! is_array( $index ) ) {
+			return;
+		}
+		$remaining = array_values( array_filter( $index, static function ( $value ) use ( $id ): bool {
+			return $value !== $id;
+		} ) );
+		update_option( 'wpconnector_recovery_point_index', $remaining, false );
+		if ( get_option( 'wpconnector_recovery_point_index', null ) !== $remaining ) {
+			throw new RuntimeException( 'Failed recovery point index entry could not be removed.' );
+		}
+	}
 	/**
 	 * Sign the immutable recovery record with this site's WordPress auth salt.
 	 *

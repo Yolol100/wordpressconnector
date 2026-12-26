@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.21.1
+Stable tag: 1.22.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,13 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.22.0 =
+* Store verified recovery snapshots in a per-site directory under the canonical system temporary filesystem, and fail closed if that filesystem is inside the detected webroot. WP-CLI subdirectory installs resolve the public root from site_url() and ABSPATH; an explicit WPCONNECTOR_RECOVERY_DOCUMENT_ROOT override is available for non-standard mappings. Existing seven-day recovery records remain restorable from the legacy location; expiry cleanup scans both layouts and removes indexed and unindexed orphan directories before dropping their registration.
+* Keep restore and failed-restore quarantine directories beside the target plugin/theme directory, so directory renames remain on the target filesystem when private recovery storage uses a separate mount.
+* Make menu.get use id as its canonical key while accepting menu_id as a compatibility alias; conflicting IDs fail closed.
+* Validate both menu.get ID keys independently before comparing them; malformed values return explicit input errors without PHP array-cast warnings.
+* Expand durable mutation-status verification and document exact PHP, database, server and multisite compatibility limits.
 
 = 1.21.1 =
 * Fix WordPress 7.2 admin rendering without Gutenberg: remove Gutenberg-only script dependencies and add the native Heading fallback.
