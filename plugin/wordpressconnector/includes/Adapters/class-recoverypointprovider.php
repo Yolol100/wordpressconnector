@@ -403,8 +403,8 @@ final class RecoveryPointProvider {
 	 * Resolve the active web root for HTTP and WP-CLI requests.
 	 *
 	 * In WP-CLI, the WordPress installation may be nested below the public
-	 * document root. Walk upward to the nearest public index.php that is not
-	 * itself a WordPress core root; fail closed if the boundary is ambiguous.
+	 * document root. Derive that boundary from the site_url() path and ABSPATH,
+	 * or require an explicit WPCONNECTOR_RECOVERY_DOCUMENT_ROOT override.
 	 *
 	 * @return string Canonical document root.
 	 * @throws RuntimeException If the web root cannot be established.
