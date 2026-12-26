@@ -376,7 +376,10 @@ final class RecoveryPointProvider {
 	private function backup_root( ?string $temporary_root_override = null ): string {
 		try {
 			$document_root = $this->document_root();
-			$temporary_root = null === $temporary_root_override ? realpath( sys_get_temp_dir() ) : realpath( $temporary_root_override );
+			$configured_temporary_root = defined( 'WPCONNECTOR_RECOVERY_TEMP_ROOT' ) && is_string( WPCONNECTOR_RECOVERY_TEMP_ROOT ) && '' !== WPCONNECTOR_RECOVERY_TEMP_ROOT
+				? WPCONNECTOR_RECOVERY_TEMP_ROOT
+				: sys_get_temp_dir();
+			$temporary_root = null === $temporary_root_override ? realpath( $configured_temporary_root ) : realpath( $temporary_root_override );
 			if ( false !== $temporary_root && is_dir( $temporary_root ) && ! $this->path_is_within( $temporary_root, $document_root ) ) {
 				$site_key = hash( 'sha256', $this->site_identity() );
 				$root = $temporary_root . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
@@ -464,7 +467,7 @@ final class RecoveryPointProvider {
 	 */
 	private function is_protected_wp_content_root( string $root ): bool {
 		$content = realpath( WP_CONTENT_DIR );
-		return false !== $content && dirname( $root ) === $content && basename( dirname( $root ) ) === 'wpconnector-recovery';
+		return false !== $content && dirname( dirname( $root ) ) === $content && 'wpconnector-recovery' === basename( dirname( $root ) );
 	}
 
 	/**
@@ -667,7 +670,7 @@ final class RecoveryPointProvider {
 		if ( is_link( $directory ) || false === $real || ! is_dir( $real ) ) {
 			return;
 		}
-		$roots = array( $this->backup_root(), $this->legacy_backup_root() );
+		$roots = array( $this->backup_root(), $this->protected_wp_content_root(), $this->legacy_backup_root() );
 		if ( defined( 'WP_PLUGIN_DIR' ) && is_dir( WP_PLUGIN_DIR ) ) {
 			$roots[] = realpath( WP_PLUGIN_DIR );
 		}
