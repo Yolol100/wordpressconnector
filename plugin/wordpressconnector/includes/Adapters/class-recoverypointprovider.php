@@ -376,9 +376,12 @@ final class RecoveryPointProvider {
 	private function backup_root( ?string $temporary_root_override = null ): string {
 		try {
 			$document_root = $this->document_root();
-			$configured_temporary_root = defined( 'WPCONNECTOR_RECOVERY_TEMP_ROOT' ) && is_string( WPCONNECTOR_RECOVERY_TEMP_ROOT ) && '' !== WPCONNECTOR_RECOVERY_TEMP_ROOT
-				? WPCONNECTOR_RECOVERY_TEMP_ROOT
+			$configured_temporary_root = function_exists( 'apply_filters' )
+				? apply_filters( 'wpconnector_recovery_temporary_root', sys_get_temp_dir() )
 				: sys_get_temp_dir();
+			if ( ! is_string( $configured_temporary_root ) || '' === $configured_temporary_root ) {
+				$configured_temporary_root = sys_get_temp_dir();
+			}
 			$temporary_root = null === $temporary_root_override ? realpath( $configured_temporary_root ) : realpath( $temporary_root_override );
 			if ( false !== $temporary_root && is_dir( $temporary_root ) && ! $this->path_is_within( $temporary_root, $document_root ) ) {
 				$site_key = hash( 'sha256', $this->site_identity() );
