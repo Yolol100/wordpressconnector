@@ -410,26 +410,34 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If the web root cannot be established.
 	 */
 	private function document_root(): string {
-		if ( isset( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) && '' !== $_SERVER['DOCUMENT_ROOT'] ) {
+		$is_cli = ( defined( 'WP_CLI' ) && WP_CLI ) || in_array( PHP_SAPI, array( 'cli', 'phpdbg' ), true );
+		if ( ! $is_cli ) {
+			if ( ! isset( $_SERVER['DOCUMENT_ROOT'] ) || ! is_string( $_SERVER['DOCUMENT_ROOT'] ) || '' === $_SERVER['DOCUMENT_ROOT'] ) {
+				throw new RuntimeException( 'The HTTP document root is unavailable; recovery storage is disabled.' );
+			}
 			$root = realpath( sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) );
 			if ( false !== $root && is_dir( $root ) ) {
 				return $root;
 			}
 			throw new RuntimeException( 'The HTTP document root could not be resolved safely.' );
 		}
+		if ( defined( 'WPCONNECTOR_RECOVERY_DOCUMENT_ROOT' ) && is_string( WPCONNECTOR_RECOVERY_DOCUMENT_ROOT ) && '' !== WPCONNECTOR_RECOVERY_DOCUMENT_ROOT ) {
+			$configured_root = realpath( WPCONNECTOR_RECOVERY_DOCUMENT_ROOT );
+			if ( false !== $configured_root && is_dir( $configured_root ) ) {
+				return $configured_root;
+			}
+			throw new RuntimeException( 'The configured WP-CLI document root could not be resolved safely.' );
+		}
 		$wordpress_root = realpath( ABSPATH );
 		if ( false === $wordpress_root || ! is_dir( $wordpress_root ) ) {
 			throw new RuntimeException( 'The WordPress installation root could not be resolved safely.' );
 		}
-		if ( defined( 'WP_CLI' ) && WP_CLI ) {
-			$cursor = $wordpress_root;
-			while ( dirname( $cursor ) !== $cursor ) {
-				if ( is_file( $cursor . DIRECTORY_SEPARATOR . 'index.php' )
-					&& ( ! is_dir( $cursor . DIRECTORY_SEPARATOR . 'wp-admin' ) || ! is_dir( $cursor . DIRECTORY_SEPARATOR . 'wp-includes' ) ) ) {
-					return $cursor;
-				}
-				$cursor = dirname( $cursor );
-			}
+		if ( ! function_exists( 'site_url' ) ) {
+			throw new RuntimeException( 'WP-CLI recovery requires site_url() to establish the public document root.' );
+		}
+		$site_path = parse_url( site_url( '/' ), PHP_URL_PATH );
+		$site_path = is_string( $site_path ) ? trim( rawurldecode( $site_path ), '/' ) : '';
+		if ( '' === $site_path ) {
 			if ( is_file( $wordpress_root . DIRECTORY_SEPARATOR . 'index.php' )
 				&& is_dir( $wordpress_root . DIRECTORY_SEPARATOR . 'wp-admin' )
 				&& is_dir( $wordpress_root . DIRECTORY_SEPARATOR . 'wp-includes' ) ) {
@@ -437,7 +445,19 @@ final class RecoveryPointProvider {
 			}
 			throw new RuntimeException( 'WP-CLI could not establish the public document root for this installation.' );
 		}
-		return $wordpress_root;
+		$suffix = DIRECTORY_SEPARATOR . str_replace( '/', DIRECTORY_SEPARATOR, $site_path );
+		$matches = DIRECTORY_SEPARATOR === '\\'
+			? 0 === strcasecmp( substr( $wordpress_root, -strlen( $suffix ) ), $suffix )
+			: substr( $wordpress_root, -strlen( $suffix ) ) === $suffix;
+		if ( ! $matches ) {
+			throw new RuntimeException( 'WP-CLI site_url() path does not match ABSPATH; configure WPCONNECTOR_RECOVERY_DOCUMENT_ROOT explicitly.' );
+		}
+		$root_path = substr( $wordpress_root, 0, -strlen( $suffix ) );
+		$root = realpath( $root_path );
+		if ( false === $root || ! is_dir( $root ) ) {
+			throw new RuntimeException( 'WP-CLI could not resolve the public parent directory.' );
+		}
+		return $root;
 	}
 
 	/**
