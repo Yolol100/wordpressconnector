@@ -1263,7 +1263,17 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_get( array $payload ): array {
-		$menu = isset( $payload['id'] ) ? $this->require_exact_menu( $this->require_menu_id( $payload ) ) : wp_get_nav_menu_object( $payload['name'] ?? 0 );
+		if ( array_key_exists( 'id', $payload ) && array_key_exists( 'menu_id', $payload )
+			&& (string) $payload['id'] !== (string) $payload['menu_id'] ) {
+			throw new RuntimeException( 'id and menu_id must identify the same menu.' );
+		}
+		if ( array_key_exists( 'id', $payload ) || array_key_exists( 'menu_id', $payload ) ) {
+			$payload['id'] = $payload['id'] ?? $payload['menu_id'];
+			unset( $payload['menu_id'] );
+			$menu = $this->require_exact_menu( $this->require_menu_id( $payload ) );
+		} else {
+			$menu = wp_get_nav_menu_object( $payload['name'] ?? 0 );
+		}
 		if ( ! $menu ) {
 			throw new RuntimeException( 'Menu not found.' );
 		}
