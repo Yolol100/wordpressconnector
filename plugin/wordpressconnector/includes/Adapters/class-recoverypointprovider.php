@@ -218,38 +218,88 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If recovery storage cannot be inspected safely.
 	 */
 	private function cleanup_expired(): void {
-		$ids = get_option( 'wpconnector_recovery_point_index', array() );
-		if ( ! is_array( $ids ) ) {
+		$index = get_option( 'wpconnector_recovery_point_index', array() );
+		if ( ! is_array( $index ) ) {
 			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
 		}
-		$safe_ids = array_filter( $ids, static function ( $value ): bool {
-			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
-		} );
-		$remaining = array();
-		foreach ( array_slice( array_unique( $safe_ids ), 0, 1000 ) as $id ) {
-			if ( ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
+		$ids = array();
+		foreach ( $index as $id ) {
+			if ( is_string( $id ) && preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
+				$ids[] = $id;
+			}
+		}
+		$roots = array( $this->backup_root(), $this->legacy_backup_root() );
+		foreach ( $roots as $root ) {
+			if ( ! is_dir( $root ) ) {
 				continue;
 			}
-			$name   = self::OPTION_PREFIX . $id;
+			$real_root = realpath( $root );
+			if ( false === $real_root || is_link( $root ) ) {
+				throw new RuntimeException( 'Recovery storage root cannot be inspected safely.' );
+			}
+			$entries = new \\DirectoryIterator( $real_root );
+			$count = 0;
+			foreach ( $entries as $entry ) {
+				if ( $entry->isDot() ) {
+					continue;
+				}
+				$name = $entry->getFilename();
+				if ( ! preg_match( '/^[a-f0-9]{32}$/D', $name ) ) {
+					continue;
+				}
+				if ( $entry->isLink() || ! $entry->isDir() ) {
+					throw new RuntimeException( 'A recovery storage entry is not a regular directory.' );
+				}
+				$ids[] = $name;
+				++$count;
+				if ( $count > 1000 ) {
+					throw new RuntimeException( 'Recovery cleanup exceeded its bounded directory scan.' );
+				}
+			}
+		}
+		$ids = array_values( array_unique( $ids ) );
+		if ( count( $ids ) > 1000 ) {
+			throw new RuntimeException( 'Recovery cleanup exceeded its bounded record scan.' );
+		}
+		$remaining = array();
+		foreach ( $ids as $id ) {
+			$name = self::OPTION_PREFIX . $id;
 			$record = get_option( $name, null );
 			if ( ! is_array( $record ) ) {
+				// An indexed ID without a record is an orphan candidate. Remove
+				// both known layouts before allowing its index entry to disappear.
+				foreach ( $roots as $root ) {
+					$orphan = $root . DIRECTORY_SEPARATOR . $id;
+					if ( file_exists( $orphan ) || is_link( $orphan ) ) {
+						$this->remove_directory( $orphan );
+						if ( file_exists( $orphan ) || is_link( $orphan ) ) {
+							throw new RuntimeException( 'An unregistered recovery directory could not be removed.' );
+						}
+					}
+				}
 				continue;
 			}
 			$expired = (int) ( $record['expires_at'] ?? 0 ) < time();
 			if ( $expired && 'wordpress-connector-protected-copy' === ( $record['provider'] ?? null )
 				&& is_array( $record['backup'] ?? null ) ) {
-				try {
-					$this->remove_directory( $this->backup_path( $record['backup'] ) );
-					delete_option( $name );
-					continue;
-				} catch ( RuntimeException $error ) {
-					$remaining[] = $id;
-					continue;
+				$backup_path = $this->backup_path( $record['backup'] );
+				$this->remove_directory( $backup_path );
+				if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
+					throw new RuntimeException( 'An expired recovery directory could not be removed.' );
 				}
+				delete_option( $name );
+				if ( null !== get_option( $name, null ) ) {
+					throw new RuntimeException( 'An expired recovery record could not be deleted.' );
+				}
+				continue;
 			}
 			$remaining[] = $id;
 		}
-		update_option( 'wpconnector_recovery_point_index', array_values( array_unique( $remaining ) ), false );
+		$remaining = array_values( array_unique( $remaining ) );
+		update_option( 'wpconnector_recovery_point_index', $remaining, false );
+		if ( get_option( 'wpconnector_recovery_point_index', null ) !== $remaining ) {
+			throw new RuntimeException( 'Recovery point expiry index cleanup did not persist.' );
+		}
 	}
 
 	/**
@@ -317,15 +367,16 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If the root cannot be secured.
 	 */
 	private function backup_root(): string {
-		$document_root = isset( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) && '' !== $_SERVER['DOCUMENT_ROOT']
-			? realpath( sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) )
-			: realpath( ABSPATH );
-		if ( false === $document_root || ! is_dir( $document_root ) ) {
-			throw new RuntimeException( 'Recovery storage cannot determine the active document root.' );
+		$document_root = $this->document_root();
+		$temporary_root = realpath( sys_get_temp_dir() );
+		if ( false === $temporary_root || ! is_dir( $temporary_root ) ) {
+			throw new RuntimeException( 'A canonical private temporary filesystem is unavailable for recovery storage.' );
 		}
-		$parent = dirname( $document_root );
+		if ( $this->path_is_within( $temporary_root, $document_root ) ) {
+			throw new RuntimeException( 'The system temporary directory is inside the web document root; recovery storage is unavailable.' );
+		}
 		$site_key = hash( 'sha256', rtrim( home_url( '/' ), '/\\' ) );
-		$root = $parent . DIRECTORY_SEPARATOR . '.wpconnector-recovery-' . $site_key;
+		$root = $temporary_root . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
 		if ( is_link( $root ) ) {
 			throw new RuntimeException( 'Recovery storage cannot be created through a symbolic link.' );
 		}
@@ -333,14 +384,71 @@ final class RecoveryPointProvider {
 			throw new RuntimeException( 'Private recovery storage outside the document root could not be created.' );
 		}
 		$real = realpath( $root );
-		if ( is_link( $root ) || false === $real || dirname( $real ) !== $parent
-			|| 0 === strpos( $real . DIRECTORY_SEPARATOR, rtrim( $document_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+		if ( is_link( $root ) || false === $real || dirname( $real ) !== $temporary_root
+			|| $this->path_is_within( $real, $document_root ) ) {
 			throw new RuntimeException( 'Recovery storage is not a dedicated directory outside the active document root.' );
 		}
 		if ( ! $this->filesystem()->chmod( $real, 0700 ) ) {
 			throw new RuntimeException( 'Recovery storage directory permissions could not be restricted.' );
 		}
 		return $real;
+	}
+
+	/**
+	 * Resolve the active web root for HTTP and WP-CLI requests.
+	 *
+	 * In WP-CLI, the WordPress installation may be nested below the public
+	 * document root. Walk upward to the nearest public index.php that is not
+	 * itself a WordPress core root; fail closed if the boundary is ambiguous.
+	 *
+	 * @return string Canonical document root.
+	 * @throws RuntimeException If the web root cannot be established.
+	 */
+	private function document_root(): string {
+		if ( isset( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) && '' !== $_SERVER['DOCUMENT_ROOT'] ) {
+			$root = realpath( sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) ) );
+			if ( false !== $root && is_dir( $root ) ) {
+				return $root;
+			}
+			throw new RuntimeException( 'The HTTP document root could not be resolved safely.' );
+		}
+		$wordpress_root = realpath( ABSPATH );
+		if ( false === $wordpress_root || ! is_dir( $wordpress_root ) ) {
+			throw new RuntimeException( 'The WordPress installation root could not be resolved safely.' );
+		}
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			$cursor = $wordpress_root;
+			while ( dirname( $cursor ) !== $cursor ) {
+				if ( is_file( $cursor . DIRECTORY_SEPARATOR . 'index.php' )
+					&& ( ! is_dir( $cursor . DIRECTORY_SEPARATOR . 'wp-admin' ) || ! is_dir( $cursor . DIRECTORY_SEPARATOR . 'wp-includes' ) ) ) {
+					return $cursor;
+				}
+				$cursor = dirname( $cursor );
+			}
+			if ( is_file( $wordpress_root . DIRECTORY_SEPARATOR . 'index.php' )
+				&& is_dir( $wordpress_root . DIRECTORY_SEPARATOR . 'wp-admin' )
+				&& is_dir( $wordpress_root . DIRECTORY_SEPARATOR . 'wp-includes' ) ) {
+				return $wordpress_root;
+			}
+			throw new RuntimeException( 'WP-CLI could not establish the public document root for this installation.' );
+		}
+		return $wordpress_root;
+	}
+
+	/**
+	 * Check whether a canonical path is the same as or nested under a parent.
+	 *
+	 * @param string $path Candidate path.
+	 * @param string $parent Parent path.
+	 * @return bool Whether the candidate is inside the parent.
+	 */
+	private function path_is_within( string $path, string $parent ): bool {
+		$path = rtrim( $path, DIRECTORY_SEPARATOR );
+		$parent = rtrim( $parent, DIRECTORY_SEPARATOR );
+		if ( DIRECTORY_SEPARATOR === $parent ) {
+			return 0 === strpos( $path, DIRECTORY_SEPARATOR );
+		}
+		return $path === $parent || 0 === strpos( $path, $parent . DIRECTORY_SEPARATOR );
 	}
 
 	/**
@@ -438,7 +546,7 @@ final class RecoveryPointProvider {
 		if ( is_link( $directory ) || false === $real || ! is_dir( $real ) ) {
 			return;
 		}
-		$roots = array( $this->backup_root() );
+		$roots = array( $this->backup_root(), $this->legacy_backup_root() );
 		if ( defined( 'WP_PLUGIN_DIR' ) && is_dir( WP_PLUGIN_DIR ) ) {
 			$roots[] = realpath( WP_PLUGIN_DIR );
 		}
@@ -539,8 +647,16 @@ final class RecoveryPointProvider {
 		$index = array_filter( $index, static function ( $value ): bool {
 			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
 		} );
+		$index = array_values( array_unique( $index ) );
+		if ( count( $index ) >= 1000 ) {
+			throw new RuntimeException( 'Recovery point capacity is full; existing recovery points must be safely expired first.' );
+		}
 		$index[] = $id;
-		update_option( 'wpconnector_recovery_point_index', array_slice( array_values( array_unique( $index ) ), -1000 ), false );
+		$index = array_values( array_unique( $index ) );
+		update_option( 'wpconnector_recovery_point_index', $index, false );
+		if ( get_option( 'wpconnector_recovery_point_index', null ) !== $index ) {
+			throw new RuntimeException( 'Recovery point index did not persist.' );
+		}
 	}
 
 	/**
