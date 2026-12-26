@@ -343,6 +343,31 @@ foreach (array(101, '101', '000101') as $id) {
         throw new RuntimeException('Valid menu ID lookup regressed.');
     }
 }
+// Both documented input names resolve through one canonical exact-ID path.
+$aliasSnapshot = $adapter->menuGet(array('menu_id' => 101));
+if (($aliasSnapshot['menu']['term_id'] ?? null) !== 101) {
+    throw new RuntimeException('menu_id compatibility alias did not resolve the exact menu.');
+}
+try {
+    $adapter->menuGet(array('id' => 101, 'menu_id' => 999));
+    throw new RuntimeException('Conflicting menu identifiers were accepted.');
+} catch (RuntimeException $error) {
+    if ('id and menu_id must identify the same menu.' !== $error->getMessage()) throw $error;
+}
+try {
+    $adapter->menuGet(array());
+    throw new RuntimeException('Missing menu identifier was accepted.');
+} catch (RuntimeException $error) {
+    if ('Menu not found.' !== $error->getMessage()) throw $error;
+}
+foreach ($invalid as $id) {
+    try {
+        $adapter->menuGet(array('menu_id' => $id));
+        throw new RuntimeException('Malformed menu_id alias was accepted.');
+    } catch (RuntimeException $error) {
+        if ('Menu not found.' !== $error->getMessage()) throw $error;
+    }
+}
 $by_name = $adapter->menuGet(array('name' => 'Primary'));
 if (($by_name['menu']['name'] ?? null) !== 'Primary') {
     throw new RuntimeException('Legacy menu name lookup regressed.');
