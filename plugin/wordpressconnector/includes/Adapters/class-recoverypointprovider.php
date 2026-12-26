@@ -380,7 +380,7 @@ final class RecoveryPointProvider {
 		if ( $this->path_is_within( $temporary_root, $document_root ) ) {
 			throw new RuntimeException( 'The system temporary directory is inside the web document root; recovery storage is unavailable.' );
 		}
-		$site_key = hash( 'sha256', rtrim( home_url( '/' ), '/\\' ) );
+		$site_key = hash( 'sha256', $this->site_identity() );
 		$root = $temporary_root . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
 		if ( is_link( $root ) ) {
 			throw new RuntimeException( 'Recovery storage cannot be created through a symbolic link.' );
@@ -399,6 +399,21 @@ final class RecoveryPointProvider {
 		return $real;
 	}
 
+	/**
+	 * Resolve a stable per-site identity without requiring a full WordPress URL API in contract contexts.
+	 *
+	 * @return string Stable site identity.
+	 */
+	private function site_identity(): string {
+		if ( function_exists( 'home_url' ) ) {
+			$identity = home_url( '/' );
+		} elseif ( function_exists( 'site_url' ) ) {
+			$identity = site_url( '/' );
+		} else {
+			$identity = ABSPATH;
+		}
+		return rtrim( (string) $identity, '/\\' );
+	}
 	/**
 	 * Resolve the active web root for HTTP and WP-CLI requests.
 	 *
