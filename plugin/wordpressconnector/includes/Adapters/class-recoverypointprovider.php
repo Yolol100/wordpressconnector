@@ -235,7 +235,7 @@ final class RecoveryPointProvider {
 				$ids[] = $id;
 			}
 		}
-		$roots = array( $this->backup_root(), $this->protected_wp_content_root(), $this->legacy_backup_root() );
+		$roots = array( $this->backup_root(), $this->protected_wp_content_root( false ), $this->legacy_backup_root() );
 		foreach ( $roots as $root ) {
 			if ( ! is_dir( $root ) ) {
 				continue;
@@ -403,27 +403,41 @@ final class RecoveryPointProvider {
 	 * @return string Protected recovery root.
 	 * @throws RuntimeException If the fallback cannot be protected and verified.
 	 */
-	private function protected_wp_content_root(): string {
+	private function protected_wp_content_root( bool $create = true ): string {
 		$content = realpath( WP_CONTENT_DIR );
 		if ( false === $content || ! is_dir( $content ) || is_link( WP_CONTENT_DIR ) ) {
 			throw new RuntimeException( 'WordPress content root is unavailable for protected recovery fallback.' );
 		}
 		$base = $content . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
-		if ( is_link( $base ) || ( ! is_dir( $base ) && ! wp_mkdir_p( $base ) ) ) {
+		if ( is_link( $base ) ) {
+			throw new RuntimeException( 'Protected wp-content recovery fallback cannot use a symbolic link.' );
+		}
+		if ( ! is_dir( $base ) && ! $create ) {
+			return $base . DIRECTORY_SEPARATOR . hash( 'sha256', $this->site_identity() );
+		}
+		if ( ! is_dir( $base ) && ! wp_mkdir_p( $base ) ) {
 			throw new RuntimeException( 'Protected wp-content recovery fallback could not be created.' );
 		}
 		$real_base = realpath( $base );
 		if ( false === $real_base || dirname( $real_base ) !== $content || is_link( $base ) ) {
 			throw new RuntimeException( 'Protected wp-content recovery fallback resolved to an unsafe path.' );
 		}
-		$this->write_recovery_protection_files( $real_base );
+		if ( $create ) {
+			$this->write_recovery_protection_files( $real_base );
+		}
 		$site_key = hash( 'sha256', $this->site_identity() );
 		$root = $real_base . DIRECTORY_SEPARATOR . $site_key;
-		if ( is_link( $root ) || ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) ) {
+		if ( is_link( $root ) ) {
+			throw new RuntimeException( 'Per-site wp-content recovery directory cannot use a symbolic link.' );
+		}
+		if ( ! is_dir( $root ) && ! $create ) {
+			return $root;
+		}
+		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
 			throw new RuntimeException( 'Per-site wp-content recovery directory could not be created.' );
 		}
 		$real = realpath( $root );
-		if ( false === $real || dirname( $real ) !== $real_base || is_link( $root ) || ! $this->filesystem()->chmod( $real, 0700 ) ) {
+		if ( false === $real || dirname( $real ) !== $real_base || is_link( $root ) || ( $create && ! $this->filesystem()->chmod( $real, 0700 ) ) ) {
 			throw new RuntimeException( 'Per-site wp-content recovery directory could not be secured.' );
 		}
 		return $real;
