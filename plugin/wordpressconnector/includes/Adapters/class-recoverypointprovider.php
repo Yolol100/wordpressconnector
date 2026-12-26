@@ -327,6 +327,9 @@ final class RecoveryPointProvider {
 		$site_key = hash( 'sha256', untrailingslashit( home_url( '/' ) ) );
 		$base = $parent . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
 		$root = $base . DIRECTORY_SEPARATOR . $site_key;
+		if ( is_link( $base ) || is_link( $root ) ) {
+			throw new RuntimeException( 'Recovery storage cannot be created through a symbolic link.' );
+		}
 		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
 			throw new RuntimeException( 'Private recovery storage outside the document root could not be created.' );
 		}
