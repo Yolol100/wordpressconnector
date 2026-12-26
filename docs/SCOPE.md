@@ -76,12 +76,35 @@ Mutations support idempotency, locking, `expected_fingerprint`, site-scoped `exp
 | Dimension | Evidence in this repository | Status and claim |
 | --- | --- | --- |
 | PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 | Complete PHP contract suite is configured for each version in .github/workflows/ci.yml. | ONBEWEZEN for this 1.22.0 candidate until every exact-head matrix job is green; this is not proof of every WordPress/database combination. |
-| PHP 8.3.6 | VPS staging runtime is exercised separately by the two site acceptance runbooks. | ONBEWEZEN in repository CI; Muse records the site-specific result. |
-| MySQL | WordPress runtime CI matrix uses a MySQL service for the WordPress integration matrix. | ONBEWEZEN for this 1.22.0 candidate until all exact-head WordPress runtime jobs are green. |
-| MariaDB | Plugin Check uses a pinned MariaDB image; full WordPress runtime matrix is not repeated against MariaDB. | ONBEWEZEN for this 1.22.0 candidate until exact-head Plugin Check passes; runtime compatibility remains ONBEWEZEN. |
-| SQLite | Not part of the GitHub WordPress runtime database service matrix. | ONBEWEZEN in CI; requires dedicated SQLite staging result. |
-| Multisite | Bounded network/multisite actions exist, but no complete end-to-end recovery/mutation/rollback matrix for network activation and per-site boundaries is established here. | ONBEWEZEN as a full compatibility profile; do not claim blanket multisite support. |
-| Nginx | Recovery snapshots are stored outside the active document root, rather than relying on .htaccess or a provider-specific temporary filter. | Structural protection PASS in source contract; live host configuration requires staging verification. |
-| Apache, LiteSpeed, IIS | Recovery storage is outside the active document root and does not depend on server-specific access-control files. | Structural protection PASS; live host configuration requires staging verification. |
+### Proven staging profiles — 26 December 2026
+
+| Site / round | WordPress profile | PHP | Database | Environment | Evidence status |
+| --- | --- | --- | --- | --- | --- |
+| Testsite A `/var/www/wpconn-test-a` | WordPress 7.2 | 8.3.6 | SQLite | Ipsum; WooCommerce 11.4.1, Elementor, ACF and Yoast | PASS for the previously completed functional/API regression round. The 1.22.0 recovery changes still require Muse's new FASE 3 run. |
+| Testsite B `/var/www/wpconn-test-b` | WordPress 6.8.5 baseline upgraded to 7.2 during the 26 December rounds | 8.3.6 | Exact per-site database pairing not retained in the available test record | Twenty Twenty-Four + Classic Editor; no Gutenberg | PASS for the previously completed functional/API regression round. The 1.22.0 recovery changes still require Muse's new FASE 3 run. |
+| MySQL profile | MySQL was included in the 26 December A/B staging compatibility work; the surviving run record does not map that database to a specific site/version pairing. | 8.3.6 profile | MySQL | A/B staging rounds | PASS as an aggregate exercised database profile; exact site/version pairing remains ONBEWEZEN and must not be inferred. |
+
+The WordPress 6.8.5 to 7.2 row records the upgrade path on testsite B, not proof that every intermediate WordPress point release was separately tested. The previous A/B functional regression results do not prove the new 1.22.0 recovery storage or cleanup implementation; those are explicitly pending Muse's current retest.
+
+### Runtime and database scope
+
+| Dimension | Evidence | Status and claim |
+| --- | --- | --- |
+| PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 | Complete PHP contract suite is configured for each version in `.github/workflows/ci.yml`. | ONBEWEZEN for this 1.22.0 candidate until every exact-head matrix job is green; not proof of every WordPress/database combination. |
+| PHP 8.3.6 | Explicitly exercised on testsites A and B in the 26 December rounds. | PASS for the previously completed A/B functional/API regression rounds; new 1.22.0 recovery acceptance remains pending. |
+| WordPress 6.8.5 → 7.2 | Testsite B was upgraded from 6.8.5 to 7.2; testsite A was on 7.2. | PASS for the recorded baseline/upgrade path; intermediate versions not separately claimed. |
+| SQLite | Explicitly recorded on testsite A. | PASS for the previous A/B functional/API regression round on A; new 1.22.0 recovery acceptance remains pending. |
+| MySQL | Included in the 26 December A/B staging compatibility work; site/version pairing is not retained. | PASS as an aggregate tested database profile; exact site/version pairing ONBEWEZEN. |
+| MariaDB | Plugin Check uses a pinned MariaDB image; full WordPress runtime matrix is not repeated against MariaDB. | ONBEWEZEN as a full WordPress runtime profile. |
+| Multisite | Bounded network/multisite actions exist, but no complete end-to-end recovery/mutation/rollback matrix for network activation and per-site boundaries is established. | ONBEWEZEN as a full compatibility profile; do not claim blanket multisite support. |
+
+### Web-server recovery status
+
+| Server | Evidence | Status and claim |
+| --- | --- | --- |
+| Nginx | Both VPS testsites use nginx. The earlier recovery implementation required a temporary filter on nginx. | Server profile previously observed; new 1.22.0 recovery issue/restore/cleanup remains ONBEWEZEN until Muse's current nginx retest. |
+| Apache | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
+| LiteSpeed | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
+| IIS | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
 
 Only individual combinations actually exercised by CI or a named staging site may be represented as supported. PHP contract coverage must not be multiplied into a claim that every PHP, WordPress, database and server combination was tested.
