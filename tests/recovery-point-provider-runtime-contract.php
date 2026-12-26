@@ -72,6 +72,9 @@ final class WP_Filesystem_Direct {
         return $ok;
     }
     public function move($source, $destination, $overwrite = false): bool {
+        if (dirname($source) !== dirname($destination)) {
+            throw new RuntimeException('Recovery quarantine move crossed filesystems.');
+        }
         if (file_exists($destination) && !$overwrite) return false;
         return rename($source, $destination);
     }
