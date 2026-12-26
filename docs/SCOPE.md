@@ -102,7 +102,7 @@ The WordPress 6.8.5 to 7.2 row records the upgrade path on testsite B, not proof
 
 | Server | Evidence | Status and claim |
 | --- | --- | --- |
-| Nginx | Both VPS testsites use nginx. The earlier recovery implementation required a temporary filter on nginx. | Server profile previously observed; new 1.22.0 recovery issue/restore/cleanup remains ONBEWEZEN until Muse's current nginx retest. |
+| Nginx | Both VPS testsites use nginx. The fallback uses a hidden `.wpconnector-recovery` directory; nginx does not read `.htaccess`, so direct HTTP denial depends on the host's dotfile-denial rule. | Designed; new 1.22.0 issue/restore/cleanup and direct-URL denial remain ONBEWEZEN until Muse verifies both testsites. Do not claim universal nginx protection without that check. |
 | Apache | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
 | LiteSpeed | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
 | IIS | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
