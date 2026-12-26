@@ -40,8 +40,11 @@
 			});
 		}
 		return h('ul', { className: 'wpconnector-data-fallback' }, props.data.map(function (item) {
+			const availability = typeof item.available === 'boolean'
+				? (item.available ? config.labels.snapshotAvailable : config.labels.snapshotUnavailable)
+				: '';
 			return h('li', { key: item.id }, h('strong', null, item.action || item.time || ''),
-				h('span', null, [item.time, item.result, item.recovery].filter(Boolean).join(' · ')));
+				h('span', null, [item.time, item.result, item.recovery, availability].filter(Boolean).join(' · ')));
 		}));
 	}
 	function ConnectionActions() {
