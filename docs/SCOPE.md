@@ -75,10 +75,10 @@ Mutations support idempotency, locking, `expected_fingerprint`, site-scoped `exp
 
 | Dimension | Evidence in this repository | Status and claim |
 | --- | --- | --- |
-| PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 | Complete PHP contract suite runs for each version in .github/workflows/ci.yml. | PASS for PHP contract suite; not proof of every WordPress/database combination. |
+| PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 | Complete PHP contract suite is configured for each version in .github/workflows/ci.yml. | ONBEWEZEN for this 1.22.0 candidate until every exact-head matrix job is green; this is not proof of every WordPress/database combination. |
 | PHP 8.3.6 | VPS staging runtime is exercised separately by the two site acceptance runbooks. | ONBEWEZEN in repository CI; Muse records the site-specific result. |
-| MySQL | WordPress runtime CI matrix uses a MySQL service for the WordPress integration matrix. | PASS for the listed WordPress runtime cases. |
-| MariaDB | Plugin Check uses a pinned MariaDB image; full WordPress runtime matrix is not repeated against MariaDB. | PASS for Plugin Check environment only; runtime compatibility ONBEWEZEN. |
+| MySQL | WordPress runtime CI matrix uses a MySQL service for the WordPress integration matrix. | ONBEWEZEN for this 1.22.0 candidate until all exact-head WordPress runtime jobs are green. |
+| MariaDB | Plugin Check uses a pinned MariaDB image; full WordPress runtime matrix is not repeated against MariaDB. | ONBEWEZEN for this 1.22.0 candidate until exact-head Plugin Check passes; runtime compatibility remains ONBEWEZEN. |
 | SQLite | Not part of the GitHub WordPress runtime database service matrix. | ONBEWEZEN in CI; requires dedicated SQLite staging result. |
 | Multisite | Bounded network/multisite actions exist, but no complete end-to-end recovery/mutation/rollback matrix for network activation and per-site boundaries is established here. | ONBEWEZEN as a full compatibility profile; do not claim blanket multisite support. |
 | Nginx | Recovery snapshots are stored outside the active document root, rather than relying on .htaccess or a provider-specific temporary filter. | Structural protection PASS in source contract; live host configuration requires staging verification. |
