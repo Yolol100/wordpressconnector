@@ -2019,7 +2019,8 @@ trait CoreAdapterActions {
 		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
-		$before = get_option( $name, null );
+		$existed = null !== $this->option_storage_state( $name );
+		$before  = $existed ? get_option( $name, null ) : null;
 		$value  = $payload['value'] ?? null;
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
@@ -2028,8 +2029,14 @@ trait CoreAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $before ),
 			);
 		}
-		$existed = null !== $this->option_storage_state( $name );
-		update_option( $name, $value, array_key_exists( 'autoload', $payload ) ? Input::bool( $payload, 'autoload' ) : null );
+		$autoload = array_key_exists( 'autoload', $payload ) ? Input::bool( $payload, 'autoload' ) : null;
+		if ( $existed ) {
+			update_option( $name, $value, $autoload );
+		} elseif ( ! add_option( $name, $value, '', $autoload ) ) {
+			// Core update_option(false) treats an absent option as unchanged.
+			// Use the explicit native creation path, refusing an existing row.
+			throw new RuntimeException( 'WordPress option creation failed; the target may already exist.' );
+		}
 		$observed_row = $this->option_storage_state( $name );
 		$observed     = get_option( $name, null );
 		if ( null === $observed_row ) {
@@ -2057,10 +2064,11 @@ trait CoreAdapterActions {
 	public function option_delete( array $payload, array $context ): array {
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
-		$before = get_option( $name, null );
+		$storage_before = $this->option_storage_state( $name );
+		$before = null !== $storage_before ? get_option( $name, null ) : null;
 		if ( array_key_exists( 'expected_created_fingerprint', $payload ) ) {
 			if ( empty( $context['rollback_mode'] ) || ! is_string( $payload['expected_created_fingerprint'] )
-				|| ! hash_equals( $payload['expected_created_fingerprint'], Fingerprint::make( $this->option_storage_state( $name ) ) ) ) {
+				|| ! hash_equals( $payload['expected_created_fingerprint'], Fingerprint::make( $storage_before ) ) ) {
 				throw new RuntimeException( 'Option creation rollback target changed or is not a recorded restore.' );
 			}
 		}
@@ -2070,7 +2078,6 @@ trait CoreAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $before ),
 			);
 		}
-		$this->option_storage_state( $name );
 		delete_option( $name );
 		if ( null !== $this->option_storage_state( $name ) ) {
 			throw new RuntimeException( 'WordPress option deletion readback failed.' );

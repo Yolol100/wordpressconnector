@@ -68,6 +68,7 @@ $unique = bin2hex(random_bytes(6));
 $menuId = wp_create_nav_menu('Connector menu regression ' . $unique);
 if (!is_int($menuId) || $menuId <= 0) throw new RuntimeException('Cannot create disposable menu.');
 $option = 'connector_option_fixture_' . $unique;
+$optionNames = array();
 try {
     $upsert = $run('menu-'.$unique,'menu.item_upsert',array('menu_id'=>$menuId,'title'=>'Visible custom link','description'=>'Literal \\ backslash','url'=>'https://example.test/'));
     $itemId = $upsert['data']['item_id'] ?? 0;
@@ -77,15 +78,20 @@ try {
         || ($processed->get('menu-'.$unique)['actor'] ?? null) !== get_current_user_id()) {
         throw new RuntimeException('Native menu visibility/actor regression.');
     }
-    $apply = $run('option-'.$unique,'option.update',array('name'=>$option,'value'=>'temporary'));
-    $undo = $run('undo-'.$unique,'connector.rollback',array('request_id'=>'option-'.$unique));
-    $missing = new stdClass();
-    if (true !== ($apply['ok'] ?? false) || true !== ($undo['ok'] ?? false) || get_option($option,$missing) !== $missing) {
-        throw new RuntimeException('Native option absence rollback regression.');
+    foreach (array('temporary', 123, false, '') as $index => $value) {
+        $optionName = $option . '_' . $index;
+        $optionNames[] = $optionName;
+        $applyId = 'option-' . $unique . '-' . $index;
+        $apply = $run($applyId,'option.update',array('name'=>$optionName,'value'=>$value));
+        $undo = $run('undo-'.$unique.'-'.$index,'connector.rollback',array('request_id'=>$applyId));
+        $missing = new stdClass();
+        if (true !== ($apply['ok'] ?? false) || true !== ($undo['ok'] ?? false) || get_option($optionName,$missing) !== $missing) {
+            throw new RuntimeException('Native scalar option absence rollback regression.');
+        }
     }
 } finally {
     wp_delete_nav_menu($menuId);
-    delete_option($option);
+    foreach ($optionNames as $optionName) delete_option($optionName);
 }
 echo "Native menu publish and absent-option rollback runtime OK.\n";
 

@@ -109,7 +109,7 @@ final class ProcessedStore {
 		$record = get_option( $key, null );
 		if ( ! is_array( $record ) || 'pending' !== ( $record['state'] ?? null )
 			|| ! is_string( $record['fingerprint'] ?? null ) || ! hash_equals( $record['fingerprint'], $fingerprint )
-			|| $action !== ( $record['action'] ?? null ) ) {
+			|| ( $record['action'] ?? null ) !== $action ) {
 			throw new \RuntimeException( 'Original pending reservation cannot be finalized as uncertain.' );
 		}
 		$record['state'] = 'uncertain';

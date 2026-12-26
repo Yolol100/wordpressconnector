@@ -618,6 +618,10 @@ $denied = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'opti
 durableAssert(($denied['ok'] ?? true) === false && get_option($changedKey) === 'different','Stale option rollback deleted changed storage.');
 $filteredKey = $absentOption.'-filtered';
 $GLOBALS['durable_option_filter'] = 'default_option_'.$filteredKey;
+$filteredPreview = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'option-filtered-preview','action'=>'option.update',
+    'payload'=>array('name'=>$filteredKey,'value'=>'unexpected'),'dry_run'=>true,'confirm'=>false)));
+durableAssert(($filteredPreview['ok'] ?? true) === false && !array_key_exists($filteredKey,$GLOBALS['durable_options']), 'Filtered default passed dry-run despite unverifiable recovery.');
+
 $filtered = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'option-filtered-apply','action'=>'option.update',
     'payload'=>array('name'=>$filteredKey,'value'=>'unexpected'),'dry_run'=>false,'confirm'=>true)));
 durableAssert(($filtered['ok'] ?? true) === false && !array_key_exists($filteredKey,$GLOBALS['durable_options']), 'Filtered default was used to authorize an unverifiable recovery.');
