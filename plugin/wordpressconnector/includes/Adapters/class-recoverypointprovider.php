@@ -239,7 +239,7 @@ final class RecoveryPointProvider {
 			if ( false === $real_root || is_link( $root ) ) {
 				throw new RuntimeException( 'Recovery storage root cannot be inspected safely.' );
 			}
-			$entries = new \\DirectoryIterator( $real_root );
+			$entries = new \DirectoryIterator( $real_root );
 			$count = 0;
 			foreach ( $entries as $entry ) {
 				if ( $entry->isDot() ) {
@@ -645,7 +645,9 @@ final class RecoveryPointProvider {
 	 */
 	private function index_recovery_point( string $id ): void {
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
-		$index = is_array( $index ) ? $index : array();
+		if ( ! is_array( $index ) ) {
+			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
+		}
 		$index = array_filter( $index, static function ( $value ): bool {
 			return is_string( $value ) && preg_match( '/^[a-f0-9]{32}$/D', $value );
 		} );
