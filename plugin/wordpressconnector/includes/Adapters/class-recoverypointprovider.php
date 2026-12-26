@@ -94,6 +94,9 @@ final class RecoveryPointProvider {
 		} catch ( \Throwable $error ) {
 			delete_option( self::OPTION_PREFIX . $id );
 			$this->remove_directory( $backup_path );
+			if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
+				throw new RuntimeException( 'Failed recovery snapshot remains on disk and its index entry was retained for cleanup.' );
+			}
 			$this->unindex_recovery_point( $id );
 			throw $error;
 		}
