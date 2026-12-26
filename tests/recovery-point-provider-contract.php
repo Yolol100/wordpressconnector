@@ -22,6 +22,8 @@ foreach (array(
     'legacy_backup_root',
     'DOCUMENT_ROOT',
     'WP_CLI',
+    'WPCONNECTOR_RECOVERY_DOCUMENT_ROOT',
+    'site_url( \'/\' )',
     'sys_get_temp_dir()',
     'document_root()',
     'path_is_within',
