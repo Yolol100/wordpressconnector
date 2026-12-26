@@ -55,6 +55,40 @@ if (! defined('WP_CLI') || ! WP_CLI || 'true' !== getenv('GITHUB_ACTIONS')
     || is_multisite() || ! current_user_can('manage_options')) {
     throw new RuntimeException('Native update readiness runtime requires the isolated CI WordPress administrator fixture.');
 }
+// Native WordPress, not a PHP mock: publish the custom item and verify
+// get_nav_menu_items sees the exact ID. Exercise durable option rollback.
+$registry = new \Webactueel\WordPressConnector\Runtime\Registry();
+$core = new \Webactueel\WordPressConnector\Adapters\CoreAdapter();
+$core->register($registry);
+$processed = new \Webactueel\WordPressConnector\Runtime\ProcessedStore();
+$runner = new \Webactueel\WordPressConnector\Runtime\Runner($registry, new \Webactueel\WordPressConnector\Runtime\SnapshotStore(), $processed);
+$run = static function ($requestId,$action,$payload) use ($runner) { return $runner->run(\Webactueel\WordPressConnector\Runtime\Request::fromArray(array(
+    'version'=>1,'request_id'=>$requestId,'action'=>$action,'payload'=>$payload,'dry_run'=>false,'confirm'=>true)),array('transport'=>'rest','authenticated_user_id'=>get_current_user_id())); };
+$unique = bin2hex(random_bytes(6));
+$menuId = wp_create_nav_menu('Connector menu regression ' . $unique);
+if (!is_int($menuId) || $menuId <= 0) throw new RuntimeException('Cannot create disposable menu.');
+$option = 'connector_option_fixture_' . $unique;
+try {
+    $upsert = $run('menu-'.$unique,'menu.item_upsert',array('menu_id'=>$menuId,'title'=>'Visible custom link','url'=>'https://example.test/'));
+    $itemId = $upsert['data']['item_id'] ?? 0;
+    $items = wp_get_nav_menu_items($menuId);
+    if (true !== ($upsert['ok'] ?? false) || !is_int($itemId) || $itemId <= 0 || !is_array($items)
+        || count($items) !== 1 || (int)$items[0]->ID !== $itemId || get_post_status($itemId) !== 'publish'
+        || ($processed->get('menu-'.$unique)['actor'] ?? null) !== get_current_user_id()) {
+        throw new RuntimeException('Native menu visibility/actor regression.');
+    }
+    $apply = $run('option-'.$unique,'option.update',array('name'=>$option,'value'=>'temporary'));
+    $undo = $run('undo-'.$unique,'connector.rollback',array('request_id'=>'option-'.$unique));
+    $missing = new stdClass();
+    if (true !== ($apply['ok'] ?? false) || true !== ($undo['ok'] ?? false) || get_option($option,$missing) !== $missing) {
+        throw new RuntimeException('Native option absence rollback regression.');
+    }
+} finally {
+    wp_delete_nav_menu($menuId);
+    delete_option($option);
+}
+echo "Native menu publish and absent-option rollback runtime OK.\n";
+
 $readiness = new \Webactueel\WordPressConnector\Adapters\ConnectionReadinessAdapter();
 $optionName = 'auto_update_plugins';
 $absent = new stdClass();

@@ -64,6 +64,38 @@ try {
     remove_filter('woocommerce_product_class', $factoryFilter, 10);
 }
 
+// Native WooCommerce setters must never receive negative or structured prices.
+$invalidAdapter = new WooCommerceAdapter();
+$variableFixture = new WC_Product_Variable();
+$variableFixture->set_name('Connector negative-price fixture');
+$variableFixture->set_status('draft');
+$variableFixture->save();
+try {
+    foreach (array('regular_price','sale_price') as $priceField) {
+        foreach (array(true,false) as $dryRun) {
+            foreach (array('product_create','variation_create') as $action) {
+                $payload = array('name'=>'Rejected fixture','status'=>'draft','product_id'=>$variableFixture->get_id(),$priceField=>'-5');
+                try {
+                    $invalidAdapter->{$action}($payload,array('dry_run'=>$dryRun));
+                    throw new RuntimeException('Negative WooCommerce price accepted.');
+                } catch (RuntimeException $error) {
+                    if (false === strpos($error->getMessage(),'Invalid input:')) throw $error;
+                }
+            }
+        }
+    }
+    try {
+        $invalidAdapter->variation_create(array('product_id'=>$variableFixture->get_id(),'attributes'=>array(array('id'=>1,'option'=>'blue'))),array('dry_run'=>false));
+        throw new RuntimeException('Structured variation attributes accepted.');
+    } catch (RuntimeException $error) {
+        if (false === strpos($error->getMessage(),'Invalid input:')) throw $error;
+    }
+    if ($variableFixture->get_children()) throw new RuntimeException('Malformed variation created a child.');
+} finally {
+    $variableFixture->delete(true);
+}
+echo "Native WooCommerce price and attribute validation runtime OK.\n";
+
 // Real provider success path for exact create/update identity and rollback.
 $crudAdapter = new WooCommerceAdapter();
 $crudId = 0;

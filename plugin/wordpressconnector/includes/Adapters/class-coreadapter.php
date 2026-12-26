@@ -550,8 +550,8 @@ final class CoreAdapter {
 		return array(
 			'title' => (string) $item->post_title,
 			'url' => (string) $meta( 'url' ),
-			'description' => (string) $meta( 'description' ),
-			'attr_title' => (string) $meta( 'attr_title' ),
+			'description' => (string) $item->post_content,
+			'attr_title' => (string) $item->post_excerpt,
 			'target' => (string) $meta( 'target' ),
 			'xfn' => (string) $meta( 'xfn' ),
 			'status' => (string) $item->post_status,

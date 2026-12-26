@@ -235,6 +235,23 @@ durableAssert($GLOBALS['durable_mutations'] === 1, 'Idempotent replay re-execute
 $changed = $runner->run($make('runner-contract-01', array('changed' => true)));
 durableAssert(($changed['ok'] ?? true) === false, 'Conflicting request ID was accepted.');
 
+// The signed-in WordPress actor is recorded, not caller payload metadata.
+durableAssert(($proc->get('runner-contract-01')['actor'] ?? null) === 42, 'Processed actor missing.');
+$registry->register('audit.throw', static function() {
+    ++$GLOBALS['durable_mutations'];
+    throw new TypeError('secret PHP provider stack argument');
+}, array('mutation'=>true));
+$throwRequest = Request::fromArray(array('version'=>1,'request_id'=>'runner-throws-01','action'=>'audit.throw',
+    'payload'=>array(),'dry_run'=>false,'confirm'=>true));
+$priorWrites = $GLOBALS['durable_mutations'];
+$fault = $runner->run($throwRequest);
+durableAssert(($fault['ok'] ?? true) === false && ($fault['meta']['diagnostic']['code'] ?? null) === 'invalid_request'
+    && false === strpos(json_encode($fault),'secret PHP provider'), 'Raw TypeError leaked.');
+durableAssert(($proc->get('runner-throws-01')['state'] ?? null) === 'uncertain'
+    && ($proc->get('runner-throws-01')['actor'] ?? null) === 42, 'Caught unknown outcome was not finalized as uncertain.');
+$runner->run($throwRequest);
+durableAssert($GLOBALS['durable_mutations'] === $priorWrites + 1, 'Caught provider failure was replayed.');
+
 $GLOBALS['durable_fail_add'] = 'wpconnector_processed_';
 $before = $GLOBALS['durable_mutations'];
 $notReserved = $runner->run($make('runner-contract-02'));
@@ -273,6 +290,15 @@ $GLOBALS['durable_options'][$pendingKey]['created_at'] = time() - 90 * DAY_IN_SE
 $deleted = $proc->cleanup(30 * DAY_IN_SECONDS);
 durableAssert($deleted >= 0, 'Cleanup returned an invalid number.');
 durableAssert(($proc->get('cleanup-pending-001')['state'] ?? null) === 'pending', 'Unknown outcome was removed by expiry cleanup.');
+
+// A serialized cleanup may quarantine an old, no-longer-running pending claim but never delete it.
+$cleanupToken = $proc->acquireMutationLock('cleanup-owner-0001');
+durableAssert('' !== $cleanupToken && $proc->quarantine_stale_pending(30 * DAY_IN_SECONDS, 'cleanup-owner-0001') === 1, 'Authorized quarantine failed.');
+$proc->releaseMutationLock($cleanupToken);
+durableAssert(($proc->get('cleanup-pending-001')['state'] ?? null) === 'uncertain', 'Old pending replay barrier was not quarantined.');
+durableThrows(static function () use ($proc): void { $proc->begin('cleanup-pending-001','f6','audit.mutate'); }, 'could not be reserved');
+$proc->cleanup(30 * DAY_IN_SECONDS);
+durableAssert(($proc->get('cleanup-pending-001')['state'] ?? null) === 'uncertain', 'Cleanup deleted an uncertain replay barrier.');
 
 // A lock that exceeds the TTL is NOT safe to steal while its original
 // request still has a durable pending/unknown outcome.
@@ -560,6 +586,16 @@ function wp_set_object_terms($id,$ids,$tax,$append) {
 }
 $core = new \Webactueel\WordPressConnector\Adapters\CoreAdapter();
 $core->register($registry);
+$absentOption = 'connector-test-option-absent';
+$optionRequest = Request::fromArray(array('version'=>1,'request_id'=>'absent-option-apply-01','action'=>'option.update',
+    'payload'=>array('name'=>$absentOption,'value'=>'test'), 'dry_run'=>false,'confirm'=>true));
+$optionResult = $runner->run($optionRequest);
+durableAssert(($optionResult['ok'] ?? false) === true && get_option($absentOption, null) === 'test'
+    && ($snap->get('absent-option-apply-01')['action'] ?? null) === 'option.delete', 'Missing option before-image was not captured as absence.');
+$optionUndo = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'absent-option-undo-01','action'=>'connector.rollback',
+    'payload'=>array('request_id'=>'absent-option-apply-01'),'dry_run'=>false,'confirm'=>true)));
+durableAssert(($optionUndo['ok'] ?? false) === true && !array_key_exists($absentOption,$GLOBALS['durable_options']), 'Rollback left a new option row.');
+
 $management_reader = new ReflectionMethod(\Webactueel\WordPressConnector\Security\OutboundManagementRead::class, 'valid_execution_payload');
 if (PHP_VERSION_ID < 80100) {
     $management_reader->setAccessible(true);

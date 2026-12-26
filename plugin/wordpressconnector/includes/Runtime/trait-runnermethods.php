@@ -51,6 +51,8 @@ trait RunnerMethods {
 
 			if ( ( $record['state'] ?? null ) === 'pending' ) {
 				$state = 'pending';
+			} elseif ( ( $record['state'] ?? null ) === 'uncertain' ) {
+				$state = 'uncertain';
 			} elseif ( ( $record['state'] ?? null ) === 'completed'
 			&& is_bool( $record['ok'] ?? null )
 			&& is_string( $record['result_hash'] ?? null )

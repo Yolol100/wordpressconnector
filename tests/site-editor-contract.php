@@ -25,6 +25,12 @@ namespace {
 
     class WP_Theme_JSON_Resolver
     {
+        public static function get_user_data_from_wp_global_styles($theme, $create = false): array
+        {
+            if ($create) throw new \RuntimeException('Inspect created a user record.');
+            return empty($GLOBALS['site_editor_test']['gs_post_id']) ? array()
+                : array('ID' => $GLOBALS['site_editor_test']['gs_post_id']);
+        }
         public static function get_user_global_styles_post_id(): int
         {
             return (int) ($GLOBALS['site_editor_test']['gs_post_id'] ?? 0);
@@ -60,6 +66,7 @@ namespace {
         public function get_status(): int { return $this->status; }
     }
 
+    function wp_get_theme() { return (object) array('name' => 'testtheme'); }
     function get_stylesheet(): string { return 'testtheme'; }
     function wp_json_encode($value) { return json_encode($value); }
     function wp_strip_all_tags($value): string { return strip_tags((string) $value); }
@@ -145,7 +152,17 @@ namespace {
 
     $items = $adapter->listTemplates(array('kind' => 'template_part'));
     $assert($items['count'] === 1 && $items['items'][0]['customized'], 'Custom template inventory failed.');
+    $GLOBALS['site_editor_test']['gs']['styles']['color']['background'] = '#A1B2C3';
     $styles = $adapter->globalStyles();
+    $assert(($styles['user_styles']['color']['background'] ?? '') === '#A1B2C3'
+        && ($styles['user_settings']['color']['text'] ?? null) === true,
+        'Inspect omitted the independently read user-origin record.');
+    $GLOBALS['site_editor_test']['gs_post_id'] = 0;
+    $emptyStyles = $adapter->globalStyles();
+    $assert($emptyStyles['user_styles'] === array() && $emptyStyles['user_fingerprint'] === null,
+        'Inspect falsely claimed missing user styles.');
+    $GLOBALS['site_editor_test']['gs_post_id'] = 63;
+    unset($GLOBALS['site_editor_test']['gs']['styles']['color']);
     $assert(($styles['styles']['typography']['fontSize'] ?? '') === '16px',
         'Global styles read did not use the native Core API.');
 

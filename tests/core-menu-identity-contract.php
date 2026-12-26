@@ -4,6 +4,7 @@
  */
 declare(strict_types=1);
 
+if (!defined('OBJECT')) define('OBJECT','OBJECT');
 $GLOBALS['managed_menu_capability'] = true;
 $GLOBALS['managed_menu'] = new WP_Term();
 $GLOBALS['managed_menu_writes'] = 0;
@@ -37,7 +38,8 @@ function wp_get_nav_menu_items($id): array {
     if (101 !== $id) {
         throw new RuntimeException('Menu items requested for a different target.');
     }
-    return array();
+    return array_values(array_map(static fn($id) => new WP_Post($id, $GLOBALS['menu_item_state'][$id]),
+        array_keys(array_filter($GLOBALS['menu_item_state'] ?? array(), static fn($state) => 'publish' === $state['status']))));
 }
 function sanitize_text_field($value): string { return (string) $value; }
 function sanitize_key($value): string { return strtolower((string) $value); }
@@ -106,7 +108,7 @@ $GLOBALS['menu_item_state'] = array(
         'title' => 'Existing menu item', 'url' => 'https://example.test/existing',
         'description' => '', 'attr_title' => '', 'target' => '', 'xfn' => '',
         'status' => 'publish', 'type' => 'custom', 'object' => 'custom',
-        'object_id' => 0, 'parent' => 0, 'position' => 1,
+        'object_id' => 202, 'parent' => 0, 'position' => 1,
     ),
 );
 class WP_Post {
@@ -114,11 +116,31 @@ class WP_Post {
     public $post_type = 'nav_menu_item';
     public $post_title;
     public $post_status;
+    public $post_content;
+    public $post_excerpt;
+    public $title;
+    public $url;
+    public $type;
+    public $object;
+    public $object_id;
+    public $target;
+    public $classes = array();
+    public $description;
+    public $menu_item_parent = 0;
     public $menu_order;
     public function __construct($id, array $state) {
         $this->ID = $id;
         $this->post_title = $state['title'];
         $this->post_status = $state['status'];
+        $this->post_content = $state['description'];
+        $this->post_excerpt = $state['attr_title'];
+        $this->title = $state['title'];
+        $this->url = $state['url'];
+        $this->type = $state['type'];
+        $this->object = $state['object'];
+        $this->object_id = $state['object_id'];
+        $this->target = $state['target'];
+        $this->description = $state['description'];
         $this->menu_order = $state['position'];
     }
 }
@@ -166,7 +188,7 @@ function wp_update_nav_menu_item($menu_id, $item_id, $args) {
     $target_id = 0 === $item_id ? 303 : 202;
     $state = $GLOBALS['menu_item_state'][$target_id] ?? array(
         'title' => '', 'url' => '', 'description' => '', 'attr_title' => '',
-        'target' => '', 'xfn' => '', 'status' => 'publish', 'type' => 'custom',
+        'target' => '', 'xfn' => '', 'status' => 'draft', 'type' => 'custom',
         'object' => 'custom', 'object_id' => 0, 'parent' => 0, 'position' => 0,
     );
     $mapping = array(
@@ -179,6 +201,10 @@ function wp_update_nav_menu_item($menu_id, $item_id, $args) {
     );
     foreach ($mapping as $source => $target) {
         if (array_key_exists($source, $args)) $state[$target] = $args[$source];
+    }
+    if ('custom' === $state['type']) {
+        $state['object_id'] = $target_id;
+        $state['object'] = 'custom';
     }
     $GLOBALS['menu_item_state'][$target_id] = $state;
     return $target_id;
@@ -414,6 +440,9 @@ if (($created['item_id'] ?? null) !== 303
     || ($created['_rollback']['payload']['item_id'] ?? null) !== 303
     || ($GLOBALS['menu_item_last_write'][0] ?? null) !== 101
     || ($GLOBALS['menu_item_last_write'][1] ?? null) !== 0
+    || ($GLOBALS['menu_item_last_write'][2]['menu-item-status'] ?? null) !== 'publish'
+    || ($GLOBALS['menu_item_state'][303]['status'] ?? null) !== 'publish'
+    || ($GLOBALS['menu_item_state'][303]['object_id'] ?? null) !== 303
     || $GLOBALS['menu_item_writes'] !== 1) {
     throw new RuntimeException('New menu item creation or rollback changed.');
 }
@@ -440,7 +469,7 @@ if (($updatedItem['item_id'] ?? null) !== 202
     || ($updatedItem['_rollback']['payload']['item_id'] ?? null) !== 202
     || ($updatedItem['_rollback']['payload']['_restore'] ?? null) !== true
     || ($GLOBALS['menu_item_last_write'][1] ?? null) !== 202
-    || ($GLOBALS['menu_item_last_write'][2]['menu-item-object-id'] ?? null) !== 55
+    || ($GLOBALS['menu_item_last_write'][2]['menu-item-object-id'] ?? null) !== 202
     || $GLOBALS['menu_item_writes'] !== 2) {
     throw new RuntimeException('Existing menu item update or rollback changed.');
 }

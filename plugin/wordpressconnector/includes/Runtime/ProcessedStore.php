@@ -44,6 +44,7 @@ final class ProcessedStore {
 			'created_at'     => time(),
 			'fingerprint'    => $fingerprint,
 			'action'         => $action,
+			'actor'          => function_exists( 'get_current_user_id' ) && get_current_user_id() > 0 ? (int) get_current_user_id() : null,
 			'state'          => 'pending',
 			'result_hash'    => null,
 			'ok'             => null,
@@ -63,10 +64,11 @@ final class ProcessedStore {
 	 * @param string      $resultHash Input for the operation.
 	 * @param bool        $ok Input for the operation.
 	 * @param string|null $terminalError Input for the operation.
+	 * @param bool        $uncertain Whether a caught provider failure has an unknown mutation outcome.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	public function put( string $requestId, string $fingerprint, string $action, string $resultHash, bool $ok = true, ?string $terminalError = null ): void {
+	public function put( string $requestId, string $fingerprint, string $action, string $resultHash, bool $ok = true, ?string $terminalError = null, bool $uncertain = false ): void {
 		$key      = self::key( $requestId );
 		$previous = get_option( $key, null );
 		if ( ! is_array( $previous )
@@ -80,7 +82,8 @@ final class ProcessedStore {
 			'created_at'     => (int) $previous['created_at'],
 			'fingerprint'    => $fingerprint,
 			'action'         => $action,
-			'state'          => 'completed',
+			'actor'          => $previous['actor'] ?? null,
+			'state'          => $uncertain ? 'uncertain' : 'completed',
 			'result_hash'    => $resultHash,
 			'ok'             => $ok,
 			'terminal_error' => $ok ? null : $this->bounded_terminal_error( $terminalError ),
@@ -230,6 +233,50 @@ final class ProcessedStore {
 			}
 		}
 		return $deleted;
+	}
+
+	/**
+	 * Quarantine old pending claims while this cleanup request owns the global lock.
+	 * Keep them as replay barriers; age never proves that a mutation did not run.
+	 * @param int    $older_than_seconds Minimum claim age.
+	 * @param string $request_id Current cleanup request.
+	 * @return int Number of claims marked uncertain.
+	 */
+	public function quarantine_stale_pending( int $older_than_seconds, string $request_id ): int {
+		if ( '' === $request_id || 'held_for_request' !== $this->mutationLockStatus( $request_id ) ) {
+			return 0;
+		}
+		global $wpdb;
+		$like = $wpdb->esc_like( self::PREFIX ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read live reservations under the serialized mutation lock.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) );
+		if ( ! is_array( $rows ) ) {
+			throw new \RuntimeException( 'Mutation cleanup could not inspect pending reservations.' );
+		}
+		$count = 0;
+		foreach ( $rows as $row ) {
+			$name = isset( $row->option_name ) && is_string( $row->option_name ) ? $row->option_name : '';
+			if ( 1 !== preg_match( '/^wpconnector_processed_[a-f0-9]{64}\z/', $name ) || self::key( $request_id ) === $name ) {
+				continue;
+			}
+			$value = maybe_unserialize( $row->option_value );
+			if ( ! is_array( $value ) || 'pending' !== ( $value['state'] ?? null )
+				|| ! is_int( $value['created_at'] ?? null ) || $value['created_at'] >= time() - max( self::LOCK_TTL, $older_than_seconds )
+				|| ! is_string( $value['fingerprint'] ?? null ) || ! is_string( $value['action'] ?? null )
+				|| get_option( $name, null ) !== $value ) {
+				continue;
+			}
+			$value['actor'] = $value['actor'] ?? null;
+			$value['state'] = 'uncertain';
+			$value['ok'] = false;
+			$value['terminal_error'] = 'Interrupted mutation outcome is unknown. Reconcile site state; do not retry automatically.';
+			update_option( $name, $value, false );
+			if ( get_option( $name, null ) !== $value ) {
+				throw new \RuntimeException( 'Pending reservation quarantine could not be verified.' );
+			}
+			++$count;
+		}
+		return $count;
 	}
 
 	/**
