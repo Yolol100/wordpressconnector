@@ -324,7 +324,7 @@ final class RecoveryPointProvider {
 			throw new RuntimeException( 'Recovery storage cannot determine the active document root.' );
 		}
 		$parent = dirname( $document_root );
-		$site_key = hash( 'sha256', untrailingslashit( home_url( '/' ) ) );
+		$site_key = hash( 'sha256', rtrim( home_url( '/' ), '/\\' ) );
 		$base = $parent . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
 		$root = $base . DIRECTORY_SEPARATOR . $site_key;
 		if ( is_link( $base ) || is_link( $root ) ) {
