@@ -31,7 +31,7 @@ foreach (array(
     'cleanup_expired',
     'wpconnector_recovery_point_index',
     'WP_Filesystem_Direct',
-    "'backup' => array( 'path' => \$id )",
+    "'root' => 'outside-document-root-v1'",
     'is_link( $root )',
     'return $path;',
     '$had_target = file_exists( $target_path )',
