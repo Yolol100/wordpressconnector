@@ -119,6 +119,8 @@ final class Runner {
 	public function run( Request $request, array $context = array() ): array {
 		$lock_token           = '';
 		$management_audit_key = '';
+		$reserved = false;
+		$provider_returned = false;
 		try {
 			$management_audit_key = $this->begin_management_audit( $request, $context );
 			$descriptor           = $this->registry->descriptor( $request->action() );
@@ -144,7 +146,7 @@ final class Runner {
 					if ( ! isset( $existing['fingerprint'] ) || ! hash_equals( (string) $existing['fingerprint'], $request_fingerprint ) ) {
 						throw new RuntimeException( 'request_id was already used for a different mutation.' );
 					}
-					if ( ( $existing['state'] ?? null ) === 'pending' ) {
+					if ( in_array( $existing['state'] ?? null, array( 'pending', 'uncertain' ), true ) ) {
 						throw new RuntimeException( 'Mutation request is pending or its outcome is unknown. Do not retry automatically.' );
 					}
 					if ( isset( $existing['state'] ) && 'completed' !== $existing['state'] ) {
@@ -215,6 +217,7 @@ final class Runner {
 				// terminates or the result cannot be stored, future retries
 				// must reconcile the original request instead of repeating it.
 				$this->processed->begin( $request->id(), $request_fingerprint, $request->action() );
+				$reserved = true;
 			}
 			$context['dry_run']    = $request->dryRun();
 			$context['confirm']    = $request->confirm();
@@ -227,6 +230,7 @@ final class Runner {
 			} else {
 				$data = $this->execute_with_state_guards( $request->action(), $request->payload(), $context, $request->expectedFingerprint(), $request->expectedStateToken() );
 			}
+			$provider_returned = true;
 			if ( isset( $data['fingerprint'] ) && is_string( $data['fingerprint'] ) && preg_match( '/^[a-f0-9]{64}\z/', $data['fingerprint'] ) ) {
 				$data['state_token'] = Fingerprint::siteTokenFromFingerprint( $data['fingerprint'] );
 			}
@@ -297,14 +301,27 @@ final class Runner {
 			);
 			return $result;
 		} catch ( Throwable $error ) {
+			$message = $this->safe_execution_error( $error );
 			$result = Result::failure(
 				$request,
-				$error->getMessage(),
+				$message,
 				array(
-					'exception'  => get_class( $error ),
-					'diagnostic' => Diagnostics::classify( $error->getMessage(), isset( $descriptor ) && ! empty( $descriptor['mutation'] ) && ! $request->dryRun() ),
+					'exception'  => $error instanceof \TypeError ? 'invalid_request' : get_class( $error ),
+					'diagnostic' => Diagnostics::classify( $message, isset( $descriptor ) && ! empty( $descriptor['mutation'] ) && ! $request->dryRun() ),
+					'execution_may_have_started' => $reserved,
 				)
 			);
+			if ( $reserved && ! $provider_returned ) {
+				$result['meta']['reservation_finalized'] = true;
+				try {
+					// The PHP call has returned by throwing, but the provider may
+					// already have written. Finalize only as an uncertain barrier.
+					$this->processed->mark_uncertain( $request->id(), $request_fingerprint, $request->action(), Fingerprint::make( $result ), $message );
+				} catch ( Throwable $persistence_error ) {
+					// Retain the original pending reservation if storage failed.
+					$result['meta']['reservation_finalized'] = false;
+				}
+			}
 			$this->finish_management_audit( $management_audit_key, 'unknown', $result, 'unknown' );
 			return $result;
 		} finally {
@@ -312,6 +329,17 @@ final class Runner {
 				$this->processed->releaseMutationLock( $lock_token );
 			}
 		}
+	}
+
+	/**
+	 * Return a bounded, machine-classifiable input error without PHP internals.
+	 * @param Throwable $error Original provider failure.
+	 * @return string Safe error message.
+	 */
+	private function safe_execution_error( Throwable $error ): string {
+		return $error instanceof \TypeError
+			? 'Invalid input: action field has an unsupported value type.'
+			: ( $error instanceof \Error ? 'Connector provider encountered an internal runtime error.' : $error->getMessage() );
 	}
 
 	/**
@@ -333,6 +361,7 @@ final class Runner {
 			'time'     => time(),
 			'site'     => function_exists( 'get_current_blog_id' ) ? get_current_blog_id() : 1,
 			'user'     => function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0,
+			'actor'    => function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0,
 			'action'   => $request->action(),
 			'request'  => hash( 'sha256', $request->id() ),
 			'attempt'  => hash( 'sha256', $attempt ),
@@ -552,6 +581,7 @@ final class Runner {
 						'time'     => time(),
 						'site'     => get_current_blog_id(),
 						'user'     => get_current_user_id(),
+						'actor'    => get_current_user_id(),
 						'action'   => $action,
 						'before'   => $operation['expected_fingerprint'],
 						'after'    => null,
@@ -1036,7 +1066,7 @@ final class Runner {
 						$compensation[] = array(
 							'ok'     => false,
 							'action' => $rollback['action'] ?? null,
-							'error'  => $rollback_error->getMessage(),
+							'error'  => $this->safe_execution_error( $rollback_error ),
 						);
 					}
 				}
@@ -1807,7 +1837,7 @@ final class Runner {
 	 * @return RuntimeException Diagnostic retaining the original cause.
 	 */
 	private function batch_failure( int $completed, Throwable $cause, array $compensation ): RuntimeException {
-		$message = 'Batch failed at operation ' . $completed . ': ' . esc_html( $cause->getMessage() );
+		$message = 'Batch failed at operation ' . $completed . ': ' . esc_html( $this->safe_execution_error( $cause ) );
 		if ( $compensation ) {
 			// Redact structured keys before serialization. Escape markup within
 			// JSON string values without encoding the JSON syntax as HTML.
@@ -1936,6 +1966,7 @@ final class Runner {
 		return array(
 			'snapshots_deleted'          => $this->snapshots->cleanup( $seconds ),
 			'processed_deleted'          => $this->processed->cleanup( $seconds ),
+			'pending_quarantined'        => $this->processed->quarantine_stale_pending( 600, (string) ( $context['request_id'] ?? '' ) ),
 			'oidc_replay_claims_deleted' => $oidc_replay_deleted,
 		);
 	}

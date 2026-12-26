@@ -95,7 +95,19 @@ trait SiteEditorActions {
 		if ( ! is_array( $settings ) || ! is_array( $styles ) ) {
 			throw new RuntimeException( 'WordPress global styles format is unsupported.' );
 		}
-		$json = wp_json_encode( array( $settings, $styles ) );
+		// Resolve the existing user-origin record without creating one during inspect.
+		$user = null;
+		if ( ! class_exists( '\\WP_Theme_JSON_Resolver' ) || ! method_exists( '\\WP_Theme_JSON_Resolver', 'get_user_data_from_wp_global_styles' ) ) {
+			throw new RuntimeException( 'WordPress user global styles resolver is unavailable.' );
+		}
+		$record = \WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( wp_get_theme(), false );
+		if ( ! is_array( $record ) || ( $record && (int) ( $record['ID'] ?? 0 ) <= 0 ) ) {
+			throw new RuntimeException( 'WordPress user global styles identity is unverifiable.' );
+		}
+		if ( $record ) {
+			$user = $this->global_styles_read( (int) $record['ID'] );
+		}
+		$json = wp_json_encode( array( $settings, $styles, $user ) );
 		if ( ! is_string( $json ) || strlen( $json ) > self::MAX_CONTENT_BYTES ) {
 			throw new RuntimeException( 'Global styles exceed the bounded response size.' );
 		}
@@ -103,7 +115,11 @@ trait SiteEditorActions {
 			'theme'       => $theme,
 			'settings'    => $settings,
 			'styles'      => $styles,
-			'fingerprint' => Fingerprint::make( array( $settings, $styles ) ),
+			'user_settings' => $user['settings'] ?? array(),
+			'user_styles' => $user['styles'] ?? array(),
+			'user_fingerprint' => $user['fingerprint'] ?? null,
+			'theme_fingerprint' => Fingerprint::make( array( $settings, $styles ) ),
+			'fingerprint' => $user['fingerprint'] ?? Fingerprint::make( array( $settings, $styles ) ),
 		);
 	}
 

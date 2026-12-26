@@ -9,7 +9,13 @@ namespace {
         throw new \RuntimeException('Could not create theme lifecycle test fixture.');
     }
     foreach (array('file.php', 'theme.php', 'update.php', 'class-wp-upgrader.php', 'theme-install.php') as $file) {
-        if (false === file_put_contents($tmp . '/wp-admin/includes/' . $file, "<?php\n")) {
+        $body = "<?php\n";
+        if ('theme.php' === $file) {
+            $body .= 'function themes_api($action, $args) { if (!empty($GLOBALS["theme_fixture"]["directory_error"])) return new ThemeLifecycleError(); return (object) array("slug"=>"new-theme", "download_link"=>"https://downloads.wordpress.org/theme/new-theme.1.0.zip"); }';
+        } elseif ('file.php' === $file) {
+            $body .= 'function request_filesystem_credentials() { return true; }';
+        }
+        if (false === file_put_contents($tmp . '/wp-admin/includes/' . $file, $body)) {
             throw new \RuntimeException('Could not create WordPress include fixture.');
         }
     }
@@ -66,10 +72,6 @@ namespace {
         public function get_template(): string { return $this->name; }
     }
     function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
-    function themes_api($action, $args) {
-        if (!empty($GLOBALS['theme_fixture']['directory_error'])) return new ThemeLifecycleError();
-        return (object) array('slug'=>'new-theme', 'download_link'=>'https://downloads.wordpress.org/theme/new-theme.1.0.zip');
-    }
     function sanitize_text_field($value): string { return trim((string) $value); }
     function get_stylesheet(): string { return $GLOBALS['theme_fixture']['active']; }
     function get_template(): string { return $GLOBALS['theme_fixture']['parent']; }
@@ -131,12 +133,14 @@ namespace {
     class Theme_Upgrader {
         public function __construct($skin) {}
         public function install($url) {
+            if (!function_exists('request_filesystem_credentials')) throw new \LogicException('REST filesystem include missing.');
             if (!empty($GLOBALS['theme_fixture']['install_effect'])) {
                 $GLOBALS['theme_fixture']['installed']['new-theme'] = '1.0';
             }
             return $GLOBALS['theme_fixture']['install_result'];
         }
         public function upgrade($stylesheet) {
+            if (!function_exists('request_filesystem_credentials')) throw new \LogicException('REST filesystem include missing.');
             ++$GLOBALS['theme_fixture']['upgrade_calls'];
             $result = $GLOBALS['theme_fixture']['upgrade_result'];
             if (true === $result) {

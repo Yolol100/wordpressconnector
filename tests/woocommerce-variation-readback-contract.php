@@ -117,6 +117,32 @@ require_once $root . '/includes/Support/Input.php';
 require_once $root . '/includes/Adapters/WooCommerceAdapter.php';
 $adapter = new \Webactueel\WordPressConnector\Adapters\WooCommerceAdapter();
 
+// Reject malformed or negative prices before setter/save in either execution mode.
+foreach (array('regular_price','sale_price') as $field) {
+    foreach (array('-5',-5, -0.01, array(1), true, NAN, INF, '1e100', 'bad') as $badPrice) {
+        foreach (array(false,true) as $preview) {
+            foreach (array('productCreate','variationCreate') as $method) {
+                $before = $GLOBALS['product_save_calls'];
+                $GLOBALS['variation_saved'] = false;
+                try {
+                    $adapter->{$method}(array('product_id'=>11,'name'=>'Fixture', $field=>$badPrice), array('dry_run'=>$preview));
+                    throw new RuntimeException('Negative or malformed price accepted.');
+                } catch (RuntimeException $error) {
+                    if (false === strpos($error->getMessage(), 'Invalid input:')) throw $error;
+                }
+                if ($GLOBALS['product_save_calls'] !== $before || $GLOBALS['variation_saved']) throw new RuntimeException('Invalid price saved.');
+            }
+        }
+    }
+}
+foreach (array(array(array('id'=>1,'option'=>'blue')), array('pa_color'=>array('blue')), 'blue') as $attributes) {
+    try {
+        $adapter->variationCreate(array('product_id'=>11,'attributes'=>$attributes), array('dry_run'=>false));
+        throw new RuntimeException('Malformed attributes accepted.');
+    } catch (RuntimeException $error) {
+        if (false === strpos($error->getMessage(),'Invalid input:')) throw $error;
+    }
+}
 foreach (array('missing', 'wrong-type') as $mode) {
     foreach (array('create', 'update') as $action) {
         $GLOBALS['readback_mode'] = $mode;

@@ -301,7 +301,8 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If direct filesystem access is unavailable.
 	 */
 	private function filesystem_ready(): void {
-		if ( ! function_exists( 'get_filesystem_method' ) || 'direct' !== get_filesystem_method() || true !== WP_Filesystem() ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		if ( ! function_exists( 'get_filesystem_method' ) || ! function_exists( 'WP_Filesystem' ) || 'direct' !== get_filesystem_method() || true !== WP_Filesystem() ) {
 			throw new RuntimeException( 'Recovery points require direct WordPress filesystem access.' );
 		}
 	}

@@ -44,6 +44,18 @@ foreach (array(
 ) as $needle) {
     $assert(strpos($actions, $needle) !== false, 'Update handler does not verify its recovery target: ' . $needle);
 }
+// A bare REST request has not loaded wp-admin dependencies. Require them
+// before the native filesystem, directory lookup and upgrader operations.
+foreach (array('plugin_install','plugin_update','plugin_delete','theme_install','theme_update','core_update') as $method) {
+    $start = strpos($actions,'public function '.$method.'(');
+    $end = strpos($actions,"\n\t}",$start);
+    $body = substr($actions,$start,$end-$start);
+    $assert(strpos($body,"wp-admin/includes/file.php") !== false, 'REST filesystem include missing: '.$method);
+    if ('theme_install' === $method) {
+        $assert(strpos($body,"wp-admin/includes/theme.php") < strpos($body,'themes_api('), 'REST theme API loaded too late.');
+    }
+}
+$assert(strpos($provider,"wp-admin/includes/file.php") < strpos($provider,"function_exists( 'get_filesystem_method' )"), 'Recovery filesystem API dependency not loaded before readiness.');
 $core_start = strpos($actions, 'public function core_update(');
 $core_end = strpos($actions, "\n\t}", $core_start);
 $core_update = false === $core_start || false === $core_end ? '' : substr($actions, $core_start, $core_end - $core_start);

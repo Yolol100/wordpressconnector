@@ -15,6 +15,8 @@ $GLOBALS['fixture_membership_calls'] = 0;
 $GLOBALS['fixture_autoload_writes'] = 0;
 $GLOBALS['fixture_value_writes'] = 0;
 $GLOBALS['fixture_deletes'] = 0;
+function wp_cache_delete($key,$group=''): bool { return true; }
+function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
 function get_option($name, $default = false) {
     ++$GLOBALS['fixture_get_calls'];
     return 'blogdescription' === $name && isset($GLOBALS['fixture_row']) ? $GLOBALS['fixture_row']['value'] : $default;

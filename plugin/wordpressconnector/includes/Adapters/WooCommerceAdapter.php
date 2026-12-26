@@ -620,6 +620,7 @@ final class WooCommerceAdapter {
 	 * @param array       $payload Request parameters.
 	 */
 	private function apply_product( \WC_Product $product, array $payload ): void {
+		$this->validate_prices( $payload );
 		$setters = array(
 			'name'               => 'set_name',
 			'slug'               => 'set_slug',
@@ -708,8 +709,20 @@ final class WooCommerceAdapter {
 	 *
 	 * @param \WC_Product_Variation $variation Value used by this operation.
 	 * @param array                 $payload Request parameters.
+	 * @throws RuntimeException When requested attributes do not have the expected mapping shape.
 	 */
 	private function apply_variation( \WC_Product_Variation $variation, array $payload ): void {
+		$this->validate_prices( $payload );
+		if ( array_key_exists( 'attributes', $payload ) ) {
+			if ( ! is_array( $payload['attributes'] ) ) {
+				throw new RuntimeException( 'Invalid input: variation attributes must be a name-to-string mapping.' );
+			}
+			foreach ( $payload['attributes'] as $name => $value ) {
+				if ( ! is_string( $name ) || '' === $name || ! is_string( $value ) ) {
+					throw new RuntimeException( 'Invalid input: variation attributes must be a name-to-string mapping.' );
+				}
+			}
+		}
 		$setters = array(
 			'status'          => 'set_status',
 			'sku'             => 'set_sku',
@@ -748,6 +761,26 @@ final class WooCommerceAdapter {
 		}
 		if ( array_key_exists( 'date_on_sale_to', $payload ) ) {
 			$variation->set_date_on_sale_to( $payload['date_on_sale_to'] ? $payload['date_on_sale_to'] : null );
+		}
+	}
+
+	/**
+	 * Reject negative and malformed prices before invoking WooCommerce setters.
+	 * An empty string deliberately removes a price.
+	 * @param array $payload Requested product or variation fields.
+	 * @throws RuntimeException When a price is not a finite nonnegative decimal.
+	 */
+	private function validate_prices( array $payload ): void {
+		foreach ( array( 'regular_price', 'sale_price' ) as $field ) {
+			if ( ! array_key_exists( $field, $payload ) || '' === $payload[ $field ] ) {
+				continue;
+			}
+			$value = $payload[ $field ];
+			if ( ( ! is_int( $value ) && ! is_float( $value ) && ! is_string( $value ) )
+				|| ! is_numeric( $value ) || ! is_finite( (float) $value ) || (float) $value < 0
+				|| ( is_string( $value ) && ! preg_match( '/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z/', $value ) ) ) {
+				throw new RuntimeException( 'Invalid input: regular_price and sale_price must be finite nonnegative decimals or empty strings.' );
+			}
 		}
 	}
 

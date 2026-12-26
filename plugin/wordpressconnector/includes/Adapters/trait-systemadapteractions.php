@@ -605,7 +605,9 @@ trait SystemAdapterActions {
 		if ( ! preg_match( '/^[a-z0-9][a-z0-9-]{0,79}\z/', $slug ) ) {
 			throw new RuntimeException( 'WordPress.org plugin slug must be an exact lowercase directory slug.' );
 		}
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		require_once ABSPATH . 'wp-admin/includes/plugin-install.php';
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		$api = plugins_api(
 			'plugin_information',
@@ -686,6 +688,7 @@ trait SystemAdapterActions {
 		}
 		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_update_plugins();
 		if ( null !== $expected_target
@@ -739,6 +742,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $this->plugin_version( $file ) ),
 			);
 		}
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		$deleted = delete_plugins( array( $file ) );
 		if ( true !== $deleted ) {
 			throw new RuntimeException( 'WordPress could not complete plugin deletion; filesystem credentials or server permission may be required.' );
@@ -854,7 +858,9 @@ trait SystemAdapterActions {
 		if ( ! preg_match( '/^[a-z0-9][a-z0-9-]{0,79}\z/', $slug ) ) {
 			throw new RuntimeException( 'WordPress.org theme slug must be an exact lowercase directory slug.' );
 		}
+		require_once ABSPATH . 'wp-admin/includes/theme.php';
 		require_once ABSPATH . 'wp-admin/includes/theme-install.php';
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		$api = themes_api( 'theme_information', array( 'slug' => $slug ) );
 		if ( is_wp_error( $api ) || ! is_object( $api ) || ! is_string( $api->download_link ?? null ) ) {
@@ -900,7 +906,10 @@ trait SystemAdapterActions {
 	 */
 	public function theme_update( array $payload, array $context ): array {
 		$expected_target = $this->expected_update_version( $payload, array( 'stylesheet', 'expected_target_version', 'recovery_point_id', 'recovery_point_signature' ) );
-		$stylesheet      = isset( $payload['stylesheet'] ) ? sanitize_text_field( (string) $payload['stylesheet'] ) : '';
+		if ( ! is_string( $payload['stylesheet'] ?? null ) ) {
+			throw new RuntimeException( 'Invalid input: theme stylesheet must be a string.' );
+		}
+		$stylesheet = sanitize_text_field( $payload['stylesheet'] );
 		$theme           = wp_get_theme( $stylesheet );
 		if ( ! $theme->exists() ) {
 			throw new RuntimeException( 'Theme not found.' );
@@ -922,7 +931,9 @@ trait SystemAdapterActions {
 			);
 		}
 		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet );
+		require_once ABSPATH . 'wp-admin/includes/theme.php';
 		require_once ABSPATH . 'wp-admin/includes/update.php';
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_update_themes();
 		if ( null !== $expected_target
@@ -1055,6 +1066,7 @@ trait SystemAdapterActions {
 			);
 		}
 		require_once ABSPATH . 'wp-admin/includes/update.php';
+		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		wp_version_check();
 		$updates = get_core_updates( array( 'dismissed' => false ) );
