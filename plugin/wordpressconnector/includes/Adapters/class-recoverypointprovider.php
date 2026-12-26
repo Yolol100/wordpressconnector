@@ -172,7 +172,7 @@ final class RecoveryPointProvider {
 		$this->filesystem_ready();
 		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
-		$rollback_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.restore-' . $record['id'];
+		$rollback_path = dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-' . $record['id'];
 		$had_target = file_exists( $target_path );
 		if ( file_exists( $rollback_path ) || ( $had_target && ! $this->filesystem()->move( $target_path, $rollback_path, false ) ) ) {
 			throw new RuntimeException( 'Current update files could not be quarantined before recovery.' );
@@ -183,7 +183,7 @@ final class RecoveryPointProvider {
 				throw new RuntimeException( 'Restored files failed independent content verification.' );
 			}
 		} catch ( \Throwable $error ) {
-			$failed_path = $this->backup_root() . DIRECTORY_SEPARATOR . '.failed-' . $record['id'];
+			$failed_path = dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-failed-' . $record['id'];
 			if ( is_dir( $target_path ) && ! $this->filesystem()->move( $target_path, $failed_path, false ) ) {
 				throw new RuntimeException( 'Recovery failed and the partial target could not be quarantined; manual filesystem recovery is required.' );
 			}
