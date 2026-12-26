@@ -28,12 +28,16 @@ define('WP_CLI', true);
 define('WP_CONTENT_DIR', $contentRoot);
 define('WP_PLUGIN_DIR', $pluginRoot);
 define('DAY_IN_SECONDS', 86400);
-define('WPCONNECTOR_RECOVERY_TEMP_ROOT', '/proc');
+$GLOBALS['force_recovery_fallback'] = false;
 
 // A stale CLI DOCUMENT_ROOT pointing at ABSPATH must not hide the public parent.
 $_SERVER['DOCUMENT_ROOT'] = $wordpressRoot;
 $GLOBALS['recovery_runtime_options'] = array();
 
+function apply_filters($tag, $value, ...$args) {
+    if ('wpconnector_recovery_temporary_root' === $tag && !empty($GLOBALS['force_recovery_fallback'])) return '/proc';
+    return $value;
+}
 function get_option($name, $default = false) {
     return array_key_exists($name, $GLOBALS['recovery_runtime_options'])
         ? $GLOBALS['recovery_runtime_options'][$name] : $default;
@@ -115,46 +119,47 @@ try {
     $reflection = new ReflectionClass($provider);
     $backupRootMethod = $reflection->getMethod('backup_root');
     $backupRootMethod->setAccessible(true);
-    $externalRoot = $backupRootMethod->invoke($provider, sys_get_temp_dir());
+    $externalRoot = $backupRootMethod->invoke($provider);
     $assert(is_dir($externalRoot), 'Preferred external recovery root was not created.');
     $assert(dirname($externalRoot) === realpath(sys_get_temp_dir()), 'Preferred recovery root is not in the system temporary filesystem.');
     $assert(strpos($externalRoot . DIRECTORY_SEPARATOR, rtrim(realpath($documentRoot), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) !== 0,
         'Preferred external recovery root is inside the public document root.');
-    $copyMethod = $reflection->getMethod('copy_directory');
-    $copyMethod->setAccessible(true);
-    $fingerprintMethod = $reflection->getMethod('directory_fingerprint');
-    $fingerprintMethod->setAccessible(true);
-    $signMethod = $reflection->getMethod('sign');
-    $signMethod->setAccessible(true);
-    $externalId = bin2hex(random_bytes(16));
-    $externalBackup = $externalRoot . DIRECTORY_SEPARATOR . $externalId;
-    $assert($copyMethod->invoke($provider, $pluginRoot . '/demo', $externalBackup) === true, 'External recovery snapshot copy failed.');
-    $externalFingerprint = $fingerprintMethod->invoke($provider, $externalBackup);
-    $externalRecord = array(
-        'id' => $externalId,
-        'provider' => 'wordpress-connector-protected-copy',
+    $externalIssued = $provider->issue(array(
         'action' => 'plugin.update',
         'type' => 'plugin',
         'target' => 'demo/demo.php',
-        'backup' => array('path' => $externalId, 'root' => 'outside-document-root-v1'),
-        'fingerprint' => $externalFingerprint,
-        'created_at' => time(),
-        'expires_at' => time() + DAY_IN_SECONDS,
-        'state' => 'issued',
-    );
-    $externalRecord['signature'] = $signMethod->invoke($provider, $externalRecord);
-    update_option('wpconnector_recovery_point_' . $externalId, $externalRecord, false);
+    ), array('dry_run' => false));
+    $externalRecord = get_option('wpconnector_recovery_point_' . $externalIssued['id'], array());
+    $assert(($externalRecord['backup']['root'] ?? null) === 'outside-document-root-v1', 'Preferred external recovery record did not persist its storage-layout marker.');
     file_put_contents($pluginRoot . '/demo/demo.php', "external-updated-bytes\\n");
     $externalRestore = $provider->restore(array(
-        'id' => $externalId,
-        'signature' => $externalRecord['signature'],
+        'id' => $externalIssued['id'],
+        'signature' => $externalIssued['signature'],
         'action' => 'plugin.update',
         'type' => 'plugin',
         'target' => 'demo/demo.php',
     ), array('rollback_mode' => true));
     $assert(($externalRestore['readback_verified'] ?? false) === true, 'External recovery restore did not verify.');
     $assert(file_get_contents($pluginRoot . '/demo/demo.php') === "original-plugin-bytes\\n", 'External recovery restore bytes differ.');
-
+    $cleanupMethod = $reflection->getMethod('cleanup_expired');
+    $cleanupMethod->setAccessible(true);
+    $expiredExternalId = bin2hex(random_bytes(16));
+    $expiredExternal = $externalRoot . DIRECTORY_SEPARATOR . $expiredExternalId;
+    mkdir($expiredExternal, 0700);
+    file_put_contents($expiredExternal . '/expired.php', "expired-external-bytes\\n");
+    $expiredExternalRecord = array(
+        'id' => $expiredExternalId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'backup' => array('path' => $expiredExternalId, 'root' => 'outside-document-root-v1'),
+        'expires_at' => time() - 10,
+        'state' => 'issued',
+    );
+    update_option('wpconnector_recovery_point_' . $expiredExternalId, $expiredExternalRecord, false);
+    update_option('wpconnector_recovery_point_index', array($expiredExternalId), false);
+    $cleanupMethod->invoke($provider);
+    $assert(!file_exists($expiredExternal), 'Expired external backup files remained after cleanup.');
+    $assert(null === get_option('wpconnector_recovery_point_' . $expiredExternalId, null), 'Expired external registration remained after cleanup.');
+    $GLOBALS['force_recovery_fallback'] = true;
     $backupRoot = $backupRootMethod->invoke($provider);
     $assert(is_dir($backupRoot), 'wp-content fallback recovery root was not created after external storage failure.');
     $assert(dirname($backupRoot) === realpath($contentRoot . '/.wpconnector-recovery'), 'Fallback recovery root is not in the per-site wp-content directory.');
