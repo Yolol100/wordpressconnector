@@ -17,7 +17,7 @@ foreach (array(
     'directory_fingerprint',
     'hash_hmac',
     'expires_at',
-    'wpconnector-recovery',
+    '.wpconnector-recovery',
     'outside-document-root-v1',
     'legacy_backup_root',
     'DOCUMENT_ROOT',
