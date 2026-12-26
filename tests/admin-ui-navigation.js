@@ -30,7 +30,7 @@ const config = {
   connected: true, outbound: true, nativeProfile: false, nativeEnabled: false, paired: false,
   adminPostUrl: '/wp-admin/admin-post.php', outboundNonce: 'nonce', ownerNonce: 'owner', ownerIntent: true,
   connectUrl: '', pairingNonce: 'pair', nativeNonce: 'native',
-  labels: { title: 'Connector', connected: 'Connected', disconnected: 'Disconnected', connect: 'Connect', disconnect: 'Disconnect', log: 'Actions', recovery: 'Recovery', emptyLog: 'No actions', emptyRecovery: 'No recovery points' },
+  labels: { title: 'Connector', connected: 'Connected', disconnected: 'Disconnected', connect: 'Connect', disconnect: 'Disconnect', log: 'Actions', recovery: 'Recovery', emptyLog: 'No actions', emptyRecovery: 'No recovery points', snapshotAvailable: 'Available', snapshotUnavailable: 'Unavailable' },
   events: [{ id: 'e1', time: '2026-12-25', action: 'post.update', result: 'completed', recovery: 'snapshot_saved' }],
   snapshots: [{ id: 's1', time: '2026-12-25', action: 'post.update', available: true }]
 };
@@ -50,3 +50,35 @@ assert.ok(source.includes('wpconnector_site_pairing'));
 assert.ok(!source.includes('ReactDOM'));
 assert.ok(!source.includes('createElement(\'table\''));
 console.log('WordPress React admin app PASS: single mount, WordPress runtime, DataViews, icons and guarded connection actions.');
+
+/* Stock WordPress settings do not register a DataViews script handle. Exercise
+ * the complete fallback render with both recovery states, not only the root. */
+const fallbackConfig = {
+  ...config,
+  snapshots: [
+    { id: 's1', time: '2026-12-25', action: 'post.update', available: true },
+    { id: 's2', time: '2026-12-26', action: 'theme.install', available: false }
+  ]
+};
+const fallbackWindow = {
+  WPConnectorAdminUI: fallbackConfig,
+  wp: { element, components: { Button: 'button', Card: 'section', CardBody: 'div', Heading: 'h2', Icon: 'span' } }
+};
+rendered = null;
+vm.runInNewContext(source, { window: fallbackWindow, document }, { filename: 'admin-ui.js' });
+function nodes(node) {
+  if (Array.isArray(node)) return node.flatMap(nodes);
+  if (!node || typeof node !== 'object') return [];
+  return [node, ...nodes(node.children || [])];
+}
+const rows = new Map(nodes(rendered).filter(node => node.type === 'li').map(node => [node.props.key, node]));
+function rowText(node) {
+  if (Array.isArray(node)) return node.map(rowText).join(' ');
+  if (typeof node === 'string') return node;
+  return node && typeof node === 'object' ? rowText(node.children || []) : '';
+}
+assert.equal(rows.size, 3);
+assert.match(rowText(rows.get('s1')), /2026-12-25 · Available$/);
+assert.match(rowText(rows.get('s2')), /2026-12-26 · Unavailable$/);
+assert.match(rowText(rows.get('e1')), /2026-12-25 · completed · snapshot_saved$/);
+console.log('WordPress stock admin recovery fallback PASS: available/not available and action result are visible.');
