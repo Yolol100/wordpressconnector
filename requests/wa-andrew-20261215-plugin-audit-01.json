@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "site_url": "https://andrewbaeten.nl",
+  "request_id": "wa-andrew-20261215-plugin-audit-01",
+  "action": "plugin.audit.inspect",
+  "dry_run": true,
+  "confirm": false,
+  "payload": {}
+}
