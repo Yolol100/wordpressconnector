@@ -120,6 +120,41 @@ try {
     $assert(dirname($externalRoot) === realpath(sys_get_temp_dir()), 'Preferred recovery root is not in the system temporary filesystem.');
     $assert(strpos($externalRoot . DIRECTORY_SEPARATOR, rtrim(realpath($documentRoot), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) !== 0,
         'Preferred external recovery root is inside the public document root.');
+    $copyMethod = $reflection->getMethod('copy_directory');
+    $copyMethod->setAccessible(true);
+    $fingerprintMethod = $reflection->getMethod('directory_fingerprint');
+    $fingerprintMethod->setAccessible(true);
+    $signMethod = $reflection->getMethod('sign');
+    $signMethod->setAccessible(true);
+    $externalId = bin2hex(random_bytes(16));
+    $externalBackup = $externalRoot . DIRECTORY_SEPARATOR . $externalId;
+    $assert($copyMethod->invoke($provider, $pluginRoot . '/demo', $externalBackup) === true, 'External recovery snapshot copy failed.');
+    $externalFingerprint = $fingerprintMethod->invoke($provider, $externalBackup);
+    $externalRecord = array(
+        'id' => $externalId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'backup' => array('path' => $externalId, 'root' => 'outside-document-root-v1'),
+        'fingerprint' => $externalFingerprint,
+        'created_at' => time(),
+        'expires_at' => time() + DAY_IN_SECONDS,
+        'state' => 'issued',
+    );
+    $externalRecord['signature'] = $signMethod->invoke($provider, $externalRecord);
+    update_option('wpconnector_recovery_point_' . $externalId, $externalRecord, false);
+    file_put_contents($pluginRoot . '/demo/demo.php', "external-updated-bytes\\n");
+    $externalRestore = $provider->restore(array(
+        'id' => $externalId,
+        'signature' => $externalRecord['signature'],
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+    ), array('rollback_mode' => true));
+    $assert(($externalRestore['readback_verified'] ?? false) === true, 'External recovery restore did not verify.');
+    $assert(file_get_contents($pluginRoot . '/demo/demo.php') === "original-plugin-bytes\\n", 'External recovery restore bytes differ.');
+
     $backupRoot = $backupRootMethod->invoke($provider);
     $assert(is_dir($backupRoot), 'wp-content fallback recovery root was not created after external storage failure.');
     $assert(dirname($backupRoot) === realpath($contentRoot . '/.wpconnector-recovery'), 'Fallback recovery root is not in the per-site wp-content directory.');
@@ -207,6 +242,24 @@ try {
     $assert(!file_exists($expiredBackup), 'Expired legacy backup files remained after cleanup.');
     $assert(null === get_option('wpconnector_recovery_point_' . $expiredId, null), 'Expired legacy registration remained after cleanup.');
     $assert(!in_array($expiredId, get_option('wpconnector_recovery_point_index', array()), true), 'Expired legacy ID remained in the recovery index.');
+
+    $expiredFallbackId = bin2hex(random_bytes(16));
+    $expiredFallback = $backupRoot . DIRECTORY_SEPARATOR . $expiredFallbackId;
+    mkdir($expiredFallback, 0700);
+    file_put_contents($expiredFallback . '/expired.php', "expired-fallback-bytes\\n");
+    $expiredFallbackRecord = array(
+        'id' => $expiredFallbackId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'backup' => array('path' => $expiredFallbackId, 'root' => 'wp-content-protected-v1'),
+        'expires_at' => time() - 10,
+        'state' => 'issued',
+    );
+    update_option('wpconnector_recovery_point_' . $expiredFallbackId, $expiredFallbackRecord, false);
+    update_option('wpconnector_recovery_point_index', array($expiredFallbackId), false);
+    $cleanupMethod->invoke($provider);
+    $assert(!file_exists($expiredFallback), 'Expired fallback backup files remained after cleanup.');
+    $assert(null === get_option('wpconnector_recovery_point_' . $expiredFallbackId, null), 'Expired fallback registration remained after cleanup.');
+    $assert(!in_array($expiredFallbackId, get_option('wpconnector_recovery_point_index', array()), true), 'Expired fallback ID remained in the recovery index.');
 
     $orphanId = bin2hex(random_bytes(16));
     $orphanDirectory = $legacyRoot . DIRECTORY_SEPARATOR . $orphanId;
