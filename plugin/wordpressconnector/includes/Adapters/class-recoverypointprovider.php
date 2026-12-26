@@ -684,7 +684,7 @@ final class RecoveryPointProvider {
 		if ( is_link( $directory ) || false === $real || ! is_dir( $real ) ) {
 			return;
 		}
-		$roots = array( $this->backup_root(), $this->protected_wp_content_root(), $this->legacy_backup_root() );
+		$roots = array( $this->backup_root(), $this->protected_wp_content_root( false ), $this->legacy_backup_root() );
 		if ( defined( 'WP_PLUGIN_DIR' ) && is_dir( WP_PLUGIN_DIR ) ) {
 			$roots[] = realpath( WP_PLUGIN_DIR );
 		}
