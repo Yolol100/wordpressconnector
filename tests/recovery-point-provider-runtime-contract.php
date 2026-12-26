@@ -29,7 +29,8 @@ define('WP_CONTENT_DIR', $contentRoot);
 define('WP_PLUGIN_DIR', $pluginRoot);
 define('DAY_IN_SECONDS', 86400);
 
-unset($_SERVER['DOCUMENT_ROOT']);
+// A stale CLI DOCUMENT_ROOT pointing at ABSPATH must not hide the public parent.
+$_SERVER['DOCUMENT_ROOT'] = $wordpressRoot;
 $GLOBALS['recovery_runtime_options'] = array();
 
 function get_option($name, $default = false) {
@@ -53,6 +54,7 @@ function WP_Filesystem(): bool { return true; }
 function wp_unslash($value) { return $value; }
 function sanitize_text_field($value): string { return trim(strip_tags((string)$value)); }
 function home_url($path = '/'): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
+function site_url($path = '/'): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
 function trailingslashit($value): string { return rtrim($value, '/\\') . DIRECTORY_SEPARATOR; }
 function wp_json_encode($value): string { return (string) json_encode($value); }
 function wp_salt($scheme = 'auth'): string { return 'recovery-runtime-test-salt'; }
