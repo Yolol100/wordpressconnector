@@ -71,7 +71,10 @@ final class RecoveryPointProvider {
 			'action' => $action,
 			'type' => $type,
 			'target' => $normalized,
-			'backup' => array( 'path' => $id ),
+			'backup' => array(
+				'path' => $id,
+				'root' => 'outside-document-root-v1',
+			),
 			'fingerprint' => $before,
 			'created_at' => time(),
 			'expires_at' => time() + DAY_IN_SECONDS * 7,
@@ -314,44 +317,39 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If the root cannot be secured.
 	 */
 	private function backup_root(): string {
-		$root = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+		$document_root = isset( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) && '' !== $_SERVER['DOCUMENT_ROOT']
+			? realpath( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) )
+			: realpath( ABSPATH );
+		if ( false === $document_root || ! is_dir( $document_root ) ) {
+			throw new RuntimeException( 'Recovery storage cannot determine the active document root.' );
+		}
+		$parent = dirname( $document_root );
+		$site_key = hash( 'sha256', untrailingslashit( home_url( '/' ) ) );
+		$base = $parent . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
+		$root = $base . DIRECTORY_SEPARATOR . $site_key;
 		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
-			throw new RuntimeException( 'Protected WordPress recovery storage could not be created.' );
+			throw new RuntimeException( 'Private recovery storage outside the document root could not be created.' );
 		}
+		$real_base = realpath( $base );
 		$real = realpath( $root );
-		$content = realpath( WP_CONTENT_DIR );
-		if ( is_link( $root ) || false === $real || false === $content || 0 !== strpos( $real, rtrim( $content, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
-			throw new RuntimeException( 'Recovery storage resolved outside the WordPress content directory.' );
+		if ( is_link( $base ) || is_link( $root ) || false === $real_base || false === $real
+			|| dirname( $real ) !== $real_base
+			|| 0 === strpos( $real . DIRECTORY_SEPARATOR, rtrim( $document_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+			throw new RuntimeException( 'Recovery storage is not a dedicated directory outside the active document root.' );
 		}
-		$rules = "Options -Indexes\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n";
-		$guard = $real . DIRECTORY_SEPARATOR . '.htaccess';
-		if ( ! is_file( $guard ) && false === $this->filesystem()->put_contents( $guard, $rules, FS_CHMOD_FILE ) ) {
-			throw new RuntimeException( 'Recovery storage web-access protection could not be written.' );
-		}
-		if ( ! is_file( $guard ) || ! hash_equals( $rules, (string) $this->filesystem()->get_contents( $guard ) ) ) {
-			throw new RuntimeException( 'Recovery storage web-access protection is missing or was modified.' );
-		}
-		$index = $real . DIRECTORY_SEPARATOR . 'index.php';
-		if ( ! is_file( $index ) && false === $this->filesystem()->put_contents( $index, "<?php\nexit;\n", FS_CHMOD_FILE ) ) {
-			throw new RuntimeException( 'Recovery storage index guard could not be written.' );
-		}
-		$web_config = $real . DIRECTORY_SEPARATOR . 'web.config';
-		$xml = '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>';
-		if ( ! is_file( $web_config ) && false === $this->filesystem()->put_contents( $web_config, $xml, FS_CHMOD_FILE ) ) {
-			throw new RuntimeException( 'Recovery storage IIS access protection could not be written.' );
-		}
-		if ( ! is_file( $web_config ) || ! hash_equals( $xml, (string) $this->filesystem()->get_contents( $web_config ) ) ) {
-			throw new RuntimeException( 'Recovery storage IIS access protection is missing or was modified.' );
-		}
-		$server = isset( $_SERVER['SERVER_SOFTWARE'] ) && is_string( $_SERVER['SERVER_SOFTWARE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ) ) : '';
-		$default_private = 1 === preg_match( '/Apache|LiteSpeed|Microsoft-IIS/i', $server );
-		if ( ! apply_filters( 'wpconnector_recovery_storage_is_private', $default_private, $real ) ) {
-			throw new RuntimeException( 'Recovery storage needs an explicit host-level private-directory guarantee.' );
-		}
-		if ( ! $this->filesystem()->chmod( $real, 0700 ) ) {
+		if ( ! $this->filesystem()->chmod( $real_base, 0700 ) || ! $this->filesystem()->chmod( $real, 0700 ) ) {
 			throw new RuntimeException( 'Recovery storage directory permissions could not be restricted.' );
 		}
 		return $real;
+	}
+
+	/**
+	 * Resolve the pre-1.22 recovery location for still-valid seven-day records.
+	 *
+	 * @return string Legacy recovery root.
+	 */
+	private function legacy_backup_root(): string {
+		return trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
 	}
 
 	/**
@@ -366,9 +364,17 @@ final class RecoveryPointProvider {
 		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) ) {
 			throw new RuntimeException( 'Recovery backup path reference is invalid.' );
 		}
-		$path = $this->backup_root() . DIRECTORY_SEPARATOR . $id;
+		$root_kind = $backup['root'] ?? 'legacy-wp-content';
+		if ( 'outside-document-root-v1' === $root_kind ) {
+			$root = $this->backup_root();
+		} elseif ( 'legacy-wp-content' === $root_kind ) {
+			$root = $this->legacy_backup_root();
+		} else {
+			throw new RuntimeException( 'Recovery backup root reference is unsupported.' );
+		}
+		$path = $root . DIRECTORY_SEPARATOR . $id;
 		$real = realpath( $path );
-		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $this->backup_root() ) {
+		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $root ) {
 			throw new RuntimeException( 'Protected recovery backup directory is missing or changed.' );
 		}
 		return $real;
