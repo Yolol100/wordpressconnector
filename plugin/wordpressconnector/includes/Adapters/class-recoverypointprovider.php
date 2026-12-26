@@ -93,8 +93,8 @@ final class RecoveryPointProvider {
 			$this->verify( $id, $signature, $action, $type, $normalized );
 		} catch ( \Throwable $error ) {
 			delete_option( self::OPTION_PREFIX . $id );
-			$this->unindex_recovery_point( $id );
 			$this->remove_directory( $backup_path );
+			$this->unindex_recovery_point( $id );
 			throw $error;
 		}
 		return array(
