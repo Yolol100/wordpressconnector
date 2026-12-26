@@ -70,3 +70,18 @@ Native Elementor abilities are reused rather than reimplemented. On a target tha
 ## State and extension contract
 
 Mutations support idempotency, locking, `expected_fingerprint`, site-scoped `expected_state_token`, readback and rollback. Other plugins may register semantic actions through `wpconnector_register_actions`; every extension must declare security metadata and use its owner's supported API/storage contract.
+
+## Compatibility matrix (1.22.0 source scope)
+
+| Dimension | Evidence in this repository | Status and claim |
+| --- | --- | --- |
+| PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 | Complete PHP contract suite runs for each version in .github/workflows/ci.yml. | PASS for PHP contract suite; not proof of every WordPress/database combination. |
+| PHP 8.3.6 | VPS staging runtime is exercised separately by the two site acceptance runbooks. | ONBEWEZEN in repository CI; Muse records the site-specific result. |
+| MySQL | WordPress runtime CI matrix uses a MySQL service for the WordPress integration matrix. | PASS for the listed WordPress runtime cases. |
+| MariaDB | Plugin Check uses a pinned MariaDB image; full WordPress runtime matrix is not repeated against MariaDB. | PASS for Plugin Check environment only; runtime compatibility ONBEWEZEN. |
+| SQLite | Not part of the GitHub WordPress runtime database service matrix. | ONBEWEZEN in CI; requires dedicated SQLite staging result. |
+| Multisite | Bounded network/multisite actions exist, but no complete end-to-end recovery/mutation/rollback matrix for network activation and per-site boundaries is established here. | ONBEWEZEN as a full compatibility profile; do not claim blanket multisite support. |
+| Nginx | Recovery snapshots are stored outside the active document root, rather than relying on .htaccess or a provider-specific temporary filter. | Structural protection PASS in source contract; live host configuration requires staging verification. |
+| Apache, LiteSpeed, IIS | Recovery storage is outside the active document root and does not depend on server-specific access-control files. | Structural protection PASS; live host configuration requires staging verification. |
+
+Only individual combinations actually exercised by CI or a named staging site may be represented as supported. PHP contract coverage must not be multiplied into a claim that every PHP, WordPress, database and server combination was tested.
