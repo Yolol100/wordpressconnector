@@ -450,6 +450,10 @@ final class RecoveryPointProvider {
 	private function path_is_within( string $path, string $parent ): bool {
 		$path = rtrim( $path, DIRECTORY_SEPARATOR );
 		$parent = rtrim( $parent, DIRECTORY_SEPARATOR );
+		if ( '\\' === DIRECTORY_SEPARATOR ) {
+			$path = strtolower( $path );
+			$parent = strtolower( $parent );
+		}
 		if ( DIRECTORY_SEPARATOR === $parent ) {
 			return 0 === strpos( $path, DIRECTORY_SEPARATOR );
 		}
