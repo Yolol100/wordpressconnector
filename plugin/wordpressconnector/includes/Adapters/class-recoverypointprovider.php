@@ -463,7 +463,14 @@ final class RecoveryPointProvider {
 	 */
 	private function legacy_backup_root(): string {
 		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+		$content = realpath( WP_CONTENT_DIR );
+		if ( is_link( $legacy ) || false === $content ) {
+			throw new RuntimeException( 'Legacy recovery storage root is unsafe.' );
+		}
 		$real = realpath( $legacy );
+		if ( false !== $real && dirname( $real ) !== $content ) {
+			throw new RuntimeException( 'Legacy recovery storage resolved outside WordPress content.' );
+		}
 		return false !== $real ? $real : $legacy;
 	}
 
