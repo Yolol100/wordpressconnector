@@ -83,15 +83,17 @@ final class RecoveryPointProvider {
 		$signature = $this->sign( $record );
 		$record['signature'] = $signature;
 		update_option( self::OPTION_PREFIX . $id, $record, false );
-		$this->index_recovery_point( $id );
 		if ( get_option( self::OPTION_PREFIX . $id, null ) !== $record ) {
+			delete_option( self::OPTION_PREFIX . $id );
 			$this->remove_directory( $backup_path );
 			throw new RuntimeException( 'Recovery point metadata did not persist.' );
 		}
 		try {
+			$this->index_recovery_point( $id );
 			$this->verify( $id, $signature, $action, $type, $normalized );
 		} catch ( \Throwable $error ) {
 			delete_option( self::OPTION_PREFIX . $id );
+			$this->unindex_recovery_point( $id );
 			$this->remove_directory( $backup_path );
 			throw $error;
 		}
@@ -659,6 +661,24 @@ final class RecoveryPointProvider {
 		}
 	}
 
+	/**
+	 * Remove one failed recovery point from the bounded index.
+	 *
+	 * @param string $id Recovery point ID.
+	 */
+	private function unindex_recovery_point( string $id ): void {
+		$index = get_option( 'wpconnector_recovery_point_index', array() );
+		if ( ! is_array( $index ) ) {
+			return;
+		}
+		$remaining = array_values( array_filter( $index, static function ( $value ) use ( $id ): bool {
+			return $value !== $id;
+		} ) );
+		update_option( 'wpconnector_recovery_point_index', $remaining, false );
+		if ( get_option( 'wpconnector_recovery_point_index', null ) !== $remaining ) {
+			throw new RuntimeException( 'Failed recovery point index entry could not be removed.' );
+		}
+	}
 	/**
 	 * Sign the immutable recovery record with this site's WordPress auth salt.
 	 *
