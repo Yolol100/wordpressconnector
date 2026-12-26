@@ -31,6 +31,11 @@ Background updates are optional. In Plugins, the site administrator can enable *
 
 == Changelog ==
 
+= 1.22.0 =
+* Store verified recovery snapshots in a per-site directory outside the active document root. Nginx no longer depends on .htaccess or a temporary host filter. Existing seven-day recovery records remain restorable from the legacy location.
+* Make menu.get use id as its canonical key while accepting menu_id as a compatibility alias; conflicting IDs fail closed.
+* Expand durable mutation-status verification and document exact PHP, database, server and multisite compatibility limits.
+
 = 1.21.1 =
 * Fix WordPress 7.2 admin rendering without Gutenberg: remove Gutenberg-only script dependencies and add the native Heading fallback.
 
