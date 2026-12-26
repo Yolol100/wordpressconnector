@@ -325,22 +325,19 @@ final class RecoveryPointProvider {
 		}
 		$parent = dirname( $document_root );
 		$site_key = hash( 'sha256', rtrim( home_url( '/' ), '/\\' ) );
-		$base = $parent . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
-		$root = $base . DIRECTORY_SEPARATOR . $site_key;
-		if ( is_link( $base ) || is_link( $root ) ) {
+		$root = $parent . DIRECTORY_SEPARATOR . '.wpconnector-recovery-' . $site_key;
+		if ( is_link( $root ) ) {
 			throw new RuntimeException( 'Recovery storage cannot be created through a symbolic link.' );
 		}
 		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
 			throw new RuntimeException( 'Private recovery storage outside the document root could not be created.' );
 		}
-		$real_base = realpath( $base );
 		$real = realpath( $root );
-		if ( is_link( $base ) || is_link( $root ) || false === $real_base || false === $real
-			|| dirname( $real ) !== $real_base
+		if ( is_link( $root ) || false === $real || dirname( $real ) !== $parent
 			|| 0 === strpos( $real . DIRECTORY_SEPARATOR, rtrim( $document_root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
 			throw new RuntimeException( 'Recovery storage is not a dedicated directory outside the active document root.' );
 		}
-		if ( ! $this->filesystem()->chmod( $real_base, 0700 ) || ! $this->filesystem()->chmod( $real, 0700 ) ) {
+		if ( ! $this->filesystem()->chmod( $real, 0700 ) ) {
 			throw new RuntimeException( 'Recovery storage directory permissions could not be restricted.' );
 		}
 		return $real;
