@@ -334,6 +334,8 @@ trait SettingsMethods {
 				'recovery' => __( 'Herstelpunten', 'wordpressconnector' ),
 				'emptyLog' => __( 'Nog geen acties geregistreerd.', 'wordpressconnector' ),
 				'emptyRecovery' => __( 'Nog geen herstelpunten beschikbaar.', 'wordpressconnector' ),
+				'snapshotAvailable' => __( 'Beschikbaar', 'wordpressconnector' ),
+				'snapshotUnavailable' => __( 'Niet beschikbaar', 'wordpressconnector' ),
 			),
 		);
 		wp_localize_script( 'wpconnector-admin-ui', 'WPConnectorAdminUI', $config );
