@@ -56,7 +56,9 @@ final class RecoveryPointProvider {
 		$before     = $this->directory_fingerprint( $source );
 		$this->filesystem_ready();
 		$id          = bin2hex( random_bytes( 16 ) );
-		$backup_path = $this->backup_root() . DIRECTORY_SEPARATOR . $id;
+		$backup_root = $this->backup_root();
+		$backup_path = $backup_root . DIRECTORY_SEPARATOR . $id;
+		$backup_root_kind = $this->is_protected_wp_content_root( $backup_root ) ? 'wp-content-protected-v1' : 'outside-document-root-v1';
 		if ( ! $this->copy_directory( $source, $backup_path ) ) {
 			throw new RuntimeException( 'The original plugin or theme could not be copied to protected recovery storage.' );
 		}
@@ -73,7 +75,7 @@ final class RecoveryPointProvider {
 			'target' => $normalized,
 			'backup' => array(
 				'path' => $id,
-				'root' => 'outside-document-root-v1',
+				'root' => $backup_root_kind,
 			),
 			'fingerprint' => $before,
 			'created_at' => time(),
@@ -233,7 +235,7 @@ final class RecoveryPointProvider {
 				$ids[] = $id;
 			}
 		}
-		$roots = array( $this->backup_root(), $this->legacy_backup_root() );
+		$roots = array( $this->backup_root(), $this->protected_wp_content_root(), $this->legacy_backup_root() );
 		foreach ( $roots as $root ) {
 			if ( ! is_dir( $root ) ) {
 				continue;
@@ -371,32 +373,98 @@ final class RecoveryPointProvider {
 	 * @return string Protected recovery root.
 	 * @throws RuntimeException If the root cannot be secured.
 	 */
-	private function backup_root(): string {
-		$document_root = $this->document_root();
-		$temporary_root = realpath( sys_get_temp_dir() );
-		if ( false === $temporary_root || ! is_dir( $temporary_root ) ) {
-			throw new RuntimeException( 'A canonical private temporary filesystem is unavailable for recovery storage.' );
+	private function backup_root( ?string $temporary_root_override = null ): string {
+		try {
+			$document_root = $this->document_root();
+			$temporary_root = null === $temporary_root_override ? realpath( sys_get_temp_dir() ) : realpath( $temporary_root_override );
+			if ( false !== $temporary_root && is_dir( $temporary_root ) && ! $this->path_is_within( $temporary_root, $document_root ) ) {
+				$site_key = hash( 'sha256', $this->site_identity() );
+				$root = $temporary_root . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
+				if ( ! is_link( $root ) && ( is_dir( $root ) || wp_mkdir_p( $root ) ) ) {
+					$real = realpath( $root );
+					if ( false !== $real && dirname( $real ) === $temporary_root && ! $this->path_is_within( $real, $document_root )
+						&& $this->filesystem()->chmod( $real, 0700 ) ) {
+						return $real;
+					}
+				}
+			}
+		} catch ( \\Throwable $error ) {
+			// The private external location is unavailable; try the protected wp-content fallback.
 		}
-		if ( $this->path_is_within( $temporary_root, $document_root ) ) {
-			throw new RuntimeException( 'The system temporary directory is inside the web document root; recovery storage is unavailable.' );
+		return $this->protected_wp_content_root();
+	}
+
+	/**
+	 * Create a protected per-site recovery directory inside wp-content as fallback.
+	 *
+	 * @return string Protected recovery root.
+	 * @throws RuntimeException If the fallback cannot be protected and verified.
+	 */
+	private function protected_wp_content_root(): string {
+		$content = realpath( WP_CONTENT_DIR );
+		if ( false === $content || ! is_dir( $content ) || is_link( WP_CONTENT_DIR ) ) {
+			throw new RuntimeException( 'WordPress content root is unavailable for protected recovery fallback.' );
 		}
+		$base = $content . DIRECTORY_SEPARATOR . 'wpconnector-recovery';
+		if ( is_link( $base ) || ( ! is_dir( $base ) && ! wp_mkdir_p( $base ) ) ) {
+			throw new RuntimeException( 'Protected wp-content recovery fallback could not be created.' );
+		}
+		$real_base = realpath( $base );
+		if ( false === $real_base || dirname( $real_base ) !== $content || is_link( $base ) ) {
+			throw new RuntimeException( 'Protected wp-content recovery fallback resolved to an unsafe path.' );
+		}
+		$this->write_recovery_protection_files( $real_base );
 		$site_key = hash( 'sha256', $this->site_identity() );
-		$root = $temporary_root . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
-		if ( is_link( $root ) ) {
-			throw new RuntimeException( 'Recovery storage cannot be created through a symbolic link.' );
-		}
-		if ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) {
-			throw new RuntimeException( 'Private recovery storage outside the document root could not be created.' );
+		$root = $real_base . DIRECTORY_SEPARATOR . $site_key;
+		if ( is_link( $root ) || ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) ) {
+			throw new RuntimeException( 'Per-site wp-content recovery directory could not be created.' );
 		}
 		$real = realpath( $root );
-		if ( is_link( $root ) || false === $real || dirname( $real ) !== $temporary_root
-			|| $this->path_is_within( $real, $document_root ) ) {
-			throw new RuntimeException( 'Recovery storage is not a dedicated directory outside the active document root.' );
-		}
-		if ( ! $this->filesystem()->chmod( $real, 0700 ) ) {
-			throw new RuntimeException( 'Recovery storage directory permissions could not be restricted.' );
+		if ( false === $real || dirname( $real ) !== $real_base || is_link( $root ) || ! $this->filesystem()->chmod( $real, 0700 ) ) {
+			throw new RuntimeException( 'Per-site wp-content recovery directory could not be secured.' );
 		}
 		return $real;
+	}
+
+	/**
+	 * Write and verify web-server denial and silent-index files in the fallback root.
+	 *
+	 * @param string $base Canonical protected recovery base.
+	 * @throws RuntimeException If any protection file cannot be written and verified.
+	 */
+	private function write_recovery_protection_files( string $base ): void {
+		$files = array(
+			'.htaccess' => "Require all denied\\nDeny from all\\n",
+			'index.php' => "<?php\\n// Silence is golden.\\nexit;\\n",
+			'web.config' => '<?xml version="1.0" encoding="UTF-8"?><configuration><system.webServer><security><authorization><remove users="*" roles="" verbs="" /><add accessType="Deny" users="*" /></authorization></security></system.webServer></configuration>',
+		);
+		foreach ( $files as $name => $contents ) {
+			$path = $base . DIRECTORY_SEPARATOR . $name;
+			if ( is_link( $path ) || ( file_exists( $path ) && ! is_file( $path ) ) ) {
+				throw new RuntimeException( 'Recovery fallback protection path is unsafe.' );
+			}
+			if ( ! file_exists( $path ) && ! $this->filesystem()->put_contents( $path, $contents, 0600 ) ) {
+				throw new RuntimeException( 'Recovery fallback protection file could not be written.' );
+			}
+			$observed = $this->filesystem()->get_contents( $path );
+			if ( ! is_string( $observed ) || ! hash_equals( $contents, $observed ) ) {
+				throw new RuntimeException( 'Recovery fallback protection file failed readback.' );
+			}
+		}
+		if ( ! $this->filesystem()->chmod( $base, 0700 ) ) {
+			throw new RuntimeException( 'Recovery fallback base permissions could not be restricted.' );
+		}
+	}
+
+	/**
+	 * Identify the new protected wp-content fallback root.
+	 *
+	 * @param string $root Candidate recovery root.
+	 * @return bool Whether the root is the protected fallback.
+	 */
+	private function is_protected_wp_content_root( string $root ): bool {
+		$content = realpath( WP_CONTENT_DIR );
+		return false !== $content && dirname( $root ) === $content && basename( dirname( $root ) ) === 'wpconnector-recovery';
 	}
 
 	/**
@@ -528,6 +596,8 @@ final class RecoveryPointProvider {
 		$root_kind = $backup['root'] ?? 'legacy-wp-content';
 		if ( 'outside-document-root-v1' === $root_kind ) {
 			$root = $this->backup_root();
+		} elseif ( 'wp-content-protected-v1' === $root_kind ) {
+			$root = $this->protected_wp_content_root();
 		} elseif ( 'legacy-wp-content' === $root_kind ) {
 			$root = $this->legacy_backup_root();
 		} else {
