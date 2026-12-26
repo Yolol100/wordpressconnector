@@ -408,7 +408,7 @@ final class RecoveryPointProvider {
 		if ( false === $content || ! is_dir( $content ) || is_link( WP_CONTENT_DIR ) ) {
 			throw new RuntimeException( 'WordPress content root is unavailable for protected recovery fallback.' );
 		}
-		$base = $content . DIRECTORY_SEPARATOR . 'wpconnector-recovery';
+		$base = $content . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
 		if ( is_link( $base ) || ( ! is_dir( $base ) && ! wp_mkdir_p( $base ) ) ) {
 			throw new RuntimeException( 'Protected wp-content recovery fallback could not be created.' );
 		}
@@ -467,7 +467,7 @@ final class RecoveryPointProvider {
 	 */
 	private function is_protected_wp_content_root( string $root ): bool {
 		$content = realpath( WP_CONTENT_DIR );
-		return false !== $content && dirname( dirname( $root ) ) === $content && 'wpconnector-recovery' === basename( dirname( $root ) );
+		return false !== $content && dirname( dirname( $root ) ) === $content && '.wpconnector-recovery' === basename( dirname( $root ) );
 	}
 
 	/**
@@ -572,7 +572,7 @@ final class RecoveryPointProvider {
 	 * @return string Legacy recovery root.
 	 */
 	private function legacy_backup_root(): string {
-		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+		$legacy = trailingslashit( WP_CONTENT_DIR ) . '.wpconnector-recovery';
 		$content = realpath( WP_CONTENT_DIR );
 		if ( is_link( $legacy ) || false === $content ) {
 			throw new RuntimeException( 'Legacy recovery storage root is unsafe.' );
