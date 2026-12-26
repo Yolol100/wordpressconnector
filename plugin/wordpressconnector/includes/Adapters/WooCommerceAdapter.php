@@ -709,6 +709,7 @@ final class WooCommerceAdapter {
 	 *
 	 * @param \WC_Product_Variation $variation Value used by this operation.
 	 * @param array                 $payload Request parameters.
+	 * @throws RuntimeException When requested attributes do not have the expected mapping shape.
 	 */
 	private function apply_variation( \WC_Product_Variation $variation, array $payload ): void {
 		$this->validate_prices( $payload );
@@ -778,7 +779,7 @@ final class WooCommerceAdapter {
 			if ( ( ! is_int( $value ) && ! is_float( $value ) && ! is_string( $value ) )
 				|| ! is_numeric( $value ) || ! is_finite( (float) $value ) || (float) $value < 0
 				|| ( is_string( $value ) && ! preg_match( '/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z/', $value ) ) ) {
-				throw new RuntimeException( 'Invalid input: ' . $field . ' must be a finite nonnegative decimal or empty string.' );
+				throw new RuntimeException( 'Invalid input: regular_price and sale_price must be finite nonnegative decimals or empty strings.' );
 			}
 		}
 	}

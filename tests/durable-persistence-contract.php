@@ -74,6 +74,7 @@ function delete_option($name): bool
 }
 function wp_json_encode($value) { return json_encode($value); }
 function wp_cache_delete($key, $group = ''): bool { return true; }
+function has_filter($hook): bool { return $hook === ($GLOBALS['durable_option_filter'] ?? ''); }
 function maybe_unserialize($value) { return is_string($value) ? @unserialize($value) : $value; }
 
 
@@ -83,6 +84,7 @@ final class DurableTestDb
 {
     public string $options = 'wp_options';
     public bool $errors_suppressed = false;
+    public string $last_error = '';
     public function suppress_errors($value = true): bool {
         $old = $this->errors_suppressed;
         $this->errors_suppressed = (bool)$value;
@@ -595,6 +597,33 @@ durableAssert(($optionResult['ok'] ?? false) === true && get_option($absentOptio
 $optionUndo = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'absent-option-undo-01','action'=>'connector.rollback',
     'payload'=>array('request_id'=>'absent-option-apply-01'),'dry_run'=>false,'confirm'=>true)));
 durableAssert(($optionUndo['ok'] ?? false) === true && !array_key_exists($absentOption,$GLOBALS['durable_options']), 'Rollback left a new option row.');
+foreach (array(123,false,'','123') as $index=>$input) {
+    $key = $absentOption.'-'.$index;
+    $applyId = 'option-scalar-apply-'.$index;
+    $optionResult = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>$applyId,'action'=>'option.update',
+        'payload'=>array('name'=>$key,'value'=>$input),'dry_run'=>false,'confirm'=>true)));
+    durableAssert(($optionResult['ok'] ?? false) === true,'Scalar option update failed.');
+    // WordPress a fresh request returns DB-loaded scalars as strings.
+    $GLOBALS['durable_options'][$key] = (string)$input;
+    $optionUndo = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'option-scalar-undo-'.$index,
+        'action'=>'connector.rollback','payload'=>array('request_id'=>$applyId),'dry_run'=>false,'confirm'=>true)));
+    durableAssert(($optionUndo['ok'] ?? false) === true && !array_key_exists($key,$GLOBALS['durable_options']),'Scalar normalization broke rollback.');
+}
+$changedKey = $absentOption.'-stale';
+$runner->run(Request::fromArray(array('version'=>1,'request_id'=>'option-stale-apply','action'=>'option.update',
+    'payload'=>array('name'=>$changedKey,'value'=>'initial'),'dry_run'=>false,'confirm'=>true)));
+update_option($changedKey,'different');
+$denied = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'option-stale-undo','action'=>'connector.rollback',
+    'payload'=>array('request_id'=>'option-stale-apply'),'dry_run'=>false,'confirm'=>true)));
+durableAssert(($denied['ok'] ?? true) === false && get_option($changedKey) === 'different','Stale option rollback deleted changed storage.');
+$filteredKey = $absentOption.'-filtered';
+$GLOBALS['durable_option_filter'] = 'default_option_'.$filteredKey;
+$filtered = $runner->run(Request::fromArray(array('version'=>1,'request_id'=>'option-filtered-apply','action'=>'option.update',
+    'payload'=>array('name'=>$filteredKey,'value'=>'unexpected'),'dry_run'=>false,'confirm'=>true)));
+durableAssert(($filtered['ok'] ?? true) === false && !array_key_exists($filteredKey,$GLOBALS['durable_options']), 'Filtered default was used to authorize an unverifiable recovery.');
+$GLOBALS['durable_option_filter'] = '';
+
+
 
 $management_reader = new ReflectionMethod(\Webactueel\WordPressConnector\Security\OutboundManagementRead::class, 'valid_execution_payload');
 if (PHP_VERSION_ID < 80100) {

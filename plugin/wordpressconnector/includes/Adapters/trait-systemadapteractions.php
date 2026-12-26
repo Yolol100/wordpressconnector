@@ -906,7 +906,10 @@ trait SystemAdapterActions {
 	 */
 	public function theme_update( array $payload, array $context ): array {
 		$expected_target = $this->expected_update_version( $payload, array( 'stylesheet', 'expected_target_version', 'recovery_point_id', 'recovery_point_signature' ) );
-		$stylesheet      = isset( $payload['stylesheet'] ) ? sanitize_text_field( (string) $payload['stylesheet'] ) : '';
+		if ( ! is_string( $payload['stylesheet'] ?? null ) ) {
+			throw new RuntimeException( 'Invalid input: theme stylesheet must be a string.' );
+		}
+		$stylesheet = sanitize_text_field( $payload['stylesheet'] );
 		$theme           = wp_get_theme( $stylesheet );
 		if ( ! $theme->exists() ) {
 			throw new RuntimeException( 'Theme not found.' );

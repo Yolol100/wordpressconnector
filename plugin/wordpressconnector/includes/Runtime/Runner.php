@@ -316,7 +316,7 @@ final class Runner {
 				try {
 					// The PHP call has returned by throwing, but the provider may
 					// already have written. Finalize only as an uncertain barrier.
-					$this->processed->put( $request->id(), $request_fingerprint, $request->action(), Fingerprint::make( $result ), false, $message, true );
+					$this->processed->mark_uncertain( $request->id(), $request_fingerprint, $request->action(), Fingerprint::make( $result ), $message );
 				} catch ( Throwable $persistence_error ) {
 					// Retain the original pending reservation if storage failed.
 					$result['meta']['reservation_finalized'] = false;

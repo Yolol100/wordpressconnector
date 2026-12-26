@@ -69,11 +69,11 @@ $menuId = wp_create_nav_menu('Connector menu regression ' . $unique);
 if (!is_int($menuId) || $menuId <= 0) throw new RuntimeException('Cannot create disposable menu.');
 $option = 'connector_option_fixture_' . $unique;
 try {
-    $upsert = $run('menu-'.$unique,'menu.item_upsert',array('menu_id'=>$menuId,'title'=>'Visible custom link','url'=>'https://example.test/'));
+    $upsert = $run('menu-'.$unique,'menu.item_upsert',array('menu_id'=>$menuId,'title'=>'Visible custom link','description'=>'Literal \\ backslash','url'=>'https://example.test/'));
     $itemId = $upsert['data']['item_id'] ?? 0;
     $items = wp_get_nav_menu_items($menuId);
     if (true !== ($upsert['ok'] ?? false) || !is_int($itemId) || $itemId <= 0 || !is_array($items)
-        || count($items) !== 1 || (int)$items[0]->ID !== $itemId || get_post_status($itemId) !== 'publish'
+        || count($items) !== 1 || (int)$items[0]->ID !== $itemId || get_post_status($itemId) !== 'publish' || get_post($itemId)->post_content !== 'Literal \\ backslash'
         || ($processed->get('menu-'.$unique)['actor'] ?? null) !== get_current_user_id()) {
         throw new RuntimeException('Native menu visibility/actor regression.');
     }

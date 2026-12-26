@@ -1718,7 +1718,10 @@ trait CoreAdapterActions {
 		$args = array();
 		foreach ( $map as $source => $target ) {
 			if ( array_key_exists( $source, $payload ) ) {
-				$args[ $target ] = sanitize_text_field( (string) $payload[ $source ] );
+				if ( ! is_string( $payload[ $source ] ) || ( 'status' === $source && ! in_array( $payload[ $source ], array( 'publish', 'draft' ), true ) ) ) {
+					throw new RuntimeException( 'Invalid input: menu item fields require strings and status publish or draft.' );
+				}
+				$args[ $target ] = sanitize_text_field( $payload[ $source ] );
 			}
 		}
 		foreach ( array( 'object_id' => 'menu-item-object-id', 'parent' => 'menu-item-parent-id', 'position' => 'menu-item-position' ) as $source => $target ) {
@@ -1818,7 +1821,7 @@ trait CoreAdapterActions {
 		if ( $item_id > 0 ) {
 			$args['menu-item-classes'] = implode( ' ', (array) get_post_meta( $item_id, '_menu_item_classes', true ) );
 		}
-		$updated = wp_update_nav_menu_item( $menu_id, $item_id, $args );
+		$updated = wp_update_nav_menu_item( $menu_id, $item_id, wp_slash( $args ) );
 		if ( is_wp_error( $updated ) || ! is_int( $updated ) || $updated <= 0 || ( 0 !== $item_id && $item_id !== $updated ) ) {
 			throw new RuntimeException( 'WordPress menu item update failed.' );
 		}
@@ -2016,10 +2019,7 @@ trait CoreAdapterActions {
 		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
-		$missing = new \stdClass();
-		$stored  = get_option( $name, $missing );
-		$existed = $missing !== $stored;
-		$before  = $existed ? $stored : null;
+		$before = get_option( $name, null );
 		$value  = $payload['value'] ?? null;
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
@@ -2028,9 +2028,11 @@ trait CoreAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $before ),
 			);
 		}
+		$existed = null !== $this->option_storage_state( $name );
 		update_option( $name, $value, array_key_exists( 'autoload', $payload ) ? Input::bool( $payload, 'autoload' ) : null );
-		$observed = get_option( $name, $missing );
-		if ( $missing === $observed ) {
+		$observed_row = $this->option_storage_state( $name );
+		$observed     = get_option( $name, null );
+		if ( null === $observed_row ) {
 			throw new RuntimeException( 'WordPress option update readback failed.' );
 		}
 		return array(
@@ -2038,7 +2040,7 @@ trait CoreAdapterActions {
 			'value'     => $observed,
 			'_rollback' => array(
 				'action'  => $existed ? 'option.update' : 'option.delete',
-				'payload' => $existed ? array( 'name' => $name, 'value' => $before ) : array( 'name' => $name, 'expected_created_fingerprint' => Fingerprint::make( $observed ) ),
+				'payload' => $existed ? array( 'name' => $name, 'value' => $before ) : array( 'name' => $name, 'expected_created_fingerprint' => Fingerprint::make( $observed_row ) ),
 			),
 		);
 	}
@@ -2050,6 +2052,7 @@ trait CoreAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 * @throws RuntimeException When deletion or rollback state cannot be verified.
 	 */
 	public function option_delete( array $payload, array $context ): array {
 		$name = $this->require_key( $payload, 'name' );
@@ -2057,7 +2060,7 @@ trait CoreAdapterActions {
 		$before = get_option( $name, null );
 		if ( array_key_exists( 'expected_created_fingerprint', $payload ) ) {
 			if ( empty( $context['rollback_mode'] ) || ! is_string( $payload['expected_created_fingerprint'] )
-				|| ! hash_equals( $payload['expected_created_fingerprint'], Fingerprint::make( $before ) ) ) {
+				|| ! hash_equals( $payload['expected_created_fingerprint'], Fingerprint::make( $this->option_storage_state( $name ) ) ) ) {
 				throw new RuntimeException( 'Option creation rollback target changed or is not a recorded restore.' );
 			}
 		}
@@ -2067,9 +2070,9 @@ trait CoreAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $before ),
 			);
 		}
+		$this->option_storage_state( $name );
 		delete_option( $name );
-		$missing = new \stdClass();
-		if ( $missing !== get_option( $name, $missing ) ) {
+		if ( null !== $this->option_storage_state( $name ) ) {
 			throw new RuntimeException( 'WordPress option deletion readback failed.' );
 		}
 		return array(
@@ -2082,6 +2085,38 @@ trait CoreAdapterActions {
 				),
 			),
 		);
+	}
+
+	/**
+	 * Read native persisted-value identity, refusing filters and invalidating caches.
+	 * Used only for policy-allowed private option recovery; raw autoload remains unsupported.
+	 * @param string $name Exact option name.
+	 * @return array|null Normalized stored value or verified absence.
+	 * @throws RuntimeException When the database observation is unavailable.
+	 */
+	private function option_storage_state( string $name ): ?array {
+		// These hooks can bypass storage or fabricate a default. Only admit
+		// exact recovery when the native Options API can observe the row.
+		foreach ( array( 'pre_option', 'pre_option_' . $name, 'default_option_' . $name, 'option_' . $name, 'pre_wp_load_alloptions', 'pre_cache_alloptions', 'alloptions' ) as $hook ) {
+			if ( function_exists( 'has_filter' ) && has_filter( $hook ) ) {
+				throw new RuntimeException( 'Exact WordPress option storage cannot be verified with active option filters.' );
+			}
+		}
+		wp_cache_delete( $name, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		$missing = new \stdClass();
+		$value   = get_option( $name, $missing );
+		global $wpdb;
+		if ( ! empty( $wpdb->last_error ) ) {
+			throw new RuntimeException( 'Exact WordPress option storage could not be verified.' );
+		}
+		if ( $value === $missing ) {
+			return null;
+		}
+		// Core stores scalars as strings and serializes arrays/objects.
+		// Normalize to that encoding, independent of same-request cache types.
+		return array( 'value' => (string) maybe_serialize( $value ) );
 	}
 
 	/**

@@ -64,11 +64,10 @@ final class ProcessedStore {
 	 * @param string      $resultHash Input for the operation.
 	 * @param bool        $ok Input for the operation.
 	 * @param string|null $terminalError Input for the operation.
-	 * @param bool        $uncertain Whether a caught provider failure has an unknown mutation outcome.
 	 *
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
-	public function put( string $requestId, string $fingerprint, string $action, string $resultHash, bool $ok = true, ?string $terminalError = null, bool $uncertain = false ): void {
+	public function put( string $requestId, string $fingerprint, string $action, string $resultHash, bool $ok = true, ?string $terminalError = null ): void {
 		$key      = self::key( $requestId );
 		$previous = get_option( $key, null );
 		if ( ! is_array( $previous )
@@ -83,7 +82,7 @@ final class ProcessedStore {
 			'fingerprint'    => $fingerprint,
 			'action'         => $action,
 			'actor'          => $previous['actor'] ?? null,
-			'state'          => $uncertain ? 'uncertain' : 'completed',
+			'state'          => 'completed',
 			'result_hash'    => $resultHash,
 			'ok'             => $ok,
 			'terminal_error' => $ok ? null : $this->bounded_terminal_error( $terminalError ),
@@ -93,6 +92,33 @@ final class ProcessedStore {
 			// Retain the pending reservation: repeating this request could
 			// execute a successful mutation twice after a database error.
 			throw new \RuntimeException( 'Mutation result did not persist; execution outcome is uncertain. Do not retry automatically.' );
+		}
+	}
+
+	/**
+	 * Persist a caught failure without treating it as known failed or replayable.
+	 * @param string $request_id Original request identifier.
+	 * @param string $fingerprint Original request fingerprint.
+	 * @param string $action Original action.
+	 * @param string $result_hash Hash of the returned failure.
+	 * @param string $message Bounded failure message.
+	 * @throws \RuntimeException If the pending reservation cannot be verified or finalized.
+	 */
+	public function mark_uncertain( string $request_id, string $fingerprint, string $action, string $result_hash, string $message ): void {
+		$key = self::key( $request_id );
+		$record = get_option( $key, null );
+		if ( ! is_array( $record ) || 'pending' !== ( $record['state'] ?? null )
+			|| ! is_string( $record['fingerprint'] ?? null ) || ! hash_equals( $record['fingerprint'], $fingerprint )
+			|| $action !== ( $record['action'] ?? null ) ) {
+			throw new \RuntimeException( 'Original pending reservation cannot be finalized as uncertain.' );
+		}
+		$record['state'] = 'uncertain';
+		$record['result_hash'] = $result_hash;
+		$record['ok'] = false;
+		$record['terminal_error'] = $this->bounded_terminal_error( $message );
+		update_option( $key, $record, false );
+		if ( get_option( $key, null ) !== $record ) {
+			throw new \RuntimeException( 'Uncertain mutation result did not persist; do not retry automatically.' );
 		}
 	}
 
@@ -200,13 +226,7 @@ final class ProcessedStore {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function cleanup( int $olderThanSeconds ): int {
-		global $wpdb;
-		$like = $wpdb->esc_like( self::PREFIX ) . '%';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared cleanup scan must see latest idempotency reservations; caching is unsafe.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) );
-		if ( ! is_array( $rows ) ) {
-			throw new \RuntimeException( 'Mutation cleanup could not inspect WordPress options storage.' );
-		}
+		$rows = $this->scan_processed_rows();
 		$deleted = 0;
 		foreach ( $rows as $row ) {
 			$name = isset( $row->option_name ) && is_string( $row->option_name ) ? $row->option_name : '';
@@ -241,18 +261,13 @@ final class ProcessedStore {
 	 * @param int    $older_than_seconds Minimum claim age.
 	 * @param string $request_id Current cleanup request.
 	 * @return int Number of claims marked uncertain.
+	 * @throws \RuntimeException When quarantine readback fails.
 	 */
 	public function quarantine_stale_pending( int $older_than_seconds, string $request_id ): int {
 		if ( '' === $request_id || 'held_for_request' !== $this->mutationLockStatus( $request_id ) ) {
 			return 0;
 		}
-		global $wpdb;
-		$like = $wpdb->esc_like( self::PREFIX ) . '%';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read live reservations under the serialized mutation lock.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) );
-		if ( ! is_array( $rows ) ) {
-			throw new \RuntimeException( 'Mutation cleanup could not inspect pending reservations.' );
-		}
+		$rows = $this->scan_processed_rows();
 		$count = 0;
 		foreach ( $rows as $row ) {
 			$name = isset( $row->option_name ) && is_string( $row->option_name ) ? $row->option_name : '';
@@ -277,6 +292,22 @@ final class ProcessedStore {
 			++$count;
 		}
 		return $count;
+	}
+
+	/**
+	 * Read existing Connector-only processed claims for maintenance.
+	 * @return array Verified option rows.
+	 * @throws \RuntimeException If storage cannot be inspected.
+	 */
+	private function scan_processed_rows(): array {
+		global $wpdb;
+		$like = $wpdb->esc_like( self::PREFIX ) . '%';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared cleanup scan must see latest idempotency reservations; caching is unsafe.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s", $like ) );
+		if ( ! is_array( $rows ) ) {
+			throw new \RuntimeException( 'Mutation cleanup could not inspect WordPress options storage.' );
+		}
+		return $rows;
 	}
 
 	/**
