@@ -122,7 +122,7 @@ try {
         'Preferred external recovery root is inside the public document root.');
     $backupRoot = $backupRootMethod->invoke($provider);
     $assert(is_dir($backupRoot), 'wp-content fallback recovery root was not created after external storage failure.');
-    $assert(dirname($backupRoot) === realpath($contentRoot . '/wpconnector-recovery'), 'Fallback recovery root is not in the per-site wp-content directory.');
+    $assert(dirname($backupRoot) === realpath($contentRoot . '/.wpconnector-recovery'), 'Fallback recovery root is not in the per-site wp-content directory.');
     $assert(is_file(dirname($backupRoot) . '/.htaccess') && is_file(dirname($backupRoot) . '/index.php')
         && is_file(dirname($backupRoot) . '/web.config'), 'Fallback web-server protection files were not created.');
     $assert(strpos(file_get_contents(dirname($backupRoot) . '/.htaccess'), 'Require all denied') !== false,
