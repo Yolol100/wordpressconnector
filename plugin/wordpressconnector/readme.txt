@@ -32,7 +32,8 @@ Background updates are optional. In Plugins, the site administrator can enable *
 == Changelog ==
 
 = 1.22.0 =
-* Store verified recovery snapshots in a per-site directory under the canonical system temporary filesystem, and fail closed if that filesystem is inside the detected webroot. WP-CLI subdirectory installs resolve the public root separately from ABSPATH. Existing seven-day recovery records remain restorable from the legacy location; expiry cleanup scans both layouts and removes indexed and unindexed orphan directories before dropping their registration.
+* Store verified recovery snapshots in a per-site directory under the canonical system temporary filesystem, and fail closed if that filesystem is inside the detected webroot. WP-CLI subdirectory installs resolve the public root from site_url() and ABSPATH; an explicit WPCONNECTOR_RECOVERY_DOCUMENT_ROOT override is available for non-standard mappings. Existing seven-day recovery records remain restorable from the legacy location; expiry cleanup scans both layouts and removes indexed and unindexed orphan directories before dropping their registration.
+* Keep restore and failed-restore quarantine directories beside the target plugin/theme directory, so directory renames remain on the target filesystem when private recovery storage uses a separate mount.
 * Make menu.get use id as its canonical key while accepting menu_id as a compatibility alias; conflicting IDs fail closed.
 * Validate both menu.get ID keys independently before comparing them; malformed values return explicit input errors without PHP array-cast warnings.
 * Expand durable mutation-status verification and document exact PHP, database, server and multisite compatibility limits.
