@@ -40,6 +40,8 @@ foreach (array(
     'is_link( $root )',
     'return $path;',
     '$had_target = file_exists( $target_path )',
+    "dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-'",
+    "dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-failed-'",
     'Persisted recovery restore state failed its signature readback.',
 
 ) as $needle) {
