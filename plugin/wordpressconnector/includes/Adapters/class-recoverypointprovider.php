@@ -349,7 +349,8 @@ final class RecoveryPointProvider {
 	 * @return string Legacy recovery root.
 	 */
 	private function legacy_backup_root(): string {
-		return trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
+		return realpath( $legacy ) ?: $legacy;
 	}
 
 	/**
