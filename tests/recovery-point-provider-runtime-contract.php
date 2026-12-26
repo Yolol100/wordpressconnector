@@ -28,6 +28,7 @@ define('WP_CLI', true);
 define('WP_CONTENT_DIR', $contentRoot);
 define('WP_PLUGIN_DIR', $pluginRoot);
 define('DAY_IN_SECONDS', 86400);
+define('WPCONNECTOR_RECOVERY_TEMP_ROOT', '/proc');
 
 // A stale CLI DOCUMENT_ROOT pointing at ABSPATH must not hide the public parent.
 $_SERVER['DOCUMENT_ROOT'] = $wordpressRoot;
@@ -53,7 +54,6 @@ function get_filesystem_method(): string { return 'direct'; }
 function WP_Filesystem(): bool { return true; }
 function wp_unslash($value) { return $value; }
 function sanitize_text_field($value): string { return trim(strip_tags((string)$value)); }
-function home_url($path = '/'): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
 function site_url($path = '/'): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
 function trailingslashit($value): string { return rtrim($value, '/\\') . DIRECTORY_SEPARATOR; }
 function wp_json_encode($value): string { return (string) json_encode($value); }
@@ -67,6 +67,12 @@ final class WP_Filesystem_Direct {
     public function chmod($path, $mode = false, $recursive = false): bool {
         return chmod($path, is_int($mode) ? $mode : 0700);
     }
+    public function put_contents($path, $contents, $mode = false): bool {
+        $ok = false !== file_put_contents($path, $contents);
+        if ($ok && is_int($mode)) chmod($path, $mode);
+        return $ok;
+    }
+    public function get_contents($path) { return is_file($path) ? file_get_contents($path) : false; }
     public function copy($source, $destination, $overwrite = false, $mode = false): bool {
         if (file_exists($destination) && !$overwrite) return false;
         $ok = copy($source, $destination);
@@ -109,11 +115,22 @@ try {
     $reflection = new ReflectionClass($provider);
     $backupRootMethod = $reflection->getMethod('backup_root');
     $backupRootMethod->setAccessible(true);
+    $externalRoot = $backupRootMethod->invoke($provider, sys_get_temp_dir());
+    $assert(is_dir($externalRoot), 'Preferred external recovery root was not created.');
+    $assert(dirname($externalRoot) === realpath(sys_get_temp_dir()), 'Preferred recovery root is not in the system temporary filesystem.');
+    $assert(strpos($externalRoot . DIRECTORY_SEPARATOR, rtrim(realpath($documentRoot), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) !== 0,
+        'Preferred external recovery root is inside the public document root.');
     $backupRoot = $backupRootMethod->invoke($provider);
-    $assert(is_dir($backupRoot), 'CLI recovery root was not created.');
-    $assert(dirname($backupRoot) === realpath(sys_get_temp_dir()), 'Recovery root is not in the fixed system temporary filesystem.');
-    $assert(strpos($backupRoot . DIRECTORY_SEPARATOR, rtrim(realpath($documentRoot), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) !== 0,
-        'CLI recovery root is inside the public document root for a subdirectory WordPress install.');
+    $assert(is_dir($backupRoot), 'wp-content fallback recovery root was not created after external storage failure.');
+    $assert(dirname($backupRoot) === realpath($contentRoot . '/wpconnector-recovery'), 'Fallback recovery root is not in the per-site wp-content directory.');
+    $assert(is_file(dirname($backupRoot) . '/.htaccess') && is_file(dirname($backupRoot) . '/index.php')
+        && is_file(dirname($backupRoot) . '/web.config'), 'Fallback web-server protection files were not created.');
+    $assert(strpos(file_get_contents(dirname($backupRoot) . '/.htaccess'), 'Require all denied') !== false,
+        'Fallback Apache denial rule is missing.');
+    $assert(strpos($backupRoot . DIRECTORY_SEPARATOR, rtrim(realpath($documentRoot), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) === 0,
+        'Fallback storage should be inside wp-content for this forced-failure test.');
+    $assert(strpos($backupRoot, rtrim($documentRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) === 0,
+        'Fallback storage should remain within the public document tree only under explicit server-denial files.');
 
     $issued = $provider->issue(array(
         'action' => 'plugin.update',
@@ -121,6 +138,8 @@ try {
         'target' => 'demo/demo.php',
     ), array('dry_run' => false));
     $assert(($issued['verified'] ?? false) === true, 'New recovery point did not verify.');
+    $issuedRecord = get_option('wpconnector_recovery_point_' . $issued['id'], array());
+    $assert(($issuedRecord['backup']['root'] ?? null) === 'wp-content-protected-v1', 'Fallback recovery record did not persist its storage-layout marker.');
     file_put_contents($pluginRoot . '/demo/demo.php', "updated-plugin-bytes\n");
     $restored = $provider->restore(array(
         'id' => $issued['id'],
@@ -210,4 +229,6 @@ try {
 } finally {
     $removeTree($fixture);
     if (isset($backupRoot) && is_dir($backupRoot)) $removeTree($backupRoot);
+    if (isset($externalRoot) && is_dir($externalRoot)) $removeTree($externalRoot);
+    if (is_dir($contentRoot . '/wpconnector-recovery')) $removeTree($contentRoot . '/wpconnector-recovery');
 }
