@@ -394,7 +394,7 @@ final class RecoveryPointProvider {
 					}
 				}
 			}
-		} catch ( \\Throwable $error ) {
+		} catch ( \Throwable $error ) {
 			// The private external location is unavailable; try the protected wp-content fallback.
 		}
 		return $this->protected_wp_content_root();
@@ -589,7 +589,7 @@ final class RecoveryPointProvider {
 	 * @return string Legacy recovery root.
 	 */
 	private function legacy_backup_root(): string {
-		$legacy = trailingslashit( WP_CONTENT_DIR ) . '.wpconnector-recovery';
+		$legacy = trailingslashit( WP_CONTENT_DIR ) . 'wpconnector-recovery';
 		$content = realpath( WP_CONTENT_DIR );
 		if ( is_link( $legacy ) || false === $content ) {
 			throw new RuntimeException( 'Legacy recovery storage root is unsafe.' );
