@@ -345,7 +345,9 @@ foreach (array(101, '101', '000101') as $id) {
 }
 // Both documented input names resolve through one canonical exact-ID path.
 $aliasSnapshot = $adapter->menuGet(array('menu_id' => 101));
-if (($aliasSnapshot['menu']['term_id'] ?? null) !== 101) {
+$nullCanonicalAlias = $adapter->menuGet(array('id' => null, 'menu_id' => 101));
+if (($aliasSnapshot['menu']['term_id'] ?? null) !== 101
+    || ($nullCanonicalAlias['menu']['term_id'] ?? null) !== 101) {
     throw new RuntimeException('menu_id compatibility alias did not resolve the exact menu.');
 }
 try {
