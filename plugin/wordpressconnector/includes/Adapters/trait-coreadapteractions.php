@@ -1263,14 +1263,22 @@ trait CoreAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function menu_get( array $payload ): array {
-		if ( isset( $payload['id'] ) && isset( $payload['menu_id'] )
-			&& (string) $payload['id'] !== (string) $payload['menu_id'] ) {
-			throw new RuntimeException( 'id and menu_id must identify the same menu.' );
+		$menu_ids = array();
+		foreach ( array( 'id', 'menu_id' ) as $key ) {
+			if ( ! array_key_exists( $key, $payload ) ) {
+				continue;
+			}
+			try {
+				$menu_ids[ $key ] = Input::positive_id( $payload[ $key ] );
+			} catch ( RuntimeException $error ) {
+				throw new RuntimeException( 'Invalid input: ' . $key . ' must be a positive integer.' );
+			}
 		}
-		if ( isset( $payload['id'] ) || isset( $payload['menu_id'] ) ) {
-			$payload['id'] = isset( $payload['id'] ) ? $payload['id'] : $payload['menu_id'];
-			unset( $payload['menu_id'] );
-			$menu = $this->require_exact_menu( $this->require_menu_id( $payload ) );
+		if ( isset( $menu_ids['id'], $menu_ids['menu_id'] ) && $menu_ids['id'] !== $menu_ids['menu_id'] ) {
+			throw new RuntimeException( 'Invalid input: id and menu_id must identify the same menu.' );
+		}
+		if ( ! empty( $menu_ids ) ) {
+			$menu = $this->require_exact_menu( $menu_ids['id'] ?? $menu_ids['menu_id'] );
 		} else {
 			$menu = wp_get_nav_menu_object( $payload['name'] ?? 0 );
 		}
