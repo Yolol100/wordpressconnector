@@ -58,6 +58,7 @@ function get_filesystem_method(): string { return 'direct'; }
 function WP_Filesystem(): bool { return true; }
 function wp_unslash($value) { return $value; }
 function sanitize_text_field($value): string { return trim(strip_tags((string)$value)); }
+function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
 function site_url($path = '/'): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
 function trailingslashit($value): string { return rtrim($value, '/\\') . DIRECTORY_SEPARATOR; }
 function wp_json_encode($value): string { return (string) json_encode($value); }
