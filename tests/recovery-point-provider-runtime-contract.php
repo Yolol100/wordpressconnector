@@ -645,6 +645,7 @@ try {
         update_option('wpconnector_recovery_point_index', array($id), false);
 
         $fallbackParent = $fixture . '/migration-fallback-' . $case;
+        $removeTree($fallbackParent);
         if (!mkdir($fallbackParent, 0700, true)) throw new RuntimeException('Could not create isolated fallback parent.');
         $GLOBALS['fallback_temp_root'] = $fallbackParent;
         $preferredBlocker = $externalRoot;
