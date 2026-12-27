@@ -68,7 +68,9 @@ function site_url($path = '/'): string { return 'https://recovery-runtime.exampl
 function trailingslashit($value): string { return rtrim($value, '/\\') . DIRECTORY_SEPARATOR; }
 function wp_json_encode($value): string { return (string) json_encode($value); }
 function wp_salt($scheme = 'auth'): string { return 'recovery-runtime-test-salt'; }
-function get_theme_root($stylesheet = ''): string { return WP_CONTENT_DIR . '/themes'; }
+function get_theme_root($stylesheet = ''): string {
+    return $GLOBALS['recovery_runtime_theme_roots'][$stylesheet] ?? WP_CONTENT_DIR . '/themes';
+}
 
 final class WP_Filesystem_Direct {
     public function mkdir($path, $chmod = false, $chown = false, $chgrp = false): bool {
@@ -373,6 +375,95 @@ try {
         && !in_array($restoredLegacyId, get_option('wpconnector_recovery_point_index', array()), true),
         'Authenticated consumed legacy snapshot, metadata and index entry were not safely retired.');
     $assert(!empty($issueAfterConsumedLegacy['verified']), 'A consumed legacy snapshot blocked a new recovery issue.');
+
+    $validLegacyId = bin2hex(random_bytes(16));
+    $validLegacyBackup = $legacyRoot . DIRECTORY_SEPARATOR . $validLegacyId;
+    if (!mkdir($validLegacyBackup, 0700) || !is_dir($validLegacyBackup)) {
+        throw new RuntimeException('Could not create valid legacy rollback fixture.');
+    }
+    if (false === file_put_contents($validLegacyBackup . '/demo.php', "valid-legacy-rollback\n") || !is_file($validLegacyBackup . '/demo.php')) {
+        throw new RuntimeException('Could not write valid legacy rollback fixture.');
+    }
+    $validLegacyRecord = array(
+        'id' => $validLegacyId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'backup' => array('path' => $validLegacyId),
+        'fingerprint' => $fingerprintMethod->invoke($provider, $validLegacyBackup),
+        'created_at' => time() - 10,
+        'expires_at' => time() + DAY_IN_SECONDS,
+        'state' => 'issued',
+    );
+    $validLegacyRecord['signature'] = $signMethod->invoke($provider, $validLegacyRecord);
+    update_option('wpconnector_recovery_point_' . $validLegacyId, $validLegacyRecord, false);
+
+    $expiredPeerId = bin2hex(random_bytes(16));
+    $expiredPeerBackup = $legacyRoot . DIRECTORY_SEPARATOR . $expiredPeerId;
+    if (!mkdir($expiredPeerBackup, 0700) || !is_dir($expiredPeerBackup)) {
+        throw new RuntimeException('Could not create expired legacy peer fixture.');
+    }
+    if (false === file_put_contents($expiredPeerBackup . '/expired.php', "expired-legacy-peer\n") || !is_file($expiredPeerBackup . '/expired.php')) {
+        throw new RuntimeException('Could not write expired legacy peer fixture.');
+    }
+    $expiredPeerRecord = array(
+        'id' => $expiredPeerId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'backup' => array('path' => $expiredPeerId),
+        'fingerprint' => $fingerprintMethod->invoke($provider, $expiredPeerBackup),
+        'created_at' => time() - DAY_IN_SECONDS,
+        'expires_at' => time() - 10,
+        'state' => 'issued',
+    );
+    $expiredPeerRecord['signature'] = $signMethod->invoke($provider, $expiredPeerRecord);
+    update_option('wpconnector_recovery_point_' . $expiredPeerId, $expiredPeerRecord, false);
+    update_option('wpconnector_recovery_point_index', array($validLegacyId, $expiredPeerId), false);
+    if (false === file_put_contents($pluginRoot . '/demo/demo.php', "updated-before-legacy-rollback\n") || !is_file($pluginRoot . '/demo/demo.php')) {
+        throw new RuntimeException('Could not write updated bytes before legacy rollback.');
+    }
+    $validLegacyRestore = $provider->restore(array(
+        'id' => $validLegacyId,
+        'signature' => $validLegacyRecord['signature'],
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+    ), array('rollback_mode' => true));
+    $assert(!empty($validLegacyRestore['readback_verified'])
+        && file_get_contents($pluginRoot . '/demo/demo.php') === "valid-legacy-rollback\n",
+        'Expired legacy peer blocked restore of a valid legacy recovery point.');
+    $assert(!file_exists($expiredPeerBackup)
+        && null === get_option('wpconnector_recovery_point_' . $expiredPeerId, null),
+        'Expired legacy peer was not retired before valid rollback migration.');
+
+    $customThemeRoot = $contentRoot . '/themes/custom';
+    $customThemePath = $customThemeRoot . '/extra-theme';
+    if (!mkdir($customThemePath, 0700, true) || !is_dir($customThemePath)) {
+        throw new RuntimeException('Could not create additional registered theme root fixture.');
+    }
+    if (false === file_put_contents($customThemePath . '/style.css', "original-custom-theme\n") || !is_file($customThemePath . '/style.css')) {
+        throw new RuntimeException('Could not write additional theme fixture.');
+    }
+    $GLOBALS['recovery_runtime_theme_roots'] = array('extra-theme' => $customThemeRoot);
+    $customThemeIssued = $provider->issue(array('action' => 'theme.update', 'type' => 'theme', 'target' => 'extra-theme'), array('dry_run' => false));
+    if (false === file_put_contents($customThemePath . '/style.css', "updated-custom-theme\n") || !is_file($customThemePath . '/style.css')) {
+        throw new RuntimeException('Could not write updated additional theme fixture.');
+    }
+    $customThemeRestore = $provider->restore(array(
+        'id' => $customThemeIssued['id'],
+        'signature' => $customThemeIssued['signature'],
+        'action' => 'theme.update',
+        'type' => 'theme',
+        'target' => 'extra-theme',
+    ), array('rollback_mode' => true));
+    $assert(!empty($customThemeRestore['readback_verified'])
+        && file_get_contents($customThemePath . '/style.css') === "original-custom-theme\n",
+        'Additional registered theme root was not restored.');
+    $assert(!file_exists($customThemeRoot . '/.wpconnector-restore-' . $customThemeIssued['id']),
+        'Successful restore left its quarantine directory in an additional registered theme root.');
 
     $cleanupMethod = $reflection->getMethod('cleanup_expired');
     $cleanupMethod->setAccessible(true);

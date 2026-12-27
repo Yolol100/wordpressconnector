@@ -177,7 +177,8 @@ final class RecoveryPointProvider {
 		);
 		if ( in_array( $record['backup']['root'] ?? 'legacy-wp-content', array( 'legacy-wp-content', 'wp-content-protected-v1' ), true ) ) {
 			// Authenticate the original reference above before this authorized
-			// rollback path performs any legacy storage migration.
+			// rollback path performs cleanup or any legacy storage migration.
+			$this->cleanup_expired();
 			$this->migrate_legacy_recovery_points();
 			$record = $this->verify(
 				(string) ( $payload['id'] ?? '' ),
@@ -205,7 +206,7 @@ final class RecoveryPointProvider {
 			if ( is_dir( $target_path ) && ! $this->filesystem()->move( $target_path, $failed_path, false ) ) {
 				throw new RuntimeException( 'Recovery failed and the partial target could not be quarantined; manual filesystem recovery is required.' );
 			}
-			$this->remove_directory( $failed_path );
+			$this->remove_directory( $failed_path, dirname( $target_path ) );
 			if ( $had_target && ! $this->filesystem()->move( $rollback_path, $target_path, false ) ) {
 				throw new RuntimeException( 'Recovery failed and the updated files could not be put back; manual filesystem recovery is required.' );
 			}
@@ -214,7 +215,7 @@ final class RecoveryPointProvider {
 				: 'Recovery copy failed; the partial target was removed. The original target was already missing.' );
 		}
 		if ( $had_target ) {
-			$this->remove_directory( $rollback_path );
+			$this->remove_directory( $rollback_path, dirname( $target_path ) );
 		}
 		$record['state'] = 'restored';
 		$record['restored_at'] = time();
