@@ -665,6 +665,36 @@ try {
             'B' => 'before_first_legacy_delete',
             'C' => 'after_one_legacy_file_delete',
         );
+        if ('partial-copy' === $mode) {
+            if (!mkdir($externalCopy, 0700, true) || !copy($source . '/first.php', $externalCopy . '/first.php')) {
+                throw new RuntimeException('Could not create a partial-copy crash fixture.');
+            }
+            $sourceFingerprint = $fingerprintMethod->invoke($provider, $source);
+            $issue = null;
+            $partialError = null;
+            try {
+                $issue = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+            } catch (RuntimeException $error) {
+                $partialError = $error->getMessage();
+            }
+            $record = get_option('wpconnector_recovery_point_' . $id, null);
+            $partialRecovered = is_array($issue) && !empty($issue['verified']) && !file_exists($source)
+                && is_array($record) && ($record['backup']['root'] ?? null) === 'external-temporary-v1'
+                && ($record['backup']['root_path'] ?? null) === realpath($fallbackRoot)
+                && ($record['legacy_signature'] ?? null) === $originalSignature
+                && hash_equals($sourceFingerprint, $fingerprintMethod->invoke($provider, $externalCopy))
+                && is_array($record['migration_manifest'] ?? null);
+            if ($partialRecovered) {
+                $provider->verify($id, $originalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+                $restore = $provider->restore(array('id' => $id, 'signature' => $originalSignature, 'action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('rollback_mode' => true));
+                $partialRecovered = !empty($restore['readback_verified']);
+            }
+            echo ($partialRecovered ? 'PASS' : 'FAIL') . ' crash-recovery-partial-copy'
+                . ($partialError ? ': ' . $partialError : '') . "\n";
+            $GLOBALS['recovery_migration_fault'] = null;
+            $GLOBALS['force_recovery_fallback'] = false;
+            return $partialRecovered;
+        }
         $GLOBALS['recovery_migration_fault'] = array('kind' => $faultKindByCase[$case], 'id' => $id, 'source' => $source, 'deleted' => 0);
         $injected = false;
         try {
@@ -868,7 +898,7 @@ try {
     foreach (array('A', 'B', 'C') as $crashCase) {
         if (!$runCrashRecovery($crashCase)) $crashFailures[] = $crashCase;
     }
-    foreach (array(array('A', 'direct'), array('B', 'direct'), array('B', 'tamper-bytes'), array('C', 'tamper-unknown-link'), array('B', 'expire-after-commit')) as $extraCase) {
+    foreach (array(array('A', 'direct'), array('B', 'direct'), array('B', 'tamper-bytes'), array('C', 'tamper-unknown-link'), array('B', 'expire-after-commit'), array('A', 'partial-copy')) as $extraCase) {
         if (!$runCrashRecovery($extraCase[0], $extraCase[1])) $crashFailures[] = $extraCase[0] . '-' . $extraCase[1];
     }
 
