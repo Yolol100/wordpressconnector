@@ -647,7 +647,8 @@ final class RecoveryPointProvider {
 				$external_roots = $this->external_backup_roots();
 				foreach ( $external_roots as $external_kind => $external_root ) {
 					$other_path = $external_root . DIRECTORY_SEPARATOR . $id;
-					if ( file_exists( $other_path ) || is_link( $other_path ) ) {
+					if ( ( 'restored' === $state || $external_kind !== $destination_root_kind )
+						&& ( file_exists( $other_path ) || is_link( $other_path ) ) ) {
 						throw new RuntimeException( 'recovery_migration_failed: a duplicate external recovery snapshot makes the destination ambiguous.' );
 					}
 				}
