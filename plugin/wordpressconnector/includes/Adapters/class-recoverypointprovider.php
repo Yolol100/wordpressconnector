@@ -118,6 +118,7 @@ final class RecoveryPointProvider {
 	 * Verify the signed recovery point and its still-present backup bytes.
 	 *
 	 * @param string $id Recovery point ID.
+	 * @throws RuntimeException If the recovery point index cannot be updated safely.
 	 * @param string $signature Recovery point signature.
 	 * @param string $action Expected update action.
 	 * @param string $type Expected target type.
@@ -388,7 +389,7 @@ final class RecoveryPointProvider {
 				'wpconnector-recovery-' . $site_key,
 			),
 		);
-		$last_error = null;
+		
 		foreach ( $candidates as $candidate ) {
 			$parent = isset( $candidate[0] ) && is_string( $candidate[0] ) ? realpath( $candidate[0] ) : false;
 			if ( false === $parent || ! is_dir( $parent ) || $this->path_is_within( $parent, $document_root ) ) {
@@ -410,13 +411,13 @@ final class RecoveryPointProvider {
 				}
 				return $real;
 			} catch ( \Throwable $error ) {
-				$last_error = $error;
+				unset( $error );
+				continue;
 			}
 		}
 		throw new RuntimeException(
 			'recovery_storage_unavailable: no writable, verified directory exists outside the document root.',
-			0,
-			$last_error
+			0
 		);
 	}
 
@@ -471,7 +472,7 @@ final class RecoveryPointProvider {
 		if ( ! function_exists( 'site_url' ) ) {
 			throw new RuntimeException( 'WP-CLI recovery requires site_url() to establish the public document root.' );
 		}
-		$site_path = parse_url( site_url( '/' ), PHP_URL_PATH );
+		$site_path = wp_parse_url( site_url( '/' ), PHP_URL_PATH );
 		$site_path = is_string( $site_path ) ? trim( rawurldecode( $site_path ), '/' ) : '';
 		if ( '' === $site_path ) {
 			if ( is_file( $wordpress_root . DIRECTORY_SEPARATOR . 'index.php' )
@@ -503,7 +504,7 @@ final class RecoveryPointProvider {
 	 * @param string $parent Parent path.
 	 * @return bool Whether the candidate is inside the parent.
 	 */
-	private function path_is_within( string $path, string $parent ): bool {
+	private function path_is_within( string $path, string $parent_path ): bool {
 		$path = rtrim( $path, DIRECTORY_SEPARATOR );
 		$parent = rtrim( $parent, DIRECTORY_SEPARATOR );
 		if ( '\\' === DIRECTORY_SEPARATOR ) {
@@ -520,6 +521,7 @@ final class RecoveryPointProvider {
 	 * Resolve legacy wp-content roots for read-only migration and cleanup.
 	 *
 	 * @return array<string> Legacy recovery roots.
+	 * @throws RuntimeException If the legacy root is unsafe.
 	 */
 	private function legacy_backup_roots(): array {
 		$content = realpath( WP_CONTENT_DIR );
@@ -785,6 +787,7 @@ final class RecoveryPointProvider {
 	 * Keep a bounded index of issued recovery point IDs.
 	 *
 	 * @param string $id Verified recovery point ID.
+	 * @throws RuntimeException If the recovery point index cannot be updated safely.
 	 */
 	private function index_recovery_point( string $id ): void {
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
