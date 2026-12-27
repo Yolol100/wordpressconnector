@@ -1274,7 +1274,7 @@ trait CoreAdapterActions {
 				$message = 'id' === $key
 					? 'Invalid input: id must be a positive integer.'
 					: 'Invalid input: menu_id must be a positive integer.';
-				throw new RuntimeException( $message, 0, $error );
+				throw new RuntimeException( $message );
 			}
 		}
 		if ( isset( $menu_ids['id'], $menu_ids['menu_id'] ) && $menu_ids['id'] !== $menu_ids['menu_id'] ) {
