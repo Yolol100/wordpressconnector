@@ -595,6 +595,7 @@ final class RecoveryPointProvider {
 		$this->filesystem_ready();
 		$destination_root_kind = '';
 		$destination_root = $this->backup_root( null, $destination_root_kind );
+		$external_roots = $this->external_backup_roots();
 		foreach ( $this->legacy_backup_roots() as $legacy_root ) {
 			if ( ! is_dir( $legacy_root ) ) {
 				continue;
@@ -621,6 +622,45 @@ final class RecoveryPointProvider {
 					|| ( $record['backup']['path'] ?? null ) !== $id ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery record identity is invalid.' );
 				}
+				$has_migration_metadata = array_key_exists( 'legacy_record', $record )
+					|| array_key_exists( 'legacy_signature', $record )
+					|| array_key_exists( 'migration_manifest', $record );
+				if ( $has_migration_metadata ) {
+					$legacy_record    = $record['legacy_record'] ?? null;
+					$legacy_signature = $record['legacy_signature'] ?? null;
+					if ( ! is_array( $legacy_record ) || ! is_string( $legacy_signature )
+						|| ! $this->record_accepts_signature( $record, $legacy_signature )
+						|| ( $legacy_record['id'] ?? null ) !== $id
+						|| ! is_array( $legacy_record['backup'] ?? null )
+						|| ( $legacy_record['backup']['path'] ?? null ) !== $id ) {
+						throw new RuntimeException( 'recovery_migration_failed: committed migration metadata is not bound to its original legacy reference.' );
+					}
+					$external_path = $this->backup_path( $record['backup'] );
+					$fingerprint   = (string) ( $record['fingerprint'] ?? '' );
+					$manifest      = $record['migration_manifest'] ?? null;
+					if ( '' === $fingerprint || ! is_dir( $external_path )
+						|| ! hash_equals( $fingerprint, $this->directory_fingerprint( $external_path ) ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: committed external snapshot failed full verification.' );
+					}
+					if ( is_array( $manifest ) ) {
+						$this->assert_migration_manifest( $external_path, $manifest, false );
+					}
+					if ( file_exists( $source ) || is_link( $source ) ) {
+						if ( is_link( $source ) ) {
+							throw new RuntimeException( 'recovery_migration_failed: legacy cleanup source became a symbolic link.' );
+						}
+						if ( is_array( $manifest ) ) {
+							$this->assert_migration_manifest( $source, $manifest, true );
+						} elseif ( ! hash_equals( $fingerprint, $this->directory_fingerprint( $source ) ) ) {
+							throw new RuntimeException( 'recovery_migration_failed: legacy source is partial but has no authenticated migration manifest.' );
+						}
+						$this->remove_directory( $source );
+						if ( file_exists( $source ) || is_link( $source ) ) {
+							throw new RuntimeException( 'recovery_migration_failed: authenticated legacy source cleanup is incomplete.' );
+						}
+					}
+					continue;
+				}
 				$root_kind = $record['backup']['root'] ?? 'legacy-wp-content';
 				if ( ! in_array( $root_kind, array( 'legacy-wp-content', 'wp-content-protected-v1', 'outside-document-root-v1', 'external-sibling-v1', 'external-temporary-v1' ), true ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery layout marker is unsupported.' );
@@ -646,14 +686,7 @@ final class RecoveryPointProvider {
 				if ( '' === $expected || ! hash_equals( $expected, $this->directory_fingerprint( $source ) ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery bytes failed fingerprint verification.' );
 				}
-				$external_roots = $this->external_backup_roots();
-				foreach ( $external_roots as $external_kind => $external_root ) {
-					$other_path = $external_root . DIRECTORY_SEPARATOR . $id;
-					if ( ( 'restored' === $state || $external_kind !== $destination_root_kind )
-						&& ( file_exists( $other_path ) || is_link( $other_path ) ) ) {
-						throw new RuntimeException( 'recovery_migration_failed: a duplicate external recovery snapshot makes the destination ambiguous.' );
-					}
-				}
+				$manifest = $this->migration_manifest( $source );
 				if ( 'restored' === $state ) {
 					$this->remove_directory( $source );
 					if ( file_exists( $source ) || is_link( $source ) ) {
@@ -666,28 +699,144 @@ final class RecoveryPointProvider {
 					$this->unindex_recovery_point( $id );
 					continue;
 				}
-				$destination = $destination_root . DIRECTORY_SEPARATOR . $id;
-				if ( ! file_exists( $destination ) && ! $this->copy_directory( $source, $destination ) ) {
-					throw new RuntimeException( 'recovery_migration_failed: legacy recovery copy could not be moved outside the webroot.' );
+				$existing_copies = array();
+				foreach ( $external_roots as $external_kind => $external_root ) {
+					$existing_path = $external_root . DIRECTORY_SEPARATOR . $id;
+					if ( ! file_exists( $existing_path ) && ! is_link( $existing_path ) ) {
+						continue;
+					}
+					if ( is_link( $external_root ) || is_link( $existing_path ) || ! is_dir( $existing_path ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: an existing external copy is unsafe or ambiguous.' );
+					}
+					$real_root   = realpath( $external_root );
+					$real_parent = realpath( dirname( $external_root ) );
+					$real_copy   = realpath( $existing_path );
+					$permissions = false !== $real_root ? fileperms( $real_root ) : false;
+					if ( false === $real_root || false === $real_parent || false === $real_copy
+						|| dirname( $real_root ) !== $real_parent || dirname( $real_copy ) !== $real_root
+						|| $this->path_is_within( $real_parent, $this->document_root() )
+						|| false === $permissions || 0700 !== ( $permissions & 0777 ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: an existing external root is not the validated private location.' );
+					}
+					if ( ! hash_equals( $expected, $this->directory_fingerprint( $real_copy ) ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: an existing external copy does not match the signed legacy fingerprint.' );
+					}
+					$this->assert_migration_manifest( $real_copy, $manifest, false );
+					$existing_copies[] = array( 'kind' => $external_kind, 'root' => $real_root, 'path' => $real_copy );
 				}
-				if ( ! hash_equals( $expected, $this->directory_fingerprint( $destination ) ) ) {
-					$this->remove_directory( $destination, $destination_root );
-					throw new RuntimeException( 'recovery_migration_failed: migrated recovery bytes failed independent verification.' );
+				if ( count( $existing_copies ) > 1 ) {
+					throw new RuntimeException( 'recovery_migration_failed: multiple existing external copies make migration ambiguous.' );
+				}
+				$created_destination = false;
+				if ( ! empty( $existing_copies ) ) {
+					$destination_root_kind = $existing_copies[0]['kind'];
+					$destination_root      = $existing_copies[0]['root'];
+					$destination            = $existing_copies[0]['path'];
+				} else {
+					$destination = $destination_root . DIRECTORY_SEPARATOR . $id;
+					if ( file_exists( $destination ) || is_link( $destination ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: destination exists outside the validated external-root scan.' );
+					}
+					if ( ! $this->copy_directory( $source, $destination ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: legacy recovery copy could not be moved outside the webroot.' );
+					}
+					$created_destination = true;
+					$this->assert_migration_manifest( $destination, $manifest, false );
+					if ( ! hash_equals( $expected, $this->directory_fingerprint( $destination ) ) ) {
+						$this->remove_directory( $destination, $destination_root );
+						throw new RuntimeException( 'recovery_migration_failed: migrated recovery bytes failed independent verification.' );
+					}
 				}
 				$updated = $unsigned_record;
 				$updated['backup']['root'] = $destination_root_kind;
 				$updated['backup']['root_path'] = $destination_root;
 				$updated['legacy_record'] = $unsigned_record;
 				$updated['legacy_signature'] = $saved_signature;
+				$updated['migration_manifest'] = $manifest;
 				$updated['signature'] = $this->sign( $updated );
 				update_option( $record_key, $updated, false );
 				if ( get_option( $record_key, null ) !== $updated ) {
-					$this->remove_directory( $destination, $destination_root );
+					if ( $created_destination ) {
+						$this->remove_directory( $destination, $destination_root );
+					}
 					throw new RuntimeException( 'recovery_migration_failed: migrated recovery metadata did not persist.' );
 				}
+				$this->assert_migration_manifest( $destination, $manifest, false );
+				$this->assert_migration_manifest( $source, $manifest, true );
 				$this->remove_directory( $source );
 				if ( file_exists( $source ) || is_link( $source ) ) {
-					throw new RuntimeException( 'recovery_migration_failed: webroot recovery copy could not be removed.' );
+					throw new RuntimeException( 'recovery_migration_failed: authenticated legacy source cleanup is incomplete.' );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Capture every directory and regular file in one bounded recovery snapshot.
+	 *
+	 * @param string $directory Recovery directory to inspect.
+	 * @return array<string,string> Sorted typed relative paths and file hashes.
+	 * @throws RuntimeException If an entry is unsafe or exceeds the recovery budget.
+	 */
+	private function migration_manifest( string $directory ): array {
+		$real = realpath( $directory );
+		if ( false === $real || ! is_dir( $real ) || is_link( $directory ) ) {
+			throw new RuntimeException( 'Recovery migration manifest source is unsafe or unavailable.' );
+		}
+		$manifest = array();
+		$bytes    = 0;
+		$files    = 0;
+		$iterator = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator( $real, \FilesystemIterator::SKIP_DOTS ),
+			\RecursiveIteratorIterator::SELF_FIRST
+		);
+		foreach ( $iterator as $entry ) {
+			if ( $entry->isLink() ) {
+				throw new RuntimeException( 'Recovery migration manifest refuses a symbolic link.' );
+			}
+			$relative = str_replace( DIRECTORY_SEPARATOR, '/', ltrim( substr( $entry->getPathname(), strlen( $real ) ), DIRECTORY_SEPARATOR ) );
+			if ( '' === $relative || false !== strpos( $relative, '../' ) || 0 === strpos( $relative, '/' ) ) {
+				throw new RuntimeException( 'Recovery migration manifest contains an invalid relative path.' );
+			}
+			if ( $entry->isDir() ) {
+				$manifest[ 'd:' . $relative ] = '';
+				continue;
+			}
+			if ( ! $entry->isFile() ) {
+				throw new RuntimeException( 'Recovery migration manifest contains a non-regular filesystem entry.' );
+			}
+			++$files;
+			$bytes += $entry->getSize();
+			$hash = hash_file( 'sha256', $entry->getPathname() );
+			if ( $files > self::MAX_FILES || $bytes > self::MAX_BYTES || ! is_string( $hash ) ) {
+				throw new RuntimeException( 'Recovery migration manifest exceeded its bounded file budget.' );
+			}
+			$manifest[ 'f:' . $relative ] = $hash;
+			if ( count( $manifest ) > self::MAX_FILES * 2 ) {
+				throw new RuntimeException( 'Recovery migration manifest exceeded its bounded entry budget.' );
+			}
+		}
+		ksort( $manifest, SORT_STRING );
+		return $manifest;
+	}
+
+	/**
+	 * Verify a complete external copy or a safe subset left by interrupted deletion.
+	 *
+	 * @param string               $directory Directory to compare.
+	 * @param array<string,string> $expected Authenticated original contents.
+	 * @param bool                 $allow_subset Allow only known surviving entries.
+	 * @throws RuntimeException If current contents are unknown, changed or unsafe.
+	 */
+	private function assert_migration_manifest( string $directory, array $expected, bool $allow_subset ): void {
+		$current = $this->migration_manifest( $directory );
+		if ( ! $allow_subset && $current !== $expected ) {
+			throw new RuntimeException( 'Recovery migration copy does not match its authenticated original manifest.' );
+		}
+		if ( $allow_subset ) {
+			foreach ( $current as $path => $hash ) {
+				if ( ! array_key_exists( $path, $expected ) || $expected[ $path ] !== $hash ) {
+					throw new RuntimeException( 'Recovery migration source contains unknown or changed content.' );
 				}
 			}
 		}
