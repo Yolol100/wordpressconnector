@@ -378,7 +378,12 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If no private external location can be secured.
 	 */
 	private function backup_root( ?string $temporary_root_override = null ): string {
-		$document_root = $this->document_root();
+		try {
+			$document_root = $this->document_root();
+		} catch ( \\Throwable $error ) {
+			unset( $error );
+			throw new RuntimeException( 'recovery_storage_unavailable: the public document root could not be established safely.' );
+		}
 		$site_key = hash( 'sha256', $this->site_identity() );
 		$candidates = array(
 			array( dirname( $document_root ), '.wpconnector-recovery-' . $site_key ),
