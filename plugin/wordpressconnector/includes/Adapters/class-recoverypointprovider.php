@@ -628,8 +628,9 @@ final class RecoveryPointProvider {
 				if ( '' === $saved_signature || ! hash_equals( $this->sign( $unsigned_record ), $saved_signature ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery record signature is invalid.' );
 				}
-				if ( ( $record['state'] ?? null ) !== 'issued'
-					|| (int) ( $record['expires_at'] ?? 0 ) < time()
+				$state = $record['state'] ?? null;
+				if ( ! in_array( $state, array( 'issued', 'restored' ), true )
+					|| ( 'issued' === $state && (int) ( $record['expires_at'] ?? 0 ) < time() )
 					|| ! in_array( $record['action'] ?? null, array( 'plugin.update', 'theme.update' ), true )
 					|| ! in_array( $record['type'] ?? null, array( 'plugin', 'theme' ), true )
 					|| ( 'plugin' === $record['type'] && 'plugin.update' !== $record['action'] )
@@ -642,13 +643,27 @@ final class RecoveryPointProvider {
 				if ( '' === $expected || ! hash_equals( $expected, $this->directory_fingerprint( $source ) ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery bytes failed fingerprint verification.' );
 				}
-				$destination = $destination_root . DIRECTORY_SEPARATOR . $id;
 				foreach ( $this->external_backup_roots() as $external_kind => $external_root ) {
+				$external_roots = $this->external_backup_roots();
+				foreach ( $external_roots as $external_kind => $external_root ) {
 					$other_path = $external_root . DIRECTORY_SEPARATOR . $id;
-					if ( $external_kind !== $destination_root_kind && ( file_exists( $other_path ) || is_link( $other_path ) ) ) {
+					if ( file_exists( $other_path ) || is_link( $other_path ) ) {
 						throw new RuntimeException( 'recovery_migration_failed: a duplicate external recovery snapshot makes the destination ambiguous.' );
 					}
 				}
+				if ( 'restored' === $state ) {
+					$this->remove_directory( $source );
+					if ( file_exists( $source ) || is_link( $source ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: consumed legacy recovery copy could not be removed.' );
+					}
+					delete_option( $record_key );
+					if ( null !== get_option( $record_key, null ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: consumed legacy recovery metadata could not be retired.' );
+					}
+					$this->unindex_recovery_point( $id );
+					continue;
+				}
+				$destination = $destination_root . DIRECTORY_SEPARATOR . $id;
 				if ( ! file_exists( $destination ) && ! $this->copy_directory( $source, $destination ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery copy could not be moved outside the webroot.' );
 				}

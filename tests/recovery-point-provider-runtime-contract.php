@@ -344,6 +344,36 @@ try {
     $assert(($legacyRestore['readback_verified'] ?? false) === true, 'Legacy recovery point did not restore.');
     $assert(file_get_contents($pluginRoot . '/demo/demo.php') === "legacy-original-bytes\n", 'Legacy recovery restore bytes differ.');
 
+    $restoredLegacyId = bin2hex(random_bytes(16));
+    $restoredLegacyBackup = $legacyRoot . DIRECTORY_SEPARATOR . $restoredLegacyId;
+    if (!mkdir($restoredLegacyBackup, 0700) || !is_dir($restoredLegacyBackup)) {
+        throw new RuntimeException('Could not create consumed legacy backup fixture directory.');
+    }
+    if (false === file_put_contents($restoredLegacyBackup . '/demo.php', "already-restored-bytes\n") || !is_file($restoredLegacyBackup . '/demo.php')) {
+        throw new RuntimeException('Could not write consumed legacy backup fixture.');
+    }
+    $restoredLegacyRecord = array(
+        'id' => $restoredLegacyId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'backup' => array('path' => $restoredLegacyId),
+        'fingerprint' => $fingerprintMethod->invoke($provider, $restoredLegacyBackup),
+        'created_at' => time() - 10,
+        'expires_at' => time() + DAY_IN_SECONDS,
+        'state' => 'restored',
+    );
+    $restoredLegacyRecord['signature'] = $signMethod->invoke($provider, $restoredLegacyRecord);
+    update_option('wpconnector_recovery_point_' . $restoredLegacyId, $restoredLegacyRecord, false);
+    update_option('wpconnector_recovery_point_index', array($restoredLegacyId), false);
+    $issueAfterConsumedLegacy = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+    $assert(!file_exists($restoredLegacyBackup)
+        && null === get_option('wpconnector_recovery_point_' . $restoredLegacyId, null)
+        && !in_array($restoredLegacyId, get_option('wpconnector_recovery_point_index', array()), true),
+        'Authenticated consumed legacy snapshot, metadata and index entry were not safely retired.');
+    $assert(!empty($issueAfterConsumedLegacy['verified']), 'A consumed legacy snapshot blocked a new recovery issue.');
+
     $cleanupMethod = $reflection->getMethod('cleanup_expired');
     $cleanupMethod->setAccessible(true);
     $expiredId = bin2hex(random_bytes(16));
