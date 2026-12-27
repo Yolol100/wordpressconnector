@@ -34,6 +34,7 @@ define('WP_PLUGIN_DIR', $pluginRoot);
 define('DAY_IN_SECONDS', 86400);
 $GLOBALS['force_recovery_fallback'] = false;
 $GLOBALS['fallback_temp_root'] = null;
+$GLOBALS['recovery_migration_fault'] = null;
 
 // A stale CLI DOCUMENT_ROOT pointing at ABSPATH must not hide the public parent.
 $_SERVER['DOCUMENT_ROOT'] = $wordpressRoot;
@@ -48,6 +49,13 @@ function get_option($name, $default = false) {
         ? $GLOBALS['recovery_runtime_options'][$name] : $default;
 }
 function update_option($name, $value, $autoload = null): bool {
+    $fault = $GLOBALS['recovery_migration_fault'] ?? null;
+    if (is_array($fault) && is_array($value) && 'before_typed_record_commit' === ($fault['kind'] ?? null)
+        && 'wpconnector_recovery_point_' . ($fault['id'] ?? '') === $name
+        && isset($value['backup']['root'], $value['backup']['root_path'])) {
+        $GLOBALS['recovery_migration_fault']['tripped'] = true;
+        throw new RuntimeException('INJECTED_BEFORE_TYPED_RECORD_COMMIT');
+    }
     $GLOBALS['recovery_runtime_options'][$name] = $value;
     return true;
 }
@@ -99,6 +107,22 @@ final class WP_Filesystem_Direct {
         return rename($source, $destination);
     }
     public function delete($path, $recursive = false, $type = false): bool {
+        $fault = $GLOBALS['recovery_migration_fault'] ?? null;
+        if (is_array($fault) && is_string($fault['source'] ?? null)
+            && 0 === strpos($path, rtrim($fault['source'], DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)
+            && is_file($path) && !is_link($path)) {
+            if ('before_first_legacy_delete' === ($fault['kind'] ?? null)) {
+                $GLOBALS['recovery_migration_fault']['tripped'] = true;
+                throw new RuntimeException('INJECTED_BEFORE_FIRST_LEGACY_DELETE');
+            }
+            if ('after_one_legacy_file_delete' === ($fault['kind'] ?? null)
+                && 0 === (int) ($fault['deleted'] ?? 0)) {
+                if (!unlink($path)) throw new RuntimeException('Could not delete the first owned legacy fixture file.');
+                $GLOBALS['recovery_migration_fault']['deleted'] = 1;
+                $GLOBALS['recovery_migration_fault']['tripped'] = true;
+                throw new RuntimeException('INJECTED_AFTER_ONE_LEGACY_FILE_DELETE');
+            }
+        }
         if (is_link($path) || is_file($path)) return unlink($path);
         if (is_dir($path)) return rmdir($path);
         return true;
@@ -581,6 +605,142 @@ try {
     update_option('wpconnector_recovery_point_index', array(), false);
     $cleanupMethod->invoke($provider);
     $assert(!file_exists($unindexedOrphan), 'Unindexed orphan recovery files remained after cleanup.');
+
+    $crashFailures = array();
+    $runCrashRecovery = static function (string $case) use (&$provider, $fixture, $externalRoot, $removeTree, $assert, $fingerprintMethod, $signMethod): bool {
+        $GLOBALS['recovery_runtime_options'] = array();
+        $GLOBALS['recovery_migration_fault'] = null;
+        $GLOBALS['force_recovery_fallback'] = true;
+        $legacyRoot = WP_CONTENT_DIR . '/wpconnector-recovery';
+        $removeTree($legacyRoot);
+        $removeTree(WP_CONTENT_DIR . '/.wpconnector-recovery');
+        $removeTree($externalRoot);
+        if (!mkdir($legacyRoot, 0700, true)) throw new RuntimeException('Could not create isolated crash-recovery legacy root.');
+
+        $id = bin2hex(random_bytes(16));
+        $source = $legacyRoot . DIRECTORY_SEPARATOR . $id;
+        if (!mkdir($source, 0700)) throw new RuntimeException('Could not create isolated crash-recovery source.');
+        $originalFiles = array('first.php' => "owned-first-{$case}\n", 'second.php' => "owned-second-{$case}\n");
+        foreach ($originalFiles as $name => $bytes) {
+            if (false === file_put_contents($source . DIRECTORY_SEPARATOR . $name, $bytes) || !is_file($source . DIRECTORY_SEPARATOR . $name)) {
+                throw new RuntimeException('Could not write a two-file crash-recovery source fixture.');
+            }
+        }
+        $fingerprint = $fingerprintMethod->invoke($provider, $source);
+        $legacyRecord = array(
+            'id' => $id,
+            'provider' => 'wordpress-connector-protected-copy',
+            'action' => 'plugin.update',
+            'type' => 'plugin',
+            'target' => 'demo/demo.php',
+            'backup' => array('path' => $id),
+            'fingerprint' => $fingerprint,
+            'created_at' => time(),
+            'expires_at' => time() + DAY_IN_SECONDS,
+            'state' => 'issued',
+        );
+        $legacyRecord['signature'] = $signMethod->invoke($provider, $legacyRecord);
+        $originalSignature = $legacyRecord['signature'];
+        update_option('wpconnector_recovery_point_' . $id, $legacyRecord, false);
+        update_option('wpconnector_recovery_point_index', array($id), false);
+
+        $fallbackParent = $fixture . '/migration-fallback-' . $case;
+        if (!mkdir($fallbackParent, 0700, true)) throw new RuntimeException('Could not create isolated fallback parent.');
+        $GLOBALS['fallback_temp_root'] = $fallbackParent;
+        $preferredBlocker = $externalRoot;
+        if (false === file_put_contents($preferredBlocker, 'block preferred root during recovery migration')) {
+            throw new RuntimeException('Could not block the preferred root for crash recovery migration.');
+        }
+        $siteIdentity = 'https://recovery-runtime.example.test/wordpress';
+        $fallbackRoot = $fallbackParent . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . hash('sha256', $siteIdentity);
+        $externalCopy = $fallbackRoot . DIRECTORY_SEPARATOR . $id;
+        $markerByCase = array(
+            'A' => 'INJECTED_BEFORE_TYPED_RECORD_COMMIT',
+            'B' => 'INJECTED_BEFORE_FIRST_LEGACY_DELETE',
+            'C' => 'INJECTED_AFTER_ONE_LEGACY_FILE_DELETE',
+        );
+        $faultKindByCase = array(
+            'A' => 'before_typed_record_commit',
+            'B' => 'before_first_legacy_delete',
+            'C' => 'after_one_legacy_file_delete',
+        );
+        $GLOBALS['recovery_migration_fault'] = array('kind' => $faultKindByCase[$case], 'id' => $id, 'source' => $source, 'deleted' => 0);
+        $injected = false;
+        try {
+            $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+        } catch (RuntimeException $error) {
+            if ($error->getMessage() !== $markerByCase[$case]) throw $error;
+            $injected = true;
+        } finally {
+            $faultTripped = !empty($GLOBALS['recovery_migration_fault']['tripped']);
+            $GLOBALS['recovery_migration_fault'] = null;
+        }
+        $assert($injected && $faultTripped, 'The exact requested migration crash point was not injected for case ' . $case . '.');
+        $assert(is_dir($externalCopy) && hash_equals($fingerprint, $fingerprintMethod->invoke($provider, $externalCopy)),
+            'The fallback copy was not complete and exact after the injected crash in case ' . $case . '.');
+        $sourceAfterCrash = is_dir($source) ? array_values(array_diff(scandir($source), array('.', '..'))) : array();
+        sort($sourceAfterCrash);
+        $committedMetadata = get_option('wpconnector_recovery_point_' . $id, null);
+        $copyStatBefore = stat($externalCopy);
+
+        if ('A' === $case && !unlink($preferredBlocker)) throw new RuntimeException('Could not restore preferred root after case A crash.');
+        $provider = new \Webactueel\WordPressConnector\Adapters\RecoveryPointProvider();
+        $retryResult = null;
+        $retryError = null;
+        try {
+            $retryResult = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+        } catch (RuntimeException $error) {
+            $knownOldHeadFailures = array(
+                'recovery_migration_failed: a duplicate external recovery snapshot makes the destination ambiguous.',
+                'recovery_migration_failed: legacy recovery bytes failed fingerprint verification.',
+            );
+            if (!in_array($error->getMessage(), $knownOldHeadFailures, true)) throw $error;
+            $retryError = $error->getMessage();
+        }
+
+        $recordAfterRetry = get_option('wpconnector_recovery_point_' . $id, null);
+        $signatureAccepted = false;
+        try {
+            $provider->verify($id, $originalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+            $signatureAccepted = true;
+        } catch (RuntimeException $error) {
+            if ('Recovery point was not issued by this WordPress site.' !== $error->getMessage()
+                && 'Recovery point signature, scope or expiry is invalid.' !== $error->getMessage()) throw $error;
+        }
+
+        $sourceRemoved = !file_exists($source) && !is_link($source);
+        $sameMetadata = is_array($committedMetadata) && is_array($recordAfterRetry)
+            && serialize($committedMetadata) === serialize($recordAfterRetry);
+        $copyStatAfter = is_dir($externalCopy) ? stat($externalCopy) : false;
+        $copyStable = is_array($copyStatAfter) && $copyStatBefore['ino'] === $copyStatAfter['ino']
+            && hash_equals($fingerprint, $fingerprintMethod->invoke($provider, $externalCopy));
+        $casePassed = null !== $retryResult && !empty($retryResult['verified']) && $signatureAccepted && $sourceRemoved;
+        if ('A' === $case) {
+            $casePassed = $casePassed && ($recordAfterRetry['backup']['root'] ?? null) === 'external-temporary-v1'
+                && ($recordAfterRetry['backup']['root_path'] ?? null) === realpath($fallbackRoot)
+                && is_array($recordAfterRetry['migration_manifest'] ?? null) && $copyStable;
+        } else {
+            $casePassed = $casePassed && $sameMetadata
+                && ($recordAfterRetry['legacy_signature'] ?? null) === $originalSignature
+                && is_array($committedMetadata['migration_manifest'] ?? null)
+                && ($recordAfterRetry['backup']['root_path'] ?? null) === ($committedMetadata['backup']['root_path'] ?? null);
+        }
+        if ('C' === $case) {
+            $casePassed = $casePassed && 1 === count($sourceAfterCrash);
+        }
+        if ($casePassed) {
+            $restore = $provider->restore(array('id' => $id, 'signature' => $originalSignature, 'action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('rollback_mode' => true));
+            $casePassed = !empty($restore['readback_verified']);
+        }
+        echo ($casePassed ? 'PASS' : 'FAIL') . ' crash-recovery-' . $case . ($retryError ? ': ' . $retryError : '') . "\n";
+        $GLOBALS['recovery_migration_fault'] = null;
+        $GLOBALS['force_recovery_fallback'] = false;
+        return $casePassed;
+    };
+    foreach (array('A', 'B', 'C') as $crashCase) {
+        if (!$runCrashRecovery($crashCase)) $crashFailures[] = $crashCase;
+    }
+    $assert(array() === $crashFailures, 'Legacy migration crash-recovery regression cases failed: ' . implode(',', $crashFailures) . '.');
 
     echo "PASS: CLI subdirectory recovery stays outside webroot; legacy restore, consumed-record migration, expired/orphan cleanup and shared legacy ownership preserve file/record/index consistency.\n";
 } finally {
