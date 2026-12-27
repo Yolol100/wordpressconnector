@@ -51,20 +51,23 @@ final class RecoveryPointProvider {
 			);
 		}
 		$this->cleanup_expired();
+		// Migration changes signed metadata and storage; it is allowed only on
+		// this explicitly authorized recovery.issue mutation path.
+		$this->migrate_legacy_recovery_points();
 		$normalized = $this->normalize_target( $type, $target );
 		$source     = $this->target_path( $type, $normalized );
 		$before     = $this->directory_fingerprint( $source );
 		$this->filesystem_ready();
 		$id          = bin2hex( random_bytes( 16 ) );
-		$backup_root = $this->backup_root();
+		$backup_root_kind = '';
+		$backup_root = $this->backup_root( null, $backup_root_kind );
 		$backup_path = $backup_root . DIRECTORY_SEPARATOR . $id;
-		$backup_root_kind = 'outside-document-root-v1';
 		if ( ! $this->copy_directory( $source, $backup_path ) ) {
 			throw new RuntimeException( 'The original plugin or theme could not be copied to protected recovery storage.' );
 		}
 		$backup_fingerprint = $this->directory_fingerprint( $backup_path );
 		if ( ! hash_equals( $before, $backup_fingerprint ) ) {
-			$this->remove_directory( $backup_path );
+			$this->remove_directory( $backup_path, $backup_root );
 			throw new RuntimeException( 'Recovery backup failed independent content verification.' );
 		}
 		$record = array(
@@ -76,6 +79,7 @@ final class RecoveryPointProvider {
 			'backup' => array(
 				'path' => $id,
 				'root' => $backup_root_kind,
+				'root_path' => $backup_root,
 			),
 			'fingerprint' => $before,
 			'created_at' => time(),
@@ -87,7 +91,7 @@ final class RecoveryPointProvider {
 		update_option( self::OPTION_PREFIX . $id, $record, false );
 		if ( get_option( self::OPTION_PREFIX . $id, null ) !== $record ) {
 			delete_option( self::OPTION_PREFIX . $id );
-			$this->remove_directory( $backup_path );
+			$this->remove_directory( $backup_path, $backup_root );
 			throw new RuntimeException( 'Recovery point metadata did not persist.' );
 		}
 		try {
@@ -95,7 +99,7 @@ final class RecoveryPointProvider {
 			$this->verify( $id, $signature, $action, $type, $normalized );
 		} catch ( \Throwable $error ) {
 			delete_option( self::OPTION_PREFIX . $id );
-			$this->remove_directory( $backup_path );
+			$this->remove_directory( $backup_path, $backup_root );
 			if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
 				throw new RuntimeException( 'Failed recovery snapshot remains on disk and its index entry was retained for cleanup.' );
 			}
@@ -130,9 +134,8 @@ final class RecoveryPointProvider {
 		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) || ! preg_match( '/^[a-f0-9]{64}$/D', $signature ) ) {
 			throw new RuntimeException( 'Recovery point reference is malformed.' );
 		}
-		$this->migrate_legacy_recovery_points();
 		$record = get_option( self::OPTION_PREFIX . $id, null );
-		if ( ! is_array( $record ) || ! hash_equals( (string) ( $record['signature'] ?? '' ), $signature ) ) {
+		if ( ! is_array( $record ) || ! $this->record_accepts_signature( $record, $signature ) ) {
 			throw new RuntimeException( 'Recovery point was not issued by this WordPress site.' );
 		}
 		$saved_signature = $record['signature'];
@@ -173,6 +176,18 @@ final class RecoveryPointProvider {
 			(string) ( $payload['type'] ?? '' ),
 			(string) ( $payload['target'] ?? '' )
 		);
+		if ( in_array( $record['backup']['root'] ?? 'legacy-wp-content', array( 'legacy-wp-content', 'wp-content-protected-v1' ), true ) ) {
+			// Authenticate the original reference above before this authorized
+			// rollback path performs any legacy storage migration.
+			$this->migrate_legacy_recovery_points();
+			$record = $this->verify(
+				(string) ( $payload['id'] ?? '' ),
+				(string) ( $payload['signature'] ?? '' ),
+				(string) ( $payload['action'] ?? '' ),
+				(string) ( $payload['type'] ?? '' ),
+				(string) ( $payload['target'] ?? '' )
+			);
+		}
 		$this->filesystem_ready();
 		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
@@ -227,7 +242,6 @@ final class RecoveryPointProvider {
 	 * @throws RuntimeException If recovery storage cannot be inspected safely.
 	 */
 	private function cleanup_expired(): void {
-		$this->migrate_legacy_recovery_points();
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
 		if ( ! is_array( $index ) ) {
 			throw new RuntimeException( 'Recovery point expiry index is invalid.' );
@@ -238,7 +252,7 @@ final class RecoveryPointProvider {
 				$ids[] = $id;
 			}
 		}
-		$roots = array_merge( array( $this->backup_root() ), $this->legacy_backup_roots() );
+		$roots = array_merge( array_values( $this->external_backup_roots() ), $this->legacy_backup_roots() );
 		foreach ( $roots as $root ) {
 			if ( ! is_dir( $root ) ) {
 				continue;
@@ -292,10 +306,15 @@ final class RecoveryPointProvider {
 			$expired = (int) ( $record['expires_at'] ?? 0 ) < time();
 			if ( $expired && 'wordpress-connector-protected-copy' === ( $record['provider'] ?? null )
 				&& is_array( $record['backup'] ?? null ) ) {
-				$backup_path = $this->backup_path( $record['backup'] );
-				$this->remove_directory( $backup_path );
+				if ( ! $this->record_accepts_signature( $record, (string) ( $record['signature'] ?? '' ) ) ) {
+					throw new RuntimeException( 'An expired recovery record signature is invalid.' );
+				}
+				$backup_path = $this->backup_path( $record['backup'], true );
 				if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
-					throw new RuntimeException( 'An expired recovery directory could not be removed.' );
+					$this->remove_directory( $backup_path, dirname( $backup_path ) );
+					if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
+						throw new RuntimeException( 'An expired recovery directory could not be removed.' );
+					}
 				}
 				delete_option( $name );
 				if ( null !== get_option( $name, null ) ) {
@@ -377,30 +396,19 @@ final class RecoveryPointProvider {
 	 * @return string Protected recovery root.
 	 * @throws RuntimeException If no private external location can be secured.
 	 */
-	private function backup_root( ?string $temporary_root_override = null ): string {
+	private function backup_root( ?string $temporary_root_override = null, ?string &$root_kind = null ): string {
 		try {
 			$document_root = $this->document_root();
 		} catch ( \Throwable $error ) {
 			unset( $error );
 			throw new RuntimeException( 'recovery_storage_unavailable: the public document root could not be established safely.' );
 		}
-		$site_key = hash( 'sha256', $this->site_identity() );
-		$candidates = array(
-			array( dirname( $document_root ), '.wpconnector-recovery-' . $site_key ),
-			array(
-				null === $temporary_root_override
-					? ( function_exists( 'apply_filters' ) ? apply_filters( 'wpconnector_recovery_temporary_root', sys_get_temp_dir() ) : sys_get_temp_dir() )
-					: $temporary_root_override,
-				'wpconnector-recovery-' . $site_key,
-			),
-		);
-		
-		foreach ( $candidates as $candidate ) {
-			$parent = isset( $candidate[0] ) && is_string( $candidate[0] ) ? realpath( $candidate[0] ) : false;
+		foreach ( $this->external_backup_roots( $temporary_root_override ) as $kind => $candidate_root ) {
+			$parent = realpath( dirname( $candidate_root ) );
 			if ( false === $parent || ! is_dir( $parent ) || $this->path_is_within( $parent, $document_root ) ) {
 				continue;
 			}
-			$root = $parent . DIRECTORY_SEPARATOR . $candidate[1];
+			$root = $parent . DIRECTORY_SEPARATOR . basename( $candidate_root );
 			try {
 				if ( is_link( $root ) || ( ! is_dir( $root ) && ! wp_mkdir_p( $root ) ) ) {
 					throw new RuntimeException( 'Recovery storage directory could not be created safely.' );
@@ -414,6 +422,7 @@ final class RecoveryPointProvider {
 				if ( false === $permissions || 0700 !== ( $permissions & 0777 ) ) {
 					throw new RuntimeException( 'Recovery storage permissions did not verify as 0700.' );
 				}
+				$root_kind = $kind;
 				return $real;
 			} catch ( \Throwable $error ) {
 				unset( $error );
@@ -424,6 +433,28 @@ final class RecoveryPointProvider {
 			'recovery_storage_unavailable: no writable, verified directory exists outside the document root.',
 			0
 		);
+	}
+
+	/**
+	 * Return deterministic external roots without creating or changing them.
+	 *
+	 * @param string|null $temporary_root_override Optional test-only temporary-root override.
+	 * @return array<string,string> Typed root IDs mapped to expected paths.
+	 */
+	private function external_backup_roots( ?string $temporary_root_override = null ): array {
+		$document_root = $this->document_root();
+		$site_key = hash( 'sha256', $this->site_identity() );
+		$temporary_root = null === $temporary_root_override
+			? ( function_exists( 'apply_filters' ) ? apply_filters( 'wpconnector_recovery_temporary_root', sys_get_temp_dir() ) : sys_get_temp_dir() )
+			: $temporary_root_override;
+		$roots = array(
+			'external-sibling-v1' => dirname( $document_root ) . DIRECTORY_SEPARATOR . '.wpconnector-recovery-' . $site_key,
+		);
+		$temporary_parent = is_string( $temporary_root ) && '' !== $temporary_root ? realpath( $temporary_root ) : false;
+		if ( false !== $temporary_parent && is_dir( $temporary_parent ) && ! $this->path_is_within( $temporary_parent, $document_root ) ) {
+			$roots['external-temporary-v1'] = $temporary_parent . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . $site_key;
+		}
+		return $roots;
 	}
 
 	/**
@@ -523,7 +554,7 @@ final class RecoveryPointProvider {
 	}
 
 	/**
-	 * Resolve legacy wp-content roots for read-only migration and cleanup.
+	 * Resolve legacy wp-content roots for authenticated migration and cleanup.
 	 *
 	 * @return array<string> Legacy recovery roots.
 	 * @throws RuntimeException If the legacy root is unsafe.
@@ -537,6 +568,9 @@ final class RecoveryPointProvider {
 			$content . DIRECTORY_SEPARATOR . 'wpconnector-recovery',
 			$content . DIRECTORY_SEPARATOR . '.wpconnector-recovery' . DIRECTORY_SEPARATOR . hash( 'sha256', $this->site_identity() ),
 		);
+		if ( is_link( $content . DIRECTORY_SEPARATOR . '.wpconnector-recovery' ) ) {
+			throw new RuntimeException( 'recovery_migration_failed: the hidden legacy recovery parent is a symbolic link.' );
+		}
 		foreach ( $roots as $root ) {
 			if ( is_link( $root ) ) {
 				throw new RuntimeException( 'recovery_migration_failed: a legacy recovery root is a symbolic link.' );
@@ -550,13 +584,14 @@ final class RecoveryPointProvider {
 	}
 
 	/**
-	 * Move valid legacy recovery copies out of wp-content before first use.
+	 * Move valid legacy recovery copies only from an authorized mutation path.
 	 *
 	 * @throws RuntimeException If a legacy point cannot be migrated safely.
 	 */
 	private function migrate_legacy_recovery_points(): void {
 		$this->filesystem_ready();
-		$destination_root = $this->backup_root();
+		$destination_root_kind = '';
+		$destination_root = $this->backup_root( null, $destination_root_kind );
 		foreach ( $this->legacy_backup_roots() as $legacy_root ) {
 			if ( ! is_dir( $legacy_root ) ) {
 				continue;
@@ -584,7 +619,7 @@ final class RecoveryPointProvider {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery record identity is invalid.' );
 				}
 				$root_kind = $record['backup']['root'] ?? 'legacy-wp-content';
-				if ( ! in_array( $root_kind, array( 'legacy-wp-content', 'wp-content-protected-v1', 'outside-document-root-v1' ), true ) ) {
+				if ( ! in_array( $root_kind, array( 'legacy-wp-content', 'wp-content-protected-v1', 'outside-document-root-v1', 'external-sibling-v1', 'external-temporary-v1' ), true ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery layout marker is unsupported.' );
 				}
 				$saved_signature = (string) ( $record['signature'] ?? '' );
@@ -593,24 +628,43 @@ final class RecoveryPointProvider {
 				if ( '' === $saved_signature || ! hash_equals( $this->sign( $unsigned_record ), $saved_signature ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery record signature is invalid.' );
 				}
+				if ( ( $record['state'] ?? null ) !== 'issued'
+					|| (int) ( $record['expires_at'] ?? 0 ) < time()
+					|| ! in_array( $record['action'] ?? null, array( 'plugin.update', 'theme.update' ), true )
+					|| ! in_array( $record['type'] ?? null, array( 'plugin', 'theme' ), true )
+					|| ( 'plugin' === $record['type'] && 'plugin.update' !== $record['action'] )
+					|| ( 'theme' === $record['type'] && 'theme.update' !== $record['action'] )
+					|| ! is_string( $record['target'] ?? null )
+					|| $record['target'] !== $this->normalize_target( $record['type'], $record['target'] ) ) {
+					throw new RuntimeException( 'recovery_migration_failed: legacy recovery scope or expiry is invalid.' );
+				}
 				$expected = (string) ( $record['fingerprint'] ?? '' );
 				if ( '' === $expected || ! hash_equals( $expected, $this->directory_fingerprint( $source ) ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery bytes failed fingerprint verification.' );
 				}
 				$destination = $destination_root . DIRECTORY_SEPARATOR . $id;
+				foreach ( $this->external_backup_roots() as $external_kind => $external_root ) {
+					$other_path = $external_root . DIRECTORY_SEPARATOR . $id;
+					if ( $external_kind !== $destination_root_kind && ( file_exists( $other_path ) || is_link( $other_path ) ) ) {
+						throw new RuntimeException( 'recovery_migration_failed: a duplicate external recovery snapshot makes the destination ambiguous.' );
+					}
+				}
 				if ( ! file_exists( $destination ) && ! $this->copy_directory( $source, $destination ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery copy could not be moved outside the webroot.' );
 				}
 				if ( ! hash_equals( $expected, $this->directory_fingerprint( $destination ) ) ) {
-					$this->remove_directory( $destination );
+					$this->remove_directory( $destination, $destination_root );
 					throw new RuntimeException( 'recovery_migration_failed: migrated recovery bytes failed independent verification.' );
 				}
 				$updated = $unsigned_record;
-				$updated['backup']['root'] = 'outside-document-root-v1';
+				$updated['backup']['root'] = $destination_root_kind;
+				$updated['backup']['root_path'] = $destination_root;
+				$updated['legacy_record'] = $unsigned_record;
+				$updated['legacy_signature'] = $saved_signature;
 				$updated['signature'] = $this->sign( $updated );
 				update_option( $record_key, $updated, false );
 				if ( get_option( $record_key, null ) !== $updated ) {
-					$this->remove_directory( $destination );
+					$this->remove_directory( $destination, $destination_root );
 					throw new RuntimeException( 'recovery_migration_failed: migrated recovery metadata did not persist.' );
 				}
 				$this->remove_directory( $source );
@@ -622,22 +676,115 @@ final class RecoveryPointProvider {
 	}
 
 	/**
-	 * Resolve and constrain one stored recovery directory.
+	 * Resolve and constrain one stored recovery directory without creating storage.
 	 *
 	 * @param array $backup Stored backup reference.
 	 * @return string Resolved backup path.
 	 * @throws RuntimeException If the backup path is invalid or missing.
 	 */
-	private function backup_path( array $backup ): string {
+	private function backup_path( array $backup, bool $allow_missing = false ): string {
 		$id = isset( $backup['path'] ) && is_string( $backup['path'] ) ? $backup['path'] : '';
-		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) || 'outside-document-root-v1' !== ( $backup['root'] ?? null ) ) {
-			throw new RuntimeException( 'recovery_storage_unavailable: recovery point has not been migrated to private external storage.' );
+		$kind = $backup['root'] ?? 'legacy-wp-content';
+		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) || ! is_string( $kind ) ) {
+			throw new RuntimeException( 'Recovery backup reference is malformed.' );
 		}
-		$root = $this->backup_root();
+		$external = $this->external_backup_roots();
+		$legacy = $this->legacy_backup_roots();
+		$root = null;
+		$recorded_root = $backup['root_path'] ?? null;
+		if ( is_string( $recorded_root ) && in_array( $kind, array( 'external-sibling-v1', 'external-temporary-v1' ), true ) ) {
+			$expected_name = 'external-sibling-v1' === $kind
+				? '.wpconnector-recovery-' . hash( 'sha256', $this->site_identity() )
+				: 'wpconnector-recovery-' . hash( 'sha256', $this->site_identity() );
+			$is_absolute = DIRECTORY_SEPARATOR === '\\'
+				? (bool) preg_match( '/^(?:[A-Za-z]:\\\\|\\\\\\\\)/', $recorded_root )
+				: '/' === substr( $recorded_root, 0, 1 );
+			if ( basename( $recorded_root ) !== $expected_name || ! $is_absolute ) {
+				throw new RuntimeException( 'Recovery backup root path does not match its typed external root ID.' );
+			}
+			$root = rtrim( $recorded_root, DIRECTORY_SEPARATOR );
+		} elseif ( isset( $external[ $kind ] ) ) {
+			$root = $external[ $kind ];
+		} elseif ( 'legacy-wp-content' === $kind ) {
+			$root = $legacy[0];
+		} elseif ( 'wp-content-protected-v1' === $kind ) {
+			$root = $legacy[1];
+		} elseif ( 'outside-document-root-v1' === $kind ) {
+			$matches = array();
+			foreach ( $external as $candidate ) {
+				$path = $candidate . DIRECTORY_SEPARATOR . $id;
+				if ( file_exists( $path ) || is_link( $path ) ) {
+					$matches[] = $candidate;
+				}
+			}
+			if ( count( $matches ) > 1 ) {
+				throw new RuntimeException( 'Recovery backup location is ambiguous.' );
+			}
+			$root = $matches[0] ?? reset( $external );
+		} else {
+			throw new RuntimeException( 'recovery_storage_unavailable: recovery point storage marker is unsupported.' );
+		}
+		if ( ! is_string( $root ) ) {
+			throw new RuntimeException( 'Recovery backup root is unavailable.' );
+		}
 		$path = $root . DIRECTORY_SEPARATOR . $id;
+		if ( is_link( $root ) || is_link( $path ) ) {
+			throw new RuntimeException( 'Recovery backup path contains a symbolic link.' );
+		}
+		foreach ( $external as $other_root ) {
+			if ( $other_root === $root ) {
+				continue;
+			}
+			$other_path = $other_root . DIRECTORY_SEPARATOR . $id;
+			if ( file_exists( $other_path ) || is_link( $other_path ) ) {
+				throw new RuntimeException( 'Recovery backup ID exists in more than one external root.' );
+			}
+		}
+		$parent = realpath( dirname( $root ) );
+		$document_root = $this->document_root();
+		$is_legacy_root = in_array( $kind, array( 'legacy-wp-content', 'wp-content-protected-v1' ), true );
+		if ( $is_legacy_root ) {
+			$content_root = realpath( WP_CONTENT_DIR );
+			$expected_parent = 'legacy-wp-content' === $kind
+				? $content_root
+				: $content_root . DIRECTORY_SEPARATOR . '.wpconnector-recovery';
+			if ( false === $content_root || dirname( $root ) !== $expected_parent || is_link( dirname( $root ) ) ) {
+				throw new RuntimeException( 'Legacy recovery root is outside the validated WordPress content location.' );
+			}
+			if ( false === $parent && $allow_missing && ! file_exists( $root ) ) {
+				return $root . DIRECTORY_SEPARATOR . $id;
+			}
+			if ( false === $parent || $parent !== $expected_parent ) {
+				throw new RuntimeException( 'Legacy recovery root parent is unsafe.' );
+			}
+		} else {
+			if ( false === $parent && $allow_missing && ! file_exists( $root ) && ! is_link( $root ) ) {
+				return $root . DIRECTORY_SEPARATOR . $id;
+			}
+			if ( false === $parent || ! is_dir( $parent ) || $this->path_is_within( $parent, $document_root ) ) {
+				throw new RuntimeException( 'Recovery backup root is not a validated private external location.' );
+			}
+			if ( dirname( $root ) !== $parent ) {
+				throw new RuntimeException( 'Recovery backup root parent is not canonical.' );
+			}
+		}
+		if ( file_exists( $root ) ) {
+			$real_root = realpath( $root );
+			$permissions = false !== $real_root ? fileperms( $real_root ) : false;
+			if ( false === $real_root || dirname( $real_root ) !== $parent || ! is_dir( $real_root )
+				|| false === $permissions || 0700 !== ( $permissions & 0777 ) ) {
+				throw new RuntimeException( 'Recovery backup root is unsafe.' );
+			}
+		}
 		$real = realpath( $path );
-		if ( false === $real || ! is_dir( $real ) || dirname( $real ) !== $root ) {
-			throw new RuntimeException( 'Protected recovery backup directory is missing or changed.' );
+		if ( false === $real ) {
+			if ( $allow_missing ) {
+				return $path;
+			}
+			throw new RuntimeException( 'Protected recovery backup directory is missing.' );
+		}
+		if ( ! is_dir( $real ) || dirname( $real ) !== realpath( $root ) ) {
+			throw new RuntimeException( 'Protected recovery backup directory is unsafe or changed.' );
 		}
 		return $real;
 	}
@@ -693,12 +840,21 @@ final class RecoveryPointProvider {
 	 * @param string $directory Recovery directory to remove.
 	 * @throws RuntimeException If storage cannot be inspected safely.
 	 */
-	private function remove_directory( string $directory ): void {
-		$real = realpath( $directory );
-		if ( is_link( $directory ) || false === $real || ! is_dir( $real ) ) {
+	private function remove_directory( string $directory, ?string $trusted_storage_root = null ): void {
+		if ( is_link( $directory ) ) {
+			throw new RuntimeException( 'Recovery cleanup refuses a symbolic-link path.' );
+		}
+		if ( ! file_exists( $directory ) ) {
 			return;
 		}
-		$roots = array_merge( array( $this->backup_root() ), $this->legacy_backup_roots() );
+		$real = realpath( $directory );
+		if ( false === $real || ! is_dir( $real ) ) {
+			throw new RuntimeException( 'Recovery cleanup path cannot be inspected safely.' );
+		}
+		$roots = array_merge( array_values( $this->external_backup_roots() ), $this->legacy_backup_roots() );
+		if ( is_string( $trusted_storage_root ) ) {
+			$roots[] = $trusted_storage_root;
+		}
 		if ( defined( 'WP_PLUGIN_DIR' ) && is_dir( WP_PLUGIN_DIR ) ) {
 			$roots[] = realpath( WP_PLUGIN_DIR );
 		}
@@ -707,7 +863,8 @@ final class RecoveryPointProvider {
 		}
 		$allowed = false;
 		foreach ( $roots as $root ) {
-			if ( is_string( $root ) && 0 === strpos( $real, rtrim( $root, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR ) ) {
+			$real_root = is_string( $root ) ? realpath( $root ) : false;
+			if ( is_string( $real_root ) && $real !== $real_root && $this->path_is_within( $real, $real_root ) ) {
 				$allowed = true;
 				break;
 			}
@@ -833,6 +990,40 @@ final class RecoveryPointProvider {
 			throw new RuntimeException( 'Failed recovery point index entry could not be removed.' );
 		}
 	}
+
+	/**
+	 * Authenticate the current record and, when retained, its original legacy reference.
+	 *
+	 * @param array  $record Stored signed record.
+	 * @param string $signature Caller-supplied reference signature.
+	 * @return bool Whether the signature authenticates this exact record identity.
+	 */
+	private function record_accepts_signature( array $record, string $signature ): bool {
+		$current_signature = is_string( $record['signature'] ?? null ) ? $record['signature'] : '';
+		$current_unsigned = $record;
+		unset( $current_unsigned['signature'] );
+		if ( '' === $current_signature || ! hash_equals( $this->sign( $current_unsigned ), $current_signature ) ) {
+			return false;
+		}
+		if ( hash_equals( $current_signature, $signature ) ) {
+			return true;
+		}
+		$legacy_record = $record['legacy_record'] ?? null;
+		$legacy_signature = is_string( $record['legacy_signature'] ?? null ) ? $record['legacy_signature'] : '';
+		if ( ! is_array( $legacy_record ) || '' === $legacy_signature
+			|| ! hash_equals( $this->sign( $legacy_record ), $legacy_signature )
+			|| ! hash_equals( $legacy_signature, $signature ) ) {
+			return false;
+		}
+		foreach ( array( 'id', 'action', 'type', 'target', 'created_at', 'expires_at', 'state', 'fingerprint' ) as $key ) {
+			if ( ! array_key_exists( $key, $record ) || ! array_key_exists( $key, $legacy_record ) || $record[ $key ] !== $legacy_record[ $key ] ) {
+				return false;
+			}
+		}
+		return is_array( $legacy_record['backup'] ?? null )
+			&& ( $legacy_record['backup']['path'] ?? null ) === ( $record['backup']['path'] ?? null );
+	}
+
 	/**
 	 * Sign the immutable recovery record with this site's WordPress auth salt.
 	 *
@@ -845,3 +1036,4 @@ final class RecoveryPointProvider {
 		return hash_hmac( 'sha256', (string) wp_json_encode( $record ), wp_salt( 'auth' ) );
 	}
 }
+

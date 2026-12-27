@@ -2,7 +2,7 @@
 
 ## Version 1.22.0
 
-- Recovery snapshots now live in a per-site directory under the canonical system temporary filesystem, and fail closed if that filesystem is inside the detected webroot. WP-CLI subdirectory installs resolve the public root separately from ABSPATH. Existing seven-day records retain a legacy-path lookup for safe restoration; cleanup scans both storage layouts and removes expired, indexed-orphan and unindexed-orphan directories before dropping registration. Index capacity no longer silently truncates live recovery IDs.
+- Recovery snapshots use a validated private per-site sibling root when available, then a validated system temporary root; each signed record pins its typed root and canonical path. Creation fails closed if neither root is safely outside the public document root. Read-only verification never migrates legacy records; only an authorized recovery issue or rollback migrates a valid, unexpired record while preserving its original signed reference. Cleanup retires expired records only after authenticating metadata and safely removing any existing snapshot; missing expired snapshots no longer block a new issue. No `wp-content` fallback is used.
 - menu.get treats id as canonical and accepts menu_id as a compatibility alias. Both keys are independently validated as positive IDs before equality checks; malformed values return explicit input errors without PHP array-cast warnings.
 - Durable mutation-status coverage explicitly exercises terminal success, pending/unknown, missing, legacy, corrupt, malformed and unauthorized reads. It remains read-only and never authorizes retry.
 - Compatibility scope is documented by runtime evidence; untested PHP/database combinations and multisite remain explicitly unclaimed.
@@ -603,3 +603,4 @@ Expand Yoast SEO integration with private guarded WordPress Abilities for metada
 
 = 1.0.0 =
 * Initial complete connector runtime.
+

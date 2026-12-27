@@ -431,7 +431,8 @@ final class SystemAdapter {
 	 * @throws RuntimeException If the reference is missing, stale or changed.
 	 */
 	public function recovery_verify( array $payload, array $context ): array {
-		unset( $context );
+		// Keep the execution context available to this handler; verification is
+		// read-only in all contexts and must never perform legacy migration.
 		if ( array_diff( array_keys( $payload ), array( 'id', 'signature', 'action', 'type', 'target' ) ) ) {
 			throw new RuntimeException( 'recovery.verify contains unsupported fields.' );
 		}
@@ -757,3 +758,4 @@ final class SystemAdapter {
 		);
 	}
 }
+

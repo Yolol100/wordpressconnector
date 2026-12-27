@@ -18,10 +18,14 @@ foreach (array(
         throw new RuntimeException('Could not create recovery runtime fixture.');
     }
 }
-file_put_contents($documentRoot . '/index.php', "<?php\n");
-file_put_contents($wordpressRoot . '/index.php', "<?php\n");
-file_put_contents($wordpressRoot . '/wp-admin/includes/file.php', "<?php\n");
-file_put_contents($pluginRoot . '/demo/demo.php', "original-plugin-bytes\n");
+foreach (array($documentRoot . '/index.php', $wordpressRoot . '/index.php', $wordpressRoot . '/wp-admin/includes/file.php') as $fixtureFile) {
+    if (false === file_put_contents($fixtureFile, "<?php\n") || !is_file($fixtureFile)) {
+        throw new RuntimeException('Could not write required recovery runtime fixture file.');
+    }
+}
+if (false === file_put_contents($pluginRoot . '/demo/demo.php', "original-plugin-bytes\n") || !is_file($pluginRoot . '/demo/demo.php')) {
+    throw new RuntimeException('Could not write original plugin fixture bytes.');
+}
 
 define('ABSPATH', $wordpressRoot . DIRECTORY_SEPARATOR);
 define('WP_CLI', true);
@@ -29,13 +33,14 @@ define('WP_CONTENT_DIR', $contentRoot);
 define('WP_PLUGIN_DIR', $pluginRoot);
 define('DAY_IN_SECONDS', 86400);
 $GLOBALS['force_recovery_fallback'] = false;
+$GLOBALS['fallback_temp_root'] = null;
 
 // A stale CLI DOCUMENT_ROOT pointing at ABSPATH must not hide the public parent.
 $_SERVER['DOCUMENT_ROOT'] = $wordpressRoot;
 $GLOBALS['recovery_runtime_options'] = array();
 
 function apply_filters($tag, $value, ...$args) {
-    if ('wpconnector_recovery_temporary_root' === $tag && !empty($GLOBALS['force_recovery_fallback'])) return '/proc';
+    if ('wpconnector_recovery_temporary_root' === $tag && !empty($GLOBALS['force_recovery_fallback'])) return $GLOBALS['fallback_temp_root'];
     return $value;
 }
 function get_option($name, $default = false) {
@@ -99,6 +104,7 @@ final class WP_Filesystem_Direct {
 }
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/class-recoverypointprovider.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php';
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -116,10 +122,20 @@ $removeTree = static function (string $path) use (&$removeTree): void {
 };
 
 try {
+    set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+        if (!(error_reporting() & $severity)) return false;
+        throw new ErrorException($message, 0, $severity, $file, $line);
+    });
     $provider = new \Webactueel\WordPressConnector\Adapters\RecoveryPointProvider();
     $reflection = new ReflectionClass($provider);
     $backupRootMethod = $reflection->getMethod('backup_root');
     $backupRootMethod->setAccessible(true);
+    $fingerprintMethod = $reflection->getMethod('directory_fingerprint');
+    $fingerprintMethod->setAccessible(true);
+    $signMethod = $reflection->getMethod('sign');
+    $signMethod->setAccessible(true);
+    $cleanupMethod = $reflection->getMethod('cleanup_expired');
+    $cleanupMethod->setAccessible(true);
     $externalRoot = $backupRootMethod->invoke($provider);
     $assert(is_dir($externalRoot), 'Preferred external recovery root was not created.');
     $assert(dirname($externalRoot) === realpath(dirname($documentRoot)), 'Preferred recovery root is not in the private per-site sibling directory.');
@@ -131,8 +147,10 @@ try {
         'target' => 'demo/demo.php',
     ), array('dry_run' => false));
     $externalRecord = get_option('wpconnector_recovery_point_' . $externalIssued['id'], array());
-    $assert(($externalRecord['backup']['root'] ?? null) === 'outside-document-root-v1', 'Preferred external recovery record did not persist its storage-layout marker.');
-    file_put_contents($pluginRoot . '/demo/demo.php', "external-updated-bytes\n");
+    $assert(($externalRecord['backup']['root'] ?? null) === 'external-sibling-v1', 'Preferred external recovery record did not persist its typed storage-root ID.');
+    if (false === file_put_contents($pluginRoot . '/demo/demo.php', "external-updated-bytes\n") || !is_file($pluginRoot . '/demo/demo.php')) {
+        throw new RuntimeException('Could not write updated plugin fixture for external restore.');
+    }
     $externalRestore = $provider->restore(array(
         'id' => $externalIssued['id'],
         'signature' => $externalIssued['signature'],
@@ -142,33 +160,117 @@ try {
     ), array('rollback_mode' => true));
     $assert(($externalRestore['readback_verified'] ?? false) === true, 'External recovery restore did not verify.');
     $assert(file_get_contents($pluginRoot . '/demo/demo.php') === "original-plugin-bytes\n", 'External recovery restore bytes differ.');
-    $cleanupMethod = $reflection->getMethod('cleanup_expired');
-    $cleanupMethod->setAccessible(true);
+
+    // Force the preferred root unavailable, then make it available again. The
+    // record must keep using the temporary root selected at issue time.
+    $removeTree($externalRoot);
+    delete_option('wpconnector_recovery_point_' . $externalIssued['id']);
+    update_option('wpconnector_recovery_point_index', array(), false);
+    $fallbackTempParent = $fixture . '/temporary-root';
+    if (!mkdir($fallbackTempParent, 0700) || !is_dir($fallbackTempParent)) {
+        throw new RuntimeException('Could not create temporary fallback parent fixture.');
+    }
+    $GLOBALS['fallback_temp_root'] = $fallbackTempParent;
+    $siteIdentity = 'https://recovery-runtime.example.test/wordpress';
+    $preferredBlocker = dirname(realpath($documentRoot)) . DIRECTORY_SEPARATOR . '.wpconnector-recovery-' . hash('sha256', $siteIdentity);
+    if (false === file_put_contents($preferredBlocker, 'block preferred recovery root') || !is_file($preferredBlocker)) {
+        throw new RuntimeException('Could not block the preferred recovery root for fallback test.');
+    }
+    $GLOBALS['force_recovery_fallback'] = true;
+    $fallbackIssued = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+    $fallbackRecord = get_option('wpconnector_recovery_point_' . $fallbackIssued['id'], array());
+    $assert(($fallbackRecord['backup']['root'] ?? null) === 'external-temporary-v1', 'Fallback recovery record did not pin the temporary external root.');
+    $fallbackBackup = $fallbackTempParent . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . hash('sha256', $siteIdentity) . DIRECTORY_SEPARATOR . $fallbackIssued['id'];
+    $assert(is_dir($fallbackBackup), 'Fallback snapshot was not created in its recorded temporary root.');
+    $fallbackRoot = dirname($fallbackBackup);
+    $assert(($fallbackRecord['backup']['root_path'] ?? null) === realpath($fallbackRoot)
+        && 0700 === (fileperms($fallbackRoot) & 0777)
+        && strpos($fallbackRoot . DIRECTORY_SEPARATOR, rtrim(realpath($documentRoot), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) !== 0,
+        'Fallback external root was not pinned, private or outside the webroot.');
+    if (!unlink($preferredBlocker)) {
+        throw new RuntimeException('Could not make the preferred recovery root available again.');
+    }
+    $GLOBALS['force_recovery_fallback'] = false;
+    $preferredReturned = $backupRootMethod->invoke($provider);
+    $assert(strpos($preferredReturned, '.wpconnector-recovery-') !== false, 'Preferred recovery root did not return for the location-pinning test.');
+    $duplicatePath = $preferredReturned . DIRECTORY_SEPARATOR . $fallbackIssued['id'];
+    if (!symlink($fallbackBackup, $duplicatePath)) {
+        throw new RuntimeException('Could not create duplicate-root symlink fixture.');
+    }
+    $ambiguousRootRejected = false;
+    try {
+        $provider->verify($fallbackIssued['id'], $fallbackIssued['signature'], 'plugin.update', 'plugin', 'demo/demo.php');
+    } catch (RuntimeException $error) { $ambiguousRootRejected = true; }
+    $assert($ambiguousRootRejected, 'Recovery verification accepted a second-root symbolic-link alias.');
+    if (!unlink($duplicatePath)) {
+        throw new RuntimeException('Could not remove duplicate-root symlink fixture.');
+    }
+    $provider->verify($fallbackIssued['id'], $fallbackIssued['signature'], 'plugin.update', 'plugin', 'demo/demo.php');
+    if (false === file_put_contents($pluginRoot . '/demo/demo.php', "fallback-updated-bytes\n") || !is_file($pluginRoot . '/demo/demo.php')) {
+        throw new RuntimeException('Could not write updated plugin fixture for fallback restore.');
+    }
+    $fallbackRestore = $provider->restore(array(
+        'id' => $fallbackIssued['id'],
+        'signature' => $fallbackIssued['signature'],
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+    ), array('rollback_mode' => true));
+    $assert(($fallbackRestore['readback_verified'] ?? false) === true, 'Temporary-root fallback recovery restore did not verify after preferred storage returned.');
+    $assert(file_get_contents($pluginRoot . '/demo/demo.php') === "original-plugin-bytes\n", 'Pinned temporary-root restore bytes differ.');
+    $fallbackRecord = get_option('wpconnector_recovery_point_' . $fallbackIssued['id'], array());
+    $fallbackRecord['expires_at'] = time() - 10;
+    unset($fallbackRecord['signature']);
+    $fallbackRecord['signature'] = $signMethod->invoke($provider, $fallbackRecord);
+    update_option('wpconnector_recovery_point_' . $fallbackIssued['id'], $fallbackRecord, false);
+    update_option('wpconnector_recovery_point_index', array($fallbackIssued['id']), false);
+    $cleanupMethod->invoke($provider);
+    $assert(!file_exists($fallbackBackup)
+        && null === get_option('wpconnector_recovery_point_' . $fallbackIssued['id'], null)
+        && !in_array($fallbackIssued['id'], get_option('wpconnector_recovery_point_index', array()), true),
+        'Expiry cleanup did not use the recorded temporary root after the preferred root returned.');
+
     $expiredExternalId = bin2hex(random_bytes(16));
     $expiredExternal = $externalRoot . DIRECTORY_SEPARATOR . $expiredExternalId;
-    mkdir($expiredExternal, 0700);
-    file_put_contents($expiredExternal . '/expired.php', "expired-external-bytes\\n");
+    if (!mkdir($expiredExternal, 0700) || !is_dir($expiredExternal)) {
+        throw new RuntimeException('Could not create expired external snapshot directory.');
+    }
+    if (false === file_put_contents($expiredExternal . '/expired.php', "expired-external-bytes\\n") || !is_file($expiredExternal . '/expired.php')) {
+        throw new RuntimeException('Could not create expired external snapshot fixture.');
+    }
     $expiredExternalRecord = array(
         'id' => $expiredExternalId,
         'provider' => 'wordpress-connector-protected-copy',
-        'backup' => array('path' => $expiredExternalId, 'root' => 'outside-document-root-v1'),
+        'backup' => array('path' => $expiredExternalId, 'root' => 'external-sibling-v1'),
         'expires_at' => time() - 10,
         'state' => 'issued',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'created_at' => time() - DAY_IN_SECONDS,
+        'fingerprint' => $fingerprintMethod->invoke($provider, $expiredExternal),
     );
+    $expiredExternalRecord['signature'] = $signMethod->invoke($provider, $expiredExternalRecord);
     update_option('wpconnector_recovery_point_' . $expiredExternalId, $expiredExternalRecord, false);
     update_option('wpconnector_recovery_point_index', array($expiredExternalId), false);
     $cleanupMethod->invoke($provider);
     $assert(!file_exists($expiredExternal), 'Expired external backup files remained after cleanup.');
     $assert(null === get_option('wpconnector_recovery_point_' . $expiredExternalId, null), 'Expired external registration remained after cleanup.');
     $legacyRoot = WP_CONTENT_DIR . '/wpconnector-recovery';
-    if (!is_dir($legacyRoot)) mkdir($legacyRoot, 0700, true);
+    if (!is_dir($legacyRoot) && (!mkdir($legacyRoot, 0700, true) || !is_dir($legacyRoot))) {
+        throw new RuntimeException('Could not create legacy recovery root fixture.');
+    }
     $legacyId = bin2hex(random_bytes(16));
     $legacyBackup = $legacyRoot . DIRECTORY_SEPARATOR . $legacyId;
-    mkdir($legacyBackup, 0700);
-    file_put_contents($legacyBackup . '/demo.php', "legacy-original-bytes\n");
-    file_put_contents($pluginRoot . '/demo/demo.php', "legacy-updated-bytes\n");
-    $fingerprintMethod = $reflection->getMethod('directory_fingerprint');
-    $fingerprintMethod->setAccessible(true);
+    if (!mkdir($legacyBackup, 0700) || !is_dir($legacyBackup)) {
+        throw new RuntimeException('Could not create legacy backup fixture directory.');
+    }
+    if (false === file_put_contents($legacyBackup . '/demo.php', "legacy-original-bytes\n") || !is_file($legacyBackup . '/demo.php')) {
+        throw new RuntimeException('Could not create original legacy recovery fixture.');
+    }
+    if (false === file_put_contents($pluginRoot . '/demo/demo.php', "legacy-updated-bytes\n") || !is_file($pluginRoot . '/demo/demo.php')) {
+        throw new RuntimeException('Could not create updated plugin fixture for legacy restore.');
+    }
     $fingerprint = $fingerprintMethod->invoke($provider, $legacyBackup);
     $legacyRecord = array(
         'id' => $legacyId,
@@ -182,11 +284,44 @@ try {
         'expires_at' => time() + DAY_IN_SECONDS,
         'state' => 'issued',
     );
-    $signMethod = $reflection->getMethod('sign');
-    $signMethod->setAccessible(true);
     $legacyRecord['signature'] = $signMethod->invoke($provider, $legacyRecord);
+    $legacyOriginalSignature = $legacyRecord['signature'];
     update_option('wpconnector_recovery_point_' . $legacyId, $legacyRecord, false);
     update_option('wpconnector_recovery_point_index', array($legacyId), false);
+    $beforeReadOnlyVerify = $GLOBALS['recovery_runtime_options'];
+    $beforeReadOnlyRoot = file_exists($legacyBackup);
+    $beforeExternalStats = stat($externalRoot);
+    $legacyVerifiedBeforeMigration = $provider->verify($legacyId, $legacyOriginalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+    $assert(($legacyVerifiedBeforeMigration['signature'] ?? null) === $legacyOriginalSignature, 'Read-only verification changed the original legacy signature.');
+    $afterExternalStats = stat($externalRoot);
+    $assert($GLOBALS['recovery_runtime_options'] === $beforeReadOnlyVerify && file_exists($legacyBackup) === $beforeReadOnlyRoot
+        && $beforeExternalStats['mode'] === $afterExternalStats['mode'] && $beforeExternalStats['mtime'] === $afterExternalStats['mtime'],
+        'Read-only legacy verification changed recovery metadata or files.');
+    $systemAdapter = new \Webactueel\WordPressConnector\Adapters\SystemAdapter();
+    $systemAdapter->recovery_verify(array(
+        'id' => $legacyId,
+        'signature' => $legacyOriginalSignature,
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+    ), array('dry_run' => true));
+    $assert($GLOBALS['recovery_runtime_options'] === $beforeReadOnlyVerify && file_exists($legacyBackup),
+        'Dry-run recovery.verify changed legacy recovery state.');
+    $invalidRejected = false;
+    try {
+        $provider->verify($legacyId, str_repeat('0', 64), 'plugin.update', 'plugin', 'demo/demo.php');
+    } catch (RuntimeException $error) { $invalidRejected = true; }
+    $unknownRejected = false;
+    try {
+        $provider->verify(str_repeat('a', 32), str_repeat('b', 64), 'plugin.update', 'plugin', 'demo/demo.php');
+    } catch (RuntimeException $error) { $unknownRejected = true; }
+    $wrongScopeRejected = false;
+    try {
+        $provider->verify($legacyId, $legacyOriginalSignature, 'plugin.update', 'plugin', 'other/other.php');
+    } catch (RuntimeException $error) { $wrongScopeRejected = true; }
+    $assert($invalidRejected && $unknownRejected && $wrongScopeRejected
+        && $GLOBALS['recovery_runtime_options'] === $beforeReadOnlyVerify && file_exists($legacyBackup),
+        'Invalid-signature or unknown-ID verification mutated legacy recovery state.');
     $migrateMethod = $reflection->getMethod('migrate_legacy_recovery_points');
     $migrateMethod->setAccessible(true);
     $migrateMethod->invoke($provider);
@@ -195,11 +330,13 @@ try {
     $migratedRecord = get_option('wpconnector_recovery_point_' . $legacyId, array());
     $assert(is_dir($migratedBackup), 'Legacy recovery point was not copied to private external storage.');
     $assert(!file_exists($legacyBackup), 'Legacy webroot recovery copy remained after migration.');
-    $assert(($migratedRecord['backup']['root'] ?? null) === 'outside-document-root-v1', 'Migrated recovery record did not receive the external storage marker.');
+    $assert(($migratedRecord['backup']['root'] ?? null) === 'external-sibling-v1', 'Migrated recovery record did not receive the typed external storage-root ID.');
     $assert(hash_equals($fingerprint, $fingerprintMethod->invoke($provider, $migratedBackup)), 'Migrated legacy recovery bytes changed.');
+    $legacyVerifiedAfterMigration = $provider->verify($legacyId, $legacyOriginalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+    $assert(($legacyVerifiedAfterMigration['legacy_signature'] ?? null) === $legacyOriginalSignature, 'Original legacy signature was not retained after migration.');
     $legacyRestore = $provider->restore(array(
         'id' => $legacyId,
-        'signature' => $migratedRecord['signature'],
+        'signature' => $legacyOriginalSignature,
         'action' => 'plugin.update',
         'type' => 'plugin',
         'target' => 'demo/demo.php',
@@ -211,8 +348,12 @@ try {
     $cleanupMethod->setAccessible(true);
     $expiredId = bin2hex(random_bytes(16));
     $expiredBackup = $legacyRoot . DIRECTORY_SEPARATOR . $expiredId;
-    mkdir($expiredBackup, 0700);
-    file_put_contents($expiredBackup . '/old.php', "expired-backup\n");
+    if (!mkdir($expiredBackup, 0700) || !is_dir($expiredBackup)) {
+        throw new RuntimeException('Could not create expired legacy backup directory.');
+    }
+    if (false === file_put_contents($expiredBackup . '/old.php', "expired-backup\n") || !is_file($expiredBackup . '/old.php')) {
+        throw new RuntimeException('Could not write expired legacy backup fixture.');
+    }
     $expiredRecord = array(
         'id' => $expiredId,
         'provider' => 'wordpress-connector-protected-copy',
@@ -233,19 +374,76 @@ try {
     $assert(null === get_option('wpconnector_recovery_point_' . $expiredId, null), 'Expired legacy registration remained after cleanup.');
     $assert(!in_array($expiredId, get_option('wpconnector_recovery_point_index', array()), true), 'Expired legacy ID remained in the recovery index.');
 
+    $expiredAbsentId = bin2hex(random_bytes(16));
+    $expiredAbsentRecord = array(
+        'id' => $expiredAbsentId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'backup' => array('path' => $expiredAbsentId),
+        'fingerprint' => $fingerprint,
+        'created_at' => time() - DAY_IN_SECONDS,
+        'expires_at' => time() - 10,
+        'state' => 'issued',
+    );
+    $expiredAbsentRecord['signature'] = $signMethod->invoke($provider, $expiredAbsentRecord);
+    update_option('wpconnector_recovery_point_' . $expiredAbsentId, $expiredAbsentRecord, false);
+    update_option('wpconnector_recovery_point_index', array($expiredAbsentId), false);
+    $afterAbsentCleanup = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+    $assert(null === get_option('wpconnector_recovery_point_' . $expiredAbsentId, null)
+        && !in_array($expiredAbsentId, get_option('wpconnector_recovery_point_index', array()), true),
+        'Expired record with an already absent snapshot was not safely retired.');
+    $assert(is_array($afterAbsentCleanup) && !empty($afterAbsentCleanup['verified']),
+        'A missing expired snapshot prevented issuing the next recovery point.');
+
+    $tamperedExpiredId = bin2hex(random_bytes(16));
+    $tamperedExpiredRecord = array(
+        'id' => $tamperedExpiredId,
+        'provider' => 'wordpress-connector-protected-copy',
+        'action' => 'plugin.update',
+        'type' => 'plugin',
+        'target' => 'demo/demo.php',
+        'backup' => array('path' => $tamperedExpiredId, 'root' => 'external-sibling-v1'),
+        'fingerprint' => $fingerprint,
+        'created_at' => time() - DAY_IN_SECONDS,
+        'expires_at' => time() - 10,
+        'state' => 'issued',
+    );
+    $tamperedExpiredRecord['signature'] = $signMethod->invoke($provider, $tamperedExpiredRecord);
+    $tamperedExpiredRecord['target'] = 'other/other.php';
+    update_option('wpconnector_recovery_point_' . $tamperedExpiredId, $tamperedExpiredRecord, false);
+    update_option('wpconnector_recovery_point_index', array($tamperedExpiredId), false);
+    $tamperedExpiredRejected = false;
+    try {
+        $cleanupMethod->invoke($provider);
+    } catch (RuntimeException $error) { $tamperedExpiredRejected = true; }
+    $assert($tamperedExpiredRejected
+        && get_option('wpconnector_recovery_point_' . $tamperedExpiredId, null) === $tamperedExpiredRecord
+        && in_array($tamperedExpiredId, get_option('wpconnector_recovery_point_index', array()), true),
+        'Cleanup removed metadata/index for a tampered expired record instead of failing closed.');
+
     $orphanId = bin2hex(random_bytes(16));
     $orphanDirectory = $legacyRoot . DIRECTORY_SEPARATOR . $orphanId;
-    mkdir($orphanDirectory, 0700);
-    file_put_contents($orphanDirectory . '/orphan.php', "orphan-bytes\n");
+    if (!mkdir($orphanDirectory, 0700) || !is_dir($orphanDirectory)) {
+        throw new RuntimeException('Could not create indexed orphan fixture.');
+    }
+    if (false === file_put_contents($orphanDirectory . '/orphan.php', "orphan-bytes\n") || !is_file($orphanDirectory . '/orphan.php')) {
+        throw new RuntimeException('Could not write indexed orphan fixture.');
+    }
     update_option('wpconnector_recovery_point_index', array($orphanId), false);
     $cleanupMethod->invoke($provider);
     $assert(!file_exists($orphanDirectory), 'Indexed orphan backup files remained after cleanup.');
     $assert(!in_array($orphanId, get_option('wpconnector_recovery_point_index', array()), true), 'Indexed orphan ID remained after cleanup.');
 
     $unindexedOrphanId = bin2hex(random_bytes(16));
-    $unindexedOrphan = $backupRoot . DIRECTORY_SEPARATOR . $unindexedOrphanId;
-    mkdir($unindexedOrphan, 0700);
-    file_put_contents($unindexedOrphan . '/orphan.php', "unindexed-orphan\n");
+    $unindexedOrphan = $externalRoot . DIRECTORY_SEPARATOR . $unindexedOrphanId;
+    if (!mkdir($unindexedOrphan, 0700) || !is_dir($unindexedOrphan)) {
+        throw new RuntimeException('Could not create unindexed orphan inside the resolved safe recovery root.');
+    }
+    if (false === file_put_contents($unindexedOrphan . '/orphan.php', "unindexed-orphan\n") || !is_file($unindexedOrphan . '/orphan.php')) {
+        throw new RuntimeException('Could not write unindexed orphan fixture inside the resolved safe recovery root.');
+    }
     update_option('wpconnector_recovery_point_index', array(), false);
     $cleanupMethod->invoke($provider);
     $assert(!file_exists($unindexedOrphan), 'Unindexed orphan recovery files remained after cleanup.');
@@ -253,7 +451,7 @@ try {
     echo "PASS: CLI subdirectory recovery stays outside webroot; new and legacy restore readback; expired and orphaned backup cleanup preserves file/record/index consistency.\n";
 } finally {
     $removeTree($fixture);
-    if (isset($backupRoot) && is_dir($backupRoot)) $removeTree($backupRoot);
     if (isset($externalRoot) && is_dir($externalRoot)) $removeTree($externalRoot);
     if (is_dir($contentRoot . '/.wpconnector-recovery')) $removeTree($contentRoot . '/wpconnector-recovery');
 }
+
