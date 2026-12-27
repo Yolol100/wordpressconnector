@@ -7,6 +7,8 @@ $base = dirname(__DIR__);
 $root = sys_get_temp_dir() . '/wpconn-private-ops-' . bin2hex(random_bytes(6)) . '/';
 mkdir($root . 'wp-content/themes/fixture/assets', 0700, true);
 mkdir($root . 'wp-admin/includes', 0700, true);
+mkdir($root . 'wp-includes', 0700, true);
+file_put_contents($root . 'index.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/file.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/plugin.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/plugin-install.php', "<?php\n");
