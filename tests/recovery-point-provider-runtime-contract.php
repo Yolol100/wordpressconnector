@@ -773,6 +773,17 @@ try {
         $record['signature'] = $signMethod->invoke($provider, $record);
         update_option('wpconnector_recovery_point_' . $id, $record, false);
         update_option('wpconnector_recovery_point_index', array($id), false);
+        $fallbackRoot = $fallbackParent . DIRECTORY_SEPARATOR . 'wpconnector-recovery-' . hash('sha256', 'https://recovery-runtime.example.test/wordpress');
+        $fallbackCopy = $fallbackRoot . DIRECTORY_SEPARATOR . $id;
+        if (!mkdir($fallbackRoot, 0700, true) || !mkdir($fallbackCopy, 0700)
+            || false === file_put_contents($fallbackCopy . '/owned.php', "owned-legacy-bytes\n")) {
+            throw new RuntimeException('Could not create the first valid external migration copy.');
+        }
+        $fallbackCopyFingerprint = $fingerprintMethod->invoke($provider, $fallbackCopy);
+        if (!hash_equals($record['fingerprint'], $fallbackCopyFingerprint)) {
+            throw new RuntimeException('First external migration copy did not match its signed source.');
+        }
+        $fallbackCopyInode = fileinode($fallbackCopy . '/owned.php');
         $unsafePath = $externalRoot . DIRECTORY_SEPARATOR . $id;
         if ('symlink' === $unsafeCopyCase) {
             if (!symlink($source, $unsafePath)) throw new RuntimeException('Could not create unsafe external migration symlink.');
@@ -793,6 +804,8 @@ try {
             if (!$rejected) throw $error;
         }
         $assert($rejected && is_dir($source) && hash_equals($record['fingerprint'], $fingerprintMethod->invoke($provider, $source))
+            && hash_equals($fallbackCopyFingerprint, $fingerprintMethod->invoke($provider, $fallbackCopy))
+            && $fallbackCopyInode === fileinode($fallbackCopy . '/owned.php')
             && serialize($GLOBALS['recovery_runtime_options']) === $optionsBefore,
             'Unsafe second external migration copy was not rejected without changing signed source metadata (' . $unsafeCopyCase . ').');
         echo 'PASS crash-recovery-negative-' . $unsafeCopyCase . "\n";
