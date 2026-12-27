@@ -706,7 +706,8 @@ try {
             $signatureAccepted = true;
         } catch (RuntimeException $error) {
             if ('Recovery point was not issued by this WordPress site.' !== $error->getMessage()
-                && 'Recovery point signature, scope or expiry is invalid.' !== $error->getMessage()) throw $error;
+                && 'Recovery point signature, scope or expiry is invalid.' !== $error->getMessage()
+                && 'Recovery backup ID exists in more than one external root.' !== $error->getMessage()) throw $error;
         }
 
         $sourceRemoved = !file_exists($source) && !is_link($source);
