@@ -501,20 +501,20 @@ final class RecoveryPointProvider {
 	 * Check whether a canonical path is the same as or nested under a parent.
 	 *
 	 * @param string $path Candidate path.
-	 * @param string $parent Parent path.
+	 * @param string $parent_path Parent path.
 	 * @return bool Whether the candidate is inside the parent.
 	 */
 	private function path_is_within( string $path, string $parent_path ): bool {
 		$path = rtrim( $path, DIRECTORY_SEPARATOR );
-		$parent = rtrim( $parent, DIRECTORY_SEPARATOR );
+		$parent_path = rtrim( $parent_path, DIRECTORY_SEPARATOR );
 		if ( '\\' === DIRECTORY_SEPARATOR ) {
 			$path = strtolower( $path );
-			$parent = strtolower( $parent );
+			$parent_path = strtolower( $parent_path );
 		}
-		if ( DIRECTORY_SEPARATOR === $parent ) {
+		if ( DIRECTORY_SEPARATOR === $parent_path ) {
 			return 0 === strpos( $path, DIRECTORY_SEPARATOR );
 		}
-		return $path === $parent || 0 === strpos( $path, $parent . DIRECTORY_SEPARATOR );
+		return $path === $parent_path || 0 === strpos( $path, $parent_path . DIRECTORY_SEPARATOR );
 	}
 
 	/**
@@ -813,6 +813,7 @@ final class RecoveryPointProvider {
 	 * Remove one failed recovery point from the bounded index.
 	 *
 	 * @param string $id Recovery point ID.
+	 * @throws RuntimeException If the recovery point index cannot be updated safely.
 	 */
 	private function unindex_recovery_point( string $id ): void {
 		$index = get_option( 'wpconnector_recovery_point_index', array() );
