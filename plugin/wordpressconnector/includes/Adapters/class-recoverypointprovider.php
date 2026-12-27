@@ -26,7 +26,7 @@ final class RecoveryPointProvider {
 	 * @param array $context Authorized execution context.
 	 * @return array Recovery point reference.
 	 * @throws RuntimeException If the target cannot be backed up and verified.
-	 * @throws \\Throwable If the recovery verification provider raises an unexpected failure.
+	 * @throws \Throwable If the recovery verification provider raises an unexpected failure.
 	 */
 	public function issue( array $payload, array $context ): array {
 		$action = isset( $payload['action'] ) && is_string( $payload['action'] ) ? $payload['action'] : '';
@@ -409,7 +409,7 @@ final class RecoveryPointProvider {
 					throw new RuntimeException( 'Recovery storage permissions did not verify as 0700.' );
 				}
 				return $real;
-			} catch ( \\Throwable $error ) {
+			} catch ( \Throwable $error ) {
 				$last_error = $error;
 			}
 		}
@@ -554,7 +554,7 @@ final class RecoveryPointProvider {
 			if ( ! is_dir( $legacy_root ) ) {
 				continue;
 			}
-			$entries = new \\DirectoryIterator( $legacy_root );
+			$entries = new \DirectoryIterator( $legacy_root );
 			foreach ( $entries as $entry ) {
 				if ( $entry->isDot() ) {
 					continue;
@@ -577,7 +577,7 @@ final class RecoveryPointProvider {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery record identity is invalid.' );
 				}
 				$root_kind = $record['backup']['root'] ?? 'legacy-wp-content';
-				if ( ! in_array( $root_kind, array( 'legacy-wp-content', 'wp-content-protected-v1' ), true ) ) {
+				if ( ! in_array( $root_kind, array( 'legacy-wp-content', 'wp-content-protected-v1', 'outside-document-root-v1' ), true ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery layout marker is unsupported.' );
 				}
 				$saved_signature = (string) ( $record['signature'] ?? '' );
