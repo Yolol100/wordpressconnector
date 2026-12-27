@@ -756,6 +756,10 @@ try {
         }
 
         if ('direct' === $mode) {
+            if ('A' === $case) {
+                if (!unlink($preferredBlocker)) throw new RuntimeException('Could not restore the preferred root before direct case A rollback.');
+                $provider = new \Webactueel\WordPressConnector\Adapters\RecoveryPointProvider();
+            }
             $directRestore = null;
             $directError = null;
             try {
@@ -767,18 +771,36 @@ try {
             $sourceGoneAfterDirect = !file_exists($source) && !is_link($source);
             $copyStableAfterDirect = is_dir($externalCopy) && hash_equals($fingerprint, $fingerprintMethod->invoke($provider, $externalCopy))
                 && $copyStatBefore['ino'] === stat($externalCopy)['ino'];
+            $restoredRecord = get_option('wpconnector_recovery_point_' . $id, null);
+            $restoredStateExact = is_array($restoredRecord) && 'restored' === ($restoredRecord['state'] ?? null)
+                && ($restoredRecord['backup']['root'] ?? null) === 'external-temporary-v1'
+                && ($restoredRecord['backup']['root_path'] ?? null) === realpath($fallbackRoot)
+                && ($restoredRecord['legacy_signature'] ?? null) === $originalSignature
+                && is_array($restoredRecord['migration_manifest'] ?? null)
+                && hash_equals($fingerprint, $fingerprintMethod->invoke($provider, WP_PLUGIN_DIR . '/demo'));
+            $consumedOriginalRejected = false;
+            if ($directReadback) {
+                try {
+                    $provider->verify($id, $originalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+                } catch (RuntimeException $error) {
+                    $consumedOriginalRejected = 'Recovery point signature, scope or expiry is invalid.' === $error->getMessage();
+                    if (!$consumedOriginalRejected) throw $error;
+                }
+            }
             $laterIssue = null;
+            $newIssueVerified = false;
             $laterIssueError = null;
             if ($directReadback) {
                 try {
                     $laterIssue = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
-                    $provider->verify($id, $originalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+                    $newIssueVerified = is_array($laterIssue) && !empty($laterIssue['verified']);
+                    if ($newIssueVerified) $provider->verify($laterIssue['id'], $laterIssue['signature'], 'plugin.update', 'plugin', 'demo/demo.php');
                 } catch (RuntimeException $error) {
                     $laterIssueError = $error->getMessage();
                 }
             }
-            $directPassed = $directReadback && $sourceGoneAfterDirect && $copyStableAfterDirect && is_array($laterIssue)
-                && !empty($laterIssue['verified']) && null === $laterIssueError;
+            $directPassed = $directReadback && $sourceGoneAfterDirect && $copyStableAfterDirect && $restoredStateExact
+                && $consumedOriginalRejected && is_array($laterIssue) && $newIssueVerified && null === $laterIssueError;
             echo ($directPassed ? 'PASS' : 'FAIL') . ' crash-recovery-direct-' . $case
                 . ($directError ? ': rollback=' . $directError : '')
                 . ($laterIssueError ? ': later-issue=' . $laterIssueError : '') . "\n";
