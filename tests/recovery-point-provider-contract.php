@@ -29,13 +29,10 @@ foreach (array(
     'path_is_within',
     'site_identity',
     'function_exists( \'home_url\' )',
-    'protected_wp_content_root',
-    'wp-content-protected-v1',
-    'Require all denied',
-    'index.php',
-    'web.config',
-    'put_contents',
-    'get_contents',
+    'migrate_legacy_recovery_points',
+    'legacy_backup_roots',
+    'recovery_migration_failed',
+    'recovery_storage_unavailable',
     'chmod( $real, 0700 )',
     'is_link( $root )',
     'cleanup_expired',
@@ -51,8 +48,8 @@ foreach (array(
     'is_link( $root )',
     'return $path;',
     '$had_target = file_exists( $target_path )',
-    "dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-'",
-    "dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-failed-'",
+    "dirname( \\$target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-'",
+    "dirname( \\$target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-failed-'",
     'Persisted recovery restore state failed its signature readback.',
 
 ) as $needle) {
@@ -79,6 +76,10 @@ foreach (array('plugin_install','plugin_update','plugin_delete','theme_install',
     }
 }
 $assert(strpos($provider,"wp-admin/includes/file.php") < strpos($provider,"function_exists( 'get_filesystem_method' )"), 'Recovery filesystem API dependency not loaded before readiness.');
+$assert(strpos($provider, 'protected_wp_content_root') === false,
+    'Recovery storage must never fall back into wp-content.');
+$assert(strpos($provider, "'outside-document-root-v1'") !== false && strpos($provider, 'migrate_legacy_recovery_points') !== false,
+    'Recovery storage must migrate legacy points to private external storage.');
 $core_start = strpos($actions, 'public function core_update(');
 $core_end = strpos($actions, "\n\t}", $core_start);
 $core_update = false === $core_start || false === $core_end ? '' : substr($actions, $core_start, $core_end - $core_start);

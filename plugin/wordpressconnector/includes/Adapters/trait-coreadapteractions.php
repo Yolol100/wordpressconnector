@@ -1271,7 +1271,10 @@ trait CoreAdapterActions {
 			try {
 				$menu_ids[ $key ] = Input::positive_id( $payload[ $key ] );
 			} catch ( RuntimeException $error ) {
-				throw new RuntimeException( 'Invalid input: ' . $key . ' must be a positive integer.' );
+				$message = 'id' === $key
+					? 'Invalid input: id must be a positive integer.'
+					: 'Invalid input: menu_id must be a positive integer.';
+				throw new RuntimeException( $message, 0, $error );
 			}
 		}
 		if ( isset( $menu_ids['id'], $menu_ids['menu_id'] ) && $menu_ids['id'] !== $menu_ids['menu_id'] ) {

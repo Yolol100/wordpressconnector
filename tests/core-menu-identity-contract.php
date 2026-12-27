@@ -354,7 +354,7 @@ try {
     $adapter->menuGet(array('id' => 101, 'menu_id' => 999));
     throw new RuntimeException('Conflicting menu identifiers were accepted.');
 } catch (RuntimeException $error) {
-    if ('id and menu_id must identify the same menu.' !== $error->getMessage()) throw $error;
+    if ('Invalid input: id and menu_id must identify the same menu.' !== $error->getMessage()) throw $error;
 }
 try {
     $adapter->menuGet(array());

@@ -67,6 +67,12 @@ Ability discovery and read execution remain generic and bounded. A read Ability 
 
 Native Elementor abilities are reused rather than reimplemented. On a target that actually registers and exposes them this includes the installed runtime's Atomic composition/element editing, global classes and variables, default styles, Components, interactions/resources, dynamic-tag resources, page settings, publishing and other Elementor MCP abilities. Elementor Pro or future Loop/Theme Builder abilities remain target-dependent and are executable only when their callback provenance resolves to the installed Elementor Pro root; the connector does not invent unavailable capabilities.
 
+## Recovery-point storage and migration
+
+Plugin/theme recovery points are stored only outside the public document root. The provider first attempts a private per-site sibling directory and then a per-site directory under the system temporary filesystem; both must be writable, canonical, outside the document root and verified with mode `0700`. If neither location can be secured, recovery creation and use fail closed with a machine-readable `recovery_storage_unavailable` error. There is no recovery fallback in `wp-content`, including hidden directories or web-server deny-file protection.
+
+On first use, valid recovery records from the legacy `wp-content/wpconnector-recovery` location and the former hidden `.wpconnector-recovery` per-site location are migrated. The provider validates the existing record signature and backup fingerprint, copies and independently verifies the bytes externally, persists and reads back a newly signed external-storage marker, and only then removes the webroot copy. Migration failures fail closed; the original copy is not discarded before external verification and metadata persistence.
+
 ## State and extension contract
 
 Mutations support idempotency, locking, `expected_fingerprint`, site-scoped `expected_state_token`, readback and rollback. Other plugins may register semantic actions through `wpconnector_register_actions`; every extension must declare security metadata and use its owner's supported API/storage contract.
@@ -80,7 +86,7 @@ Mutations support idempotency, locking, `expected_fingerprint`, site-scoped `exp
 
 | Site / round | WordPress profile | PHP | Database | Environment | Evidence status |
 | --- | --- | --- | --- | --- | --- |
-| Testsite A `/var/www/wpconn-test-a` | WordPress 7.2 | 8.3.6 | SQLite | Ipsum; WooCommerce 11.4.1, Elementor, ACF and Yoast | PASS for the previously completed functional/API regression round. The 1.22.0 recovery changes still require Muse's new FASE 3 run. |
+| Testsite A `/var/www/wpconn-test-a` | WordPress 7.2 | 8.3.6 | SQLite | Ipsum; WooCommerce 11.4.1, Elementor, ACF and Yoast | PASS for the previously completed functional/API regression round. The 1.22.0 recovery changes still require Muse's round 4 live run. |
 | Testsite B `/var/www/wpconn-test-b` | WordPress 6.8.5 baseline upgraded to 7.2 during the 26 December rounds | 8.3.6 | Exact per-site database pairing not retained in the available test record | Twenty Twenty-Four + Classic Editor; no Gutenberg | PASS for the previously completed functional/API regression round. The 1.22.0 recovery changes still require Muse's new FASE 3 run. |
 | MySQL profile | MySQL was included in the 26 December A/B staging compatibility work; the surviving run record does not map that database to a specific site/version pairing. | 8.3.6 profile | MySQL | A/B staging rounds | PASS as an aggregate exercised database profile; exact site/version pairing remains ONBEWEZEN and must not be inferred. |
 
@@ -102,7 +108,7 @@ The WordPress 6.8.5 to 7.2 row records the upgrade path on testsite B, not proof
 
 | Server | Evidence | Status and claim |
 | --- | --- | --- |
-| Nginx | Both VPS testsites use nginx. The fallback uses a hidden `.wpconnector-recovery` directory; nginx does not read `.htaccess`, so direct HTTP denial depends on the host's dotfile-denial rule. | Designed; new 1.22.0 issue/restore/cleanup and direct-URL denial remain ONBEWEZEN until Muse verifies both testsites. Do not claim universal nginx protection without that check. |
+| Nginx | Recovery bytes are no longer stored under the document root, so no `.htaccess` or nginx dotfile rule is part of the storage security boundary. | External storage is the required design; exact-head live issue/restore/migration and HTTP denial checks remain pending Muse's two-site retest. |
 | Apache | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
 | LiteSpeed | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
 | IIS | No live recovery issue/restore/cleanup result retained. | DESIGNED / NOT TESTED. |
