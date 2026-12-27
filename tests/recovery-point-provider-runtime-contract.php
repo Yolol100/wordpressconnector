@@ -636,7 +636,7 @@ try {
             'backup' => array('path' => $id),
             'fingerprint' => $fingerprint,
             'created_at' => time(),
-            'expires_at' => time() + DAY_IN_SECONDS,
+            'expires_at' => time() + ('expire-after-commit' === $mode ? 2 : DAY_IN_SECONDS),
             'state' => 'issued',
         );
         $legacyRecord['signature'] = $signMethod->invoke($provider, $legacyRecord);
@@ -683,6 +683,31 @@ try {
         sort($sourceAfterCrash);
         $committedMetadata = get_option('wpconnector_recovery_point_' . $id, null);
         $copyStatBefore = stat($externalCopy);
+
+        if ('expire-after-commit' === $mode) {
+            $expiredRecord = get_option('wpconnector_recovery_point_' . $id, null);
+            if (!is_array($expiredRecord) || !isset($expiredRecord['legacy_signature'], $expiredRecord['migration_manifest'])) {
+                throw new RuntimeException('Case B did not retain authenticated typed migration metadata before expiry.');
+            }
+            sleep(3);
+            $expiredIssue = null;
+            $expiredError = null;
+            try {
+                $expiredIssue = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+            } catch (RuntimeException $error) {
+                $expiredError = $error->getMessage();
+            }
+            $expiredCleanupPassed = is_array($expiredIssue) && !empty($expiredIssue['verified'])
+                && !file_exists($source) && !is_link($source)
+                && !file_exists($externalCopy) && !is_link($externalCopy)
+                && null === get_option('wpconnector_recovery_point_' . $id, null)
+                && in_array($expiredIssue['id'], get_option('wpconnector_recovery_point_index', array()), true);
+            echo ($expiredCleanupPassed ? 'PASS' : 'FAIL') . ' crash-recovery-B-expire-cleanup'
+                . ($expiredError ? ': ' . $expiredError : '') . "\n";
+            $GLOBALS['recovery_migration_fault'] = null;
+            $GLOBALS['force_recovery_fallback'] = false;
+            return $expiredCleanupPassed;
+        }
 
         if (in_array($mode, array('tamper-bytes', 'tamper-unknown-link'), true)) {
             if ('tamper-bytes' === $mode) {
@@ -821,7 +846,7 @@ try {
     foreach (array('A', 'B', 'C') as $crashCase) {
         if (!$runCrashRecovery($crashCase)) $crashFailures[] = $crashCase;
     }
-    foreach (array(array('A', 'direct'), array('B', 'direct'), array('B', 'tamper-bytes'), array('C', 'tamper-unknown-link')) as $extraCase) {
+    foreach (array(array('A', 'direct'), array('B', 'direct'), array('B', 'tamper-bytes'), array('C', 'tamper-unknown-link'), array('B', 'expire-after-commit')) as $extraCase) {
         if (!$runCrashRecovery($extraCase[0], $extraCase[1])) $crashFailures[] = $extraCase[0] . '-' . $extraCase[1];
     }
 
