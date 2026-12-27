@@ -800,6 +800,7 @@ try {
             $rejected = in_array($error->getMessage(), array(
                 'recovery_migration_failed: an existing external copy is unsafe or ambiguous.',
                 'recovery_migration_failed: an existing external copy does not match the signed legacy fingerprint.',
+                'A recovery storage entry is not a regular directory.',
             ), true);
             if (!$rejected) throw $error;
         }
