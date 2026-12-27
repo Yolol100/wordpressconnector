@@ -643,7 +643,6 @@ final class RecoveryPointProvider {
 				if ( '' === $expected || ! hash_equals( $expected, $this->directory_fingerprint( $source ) ) ) {
 					throw new RuntimeException( 'recovery_migration_failed: legacy recovery bytes failed fingerprint verification.' );
 				}
-				foreach ( $this->external_backup_roots() as $external_kind => $external_root ) {
 				$external_roots = $this->external_backup_roots();
 				foreach ( $external_roots as $external_kind => $external_root ) {
 					$other_path = $external_root . DIRECTORY_SEPARATOR . $id;
