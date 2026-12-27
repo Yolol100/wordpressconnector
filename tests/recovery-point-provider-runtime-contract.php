@@ -607,7 +607,7 @@ try {
     $assert(!file_exists($unindexedOrphan), 'Unindexed orphan recovery files remained after cleanup.');
 
     $crashFailures = array();
-    $runCrashRecovery = static function (string $case) use (&$provider, $fixture, $externalRoot, $removeTree, $assert, $fingerprintMethod, $signMethod): bool {
+    $runCrashRecovery = static function (string $case, string $mode = 'retry') use (&$provider, $fixture, $externalRoot, $removeTree, $assert, $fingerprintMethod, $signMethod): bool {
         $GLOBALS['recovery_runtime_options'] = array();
         $GLOBALS['recovery_migration_fault'] = null;
         $GLOBALS['force_recovery_fallback'] = true;
@@ -683,6 +683,84 @@ try {
         $committedMetadata = get_option('wpconnector_recovery_point_' . $id, null);
         $copyStatBefore = stat($externalCopy);
 
+        if (in_array($mode, array('tamper-bytes', 'tamper-unknown-link'), true)) {
+            if ('tamper-bytes' === $mode) {
+                if (false === file_put_contents($source . '/first.php', "changed-after-signed-migration\n")) {
+                    throw new RuntimeException('Could not alter the owned B crash-recovery source fixture.');
+                }
+            } else {
+                if (!symlink($fixture . '/outside-owned-fixture', $source . '/unknown-link.php')) {
+                    throw new RuntimeException('Could not add the C crash-recovery unknown symlink.');
+                }
+            }
+            $tamperedSourceBefore = array();
+            foreach (new DirectoryIterator($source) as $entry) {
+                if (!$entry->isDot()) $tamperedSourceBefore[$entry->getFilename()] = $entry->isLink() ? 'link' : hash_file('sha256', $entry->getPathname());
+            }
+            ksort($tamperedSourceBefore);
+            $tamperedSourceBefore = serialize($tamperedSourceBefore);
+            $metadataBefore = serialize(get_option('wpconnector_recovery_point_' . $id, null));
+            $indexBefore = serialize(get_option('wpconnector_recovery_point_index', array()));
+            $externalBefore = hash('sha256', (string) file_get_contents($externalCopy . '/first.php') . (string) file_get_contents($externalCopy . '/second.php'));
+            $copyInodeBefore = fileinode($externalCopy . '/first.php');
+            $rejected = false;
+            try {
+                $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+            } catch (RuntimeException $error) {
+                $rejected = in_array($error->getMessage(), array(
+                    'Recovery migration source contains unknown or changed content.',
+                    'Recovery migration manifest refuses a symbolic link.',
+                ), true);
+                if (!$rejected) throw $error;
+            }
+            $tamperedSourceAfter = array();
+            foreach (new DirectoryIterator($source) as $entry) {
+                if (!$entry->isDot()) $tamperedSourceAfter[$entry->getFilename()] = $entry->isLink() ? 'link' : hash_file('sha256', $entry->getPathname());
+            }
+            ksort($tamperedSourceAfter);
+            $tamperPassed = $rejected && serialize($tamperedSourceAfter) === $tamperedSourceBefore
+                && serialize(get_option('wpconnector_recovery_point_' . $id, null)) === $metadataBefore
+                && serialize(get_option('wpconnector_recovery_point_index', array())) === $indexBefore
+                && hash_equals($externalBefore, hash('sha256', (string) file_get_contents($externalCopy . '/first.php') . (string) file_get_contents($externalCopy . '/second.php')))
+                && $copyInodeBefore === fileinode($externalCopy . '/first.php');
+            echo ($tamperPassed ? 'PASS' : 'FAIL') . ' crash-recovery-' . $case . '-' . $mode . ($rejected ? '' : ': tampered source was accepted') . "\n";
+            $GLOBALS['recovery_migration_fault'] = null;
+            $GLOBALS['force_recovery_fallback'] = false;
+            return $tamperPassed;
+        }
+
+        if ('direct' === $mode) {
+            $directRestore = null;
+            $directError = null;
+            try {
+                $directRestore = $provider->restore(array('id' => $id, 'signature' => $originalSignature, 'action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('rollback_mode' => true));
+            } catch (RuntimeException $error) {
+                $directError = $error->getMessage();
+            }
+            $directReadback = is_array($directRestore) && !empty($directRestore['readback_verified']);
+            $sourceGoneAfterDirect = !file_exists($source) && !is_link($source);
+            $copyStableAfterDirect = is_dir($externalCopy) && hash_equals($fingerprint, $fingerprintMethod->invoke($provider, $externalCopy))
+                && $copyStatBefore['ino'] === stat($externalCopy)['ino'];
+            $laterIssue = null;
+            $laterIssueError = null;
+            if ($directReadback) {
+                try {
+                    $laterIssue = $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+                    $provider->verify($id, $originalSignature, 'plugin.update', 'plugin', 'demo/demo.php');
+                } catch (RuntimeException $error) {
+                    $laterIssueError = $error->getMessage();
+                }
+            }
+            $directPassed = $directReadback && $sourceGoneAfterDirect && $copyStableAfterDirect && is_array($laterIssue)
+                && !empty($laterIssue['verified']) && null === $laterIssueError;
+            echo ($directPassed ? 'PASS' : 'FAIL') . ' crash-recovery-direct-' . $case
+                . ($directError ? ': rollback=' . $directError : '')
+                . ($laterIssueError ? ': later-issue=' . $laterIssueError : '') . "\n";
+            $GLOBALS['recovery_migration_fault'] = null;
+            $GLOBALS['force_recovery_fallback'] = false;
+            return $directPassed;
+        }
+
         if ('A' === $case && !unlink($preferredBlocker)) throw new RuntimeException('Could not restore preferred root after case A crash.');
         $provider = new \Webactueel\WordPressConnector\Adapters\RecoveryPointProvider();
         $retryResult = null;
@@ -741,6 +819,9 @@ try {
     };
     foreach (array('A', 'B', 'C') as $crashCase) {
         if (!$runCrashRecovery($crashCase)) $crashFailures[] = $crashCase;
+    }
+    foreach (array(array('A', 'direct'), array('B', 'direct'), array('B', 'tamper-bytes'), array('C', 'tamper-unknown-link')) as $extraCase) {
+        if (!$runCrashRecovery($extraCase[0], $extraCase[1])) $crashFailures[] = $extraCase[0] . '-' . $extraCase[1];
     }
 
     foreach (array('wrong-bytes', 'symlink') as $unsafeCopyCase) {
