@@ -881,7 +881,8 @@ try {
             $casePassed = $casePassed && $sameMetadata
                 && ($recordAfterRetry['legacy_signature'] ?? null) === $originalSignature
                 && is_array($committedMetadata['migration_manifest'] ?? null)
-                && ($recordAfterRetry['backup']['root_path'] ?? null) === ($committedMetadata['backup']['root_path'] ?? null);
+                && ($recordAfterRetry['backup']['root_path'] ?? null) === ($committedMetadata['backup']['root_path'] ?? null)
+                && $copyStable;
         }
         if ('C' === $case) {
             $casePassed = $casePassed && 1 === count($sourceAfterCrash);
