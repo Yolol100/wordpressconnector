@@ -693,6 +693,7 @@ try {
             $knownOldHeadFailures = array(
                 'recovery_migration_failed: a duplicate external recovery snapshot makes the destination ambiguous.',
                 'recovery_migration_failed: legacy recovery bytes failed fingerprint verification.',
+                'Recovery backup ID exists in more than one external root.',
             );
             if (!in_array($error->getMessage(), $knownOldHeadFailures, true)) throw $error;
             $retryError = $error->getMessage();
