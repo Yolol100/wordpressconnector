@@ -17,19 +17,39 @@ foreach (array(
     'directory_fingerprint',
     'hash_hmac',
     'expires_at',
-    'wpconnector-recovery',
-    'wpconnector_recovery_storage_is_private',
+    '.wpconnector-recovery',
+    'outside-document-root-v1',
+    'legacy_backup_root',
+    'DOCUMENT_ROOT',
+    'WP_CLI',
+    'WPCONNECTOR_RECOVERY_DOCUMENT_ROOT',
+    'site_url( \'/\' )',
+    'sys_get_temp_dir()',
+    'document_root()',
+    'path_is_within',
+    'site_identity',
+    'function_exists( \'home_url\' )',
+    'migrate_legacy_recovery_points',
+    'legacy_backup_roots',
+    'recovery_migration_failed',
+    'recovery_storage_unavailable',
     'chmod( $real, 0700 )',
-    'put_contents( $guard',
-    'put_contents( $web_config',
-    'put_contents( $index',
+    'is_link( $root )',
     'cleanup_expired',
+    'DirectoryIterator',
+    'An unregistered recovery directory could not be removed.',
+    'An expired recovery directory could not be removed.',
+    'Recovery point capacity is full',
     'wpconnector_recovery_point_index',
     'WP_Filesystem_Direct',
-    "'backup' => array( 'path' => \$id )",
+    "'root' => \$backup_root_kind",
+    "'wpconnector-recovery'",
+    "'.wpconnector-recovery'",
     'is_link( $root )',
     'return $path;',
     '$had_target = file_exists( $target_path )',
+    "dirname( \$target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-'",
+    "dirname( \$target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-failed-'",
     'Persisted recovery restore state failed its signature readback.',
 
 ) as $needle) {
@@ -56,6 +76,10 @@ foreach (array('plugin_install','plugin_update','plugin_delete','theme_install',
     }
 }
 $assert(strpos($provider,"wp-admin/includes/file.php") < strpos($provider,"function_exists( 'get_filesystem_method' )"), 'Recovery filesystem API dependency not loaded before readiness.');
+$assert(strpos($provider, 'protected_wp_content_root') === false,
+    'Recovery storage must never fall back into wp-content.');
+$assert(strpos($provider, "'outside-document-root-v1'") !== false && strpos($provider, 'migrate_legacy_recovery_points') !== false,
+    'Recovery storage must migrate legacy points to private external storage.');
 $core_start = strpos($actions, 'public function core_update(');
 $core_end = strpos($actions, "\n\t}", $core_start);
 $core_update = false === $core_start || false === $core_end ? '' : substr($actions, $core_start, $core_end - $core_start);

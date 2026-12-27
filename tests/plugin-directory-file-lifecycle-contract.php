@@ -7,6 +7,8 @@ $base = dirname(__DIR__);
 $root = sys_get_temp_dir() . '/wpconn-private-ops-' . bin2hex(random_bytes(6)) . '/';
 mkdir($root . 'wp-content/themes/fixture/assets', 0700, true);
 mkdir($root . 'wp-admin/includes', 0700, true);
+mkdir($root . 'wp-includes', 0700, true);
+file_put_contents($root . 'index.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/file.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/plugin.php', "<?php\n");
 file_put_contents($root . 'wp-admin/includes/plugin-install.php', "<?php\n");
@@ -21,6 +23,7 @@ mkdir(WP_PLUGIN_DIR . '/sample', 0700, true);
 file_put_contents(WP_PLUGIN_DIR . '/sample/sample.php', "<?php\n// recovery fixture\n");
 $GLOBALS['wpconn_options'] = array();
 function get_theme_root($stylesheet = ''): string { return WP_CONTENT_DIR . '/themes'; }
+function site_url($path = '/'): string { return 'https://plugin-lifecycle-fixture.example.test' . $path; }
 function trailingslashit($path): string { return rtrim((string) $path, "/\\") . DIRECTORY_SEPARATOR; }
 function wp_mkdir_p($path): bool { return is_dir($path) || mkdir($path, 0755, true); }
 function wp_salt($scheme = 'auth'): string { return 'wordpress-connector-recovery-fixture-secret'; }

@@ -372,6 +372,13 @@ durableAssert(($missingStatus['data']['record_state'] ?? null) === 'not_verified
     && ($missingStatus['data']['outcome'] ?? null) === 'unknown'
     && ($missingStatus['data']['rollback_snapshot_recorded'] ?? true) === false,
     'Missing mutation record was misreported as executed or safe.');
+$failedStatus = $runner->run($statusRequest(array('request_id' => 'runner-throws-01')));
+durableAssert(($failedStatus['ok'] ?? false) === true
+    && ($failedStatus['data']['record_state'] ?? null) === 'uncertain'
+    && ($failedStatus['data']['outcome'] ?? null) === 'unknown'
+    && ($failedStatus['data']['safe_to_retry_automatically'] ?? true) === false
+    && ($failedStatus['data']['manual_reconciliation_required'] ?? false) === true,
+    'A failed provider mutation was not reported as an unknown, non-retryable outcome.');
 $legacyStatus = $runner->run($statusRequest(array('request_id' => 'legacy-contract-01')));
 durableAssert(($legacyStatus['data']['record_state'] ?? null) === 'legacy_terminal_unverified'
     && ($legacyStatus['data']['outcome'] ?? null) === 'unknown',
