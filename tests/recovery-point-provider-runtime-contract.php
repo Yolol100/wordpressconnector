@@ -742,6 +742,63 @@ try {
     foreach (array('A', 'B', 'C') as $crashCase) {
         if (!$runCrashRecovery($crashCase)) $crashFailures[] = $crashCase;
     }
+
+    foreach (array('wrong-bytes', 'symlink') as $unsafeCopyCase) {
+        $GLOBALS['recovery_runtime_options'] = array();
+        $GLOBALS['force_recovery_fallback'] = true;
+        $GLOBALS['fallback_temp_root'] = $fixture . '/negative-fallback-' . $unsafeCopyCase;
+        $removeTree($legacyRoot);
+        $removeTree($externalRoot);
+        $fallbackParent = $GLOBALS['fallback_temp_root'];
+        if (!mkdir($legacyRoot, 0700, true) || !mkdir($fallbackParent, 0700, true) || !mkdir($externalRoot, 0700, true)) {
+            throw new RuntimeException('Could not create isolated unsafe-copy rejection roots.');
+        }
+        $id = bin2hex(random_bytes(16));
+        $source = $legacyRoot . DIRECTORY_SEPARATOR . $id;
+        if (!mkdir($source, 0700) || false === file_put_contents($source . '/owned.php', "owned-legacy-bytes\n")) {
+            throw new RuntimeException('Could not create signed unsafe-copy source fixture.');
+        }
+        $record = array(
+            'id' => $id,
+            'provider' => 'wordpress-connector-protected-copy',
+            'action' => 'plugin.update',
+            'type' => 'plugin',
+            'target' => 'demo/demo.php',
+            'backup' => array('path' => $id),
+            'fingerprint' => $fingerprintMethod->invoke($provider, $source),
+            'created_at' => time(),
+            'expires_at' => time() + DAY_IN_SECONDS,
+            'state' => 'issued',
+        );
+        $record['signature'] = $signMethod->invoke($provider, $record);
+        update_option('wpconnector_recovery_point_' . $id, $record, false);
+        update_option('wpconnector_recovery_point_index', array($id), false);
+        $unsafePath = $externalRoot . DIRECTORY_SEPARATOR . $id;
+        if ('symlink' === $unsafeCopyCase) {
+            if (!symlink($source, $unsafePath)) throw new RuntimeException('Could not create unsafe external migration symlink.');
+        } else {
+            if (!mkdir($unsafePath, 0700) || false === file_put_contents($unsafePath . '/owned.php', "tampered-bytes\n")) {
+                throw new RuntimeException('Could not create tampered external migration copy.');
+            }
+        }
+        $optionsBefore = serialize($GLOBALS['recovery_runtime_options']);
+        $rejected = false;
+        try {
+            $provider->issue(array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'demo/demo.php'), array('dry_run' => false));
+        } catch (RuntimeException $error) {
+            $rejected = in_array($error->getMessage(), array(
+                'recovery_migration_failed: an existing external copy is unsafe or ambiguous.',
+                'recovery_migration_failed: an existing external copy does not match the signed legacy fingerprint.',
+            ), true);
+            if (!$rejected) throw $error;
+        }
+        $assert($rejected && is_dir($source) && hash_equals($record['fingerprint'], $fingerprintMethod->invoke($provider, $source))
+            && serialize($GLOBALS['recovery_runtime_options']) === $optionsBefore,
+            'Unsafe second external migration copy was not rejected without changing signed source metadata (' . $unsafeCopyCase . ').');
+        echo 'PASS crash-recovery-negative-' . $unsafeCopyCase . "\n";
+    }
+    $GLOBALS['force_recovery_fallback'] = false;
+    $GLOBALS['fallback_temp_root'] = null;
     $assert(array() === $crashFailures, 'Legacy migration crash-recovery regression cases failed: ' . implode(',', $crashFailures) . '.');
 
     echo "PASS: CLI subdirectory recovery stays outside webroot; legacy restore, consumed-record migration, expired/orphan cleanup and shared legacy ownership preserve file/record/index consistency.\n";
