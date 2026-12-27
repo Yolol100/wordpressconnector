@@ -168,25 +168,54 @@ final class RecoveryPointProvider {
 			|| array_diff( array_keys( $payload ), array( 'id', 'signature', 'action', 'type', 'target' ) ) ) {
 			throw new RuntimeException( 'recovery.restore is available only through a validated Connector rollback.' );
 		}
-		$record = $this->verify(
-			(string) ( $payload['id'] ?? '' ),
-			(string) ( $payload['signature'] ?? '' ),
-			(string) ( $payload['action'] ?? '' ),
-			(string) ( $payload['type'] ?? '' ),
-			(string) ( $payload['target'] ?? '' )
-		);
+		$id        = (string) ( $payload['id'] ?? '' );
+		$signature = (string) ( $payload['signature'] ?? '' );
+		$action    = (string) ( $payload['action'] ?? '' );
+		$type      = (string) ( $payload['type'] ?? '' );
+		$target    = (string) ( $payload['target'] ?? '' );
+		try {
+			$record = $this->verify( $id, $signature, $action, $type, $target );
+		} catch ( RuntimeException $verification_error ) {
+			$legacy_record = get_option( self::OPTION_PREFIX . $id, null );
+			$legacy_backup = is_array( $legacy_record ) ? ( $legacy_record['backup'] ?? null ) : null;
+			$authenticated_legacy = 'Recovery backup ID exists in more than one external root.' === $verification_error->getMessage()
+				&& is_array( $legacy_record )
+				&& is_array( $legacy_backup )
+				&& in_array( $legacy_backup['root'] ?? 'legacy-wp-content', array( 'legacy-wp-content', 'wp-content-protected-v1' ), true )
+				&& $this->record_accepts_signature( $legacy_record, $signature )
+				&& ( $legacy_record['id'] ?? null ) === $id
+				&& ( $legacy_record['action'] ?? null ) === $action
+				&& ( $legacy_record['type'] ?? null ) === $type
+				&& ( $legacy_record['target'] ?? null ) === $this->normalize_target( $type, $target )
+				&& 'issued' === ( $legacy_record['state'] ?? null )
+				&& (int) ( $legacy_record['expires_at'] ?? 0 ) >= time();
+			if ( ! $authenticated_legacy ) {
+				throw $verification_error;
+			}
+			// A signed legacy record plus one verified external copy is an
+			// interrupted migration. Authenticate before resuming it here.
+			$this->cleanup_expired();
+			$this->migrate_legacy_recovery_points();
+			$record = $this->verify( $id, $signature, $action, $type, $target );
+		}
 		if ( in_array( $record['backup']['root'] ?? 'legacy-wp-content', array( 'legacy-wp-content', 'wp-content-protected-v1' ), true ) ) {
 			// Authenticate the original reference above before this authorized
 			// rollback path performs cleanup or any legacy storage migration.
 			$this->cleanup_expired();
 			$this->migrate_legacy_recovery_points();
 			$record = $this->verify(
-				(string) ( $payload['id'] ?? '' ),
-				(string) ( $payload['signature'] ?? '' ),
-				(string) ( $payload['action'] ?? '' ),
-				(string) ( $payload['type'] ?? '' ),
-				(string) ( $payload['target'] ?? '' )
+				$id,
+				$signature,
+				$action,
+				$type,
+				$target
 			);
+		}
+		if ( isset( $record['legacy_record'], $record['legacy_signature'] ) ) {
+			// Finish any authenticated source cleanup before changing the signed
+			// record to restored, so a later issue can safely retry cleanup.
+			$this->migrate_legacy_recovery_points();
+			$record = $this->verify( $id, $signature, $action, $type, $target );
 		}
 		$this->filesystem_ready();
 		$backup_path = $this->backup_path( $record['backup'] );
@@ -310,6 +339,15 @@ final class RecoveryPointProvider {
 				&& is_array( $record['backup'] ?? null ) ) {
 				if ( ! $this->record_accepts_signature( $record, (string) ( $record['signature'] ?? '' ) ) ) {
 					throw new RuntimeException( 'An expired recovery record signature is invalid.' );
+				}
+				if ( isset( $record['legacy_record'], $record['legacy_signature'] ) ) {
+					$saved_record = $record;
+					$this->migrate_legacy_recovery_points();
+					$record = get_option( $name, null );
+					if ( ! is_array( $record ) || $record !== $saved_record
+						|| ! $this->record_accepts_signature( $record, (string) ( $record['signature'] ?? '' ) ) ) {
+						throw new RuntimeException( 'An expired migrated recovery record changed while legacy cleanup resumed.' );
+					}
 				}
 				$backup_path = $this->backup_path( $record['backup'], true );
 				if ( file_exists( $backup_path ) || is_link( $backup_path ) ) {
@@ -1184,10 +1222,18 @@ final class RecoveryPointProvider {
 			|| ! hash_equals( $legacy_signature, $signature ) ) {
 			return false;
 		}
-		foreach ( array( 'id', 'action', 'type', 'target', 'created_at', 'expires_at', 'state', 'fingerprint' ) as $key ) {
+		foreach ( array( 'id', 'action', 'type', 'target', 'created_at', 'expires_at', 'fingerprint' ) as $key ) {
 			if ( ! array_key_exists( $key, $record ) || ! array_key_exists( $key, $legacy_record ) || $record[ $key ] !== $legacy_record[ $key ] ) {
 				return false;
 			}
+		}
+		$legacy_state = $legacy_record['state'] ?? null;
+		$current_state = $record['state'] ?? null;
+		$valid_state_transition = $legacy_state === $current_state
+			|| ( 'issued' === $legacy_state && 'restored' === $current_state
+				&& is_int( $record['restored_at'] ?? null ) && $record['restored_at'] >= (int) $record['created_at'] );
+		if ( ! $valid_state_transition ) {
+			return false;
 		}
 		return is_array( $legacy_record['backup'] ?? null )
 			&& ( $legacy_record['backup']['path'] ?? null ) === ( $record['backup']['path'] ?? null );
