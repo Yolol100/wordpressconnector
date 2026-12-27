@@ -737,7 +737,7 @@ final class RecoveryPointProvider {
 					$this->unindex_recovery_point( $id );
 					continue;
 				}
-				$existing_copies = array();
+				$existing_candidates = array();
 				foreach ( $external_roots as $external_kind => $external_root ) {
 					$existing_path = $external_root . DIRECTORY_SEPARATOR . $id;
 					if ( ! file_exists( $existing_path ) && ! is_link( $existing_path ) ) {
@@ -756,14 +756,28 @@ final class RecoveryPointProvider {
 						|| false === $permissions || 0700 !== ( $permissions & 0777 ) ) {
 						throw new RuntimeException( 'recovery_migration_failed: an existing external root is not the validated private location.' );
 					}
-					if ( ! hash_equals( $expected, $this->directory_fingerprint( $real_copy ) ) ) {
-						throw new RuntimeException( 'recovery_migration_failed: an existing external copy does not match the signed legacy fingerprint.' );
-					}
-					$this->assert_migration_manifest( $real_copy, $manifest, false );
-					$existing_copies[] = array( 'kind' => $external_kind, 'root' => $real_root, 'path' => $real_copy );
+					$existing_candidates[] = array( 'kind' => $external_kind, 'root' => $real_root, 'path' => $real_copy );
 				}
-				if ( count( $existing_copies ) > 1 ) {
+				if ( count( $existing_candidates ) > 1 ) {
 					throw new RuntimeException( 'recovery_migration_failed: multiple existing external copies make migration ambiguous.' );
+				}
+				$existing_copies = array();
+				if ( ! empty( $existing_candidates ) ) {
+					$candidate = $existing_candidates[0];
+					$candidate_manifest = $this->migration_manifest( $candidate['path'] );
+					if ( $candidate_manifest === $manifest
+						&& hash_equals( $expected, $this->directory_fingerprint( $candidate['path'] ) ) ) {
+						$existing_copies[] = $candidate;
+					} else {
+						// A process can stop while copying a verified legacy snapshot.
+						// Discard only a strict subset of the signed source; changed or
+						// unknown entries still fail closed and are never removed.
+						$this->assert_migration_manifest( $candidate['path'], $manifest, true );
+						$this->remove_directory( $candidate['path'], $candidate['root'] );
+						if ( file_exists( $candidate['path'] ) || is_link( $candidate['path'] ) ) {
+							throw new RuntimeException( 'recovery_migration_failed: incomplete external recovery copy could not be safely discarded.' );
+						}
+					}
 				}
 				$created_destination = false;
 				if ( ! empty( $existing_copies ) ) {
