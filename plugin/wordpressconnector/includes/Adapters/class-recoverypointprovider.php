@@ -472,7 +472,7 @@ final class RecoveryPointProvider {
 		if ( ! function_exists( 'site_url' ) ) {
 			throw new RuntimeException( 'WP-CLI recovery requires site_url() to establish the public document root.' );
 		}
-		$site_path = wp_parse_url( site_url( '/' ), PHP_URL_PATH );
+		$site_path = function_exists( 'wp_parse_url' ) ? wp_parse_url( site_url( '/' ), PHP_URL_PATH ) : false;
 		$site_path = is_string( $site_path ) ? trim( rawurldecode( $site_path ), '/' ) : '';
 		if ( '' === $site_path ) {
 			if ( is_file( $wordpress_root . DIRECTORY_SEPARATOR . 'index.php' )
