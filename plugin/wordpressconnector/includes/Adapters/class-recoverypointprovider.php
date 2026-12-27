@@ -392,6 +392,7 @@ final class RecoveryPointProvider {
 	 * Resolve a private recovery directory outside the public document root.
 	 *
 	 * @param string|null $temporary_root_override Optional temporary-root test override.
+	 * @param string|null $root_kind Output typed root ID.
 	 * @return string Protected recovery root.
 	 * @throws RuntimeException If no private external location can be secured.
 	 */
@@ -678,6 +679,7 @@ final class RecoveryPointProvider {
 	 * Resolve and constrain one stored recovery directory without creating storage.
 	 *
 	 * @param array $backup Stored backup reference.
+	 * @param bool $allow_missing Whether an absent snapshot is allowed.
 	 * @return string Resolved backup path.
 	 * @throws RuntimeException If the backup path is invalid or missing.
 	 */
@@ -837,6 +839,7 @@ final class RecoveryPointProvider {
 	 * Remove one verified local recovery directory recursively.
 	 *
 	 * @param string $directory Recovery directory to remove.
+	 * @param string|null $trusted_storage_root Additional verified storage root.
 	 * @throws RuntimeException If storage cannot be inspected safely.
 	 */
 	private function remove_directory( string $directory, ?string $trusted_storage_root = null ): void {
