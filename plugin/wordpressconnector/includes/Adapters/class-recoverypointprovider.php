@@ -251,7 +251,9 @@ final class RecoveryPointProvider {
 				$ids[] = $id;
 			}
 		}
-		$roots = array_merge( array_values( $this->external_backup_roots() ), $this->legacy_backup_roots() );
+		$external_roots = array_values( $this->external_backup_roots() );
+		$legacy_roots = $this->legacy_backup_roots();
+		$roots = array_merge( $external_roots, $legacy_roots );
 		foreach ( $roots as $root ) {
 			if ( ! is_dir( $root ) ) {
 				continue;
@@ -289,9 +291,9 @@ final class RecoveryPointProvider {
 			$name = self::OPTION_PREFIX . $id;
 			$record = get_option( $name, null );
 			if ( ! is_array( $record ) ) {
-				// An indexed ID without a record is an orphan candidate. Remove
-				// both known layouts before allowing its index entry to disappear.
-				foreach ( $roots as $root ) {
+				// Only private per-site roots can prove an unowned directory is
+				// ours to remove; shared legacy roots may belong to another site.
+				foreach ( $external_roots as $root ) {
 					$orphan = $root . DIRECTORY_SEPARATOR . $id;
 					if ( file_exists( $orphan ) || is_link( $orphan ) ) {
 						$this->remove_directory( $orphan );

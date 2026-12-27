@@ -454,7 +454,7 @@ try {
         'Cleanup removed metadata/index for a tampered expired record instead of failing closed.');
 
     $orphanId = bin2hex(random_bytes(16));
-    $orphanDirectory = $legacyRoot . DIRECTORY_SEPARATOR . $orphanId;
+    $orphanDirectory = $externalRoot . DIRECTORY_SEPARATOR . $orphanId;
     if (!mkdir($orphanDirectory, 0700) || !is_dir($orphanDirectory)) {
         throw new RuntimeException('Could not create indexed orphan fixture.');
     }
@@ -465,6 +465,19 @@ try {
     $cleanupMethod->invoke($provider);
     $assert(!file_exists($orphanDirectory), 'Indexed orphan backup files remained after cleanup.');
     $assert(!in_array($orphanId, get_option('wpconnector_recovery_point_index', array()), true), 'Indexed orphan ID remained after cleanup.');
+
+    $unownedLegacyId = bin2hex(random_bytes(16));
+    $unownedLegacyDirectory = $legacyRoot . DIRECTORY_SEPARATOR . $unownedLegacyId;
+    if (!mkdir($unownedLegacyDirectory, 0700) || !is_dir($unownedLegacyDirectory)) {
+        throw new RuntimeException('Could not create unowned shared legacy fixture directory.');
+    }
+    if (false === file_put_contents($unownedLegacyDirectory . '/other-site.php', "other-site-recovery-bytes\n") || !is_file($unownedLegacyDirectory . '/other-site.php')) {
+        throw new RuntimeException('Could not write unowned shared legacy fixture.');
+    }
+    update_option('wpconnector_recovery_point_index', array($unownedLegacyId), false);
+    $cleanupMethod->invoke($provider);
+    $assert(is_dir($unownedLegacyDirectory), 'Cleanup deleted an unowned snapshot from the shared legacy root.');
+    $assert(!in_array($unownedLegacyId, get_option('wpconnector_recovery_point_index', array()), true), 'Unowned shared legacy ID remained in the current-site index.');
 
     $unindexedOrphanId = bin2hex(random_bytes(16));
     $unindexedOrphan = $externalRoot . DIRECTORY_SEPARATOR . $unindexedOrphanId;
@@ -478,7 +491,7 @@ try {
     $cleanupMethod->invoke($provider);
     $assert(!file_exists($unindexedOrphan), 'Unindexed orphan recovery files remained after cleanup.');
 
-    echo "PASS: CLI subdirectory recovery stays outside webroot; new and legacy restore readback; expired and orphaned backup cleanup preserves file/record/index consistency.\n";
+    echo "PASS: CLI subdirectory recovery stays outside webroot; legacy restore, consumed-record migration, expired/orphan cleanup and shared legacy ownership preserve file/record/index consistency.\n";
 } finally {
     $removeTree($fixture);
     if (isset($externalRoot) && is_dir($externalRoot)) $removeTree($externalRoot);
