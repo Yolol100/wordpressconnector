@@ -454,4 +454,3 @@ try {
     if (isset($externalRoot) && is_dir($externalRoot)) $removeTree($externalRoot);
     if (is_dir($contentRoot . '/.wpconnector-recovery')) $removeTree($contentRoot . '/wpconnector-recovery');
 }
-

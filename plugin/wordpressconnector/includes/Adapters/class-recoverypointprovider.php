@@ -122,7 +122,6 @@ final class RecoveryPointProvider {
 	 * Verify the signed recovery point and its still-present backup bytes.
 	 *
 	 * @param string $id Recovery point ID.
-	 * @throws RuntimeException If the recovery point index cannot be updated safely.
 	 * @param string $signature Recovery point signature.
 	 * @param string $action Expected update action.
 	 * @param string $type Expected target type.
