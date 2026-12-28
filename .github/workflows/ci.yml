@@ -353,6 +353,15 @@ jobs:
           WPC_CATALOG_RUNTIME_MODE=verify wp eval-file "$GITHUB_WORKSPACE/tests/wordpress-code-snippets-catalog-runtime.php" --user=admin --path="$root"
           WPC_CATALOG_RUNTIME_MODE=undo wp eval-file "$GITHUB_WORKSPACE/tests/wordpress-code-snippets-catalog-runtime.php" --user=admin --path="$root"
 
+
+      - name: Verify native private catalog and safe reads per action group
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/wordpress"
+          WPCONNECTOR_ALLOW_PRIVILEGED=1 WPCONNECTOR_ALLOW_SENSITIVE=1 \
+            wp eval-file "$GITHUB_WORKSPACE/tests/wordpress-private-management-catalog-runtime.php" --user=admin --path="$root"
+
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
