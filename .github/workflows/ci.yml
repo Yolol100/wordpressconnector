@@ -375,8 +375,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          root="$RUNNER_TEMP/wordpress"
+          # The installed Yoast fixture can override native scheduling/storage.
+          # Prove the real fail-closed gate first, then isolate the positive
+          # native cron integration from optional provider hooks. Only CI.
+          WPC_PRIVATE_WP_ROOT="$root" WPC_PRIVATE_NATIVE_BRIDGE=1 WPC_PRIVATE_CRON_PROVIDER_PROBE=1 \
+            php tests/central-private-management-native-runtime.php
+          wp plugin deactivate wordpress-seo --path="$root"
           npm ci --prefix central-mcp
-          WPC_PRIVATE_WP_ROOT="$RUNNER_TEMP/wordpress" node central-mcp/runtime-native-private-management.mjs
+          WPC_PRIVATE_WP_ROOT="$root" node central-mcp/runtime-native-private-management.mjs
+          wp plugin activate wordpress-seo --path="$root"
 
       - name: Prove previously unavailable native provider and multisite read groups
         if: matrix.wordpress == '7.2' && matrix.storage == 'abilities'

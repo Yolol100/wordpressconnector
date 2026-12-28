@@ -36,6 +36,29 @@ $owner=get_user_by('login','admin');bridge_assert($owner instanceof WP_User,'Mis
 bridge_assert(ReadGrant::origin()===$origin&&is_admin()&&current_user_can('manage_options'),'Actual native HTTPS administrator unavailable');
 $registryProperty=new ReflectionProperty(\Webactueel\WordPressConnector\Admin\OutboundReadAdmin::class,'registry');$registryProperty->setAccessible(true);$registry=$registryProperty->getValue();$runner=$registry->descriptor('connector.actions')['handler'][0];
 bridge_assert(count($registry->catalog())===251,'Actual installed catalog mismatch');
+// Exact same native admin bootstrap as the signed integration, before any
+// enrollment or mutations. In CI prove the installed provider's override
+// is rejected, then run positive integration in the isolated clean fixture.
+if (getenv('WPC_PRIVATE_CRON_PROVIDER_PROBE') === '1') {
+    $hooks=array();
+    foreach(array('pre_schedule_event','schedule_event','pre_unschedule_event','pre_get_scheduled_event','pre_update_option_cron','pre_update_option') as $hook) {
+        if (has_filter($hook)) $hooks[]=$hook;
+    }
+    bridge_assert((bool)$hooks,'Expected provider cron override not observed before isolation');
+    $before=\Webactueel\WordPressConnector\Support\Fingerprint::make(_get_cron_array());
+    try {
+        $registry->execute('cron.schedule',array('hook'=>'webactueel_native_qa_cron','args'=>array('fixture'),'timestamp'=>time()+100),array('dry_run'=>true,'management_execution'=>true));
+        throw new LogicException('Provider override falsely admitted');
+    } catch (RuntimeException $error) {
+        bridge_assert(str_contains($error->getMessage(),'overridden native scheduling or storage'),'Unexpected provider override denial: '.$error->getMessage());
+    }
+    bridge_assert($before===\Webactueel\WordPressConnector\Support\Fingerprint::make(_get_cron_array()),'Provider override denial mutated native cron map');
+    ob_end_clean();
+    echo 'NATIVE_CRON_PROVIDER_OVERRIDE '.json_encode($hooks,JSON_THROW_ON_ERROR).PHP_EOL;
+    echo "PASS: actual provider cron override denied before native mutation\n";
+    exit(0);
+}
+
 // Actual WordPress outbound requests, signed by the native site key, traverse
 // a private pipe. Every other network request fails except exact loopback health.
 add_filter('pre_http_request',static function($pre,array $args,string $url) use($origin) {
@@ -115,6 +138,24 @@ try {
                 bridge_assert(is_array($observed['fields']??null)&&is_string($observed['fingerprint']??null),'Native settings readback unavailable');
                 global $wpdb;$presence=array();foreach(array_keys($observed['fields']) as $field){$presence[$field]=null!==$wpdb->get_var($wpdb->prepare('SELECT option_id FROM %i WHERE option_name = %s',$wpdb->options,$field));}
                 bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')),'presence_sha256'=>hash('sha256',json_encode($presence,JSON_THROW_ON_ERROR)),'posts_per_page'=>(string)get_option('posts_per_page'))));break;
+            case 'effective_option_probe':
+                bridge_assert($booted,'Fixture not initialized');$name='webactueel_native_qa_effective_scalar';$verifier=\Webactueel\WordPressConnector\Support\OptionStorage::class;
+                bridge_assert(null===$verifier::effective_scalar_state($name),'Synthetic effective-option target already exists');
+                bridge_assert(add_option($name,'fixture original','',false),'Synthetic effective-option seed failed');
+                try {
+                    $before=$verifier::effective_scalar_state($name);
+                    bridge_assert($before===array('value'=>'fixture original','effective_autoload'=>false,'raw_token_verified'=>false,'exact_recovery_supported'=>false),'Initial native effective observation wrong');
+                    bridge_assert(update_option($name,'fixture changed',true),'Native value+autoload mutation failed');
+                    $updated=$verifier::effective_scalar_state($name);
+                    bridge_assert($updated===array('value'=>'fixture changed','effective_autoload'=>true,'raw_token_verified'=>false,'exact_recovery_supported'=>false),'Updated native effective observation wrong');
+                    bridge_assert(false===update_option($name,'fixture changed',false)&&$updated===$verifier::effective_scalar_state($name),'Unchanged-value native update must not claim autoload-only mutation');
+                    bridge_assert(update_option($name,'fixture original',false),'Native value+autoload restore failed');
+                    $restored=$verifier::effective_scalar_state($name);bridge_assert($before===$restored,'Native effective restore observation differs');
+                } finally {
+                    bridge_assert(delete_option($name),'Synthetic effective-option cleanup failed');
+                }
+                bridge_assert(null===$verifier::effective_scalar_state($name),'Synthetic effective-option absence not restored');
+                bridge_emit(array('result'=>array('before'=>$before,'updated'=>$updated,'restored'=>$restored,'absent_after_cleanup'=>true)));break;
             case 'cron_state':
                 bridge_assert($booted,'Fixture not initialized');$map=_get_cron_array();$times=array();
                 foreach($map as $time=>$hooks)if(isset($hooks['webactueel_native_qa_cron'][md5(serialize(array('fixture')))]))$times[]=(int)$time;
@@ -122,6 +163,18 @@ try {
             case 'cron_seed':
                 bridge_assert($booted&&!wp_get_scheduled_event('webactueel_native_qa_cron',array('fixture')),'Synthetic cron fixture already exists');
                 $when=time()+3*DAY_IN_SECONDS;bridge_assert(true===wp_schedule_single_event($when,'webactueel_native_qa_cron',array('fixture'),true),'Synthetic cron fixture creation failed');
+                $beforeCron=\Webactueel\WordPressConnector\Support\Fingerprint::make(_get_cron_array());
+                $override=static function($value){return $value;};
+                add_filter('pre_update_option_cron',$override);
+                try {
+                    $registry->execute('cron.schedule',array('hook'=>'webactueel_native_qa_cron','args'=>array('fixture'),'timestamp'=>$when+3600),array('dry_run'=>true,'management_execution'=>true));
+                    throw new LogicException('Overridden native cron storage falsely admitted');
+                } catch(RuntimeException $error) {
+                    bridge_assert(str_contains($error->getMessage(),'overridden native scheduling or storage'),'Unexpected override denial: '.$error->getMessage());
+                } finally {
+                    remove_filter('pre_update_option_cron',$override);
+                }
+                bridge_assert($beforeCron===\Webactueel\WordPressConnector\Support\Fingerprint::make(_get_cron_array()),'Override denial changed native cron state');
                 try{$registry->execute('cron.schedule',array('hook'=>'webactueel_native_qa_cron','args'=>array('fixture'),'timestamp'=>time()+100),array('dry_run'=>true,'management_execution'=>true));throw new LogicException('Near-time cron falsely admitted');}
                 catch(RuntimeException $error){bridge_assert(str_contains($error->getMessage(),'recovery window'),'Unexpected near-time cron denial: '.$error->getMessage());}
                 bridge_emit(array('result'=>$when));break;

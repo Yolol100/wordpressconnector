@@ -16,37 +16,15 @@ $GLOBALS['fixture_autoload_writes'] = 0;
 $GLOBALS['fixture_value_writes'] = 0;
 $GLOBALS['fixture_deletes'] = 0;
 $GLOBALS['fixture_filters'] = array();
-$GLOBALS['fixture_raw_override'] = false;
-$GLOBALS['fixture_raw_error'] = false;
-if (!defined('ARRAY_A')) { define('ARRAY_A','ARRAY_A'); }
+$GLOBALS['fixture_loaded_mismatch'] = false;
+$GLOBALS['fixture_loaded_error'] = false;
+$GLOBALS['fixture_loaded_unstable'] = false;
+$GLOBALS['fixture_external_cache'] = false;
+$GLOBALS['fixture_force_invalid'] = false;
+$GLOBALS['wpdb'] = (object) array('last_error'=>'');
 function has_filter($hook) { return in_array($hook,$GLOBALS['fixture_filters'],true); }
 function is_serialized($value): bool { return is_string($value) && 0 === strpos($value,'a:'); }
-final class ExactOptionReadFixture {
-    public string $options = 'wp_options';
-    public string $last_error = '';
-    public int $prepared = 0;
-    public int $reads = 0;
-    public function prepare($sql,$table,$name): array {
-        if ('SELECT option_value, autoload FROM %i WHERE option_name = %s' !== $sql || $this->options !== $table || 'blogdescription' !== $name) {
-            throw new LogicException('Any non-exact prepared row read is forbidden.');
-        }
-        ++$this->prepared;
-        return array($sql,$table,$name);
-    }
-    public function get_row($prepared,$shape): ?array {
-        if (array('SELECT option_value, autoload FROM %i WHERE option_name = %s','wp_options','blogdescription') !== $prepared || ARRAY_A !== $shape) {
-            throw new LogicException('Unexpected raw option query or response format.');
-        }
-        ++$this->reads;
-        if ($GLOBALS['fixture_raw_error']) { $this->last_error = 'Synthetic read failure'; return null; }
-        $row = $GLOBALS['fixture_row'] ?? null;
-        if ($GLOBALS['fixture_raw_override'] && is_array($row)) {
-            return array('option_value'=>'Raw/native mismatch','autoload'=>$row['autoload']);
-        }
-        return is_array($row) ? array('option_value'=>$row['value'],'autoload'=>$row['autoload']) : null;
-    }
-}
-$GLOBALS['wpdb'] = new ExactOptionReadFixture();
+function wp_using_ext_object_cache(): bool { return $GLOBALS['fixture_external_cache']; }
 function wp_cache_delete($key,$group=''): bool { return true; }
 function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
 function get_option($name, $default = false) {
@@ -57,12 +35,18 @@ if ('modern' === $mode) {
     function wp_autoload_values_to_autoload(): array { return array('yes','on','auto-on','auto'); }
     function wp_determine_option_autoload_value() { throw new LogicException('Verification does not write or determine a new token.'); }
 }
-function wp_load_alloptions($force_cache = false): array {
+function wp_load_alloptions($force_cache = false) {
     ++$GLOBALS['fixture_membership_calls'];
+    if (!$force_cache) { throw new LogicException('Expected forced native membership reload.'); }
+    if ($GLOBALS['fixture_loaded_error']) { $GLOBALS['wpdb']->last_error = 'Synthetic membership read failure'; return array(); }
+    if ($GLOBALS['fixture_force_invalid']) { return null; }
+    if ($GLOBALS['fixture_loaded_mismatch']) { return array('blogdescription'=>'Native membership mismatch'); }
+    if ($GLOBALS['fixture_loaded_unstable'] && 0 === $GLOBALS['fixture_membership_calls'] % 2) { return array(); }
     $tokens = function_exists('wp_autoload_values_to_autoload') ? wp_autoload_values_to_autoload() : array('yes');
     $row = $GLOBALS['fixture_row'] ?? null;
     return is_array($row) && in_array($row['autoload'],$tokens,true) ? array('blogdescription'=>$row['value']) : array();
 }
+
 if ('unavailable' !== $mode) {
     function wp_set_option_autoload($name,$autoload): bool {
         if ('blogdescription' !== $name || !is_bool($autoload)) {
@@ -193,84 +177,66 @@ try {
 }
 
 
-// Approved raw verification helper is strictly read-only; it is not registered
-// as an action and leaves the previously proved managed-write denial intact.
+// Effective native membership is a read-only observation, never raw-token
+// proof or a managed write/restore route. Aliases intentionally collapse.
 $verifier = '\Webactueel\WordPressConnector\Support\OptionStorage';
-$db = $GLOBALS['wpdb'];
 $writeCounts = array($GLOBALS['fixture_autoload_writes'],$GLOBALS['fixture_value_writes'],$GLOBALS['fixture_deletes']);
-$priorReads = $db->reads;
-if ('modern' === $mode) {
-    foreach (array('on','off') as $token) {
-        $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>$token);
-        option_assert(array('value'=>'Test description','autoload'=>$token) === $verifier::explicit_scalar_row('blogdescription'),'Explicit raw token was not observed exactly.');
-    }
-    $GLOBALS['fixture_row'] = null;
-    option_assert(null === $verifier::explicit_scalar_row('blogdescription'),'Verified absence was not preserved.');
-    foreach (array('yes','no','auto','auto-on','auto-off') as $token) {
-        $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>$token);
-        try {
-            $verifier::explicit_scalar_row('blogdescription');
-            throw new LogicException('Heuristic/legacy token was falsely verified as reproducible.');
-        } catch (RuntimeException $error) {
-            option_assert(false !== strpos($error->getMessage(),'explicit reproducible autoload token'),'Unexpected raw token failure.');
-        }
-    }
-    $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'on');
-    $GLOBALS['fixture_raw_override'] = true;
-    try {
-        $verifier::explicit_scalar_row('blogdescription');
-        throw new LogicException('Native/raw mismatch was falsely admitted.');
-    } catch (RuntimeException $error) {
-        option_assert(false !== strpos($error->getMessage(),'bounded nonserialized scalar'),'Unexpected mismatch failure.');
-    }
-    $GLOBALS['fixture_raw_override'] = false;
-    foreach (array('a:0:{}',str_repeat('x',8193)) as $invalid) {
-        $GLOBALS['fixture_row'] = array('value'=>$invalid,'autoload'=>'on');
-        try {
-            $verifier::explicit_scalar_row('blogdescription');
-            throw new LogicException('Nonreproducible raw value was falsely admitted.');
-        } catch (RuntimeException $error) {
-            option_assert(false !== strpos($error->getMessage(),'bounded nonserialized scalar'),'Unexpected invalid scalar failure.');
-        }
-    }
-    $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'on');
-    $GLOBALS['fixture_raw_error'] = true;
-    try {
-        $verifier::explicit_scalar_row('blogdescription');
-        throw new LogicException('Failed raw read falsely admitted as verified absence.');
-    } catch (RuntimeException $error) {
-        option_assert(false !== strpos($error->getMessage(),'Exact option row could not be observed'),'Unexpected raw read failure.');
-    }
-    $GLOBALS['fixture_raw_error'] = false;
-    $db->last_error = '';
-    $beforeFilter = $db->reads;
-    $GLOBALS['fixture_filters'] = array('pre_option_blogdescription');
-    try {
-        $verifier::explicit_scalar_row('blogdescription');
-        throw new LogicException('Filtered native read falsely admitted.');
-    } catch (RuntimeException $error) {
-        option_assert(false !== strpos($error->getMessage(),'active option filters'),'Unexpected filtered read failure.');
-    }
-    $GLOBALS['fixture_filters'] = array();
-    option_assert($beforeFilter === $db->reads,'Filtered target reached raw SQL.');
-    option_assert($db->reads - $priorReads === 12 && $db->prepared === $db->reads,'Unexpected number of prepared exact-one-row reads.');
-} else {
-    try {
-        $verifier::explicit_scalar_row('blogdescription');
-        throw new LogicException('Unsupported native autoload API falsely admitted.');
-    } catch (RuntimeException $error) {
-        option_assert(false !== strpos($error->getMessage(),'native explicit autoload API'),'Unexpected unavailable native API failure.');
-    }
-    option_assert($priorReads === $db->reads,'Unsupported native API reached raw SQL.');
+$expected = static function(bool $loaded): array {
+    return array('value'=>'Test description','effective_autoload'=>$loaded,'raw_token_verified'=>false,'exact_recovery_supported'=>false);
+};
+$tokens = 'modern' === $mode ? array('on'=>true,'yes'=>true,'auto'=>true,'auto-on'=>true,'off'=>false,'no'=>false,'auto-off'=>false,'unknown-token'=>false) : array('yes'=>true,'no'=>false,'unknown-token'=>false);
+foreach ($tokens as $token=>$loaded) {
+    $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>$token);
+    option_assert($expected($loaded) === $verifier::effective_scalar_state('blogdescription'),'Effective membership or raw-unverified marker wrong.');
 }
-$beforeProtected = $db->reads;
+$GLOBALS['fixture_row'] = null;
+option_assert(null === $verifier::effective_scalar_state('blogdescription'),'Stable absence was not preserved.');
+$denied = static function(string $message) use ($verifier): void {
+    try {
+        $verifier::effective_scalar_state('blogdescription');
+        throw new LogicException('Uncertain effective observation was falsely admitted.');
+    } catch (RuntimeException $error) {
+        option_assert(false !== strpos($error->getMessage(),$message),'Unexpected effective observation failure: '.$error->getMessage());
+    }
+};
+$GLOBALS['fixture_loaded_mismatch'] = true;
+$denied('disagrees with existence');
+$GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'modern' === $mode ? 'on' : 'yes');
+$denied('matching bounded scalar values');
+$GLOBALS['fixture_loaded_mismatch'] = false;
+$GLOBALS['fixture_loaded_unstable'] = true;
+$denied('changed during verification');
+$GLOBALS['fixture_loaded_unstable'] = false;
+$GLOBALS['fixture_loaded_error'] = true;
+$denied('membership could not be observed');
+$GLOBALS['fixture_loaded_error'] = false;
+$GLOBALS['wpdb']->last_error = '';
+$GLOBALS['fixture_force_invalid'] = true;
+$denied('membership could not be observed');
+$GLOBALS['fixture_force_invalid'] = false;
+foreach (array('a:0:{}',str_repeat('x',8193)) as $invalid) {
+    $GLOBALS['fixture_row'] = array('value'=>$invalid,'autoload'=>'modern' === $mode ? 'on' : 'yes');
+    $denied('matching bounded scalar values');
+}
+$GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'modern' === $mode ? 'on' : 'yes');
+$beforeFilter = $GLOBALS['fixture_membership_calls'];
+$GLOBALS['fixture_filters'] = array('pre_option_blogdescription');
+$denied('active option filters');
+$GLOBALS['fixture_filters'] = array('wp_autoload_values_to_autoload');
+$denied('transformed option');
+$GLOBALS['fixture_filters'] = array();
+$GLOBALS['fixture_external_cache'] = true;
+$denied('without external cache');
+$GLOBALS['fixture_external_cache'] = false;
+option_assert($beforeFilter === $GLOBALS['fixture_membership_calls'],'Filtered or externally cached target reached membership reload.');
 try {
-    $verifier::explicit_scalar_row('active_plugins');
+    $verifier::effective_scalar_state('active_plugins');
     throw new LogicException('Protected system key falsely admitted.');
 } catch (RuntimeException $error) {
     option_assert(false !== strpos($error->getMessage(),'System-owned option'),'Unexpected protected-key failure.');
 }
-option_assert($beforeProtected === $db->reads && $writeCounts === array($GLOBALS['fixture_autoload_writes'],$GLOBALS['fixture_value_writes'],$GLOBALS['fixture_deletes']),'Verifier wrote state or queried protected storage.');
-echo "PASS: {$mode} exact prepared raw autoload verifier; no writes, no protected key queries, no new route\n";
-
+option_assert($beforeFilter === $GLOBALS['fixture_membership_calls'] &&
+    $writeCounts === array($GLOBALS['fixture_autoload_writes'],$GLOBALS['fixture_value_writes'],$GLOBALS['fixture_deletes']),
+    'Verifier wrote state or observed protected storage.');
+echo "PASS: {$mode} native effective autoload membership/value verifier; raw token/recovery unproven, zero writes, no new route\n";
 echo "PASS: {$mode} option autoload limitation and explicit managed preflight/apply/rollback denial; no provider calls on denied path\n";

@@ -187,6 +187,15 @@ try {
  assert.equal(await command({cmd:'role_cleanup'}),true);
  console.log('PASS actual signed unassigned custom role create/update/delete with whole-role-map restore; administrator and assigned role denied');
  console.log('NATIVE_MANAGED_ROLE '+JSON.stringify({create:roleCreated,update:roleUpdated,delete:roleDeleted}));
+ const effectiveOption=await command({cmd:'effective_option_probe'});
+ assert.deepEqual(effectiveOption.before,effectiveOption.restored);
+ assert.equal(effectiveOption.before.effective_autoload,false);
+ assert.equal(effectiveOption.updated.effective_autoload,true);
+ assert.equal(effectiveOption.updated.raw_token_verified,false);
+ assert.equal(effectiveOption.updated.exact_recovery_supported,false);
+ assert.equal(effectiveOption.absent_after_cleanup,true);
+ console.log('PASS actual native effective option value+autoload observation, update/readback/restore and unchanged-value ambiguity; raw recovery not claimed');
+ console.log('NATIVE_EFFECTIVE_OPTION '+JSON.stringify(effectiveOption));
  const firstCron=await command({cmd:'cron_seed'}),hook='webactueel_native_qa_cron',args=['fixture'];
  const cronScheduled=await semanticCycle('settings','cron.schedule',{hook,args,timestamp:firstCron+3600},'native-cron-schedule-001','cron_state',s=>assert.deepEqual(s.times,[firstCron,firstCron+3600]));
  const cronDeleted=await semanticCycle('settings','cron.delete',{hook,args},'native-cron-delete-001','cron_state',s=>assert.deepEqual(s.times,[]));

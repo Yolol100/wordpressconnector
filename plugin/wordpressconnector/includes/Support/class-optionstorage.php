@@ -49,41 +49,61 @@ final class OptionStorage {
 		return array( 'value' => (string) maybe_serialize( $value ) );
 	}
 
+
 	/**
-	 * Observe one native row for exact recovery verification only.
+	 * Observe one scalar and effective native alloptions membership.
 	 *
-	 * Effective autoload membership cannot distinguish legacy and heuristic
-	 * tokens. This helper is not a connector action and performs no writes.
+	 * This verifier never establishes a raw autoload token or an exact
+	 * recovery contract. Aliases, heuristics and unknown raw states remain
+	 * unproven for recovery; this method is not a connector action.
 	 * @param string $name Exact policy-allowed option key.
-	 * @return array|null Exact reproducible scalar row or verified absence.
-	 * @throws RuntimeException When native storage cannot be verified.
+	 * @return array|null Effective observation or stable verified absence.
+	 * @throws RuntimeException When native observation cannot be verified.
 	 */
-	public static function explicit_scalar_row( string $name ): ?array {
+	public static function effective_scalar_state( string $name ): ?array {
 		Policy::assertOptionKeyAllowed( $name );
-		if ( ! function_exists( 'wp_determine_option_autoload_value' ) || ! function_exists( 'wp_set_option_autoload' ) ) {
-			throw new RuntimeException( 'Exact option verification requires the native explicit autoload API.' );
+		if ( ! function_exists( 'wp_load_alloptions' ) || ! function_exists( 'has_filter' ) ||
+			! function_exists( 'wp_using_ext_object_cache' ) || wp_using_ext_object_cache() ) {
+			throw new RuntimeException( 'Effective option verification requires native observable storage without external cache.' );
 		}
-		foreach ( array( 'pre_update_option', 'pre_update_option_' . $name, 'sanitize_option_' . $name ) as $hook ) {
+		foreach ( array( 'pre_update_option', 'pre_update_option_' . $name, 'sanitize_option_' . $name, 'wp_autoload_values_to_autoload' ) as $hook ) {
 			if ( has_filter( $hook ) ) {
-				throw new RuntimeException( 'Exact option verification cannot use a transformed option.' );
+				throw new RuntimeException( 'Effective option verification cannot use a transformed option.' );
 			}
 		}
-		$observed = self::read( $name );
-		global $wpdb;
-		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value, autoload FROM %i WHERE option_name = %s', $wpdb->options, $name ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Exact single-row recovery verification of the raw autoload token needs an uncached prepared read; the public Options API only exposes effective membership.
-		if ( ! empty( $wpdb->last_error ) ) {
-			throw new RuntimeException( 'Exact option row could not be observed.' );
+		$before = self::effective_observation( $name );
+		$after  = self::effective_observation( $name );
+		if ( $before !== $after ) {
+			throw new RuntimeException( 'Effective option observation changed during verification.' );
 		}
-		if ( null === $row && null === $observed ) {
+		return $after;
+	}
+
+	/**
+	 * Read one option, then check freshly loaded native membership.
+	 * @param string $name Policy-allowed key.
+	 * @return array|null Effective observation only, never raw recovery proof.
+	 * @throws RuntimeException When the observed states disagree.
+	 */
+	private static function effective_observation( string $name ): ?array {
+		$observed = self::read( $name );
+		$loaded   = wp_load_alloptions( true );
+		global $wpdb;
+		if ( ! is_array( $loaded ) || ! empty( $wpdb->last_error ) ) {
+			throw new RuntimeException( 'Effective option membership could not be observed.' );
+		}
+		$member = array_key_exists( $name, $loaded );
+		if ( null === $observed ) {
+			if ( $member ) {
+				throw new RuntimeException( 'Effective option membership disagrees with existence.' );
+			}
 			return null;
 		}
-		if ( ! is_array( $row ) || ! is_array( $observed ) ||
-			! is_string( $row['option_value'] ?? null ) || $observed['value'] !== $row['option_value'] ||
-			is_serialized( $row['option_value'] ) || strlen( $row['option_value'] ) > 8192 ||
-			! in_array( $row['autoload'] ?? null, array( 'on', 'off' ), true ) ) {
-			throw new RuntimeException( 'Exact option verification requires a bounded nonserialized scalar and explicit reproducible autoload token.' );
+		if ( ! is_string( $observed['value'] ?? null ) || is_serialized( $observed['value'] ) ||
+			strlen( $observed['value'] ) > 8192 || ( $member && $observed['value'] !== $loaded[ $name ] ) ) {
+			throw new RuntimeException( 'Effective option verification requires matching bounded scalar values.' );
 		}
-		return array( 'value' => $row['option_value'], 'autoload' => $row['autoload'] );
+		return array( 'value' => $observed['value'], 'effective_autoload' => $member, 'raw_token_verified' => false, 'exact_recovery_supported' => false );
 	}
 
 }
