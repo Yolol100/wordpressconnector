@@ -123,7 +123,7 @@ try {
                 bridge_assert($booted&&!wp_get_scheduled_event('webactueel_native_qa_cron',array('fixture')),'Synthetic cron fixture already exists');
                 $when=time()+3*DAY_IN_SECONDS;bridge_assert(true===wp_schedule_single_event($when,'webactueel_native_qa_cron',array('fixture'),true),'Synthetic cron fixture creation failed');
                 try{$registry->execute('cron.schedule',array('hook'=>'webactueel_native_qa_cron','args'=>array('fixture'),'timestamp'=>time()+100),array('dry_run'=>true,'management_execution'=>true));throw new LogicException('Near-time cron falsely admitted');}
-                catch(RuntimeException $error){bridge_assert(str_contains($error->getMessage(),'recovery window'),'Unexpected near-time cron denial');}
+                catch(RuntimeException $error){bridge_assert(str_contains($error->getMessage(),'recovery window'),'Unexpected near-time cron denial: '.$error->getMessage());}
                 bridge_emit(array('result'=>$when));break;
             case 'cron_cleanup':
                 bridge_assert($booted&&1===wp_clear_scheduled_hook('webactueel_native_qa_cron',array('fixture'),true),'Synthetic cron fixture cleanup failed');bridge_emit(array('result'=>true));break;
