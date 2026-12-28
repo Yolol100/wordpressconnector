@@ -244,7 +244,7 @@ function createServer() {
   }
 
   if(managementExecutionWriteReady(bindings)){
-    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields'],['woocommerce','shop.coupon','woocommerce_coupon'],['themes','theme_mod.remove','theme_mod_remove']]){
+    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields'],['woocommerce','shop.coupon','woocommerce_coupon'],['themes','theme_mod.remove','theme_mod_remove'],['files','filesystem.create_text','file_create'],['files','filesystem.write_text','file_write'],['files','filesystem.delete_text','file_delete']]){
       server.registerTool('wordpress_management_'+suffix+'_rollback',{
         description:`Restore a single verified ${action} from this exact site within 24 hours, only after explicit user approval of that exact source job. The native restore checks that current state equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.`,
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},

@@ -197,6 +197,9 @@ final class FilesystemAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function write_text( array $payload, array $context ): array {
+		if ( empty( $context['management_file_internal'] ) && ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) ) {
+			return $this->managed_text( 'filesystem.write_text', $payload, $context );
+		}
 		if ( empty( $context['dry_run'] ) && ! Policy::flag( 'WPCONNECTOR_ALLOW_FILESYSTEM_WRITES' ) ) {
 			throw new RuntimeException( 'Filesystem writes are disabled. Enable the dedicated filesystem-writes gate first.' );
 		}
@@ -325,6 +328,9 @@ final class FilesystemAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function create_text( array $payload, array $context ): array {
+		if ( empty( $context['management_file_internal'] ) && ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) ) {
+			return $this->managed_text( 'filesystem.create_text', $payload, $context );
+		}
 		$this->assert_lifecycle_permission( $payload, $context );
 		$relative = FilesystemPolicy::assertLifecycleText( (string) ( $payload['path'] ?? '' ) );
 		if ( ! isset( $payload['content'] ) || ! is_string( $payload['content'] ) ) {
@@ -523,6 +529,9 @@ final class FilesystemAdapter {
 	 * @throws \RuntimeException If the operation cannot be completed safely.
 	 */
 	public function delete_text( array $payload, array $context ): array {
+		if ( empty( $context['management_file_internal'] ) && ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) ) {
+			return $this->managed_text( 'filesystem.delete_text', $payload, $context );
+		}
 		$this->assert_lifecycle_permission( $payload, $context );
 		$relative = FilesystemPolicy::assertLifecycleText( (string) ( $payload['path'] ?? '' ) );
 		$absolute = $this->resolve_existing( $relative, false );
@@ -575,6 +584,155 @@ final class FilesystemAdapter {
 			),
 		);
 		return $result;
+	}
+
+	/**
+	 * Native exact-state contract for non-executable, connector-managed text assets.
+	 * Existing broad private REST actions remain unchanged. The central route
+	 * admits only text assets with reproducible mode and owner/group.
+	 *
+	 * @param string $action Exact registered semantic action.
+	 * @param array  $payload Request or stored recovery payload.
+	 * @param array  $context Authenticated execution context.
+	 * @return array Preview or verified result.
+	 * @throws RuntimeException When a reversible managed target is unavailable.
+	 */
+	private function managed_text( string $action, array $payload, array $context ): array {
+		$relative = FilesystemPolicy::assertLifecycleText( (string) ( $payload['path'] ?? '' ) );
+		$mode     = defined( 'FS_CHMOD_FILE' ) ? FS_CHMOD_FILE : 0644;
+		if ( ! in_array( strtolower( pathinfo( $relative, PATHINFO_EXTENSION ) ), array( 'txt', 'md' ), true ) ||
+			! function_exists( 'posix_geteuid' ) || ! function_exists( 'posix_getegid' ) ||
+			! is_int( $mode ) || $mode < 0 || $mode > 0777 ) {
+			throw new RuntimeException( 'Central file recovery requires a bounded inert text asset with reproducible POSIX metadata.' );
+		}
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_file_restore'] ?? null;
+		if ( ! $restoring && array_key_exists( '_file_restore', $payload ) ) {
+			throw new RuntimeException( 'File recovery payload is reserved for stored-source rollback.' );
+		}
+		unset( $payload['_file_restore'] );
+		$this->assert_lifecycle_permission( $payload, $context );
+		if ( ! Policy::flag( 'WPCONNECTOR_ALLOW_FILESYSTEM_WRITES' ) ) {
+			throw new RuntimeException( 'Managed file recovery requires the filesystem-writes gate.' );
+		}
+		$this->filesystem();
+		$uid    = posix_geteuid();
+		$gid    = posix_getegid();
+		$parent = $this->resolve_existing( dirname( $relative ), true );
+		$info   = new \SplFileInfo( $parent );
+		// Avoid claiming exact ownership recovery across writable/shared or
+		// setgid parents where another principal may replace the target.
+		if ( ! is_dir( $parent ) || $info->getOwner() !== $uid ||
+			( $info->getPerms() & 02022 ) !== 0 ) {
+			throw new RuntimeException( 'Managed file parent ownership or permissions are not reproducible.' );
+		}
+		$absolute = $parent . DIRECTORY_SEPARATOR . basename( $relative );
+		$snapshot = $this->managed_text_state( $relative, $absolute, $mode, $uid, $gid );
+		$before   = $snapshot['state'];
+		$current  = Fingerprint::make( $before );
+		if ( ! empty( $context['management_file_readback'] ) && ! empty( $context['dry_run'] ) ) {
+			return array( '_current_fingerprint' => $current );
+		}
+		$create = 'filesystem.create_text' === $action;
+		$delete = 'filesystem.delete_text' === $action;
+		if ( $create === $before['exists'] ) {
+			throw new RuntimeException( 'Managed file mutation requires exact presence or absence.' );
+		}
+		if ( ! $create && ( ! is_string( $payload['expected_sha256'] ?? null ) || ! hash_equals( $before['sha256'], $payload['expected_sha256'] ) ) ) {
+			throw new RuntimeException( 'Managed file mutation requires the exact current content SHA-256.' );
+		}
+		if ( ! $delete ) {
+			$content = $payload['content'] ?? null;
+			if ( ! is_string( $content ) || strlen( $content ) > self::MAX_TEXT_BYTES || ! $this->is_utf8( $content ) ) {
+				throw new RuntimeException( 'Managed file replacement requires bounded UTF-8 bytes.' );
+			}
+			$this->assert_no_embedded_secrets( $content );
+		}
+		$after = array( 'path' => $relative, 'exists' => ! $delete );
+		if ( ! $delete ) {
+			$after += array( 'sha256' => hash( 'sha256', $content ), 'mode' => $mode, 'uid' => $uid, 'gid' => $gid );
+		}
+		$projected = Fingerprint::make( $after );
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) ||
+				! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+				! hash_equals( $restore['expected_current_fingerprint'], $current ) ||
+				! hash_equals( $restore['expected_restored_fingerprint'], $projected ) ) {
+				throw new RuntimeException( 'Stored-source file recovery state changed.' );
+			}
+		} elseif ( empty( $context['dry_run'] ) &&
+			( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $context['expected_prewrite_fingerprint'], $current ) ) ) {
+			throw new RuntimeException( 'Managed file pre-write state changed.' );
+		}
+		$inverse         = $create ? 'filesystem.delete_text' : ( $delete ? 'filesystem.create_text' : 'filesystem.write_text' );
+		$payload_restore = array( 'path' => $relative, 'acknowledge_active_content' => false );
+		if ( ! $create ) {
+			$payload_restore['content'] = $snapshot['content'];
+		}
+		if ( ! $delete ) {
+			$payload_restore['expected_sha256'] = $after['sha256'];
+		}
+		$payload_restore['_file_restore'] = array( 'expected_current_fingerprint' => $projected, 'expected_restored_fingerprint' => $current );
+		$rollback        = array( 'action' => $inverse, 'payload' => $payload_restore );
+		$result          = array( 'before' => $before, 'after' => $after, '_current_fingerprint' => $current, '_rollback' => $rollback );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		// Stable metadata and checksum are verified again by the existing
+		// narrow native file action. Its permission/path guards remain active.
+		$native_context = array_merge( $context, array( 'management_file_internal' => true ) );
+		if ( $create ) {
+			$this->create_text( $payload, $native_context );
+		} elseif ( $delete ) {
+			$this->delete_text( $payload, $native_context );
+		} else {
+			$this->write_text( $payload, $native_context );
+		}
+		$observed = $this->managed_text_state( $relative, $absolute, $mode, $uid, $gid );
+		if ( ! hash_equals( $projected, Fingerprint::make( $observed['state'] ) ) ) {
+			throw new RuntimeException( 'Managed file write readback did not match projected content and metadata; reconcile before retry.' );
+		}
+		return $result + array( 'readback_verified' => true, 'restored' => $restoring );
+	}
+
+	/**
+	 * Observe presence, content digest and recreatable POSIX metadata.
+	 * Do not claim original inode or timestamps on deletion/recreation.
+	 *
+	 * @param string $relative Validated relative path.
+	 * @param string $absolute Validated local file path.
+	 * @param int    $mode Required native file permissions.
+	 * @param int    $uid Required owner.
+	 * @param int    $gid Required group.
+	 * @return array Native state and private rollback bytes.
+	 * @throws RuntimeException When the file is not safely reproducible.
+	 */
+	private function managed_text_state( string $relative, string $absolute, int $mode, int $uid, int $gid ): array {
+		clearstatcache( true, $absolute );
+		$state = array( 'path' => $relative, 'exists' => false );
+		if ( is_link( $absolute ) ) {
+			throw new RuntimeException( 'Managed text recovery rejects symlink targets.' );
+		}
+		if ( ! file_exists( $absolute ) ) {
+			return array( 'state' => $state, 'content' => null );
+		}
+		if ( ! is_file( $absolute ) || $this->resolve_existing( $relative, false ) !== $absolute ) {
+			throw new RuntimeException( 'Managed file target is not a canonical regular file.' );
+		}
+		$handle = new \SplFileObject( $absolute, 'rb' );
+		$stat    = $handle->fstat();
+		$content = $this->read_bounded_local_text( $absolute );
+		if ( ! is_array( $stat ) || 1 !== $stat['nlink'] || ( $stat['mode'] & 07777 ) !== $mode ||
+			$stat['uid'] !== $uid || $stat['gid'] !== $gid || ! is_string( $content ) ||
+			strlen( $content ) > self::MAX_TEXT_BYTES || ! $this->is_utf8( $content ) ||
+			! LocalFileIdentity::matches( $absolute, $stat ) ) {
+			throw new RuntimeException( 'Managed text recovery requires single-link, reproducible bounded native file state.' );
+		}
+		$this->assert_no_embedded_secrets( $content );
+		$state['exists'] = true;
+		$state += array( 'sha256' => hash( 'sha256', $content ), 'mode' => $mode, 'uid' => $uid, 'gid' => $gid );
+		return array( 'state' => $state, 'content' => $content );
 	}
 
 	/**

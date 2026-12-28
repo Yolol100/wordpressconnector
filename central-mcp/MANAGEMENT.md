@@ -839,3 +839,7 @@ the candidate code. Shared Worker activation still requires separate owner
 authorization and version-pinned rollback, because the existing additional
 site is a production website. The new wake remains off by default, and cannot
 signal the additional site even when the shared compatibility flag is enabled.
+
+### Bounded central text assets
+
+The signed files domain supports one `filesystem.create_text`, `filesystem.write_text`, or `filesystem.delete_text` for a policy-allowed non-executable `.txt` or `.md` asset in an existing plugin/theme directory. It requires a local direct filesystem, the existing filesystem gate and WordPress editor capability, exact SHA-256 for replace/delete, and a fresh presence/byte/mode/owner/group fingerprint. Only a single-link regular file with the native reproducible POSIX owner/group/mode and a non-shared parent is admitted. No PHP, active HTML/JS/CSS, sensitive path, package manifest, symlink, hardlink, or arbitrary path primitive. Preview persists no change. Central apply saves the before-image before mutation; recovery uses the signed opaque source-job-ID-only rollback tool for the source action, a guarded inverse, and independent presence/byte/mode/owner/group readback. Inode and timestamps are not promised across recreation. Changed/unknown state is never blindly retried.

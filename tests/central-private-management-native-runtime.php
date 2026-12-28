@@ -69,7 +69,7 @@ try {
             case 'bind':
                 $binding=$cmd['binding'];bridge_assert(Client::remember_binding($localRead,$binding,$siteKey,$serverKey),'Actual native binding persistence failed');
                 bridge_assert(Client::start($localRead,$binding,$siteKey,$serverKey),'Actual signed native connection start failed');
-                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','theme_mod.remove','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
+                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','theme_mod.remove','filesystem.create_text','filesystem.write_text','filesystem.delete_text','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
                 wp_set_current_user(0);bridge_assert(!Grant::approve($registry,$selected),'Anonymous native grant incorrectly accepted');wp_set_current_user((int)$owner->ID);
                 bridge_assert(!Grant::catalog($registry)['settings.restore']['eligible']&&!in_array('settings.restore',Grant::bulk_selection($registry)['actions'],true)&&!Grant::approve($registry,array('settings.restore')),'Rollback-only settings.restore cannot be selected as standalone grant');
                 bridge_assert(null===Grant::authorization($registry,'plugin.update')&&Grant::approve($registry,$selected),'Actual exact native owner grant failed');
@@ -88,6 +88,16 @@ try {
                 bridge_assert(array_key_exists('custom_logo',get_theme_mods()),'Native fixture custom_logo before-state missing');
                 bridge_assert(class_exists('ZipArchive')&&wp_mkdir_p($path),'Unable to create disposable plugin target');
                 file_put_contents($path.'/fixture.php',"<?php\n/*\nPlugin Name: Private Chain Fixture\nVersion: 1.0.0\n*/\n");file_put_contents($path.'/proof.txt',"original fixture bytes\n");
+                foreach(array(
+                    array('filesystem.create_text',array('path'=>$slug.'/bad.txt','content'=>'x')),
+                    array('filesystem.create_text',array('path'=>'wp-content/plugins/'.$slug.'/bad.php','content'=>'x')),
+                    array('filesystem.write_text',array('path'=>'wp-content/plugins/'.$slug.'/proof.txt','content'=>'no','expected_sha256'=>str_repeat('0',64))),
+                    array('filesystem.delete_text',array('path'=>'wp-content/plugins/'.$slug.'/proof.txt','expected_sha256'=>hash_file('sha256',$path.'/proof.txt'),'_file_restore'=>array())),
+                )as$negative){
+                    try{$registry->execute($negative[0],$negative[1],array('dry_run'=>true,'management_execution'=>true));throw new LogicException('Unsafe managed file preview was allowed');}
+                    catch(RuntimeException $error){bridge_assert(strlen($error->getMessage())>0,'Missing managed failure');}
+                }
+                bridge_assert(hash_file('sha256',$path.'/proof.txt')===hash('sha256',"original fixture bytes\n")&&!file_exists($path.'/bad.php'),'Unsafe preview changed fixture');
                 $archive=new ZipArchive();bridge_assert($archive->open($zip,ZipArchive::CREATE|ZipArchive::EXCL)===true,'Unable to create isolated update package');
                 $archive->addFromString($file,"<?php\n/*\nPlugin Name: Private Chain Fixture\nVersion: 2.0.0\n*/\n");$archive->addFromString($slug.'/proof.txt',"updated fixture bytes\n");$archive->close();
                 add_filter('pre_site_transient_update_plugins',static function()use($file,$slug,$package){return (object)array('response'=>array($file=>(object)array('plugin'=>$file,'slug'=>$slug,'new_version'=>'2.0.0','package'=>$package,'url'=>'https://native-ci-fixture.invalid/')),'last_checked'=>time(),'checked'=>array($file=>'1.0.0'));});
@@ -105,6 +115,16 @@ try {
                 bridge_assert(is_array($observed['fields']??null)&&is_string($observed['fingerprint']??null),'Native settings readback unavailable');
                 global $wpdb;$presence=array();foreach(array_keys($observed['fields']) as $field){$presence[$field]=null!==$wpdb->get_var($wpdb->prepare('SELECT option_id FROM %i WHERE option_name = %s',$wpdb->options,$field));}
                 bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')),'presence_sha256'=>hash('sha256',json_encode($presence,JSON_THROW_ON_ERROR)),'posts_per_page'=>(string)get_option('posts_per_page'))));break;
+            case 'file_state':
+                bridge_assert($booted,'Fixture not initialized');$candidate=$path.'/managed.txt';clearstatcache(true,$candidate);
+                $f=is_file($candidate)?stat($candidate):null;
+                bridge_emit(array('result'=>is_array($f)?array('exists'=>true,'sha256'=>hash_file('sha256',$candidate),'mode'=>$f['mode']&07777,'uid'=>$f['uid'],'gid'=>$f['gid']):array('exists'=>false)));break;
+            case 'file_seed':
+                bridge_assert($booted&&!file_exists($path.'/managed.txt'),'Disposable file fixture already exists');
+                file_put_contents($path.'/managed.txt',"native fixture original\n");chmod($path.'/managed.txt',defined('FS_CHMOD_FILE')?FS_CHMOD_FILE:0644);bridge_emit(array('result'=>true));break;
+            case 'file_cleanup':
+                bridge_assert($booted&&is_file($path.'/managed.txt'),'Disposable file fixture missing');
+                unlink($path.'/managed.txt');bridge_emit(array('result'=>true));break;
             case 'theme_state':
                 bridge_assert($booted,'Fixture not initialized');$mods=get_theme_mods();
                 $current=array('theme'=>get_stylesheet(),'present'=>is_array($mods)&&array_key_exists('custom_logo',$mods),'value'=>$mods['custom_logo']??null);
@@ -116,7 +136,7 @@ try {
     }
 } finally {
     // Only the test plugin and authored ZIP; the isolated DB is discarded by CI.
-    if (is_dir($path)&&basename($path)===$slug) { foreach(array('fixture.php','proof.txt')as$n) if(is_file($path.'/'.$n))unlink($path.'/'.$n);@rmdir($path); }
+    if (is_dir($path)&&basename($path)===$slug) { foreach(array('fixture.php','proof.txt','managed.txt')as$n) if(is_file($path.'/'.$n))unlink($path.'/'.$n);@rmdir($path); }
     if(is_file($zip))unlink($zip);
     if(ob_get_level()>0)ob_end_clean();
 }
