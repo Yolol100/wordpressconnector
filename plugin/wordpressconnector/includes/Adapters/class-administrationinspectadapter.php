@@ -12,6 +12,9 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Support\Fingerprint;
+use Webactueel\WordPressConnector\Support\OptionStorage;
+
+require_once __DIR__ . '/../Support/class-optionstorage.php';
 
 /**
  * Contract 21/26 inspection endpoints; writes require separate recovery contracts.
@@ -217,11 +220,10 @@ final class AdministrationInspectAdapter {
 	 *
 	 * @param string $key Already allowlisted native option name.
 	 * @return bool
+	 * @throws RuntimeException When a native option read is not verifiable.
 	 */
 	private function setting_exists( string $key ): bool {
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- exact read-only existence proof.
-		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT option_id FROM %i WHERE option_name = %s', $wpdb->options, $key ) );
+		return null !== OptionStorage::read( $key );
 	}
 
 	/**

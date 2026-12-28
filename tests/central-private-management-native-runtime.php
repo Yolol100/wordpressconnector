@@ -81,7 +81,7 @@ try {
                     $registry->execute('settings.update',array('fields'=>array('WPLANG'=>'en_US')),array('dry_run'=>true,'management_execution'=>true));
                     throw new LogicException('Absent persisted setting was allowed');
                 } catch (RuntimeException $error) {
-                    bridge_assert(str_contains($error->getMessage(),'existing persisted row'),'Unexpected absent-field failure');
+                    bridge_assert(str_contains($error->getMessage(),'existing persisted row')||str_contains($error->getMessage(),'active option filters'),'Unexpected absent-field failure');
                 }
                 global $wpdb;bridge_assert(null===$wpdb->get_var($wpdb->prepare('SELECT option_id FROM %i WHERE option_name = %s',$wpdb->options,'WPLANG')),'Absent setting mutated during preview');
                 set_theme_mod('custom_logo',0);
