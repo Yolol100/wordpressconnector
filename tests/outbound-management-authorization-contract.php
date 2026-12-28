@@ -219,6 +219,7 @@ namespace {
 	$registry->register( 'connector.actions', static function () use ( $registry ) { return array( 'actions' => $registry->catalog() ); } );
 	$registry->register( 'plugin.list', static function () { return array( 'plugins' => array( array( 'file' => 'fixture/fixture.php', 'name' => 'Fixture plugin', 'version' => '1.0', 'active' => true, 'update_available' => null, 'available_version' => null, 'private' => 'not projected' ) ) ); } );
 	$registry->register( 'post.update', static function () { throw new RuntimeException( 'Must never execute' ); }, array( 'mutation' => true ) );
+	$registry->register( 'settings.restore', static function () { throw new RuntimeException( 'Must never execute generic restore' ); }, array( 'mutation' => true ) );
 	$runner = new Runner( $registry );
 	$GLOBALS['owner'] = 0;
 	$GLOBALS['admin'] = false;
@@ -232,7 +233,9 @@ namespace {
 	ManagementRead::tick( $registry, $runner );
 	check_grant( array( 'connector.actions' ) === $GLOBALS['fixture_calls'] && 0 === get_current_user_id(), 'Signed catalog reaches existing Runner contract under owner; cron identity restored' );
 	$receipt = end( $GLOBALS['fixture_messages'] );
-	check_grant( 'result' === $receipt['kind'] && 3 === count( $receipt['data']['items'] ), 'Actual registry catalog projected' );
+	check_grant( 'result' === $receipt['kind'] && 4 === count( $receipt['data']['items'] ), 'Actual registry catalog projected' );
+	$catalog = array_column( $receipt['data']['items'], null, 'name' );
+	check_grant( false === $catalog['settings.restore']['transport_supported'] && false === $catalog['settings.restore']['approved'], 'Stored-source settings.restore stays catalogued, not generic-transport supported or approved' );
 	$GLOBALS['fixture_action'] = 'plugin.list';
 	ManagementRead::tick( $registry, $runner );
 	$receipt = end( $GLOBALS['fixture_messages'] );

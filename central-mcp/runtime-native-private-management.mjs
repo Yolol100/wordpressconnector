@@ -52,7 +52,8 @@ try {
  const next=async()=>{let timer;try{const q=await Promise.race([reader.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Native bridge timeout')),60000);})]);if(q.done)throw Error('Native bridge terminated: '+errors.replace(/[A-Za-z0-9_-]{40,}/g,'[redacted]'));try{return JSON.parse(q.value);}catch{throw Error('Native fixture emitted non-protocol output: '+errors.replace(/[A-Za-z0-9_-]{40,}/g,'[redacted]'));}}finally{clearTimeout(timer);}};
  const write=p=>php.stdin.write(JSON.stringify(p)+'\n');
  const send=async wire=>{assert.ok(wire.url.startsWith(OUTBOUND_AUDIENCE+'/wordpress/outbound/'));const req=new Request(wire.url,{method:'POST',headers:wire.headers,body:wire.body});const r=wire.url.includes('/management-read/')?await handleManagementReadHttp(req,env):await handleOutboundReadHttp(req,env);return {status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()};};
- const command=async(call,{tamper=false}={})=>{write(call);while(true){const p=await next();if(p.wire){const wire=p.wire;lastWire=wire;let sent=wire;if(tamper&&wire.url.endsWith('/poll')){const body=JSON.parse(wire.body);body.epoch='0'.repeat(64);sent={...wire,body:JSON.stringify(body)};tamper=false;const result=await send(sent);assert.equal(result.status,403);write(result);continue;}const result=await send(sent);if(wire.url.endsWith('/result'))replay=wire;write(result);continue;}if(Object.hasOwn(p,'result'))return p.result;throw Error('Unexpected native bridge packet');}};
+ const wireStatuses=[];
+ const command=async(call,{tamper=false}={})=>{write(call);while(true){const p=await next();if(p.wire){const wire=p.wire;lastWire=wire;let sent=wire;if(tamper&&wire.url.endsWith('/poll')){const body=JSON.parse(wire.body);body.epoch='0'.repeat(64);sent={...wire,body:JSON.stringify(body)};tamper=false;const result=await send(sent);assert.equal(result.status,403);wireStatuses.push(['tamper-poll',result.status]);write(result);continue;}const result=await send(sent);wireStatuses.push([wire.url.split('/').pop(),result.status]);if(wire.url.endsWith('/result'))replay=wire;write(result);continue;}if(Object.hasOwn(p,'result'))return p.result;throw Error('Unexpected native bridge packet');}};
  const ready=await next();assert.equal(ready.ready,true);assert.equal(ready.catalog,251);assert.match(ready.site_public,/^[A-Za-z0-9_-]{43}$/);
  // The test deployment operator pins only this synthetic origin/site key.
  await db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind('a'.repeat(32),STAGING.tenant,origin,ready.site_public).run();
@@ -67,12 +68,20 @@ try {
  const beforeGrant=await central.managementGrantPreview(token,origin);assert.equal(beforeGrant.binding_id,local.binding);assert.equal(beforeGrant.local.epoch,local.epoch);assert.deepEqual(beforeGrant.local.actions,local.active);assert.equal(beforeGrant.write_granted,false);
  console.log('PASS actual native key, owner, signed registration, read-only binding and owner-grant epoch in isolated central D1');
  const tick=async opts=>{await pause(1100);return command({cmd:'tick'},opts);};
+ wireStatuses.length=0;
  const inventory=await managementReadTool(env,actor,origin,'connector.actions');
  await assert.rejects(managementReadTool(env,{...actor,subject:'999999999'},origin,'connector.actions'));
  assert.deepEqual(await tick({tamper:true}),initial); // bad epoch/signature does not lease the job
  assert.deepEqual(await tick(),initial);
+ const jobState=await db.prepare('SELECT state FROM outbound_management_read_jobs WHERE id=?').bind(inventory.job_id).first();
+ console.log('Native catalog settlement '+JSON.stringify({statuses:wireStatuses,state:jobState?.state??null}));
+ assert.ok(wireStatuses.some(([kind,status])=>kind==='tamper-poll'&&status===403));
+ assert.ok(wireStatuses.some(([kind,status])=>kind==='poll'&&status===200));
+ assert.ok(wireStatuses.some(([kind,status])=>kind==='result'&&status===204));
+ assert.equal(jobState?.state,'ready');
  const discovered=await managementReadTool(env,actor,origin,'connector.actions',inventory.job_id);
  assert.equal(discovered.executed,true);assert.equal(discovered.result.items.length,251);assert.equal(new Set(discovered.result.items.map(a=>a.name)).size,251);
+ const storedRestore=discovered.result.items.find(a=>a.name==='settings.restore');assert.equal(storedRestore.transport_supported,false);assert.equal(storedRestore.approved,false);
  const groups=new Set(discovered.result.items.map(a=>a.name.split('.')[0]));assert.equal(groups.size,40);
  console.log('PASS actual signed native central catalog discovery 251/40; wrong actor and altered epoch denied');
  const scoped=(domain,ops,mode)=>({...actor,scopes:['sites:read',...managementScopesForOperations(domain,ops,mode)]});

@@ -502,7 +502,7 @@ final class OutboundManagementRead {
 					'sensitive'           => $descriptor['sensitive'],
 					'system_update'       => $descriptor['system_update'],
 					'capability'          => $descriptor['capability'],
-					'transport_supported' => ! in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ),
+					'transport_supported' => ! in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved', 'settings.restore' ), true ),
 					'approved'            => isset( $active[ $name ] ),
 				);
 			}

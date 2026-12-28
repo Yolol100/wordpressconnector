@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {STAGING} from '../staging-config.mjs';
 import {OUTBOUND_AUDIENCE} from '../src/outbound-read-protocol.mjs';
-import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp} from '../src/outbound-management-read.mjs';
+import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp,validManagementReadResult} from '../src/outbound-management-read.mjs';
 import {MANAGEMENT_WRITE_SCOPE,MANAGEMENT_WRITE_ACTION,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from '../src/outbound-management-write.mjs';
 import {managementExecutionTool,managementRollbackTool} from '../src/outbound-management-execution.mjs';
 import {managementScopesForOperations} from '../src/management-execution-policy.mjs';
@@ -17,6 +17,13 @@ const baseActor={verified:true,tenantId:STAGING.tenant,subject,scopes:['sites:re
 const actor={...baseActor,scopes:['sites:read',MANAGEMENT_READ_SCOPE]};
 const epoch='b'.repeat(64),epoch2='c'.repeat(64);
 const stamp=()=>Math.floor(Date.now()/1000);
+
+test('catalog projection keeps stored-source settings.restore registered but never generic-transport approved',()=>{
+ const row={name:'settings.restore',mutation:true,privileged:true,sensitive:true,system_update:false,capability:'manage_options',transport_supported:false,approved:false};
+ assert.equal(validManagementReadResult('connector.actions',{items:[row]}),true);
+ assert.equal(validManagementReadResult('connector.actions',{items:[{...row,transport_supported:true}]}),false);
+ assert.equal(validManagementReadResult('connector.actions',{items:[{...row,approved:true}]}),false);
+});
 
 test('existing signed connection: separate inventory grant, native action selection, encrypted one-use receipt, isolation and retirement',async t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
