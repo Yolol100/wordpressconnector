@@ -821,7 +821,7 @@ durableAssert(ManagementGrant::revoke(), 'Synthetic safe grants could not be rev
 echo "PASS: exact synthetic native menu location, logo and comment grants; durable state, stale rejection and independently verified automatic restore\n";
 
 $restricted_calls = 0;
-foreach (array('user.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
+foreach (array('option.update','user.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
     if (!isset($registry->catalog()[$blocked])) {
         $registry->register($blocked, static function () use (&$restricted_calls): array {
             ++$restricted_calls;
@@ -833,13 +833,13 @@ foreach (array('user.update','network_option.update','plugin.activate','theme.sw
         'Central uncertified user, network or lifecycle mutation not denied at the recovery boundary: '.json_encode($r));
 }
 durableAssert(0 === $restricted_calls,'Uncertified central mutation entered its provider.');
-echo "PASS: uncertified user, network settings and plugin/theme lifecycle denied before provider\n";
+echo "PASS: uncertified option, user, network settings and plugin/theme lifecycle denied before provider\n";
 
-foreach (array('option.update','role.update') as $bounded) {
+foreach (array('role.update') as $bounded) {
     $result = $core_run(array('action'=>$bounded,'payload'=>array(),'expected_fingerprint'=>str_repeat('b',64)));
-    durableAssert(false === ($result['ok'] ?? true), 'Managed bounded option/role accepted missing native identity: '.json_encode($result));
+    durableAssert(false === ($result['ok'] ?? true), 'Managed bounded role accepted missing native identity: '.json_encode($result));
 }
-echo "PASS: bounded option and role still reject missing native identity and unverified recovery
+echo "PASS: bounded role still rejects missing native identity and unverified recovery
 ";
 require __DIR__ . '/fixtures/management-menu-rename-fixture.php';
 require __DIR__ . '/fixtures/management-lifecycle-denial-fixture.php';

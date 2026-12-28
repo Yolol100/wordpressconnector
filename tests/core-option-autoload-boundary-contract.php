@@ -15,7 +15,6 @@ $GLOBALS['fixture_membership_calls'] = 0;
 $GLOBALS['fixture_autoload_writes'] = 0;
 $GLOBALS['fixture_value_writes'] = 0;
 $GLOBALS['fixture_deletes'] = 0;
-function current_user_can($cap): bool { return 'manage_options' === $cap; }
 function wp_cache_delete($key,$group=''): bool { return true; }
 function maybe_serialize($value) { return is_array($value) ? serialize($value) : (string)$value; }
 function get_option($name, $default = false) {
@@ -125,7 +124,7 @@ $absent = option_observed();
 $GLOBALS['fixture_row'] = array('value'=>null,'autoload'=>'no');
 option_assert($absent === option_observed(),'Legacy value/default model did not demonstrate presence ambiguity.');
 
-// Production managed adapter without an exact native row API explicitly fails closed at the boundary before
+// Production managed adapter explicitly fails closed at the boundary before
 // reading any value or calling any provider, including dry-run and signed undo.
 $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'modern' === $mode ? 'auto-on' : 'yes');
 $before = $GLOBALS['fixture_row'];
@@ -141,7 +140,7 @@ foreach (array(
         $adapter->optionUpdate($payload,$context);
         throw new LogicException('Managed option update was falsely admitted.');
     } catch (RuntimeException $error) {
-        option_assert(in_array($error->getMessage(),array('Exact managed option recovery requires the native explicit autoload API.','Unsupported managed option fields or unsolicited restore payload.'),true),
+        option_assert('Managed option update cannot verify exact stored autoload recovery.' === $error->getMessage(),
             'Unexpected managed option failure: '.$error->getMessage());
     }
 }

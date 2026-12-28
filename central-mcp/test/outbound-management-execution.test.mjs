@@ -56,13 +56,13 @@ test('all 251 catalog actions are exact mapped leaves, dedicated leaves or contr
   assert.deepEqual(leaves.filter(row=>!managementDomainForAction(row.action)).map(row=>row.action).sort(),dedicatedActions.slice().sort());
   const mapped=leaves.filter(row=>managementDomainForAction(row.action));
   assert.equal(mapped.length,241);
-  assert.deepEqual(mapped.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort(),
-    mapped.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort());
   assert.deepEqual(mapped.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
     mapped.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
   const catalogSensitive=mapped.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort();
   const centralSensitive=mapped.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort();
-  assert.deepEqual(catalogSensitive,centralSensitive);
+  const centralOwnerRoleBlueprints=['role.create','role.delete','role.update'];
+  assert.deepEqual([...new Set([...catalogSensitive,...centralOwnerRoleBlueprints])].sort(),centralSensitive);
+  for(const action of centralOwnerRoleBlueprints) assert.equal(isSensitiveManagementAction(action),true,action);
 
   assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
   assert.equal(managementDomainForAction('meta.update').key,'content');

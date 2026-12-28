@@ -587,7 +587,7 @@ trait SystemAdapterActions {
 			throw new RuntimeException( 'Managed role storage, default role or holder lookup is not verifiable.' );
 		}
 		$stored = OptionStorage::read( $roles->role_key );
-		if ( ! is_array( $stored ) || $stored['value'] !== maybe_serialize( $roles->roles ) ) {
+		if ( ! is_array( $stored ) || maybe_serialize( $roles->roles ) !== $stored['value'] ) {
 			throw new RuntimeException( 'Runtime role map differs from persisted storage.' );
 		}
 		$holders = get_users( array( 'role' => $name, 'number' => 1, 'fields' => 'ID', 'count_total' => false ) );

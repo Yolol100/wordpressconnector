@@ -69,7 +69,7 @@ try {
             case 'bind':
                 $binding=$cmd['binding'];bridge_assert(Client::remember_binding($localRead,$binding,$siteKey,$serverKey),'Actual native binding persistence failed');
                 bridge_assert(Client::start($localRead,$binding,$siteKey,$serverKey),'Actual signed native connection start failed');
-                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','theme_mod.remove','filesystem.create_text','filesystem.write_text','filesystem.delete_text','option.update','option.delete','role.create','role.update','role.delete','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
+                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','theme_mod.remove','filesystem.create_text','filesystem.write_text','filesystem.delete_text','role.create','role.update','role.delete','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
                 wp_set_current_user(0);bridge_assert(!Grant::approve($registry,$selected),'Anonymous native grant incorrectly accepted');wp_set_current_user((int)$owner->ID);
                 bridge_assert(!Grant::catalog($registry)['settings.restore']['eligible']&&!in_array('settings.restore',Grant::bulk_selection($registry)['actions'],true)&&!Grant::approve($registry,array('settings.restore')),'Rollback-only settings.restore cannot be selected as standalone grant');
                 bridge_assert(null===Grant::authorization($registry,'plugin.update')&&Grant::approve($registry,$selected),'Actual exact native owner grant failed');
@@ -115,19 +115,6 @@ try {
                 bridge_assert(is_array($observed['fields']??null)&&is_string($observed['fingerprint']??null),'Native settings readback unavailable');
                 global $wpdb;$presence=array();foreach(array_keys($observed['fields']) as $field){$presence[$field]=null!==$wpdb->get_var($wpdb->prepare('SELECT option_id FROM %i WHERE option_name = %s',$wpdb->options,$field));}
                 bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')),'presence_sha256'=>hash('sha256',json_encode($presence,JSON_THROW_ON_ERROR)),'posts_per_page'=>(string)get_option('posts_per_page'))));break;
-            case 'option_state':
-                bridge_assert($booted,'Fixture not initialized');global $wpdb;
-                $row=$wpdb->get_row($wpdb->prepare('SELECT option_value,autoload FROM %i WHERE option_name=%s',$wpdb->options,'webactueel_native_qa_scalar'),ARRAY_A);
-                bridge_emit(array('result'=>is_array($row)?array('present'=>true,'sha256'=>hash('sha256',$row['option_value']),'autoload'=>$row['autoload']):array('present'=>false)));break;
-            case 'option_seed':
-                bridge_assert($booted&&add_option('webactueel_native_qa_scalar','scalar original','',true),'Disposable option fixture already exists');
-                add_option('webactueel_native_qa_auto','heuristic','',null);
-                try{$registry->execute('option.update',array('name'=>'webactueel_native_qa_auto','value'=>'no'),array('dry_run'=>true,'management_execution'=>true));throw new LogicException('Heuristic autoload option falsely admitted');}
-                catch(RuntimeException $error){bridge_assert(str_contains($error->getMessage(),'explicit reproducible autoload token'),'Unexpected heuristic option denial');}
-                delete_option('webactueel_native_qa_auto');
-                bridge_emit(array('result'=>true));break;
-            case 'option_cleanup':
-                bridge_assert($booted&&delete_option('webactueel_native_qa_scalar'),'Disposable option fixture missing');bridge_emit(array('result'=>true));break;
             case 'role_state':
                 bridge_assert($booted,'Fixture not initialized');$map=wp_roles()->roles;$entry=$map['webactueel_native_qa_role']??null;
                 bridge_emit(array('result'=>array('entry'=>$entry,'map_sha256'=>\Webactueel\WordPressConnector\Support\Fingerprint::make($map),'administrator_present'=>isset($map['administrator']))));break;

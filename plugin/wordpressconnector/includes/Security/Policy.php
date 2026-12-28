@@ -49,8 +49,6 @@ final class Policy {
 		'filesystem.create_text'         => 'filesystem.delete_text',
 		'filesystem.write_text'          => 'filesystem.write_text',
 		'filesystem.delete_text'         => 'filesystem.create_text',
-		'option.update'                  => 'option.update',
-		'option.delete'                  => 'option.update',
 		'role.create'                    => 'role.delete',
 		'role.update'                    => 'role.update',
 		'role.delete'                    => 'role.create',
