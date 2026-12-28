@@ -20,7 +20,7 @@ $GLOBALS['fixture_raw_override'] = false;
 $GLOBALS['fixture_raw_error'] = false;
 if (!defined('ARRAY_A')) { define('ARRAY_A','ARRAY_A'); }
 function has_filter($hook) { return in_array($hook,$GLOBALS['fixture_filters'],true); }
-function is_serialized($value): bool { return is_string($value) && str_starts_with($value,'a:'); }
+function is_serialized($value): bool { return is_string($value) && 0 === strpos($value,'a:'); }
 final class ExactOptionReadFixture {
     public string $options = 'wp_options';
     public string $last_error = '';
@@ -212,7 +212,7 @@ if ('modern' === $mode) {
             $verifier::explicit_scalar_row('blogdescription');
             throw new LogicException('Heuristic/legacy token was falsely verified as reproducible.');
         } catch (RuntimeException $error) {
-            option_assert(str_contains($error->getMessage(),'explicit reproducible autoload token'),'Unexpected raw token failure.');
+            option_assert(false !== strpos($error->getMessage(),'explicit reproducible autoload token'),'Unexpected raw token failure.');
         }
     }
     $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'on');
@@ -221,7 +221,7 @@ if ('modern' === $mode) {
         $verifier::explicit_scalar_row('blogdescription');
         throw new LogicException('Native/raw mismatch was falsely admitted.');
     } catch (RuntimeException $error) {
-        option_assert(str_contains($error->getMessage(),'bounded nonserialized scalar'),'Unexpected mismatch failure.');
+        option_assert(false !== strpos($error->getMessage(),'bounded nonserialized scalar'),'Unexpected mismatch failure.');
     }
     $GLOBALS['fixture_raw_override'] = false;
     foreach (array('a:0:{}',str_repeat('x',8193)) as $invalid) {
@@ -230,7 +230,7 @@ if ('modern' === $mode) {
             $verifier::explicit_scalar_row('blogdescription');
             throw new LogicException('Nonreproducible raw value was falsely admitted.');
         } catch (RuntimeException $error) {
-            option_assert(str_contains($error->getMessage(),'bounded nonserialized scalar'),'Unexpected invalid scalar failure.');
+            option_assert(false !== strpos($error->getMessage(),'bounded nonserialized scalar'),'Unexpected invalid scalar failure.');
         }
     }
     $GLOBALS['fixture_row'] = array('value'=>'Test description','autoload'=>'on');
@@ -239,7 +239,7 @@ if ('modern' === $mode) {
         $verifier::explicit_scalar_row('blogdescription');
         throw new LogicException('Failed raw read falsely admitted as verified absence.');
     } catch (RuntimeException $error) {
-        option_assert(str_contains($error->getMessage(),'Exact option row could not be observed'),'Unexpected raw read failure.');
+        option_assert(false !== strpos($error->getMessage(),'Exact option row could not be observed'),'Unexpected raw read failure.');
     }
     $GLOBALS['fixture_raw_error'] = false;
     $db->last_error = '';
@@ -249,7 +249,7 @@ if ('modern' === $mode) {
         $verifier::explicit_scalar_row('blogdescription');
         throw new LogicException('Filtered native read falsely admitted.');
     } catch (RuntimeException $error) {
-        option_assert(str_contains($error->getMessage(),'active option filters'),'Unexpected filtered read failure.');
+        option_assert(false !== strpos($error->getMessage(),'active option filters'),'Unexpected filtered read failure.');
     }
     $GLOBALS['fixture_filters'] = array();
     option_assert($beforeFilter === $db->reads,'Filtered target reached raw SQL.');
@@ -259,7 +259,7 @@ if ('modern' === $mode) {
         $verifier::explicit_scalar_row('blogdescription');
         throw new LogicException('Unsupported native autoload API falsely admitted.');
     } catch (RuntimeException $error) {
-        option_assert(str_contains($error->getMessage(),'native explicit autoload API'),'Unexpected unavailable native API failure.');
+        option_assert(false !== strpos($error->getMessage(),'native explicit autoload API'),'Unexpected unavailable native API failure.');
     }
     option_assert($priorReads === $db->reads,'Unsupported native API reached raw SQL.');
 }
@@ -268,7 +268,7 @@ try {
     $verifier::explicit_scalar_row('active_plugins');
     throw new LogicException('Protected system key falsely admitted.');
 } catch (RuntimeException $error) {
-    option_assert(str_contains($error->getMessage(),'System-owned option'),'Unexpected protected-key failure.');
+    option_assert(false !== strpos($error->getMessage(),'System-owned option'),'Unexpected protected-key failure.');
 }
 option_assert($beforeProtected === $db->reads && $writeCounts === array($GLOBALS['fixture_autoload_writes'],$GLOBALS['fixture_value_writes'],$GLOBALS['fixture_deletes']),'Verifier wrote state or queried protected storage.');
 echo "PASS: {$mode} exact prepared raw autoload verifier; no writes, no protected key queries, no new route\n";
