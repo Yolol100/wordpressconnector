@@ -31,7 +31,7 @@ require_once __DIR__ . '/trait-runnermethods.php';
 final class Runner {
 
 	/** Existing actions with adapter-provided, independently checked recovery. */
-	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update' );
+	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update' );
 	use RunnerMethods {
 		read_batch_compat as public readBatch;
 		mutation_status as mutationStatus;
@@ -599,7 +599,7 @@ final class Runner {
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
 						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|term(?=\.assign|\.delete)|menu(?=\.location_set|\.update|\.delete|\.item_upsert|\.item_delete)|widget(?=\.update|\.instance)|post(?=\.revisions_prune)|comment(?=\.update)|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|settings(?=\.update)|shop(?=\.order_update|\.coupon)|woocommerce(?=\.product\.(update|create|delete))|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update|\.global_styles\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update', 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'settings.update', 'shop.order_update', 'shop.coupon', 'term.delete', 'post.revisions_prune', 'core.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'settings.update', 'shop.order_update', 'shop.coupon', 'term.delete', 'post.revisions_prune', 'core.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                                    = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -607,7 +607,7 @@ final class Runner {
 						$native_restore_hash                      = $native_restore_candidate && is_array( $probe['_rollback']['payload'] ?? null )
 							? $this->native_restore_fingerprint( $action, $probe['_rollback']['payload'] ) : null;
 						$native_restore_invalid                   = $native_restore_candidate && (
-							( $probe['_rollback']['action'] ?? null ) !== $action ||
+							( $probe['_rollback']['action'] ?? null ) !== ( 'theme_mod.remove' === $action ? 'theme_mod.update' : $action ) ||
 							null === $native_restore_hash || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! hash_equals( $probe['_current_fingerprint'], $native_restore_hash ) ||
 							null === $this->native_restore_fingerprint( $action, $probe['_rollback']['payload'], false )
@@ -1107,7 +1107,7 @@ final class Runner {
 				$event['result'] = $execution_started ? 'unknown' : 'blocked_before_execution';
 				if ( in_array( $action, self::NATIVE_RESTORE_CANDIDATES, true ) && $execution_started ) {
 					$event['recovery'] = 1 === count( $compensation ) && true === ( $compensation[0]['ok'] ?? null ) &&
-						( $compensation[0]['action'] ?? null ) === $action && $this->management_health() ? 'restored' : 'unknown';
+						( $compensation[0]['action'] ?? null ) === ( 'theme_mod.remove' === $action ? 'theme_mod.update' : $action ) && $this->management_health() ? 'restored' : 'unknown';
 					if ( 'menu.update' === $action && ! $compensation && isset( $restore_action, $restore_payload ) &&
 						'WordPress menu rename failed; original term state independently verified.' === $error->getMessage() ) {
 						$event['recovery'] = $this->verify_management_restore_readback(
@@ -1406,6 +1406,7 @@ final class Runner {
 			'menu.location_set' => '_location_restore',
 			'menu.update'       => '_menu_restore',
 			'theme_mod.update'  => '_theme_mod_restore',
+			'theme_mod.remove'  => '_theme_mod_restore',
 			'comment.update'    => '_comment_restore',
 		);
 		if ( 'term.assign' === $action ) {

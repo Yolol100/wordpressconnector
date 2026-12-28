@@ -69,12 +69,15 @@ try {
             case 'bind':
                 $binding=$cmd['binding'];bridge_assert(Client::remember_binding($localRead,$binding,$siteKey,$serverKey),'Actual native binding persistence failed');
                 bridge_assert(Client::start($localRead,$binding,$siteKey,$serverKey),'Actual signed native connection start failed');
-                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
+                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','theme_mod.remove','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
                 wp_set_current_user(0);bridge_assert(!Grant::approve($registry,$selected),'Anonymous native grant incorrectly accepted');wp_set_current_user((int)$owner->ID);
                 bridge_assert(!Grant::catalog($registry)['settings.restore']['eligible']&&!in_array('settings.restore',Grant::bulk_selection($registry)['actions'],true)&&!Grant::approve($registry,array('settings.restore')),'Rollback-only settings.restore cannot be selected as standalone grant');
                 bridge_assert(null===Grant::authorization($registry,'plugin.update')&&Grant::approve($registry,$selected),'Actual exact native owner grant failed');
                 $epoch=Grant::revocation_epoch();bridge_assert(strlen($epoch)===64&&null===Grant::authorization($registry,'plugin.delete'),'Native grant scope invalid');
                 bridge_assert(Management::synchronize($registry,false),'Signed native local grant announcement failed');
+                bridge_assert(null===Grant::authorization($registry,'theme_mod.update'),'Logo restore should require exact remove source grant, not generic update permission');
+                set_theme_mod('custom_logo',0);
+                bridge_assert(array_key_exists('custom_logo',get_theme_mods()),'Native fixture custom_logo before-state missing');
                 bridge_assert(class_exists('ZipArchive')&&wp_mkdir_p($path),'Unable to create disposable plugin target');
                 file_put_contents($path.'/fixture.php',"<?php\n/*\nPlugin Name: Private Chain Fixture\nVersion: 1.0.0\n*/\n");file_put_contents($path.'/proof.txt',"original fixture bytes\n");
                 $archive=new ZipArchive();bridge_assert($archive->open($zip,ZipArchive::CREATE|ZipArchive::EXCL)===true,'Unable to create isolated update package');
@@ -93,6 +96,10 @@ try {
                 $observed=$registry->execute('settings.inspect',array(),array('dry_run'=>true));
                 bridge_assert(is_array($observed['fields']??null)&&is_string($observed['fingerprint']??null),'Native settings readback unavailable');
                 bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')))));break;
+            case 'theme_state':
+                bridge_assert($booted,'Fixture not initialized');$mods=get_theme_mods();
+                $current=array('theme'=>get_stylesheet(),'present'=>is_array($mods)&&array_key_exists('custom_logo',$mods),'value'=>$mods['custom_logo']??null);
+                bridge_emit(array('result'=>$current));break;
             case 'revoke':wp_set_current_user((int)$owner->ID);bridge_assert(Management::revoke()==='revoked'&&null===Grant::authorization($registry,'plugin.update'),'Actual native signed revoke failed');$revoked=true;bridge_emit(array('result'=>$state()));break;
             case 'finish':bridge_emit(array('result'=>true));break 2;
             default:throw new RuntimeException('Unknown private fixture command');

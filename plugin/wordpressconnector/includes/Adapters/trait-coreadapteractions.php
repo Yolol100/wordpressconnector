@@ -2269,9 +2269,21 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When preflight, save, or recovery cannot be verified.
 	 */
 	public function theme_mod_update( array $payload, array $context ): array {
+		return $this->theme_mod_contract_write( $payload, $context, false );
+	}
+
+	/**
+	 * Execute the existing exact theme modification before-image contract.
+	 *
+	 * @param array $payload Requested modification.
+	 * @param array $context Native execution context.
+	 * @param bool  $remove Whether the authorized operation removes the key.
+	 * @return array
+	 */
+	private function theme_mod_contract_write( array $payload, array $context, bool $remove ): array {
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertKeyAllowed( $name );
-		$managed = ! empty( $context['management_execution'] );
+		$managed = ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] );
 		if ( $managed && ( 'custom_logo' !== $name || ! current_user_can( 'edit_theme_options' ) ) ) {
 			throw new RuntimeException( 'WordPress theme modification target is not authorized.' );
 		}
@@ -2280,7 +2292,7 @@ trait CoreAdapterActions {
 		$restoring = ! empty( $context['rollback_mode'] );
 		$restore   = $payload['_theme_mod_restore'] ?? null;
 		if ( $managed &&
-			( ( ( ! $restoring || null !== $value ) && ( ! is_int( $value ) || $value < 0 ) ) ||
+			( ( ! $remove && ( ! $restoring || null !== $value ) && ( ! is_int( $value ) || $value < 0 ) ) ||
 				( is_int( $value ) && 0 < $value && ! wp_attachment_is_image( $value ) ) ||
 				( null !== $before['value'] && ! is_int( $before['value'] ) ) ||
 				( is_int( $before['value'] ) && ( $before['value'] < 0 || ( 0 < $before['value'] && ! wp_attachment_is_image( $before['value'] ) ) ) )
@@ -2291,8 +2303,8 @@ trait CoreAdapterActions {
 		$after                = array(
 			'theme'   => $before['theme'],
 			'name'    => $name,
-			'present' => true,
-			'value'   => $value,
+			'present' => ! $remove,
+			'value'   => $remove ? null : $value,
 		);
 		$original_fingerprint = Fingerprint::make( $before );
 		$this->assert_managed_native_prewrite( $context, $original_fingerprint );
@@ -2382,6 +2394,16 @@ trait CoreAdapterActions {
 	 * @return array Result of this operation.
 	 */
 	public function theme_mod_remove( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) ) {
+			if ( array_diff( array_keys( $payload ), array( 'name' ) ) || ! empty( $context['rollback_mode'] ) ) {
+				throw new RuntimeException( 'WordPress theme modification removal requires only an authorized name.' );
+			}
+			$result = $this->theme_mod_contract_write( $payload, $context, true );
+			if ( empty( $context['dry_run'] ) ) {
+				$result['removed'] = $payload['name'];
+			}
+			return $result;
+		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertKeyAllowed( $name );
 		$before = get_theme_mod( $name, null );

@@ -129,6 +129,20 @@ try {
  assert.deepEqual(await command({cmd:'settings_state'}),settingsBefore);
  await assert.rejects(rollback({confirm:true}));
  console.log('PASS actual settings update and stored-source restore, full settings fingerprint identical, standalone grant and arbitrary restore denied');
+  // Bounded remove of an existing native custom_logo key; the inverse stays
+ // an opaque stored-source rollback, not standalone theme_mod.update consent.
+ const themeBefore=await command({cmd:'theme_state'});assert.equal(themeBefore.present,true);assert.equal(themeBefore.value,0);
+ const themeOps=[{action:'theme_mod.remove',payload:{name:'custom_logo'}}],themeId='native-real-theme-mod-remove-001';
+ const themePreview=await preview('themes',themeOps,themeId);assert.deepEqual(await command({cmd:'theme_state'}),themeBefore);
+ const themeApplied=await apply('themes',themeOps,themeId,themePreview);
+ const themeRemoved=await command({cmd:'theme_state'});assert.equal(themeRemoved.present,false);assert.equal(themeRemoved.value,null);assert.equal(themeRemoved.theme,themeBefore.theme);
+ const themeActor=scoped('themes',themeOps,'apply');
+ const themeRollback=(input)=>managementRollbackTool(env,themeActor,{site_url:origin,source_job_id:themeApplied.id,...input},'themes','theme_mod.remove');
+ await assert.rejects(themeRollback({confirm:true,payload:{name:'unrelated',value:'arbitrary'}}));
+ const themeRb=await themeRollback({confirm:true});assert.equal(themeRb.status,'queued');
+ await tick();const themeRestored=await themeRollback({job_id:themeRb.job_id});assert.equal(themeRestored.receipt.status,'verified');assert.equal(themeRestored.receipt.executed,true);
+ assert.deepEqual(await command({cmd:'theme_state'}),themeBefore);await assert.rejects(themeRollback({confirm:true}));
+ console.log('PASS actual custom_logo removal and stored-source restore, exact theme/key presence/value equal original, arbitrary restore denied');
   assert.deepEqual(await command({cmd:'revoke'}),initial);
  assert.equal((await central.managementGrantPreview(token,origin)).write_granted,false);
  await assert.rejects(queue('plugin_issue_control',issueOps,'preview',{request_id:'native-revoked-denied-001',operations:issueOps,confirm:true}));

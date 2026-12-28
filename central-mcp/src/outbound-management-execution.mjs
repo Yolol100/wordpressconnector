@@ -15,7 +15,7 @@ import {
   managementScopesForOperations,validateManagementOperations,validateManagementPreviewResult,managementPreviewApplicable,isSensitiveManagementAction,isSystemManagementAction,
 } from './management-execution-policy.mjs';
 
-const RESTORABLE_ACTIONS=new Map([['settings',new Set(['site.identity.update','settings.update'])],['seo',new Set(['yoast.snippet.update'])],['woocommerce',new Set(['shop.coupon'])]]);
+const RESTORABLE_ACTIONS=new Map([['settings',new Set(['site.identity.update','settings.update'])],['seo',new Set(['yoast.snippet.update'])],['woocommerce',new Set(['shop.coupon'])],['themes',new Set(['theme_mod.remove'])]]);
 const canRestore=(domain,action)=>RESTORABLE_ACTIONS.get(domain)?.has(action)===true;
 const MANAGEMENT_READ_SCOPE='sites:management-read';
 const MANAGEMENT_WRITE_SCOPE='sites:management-write';
