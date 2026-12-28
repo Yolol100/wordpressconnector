@@ -6,6 +6,10 @@ if (getenv('GITHUB_ACTIONS') !== 'true' || false === $root || $root !== realpath
 if (PHP_SAPI === 'cli-server') {
     if (($_SERVER['HTTP_HOST'] ?? '') !== 'wordpress.test' || ($_SERVER['REQUEST_URI'] ?? '') !== '/') { http_response_code(403); exit; }
     define('DISABLE_WP_CRON',true);define('WP_HTTP_BLOCK_EXTERNAL',true);
+    require $root . '/wp-load.php';
+    global $wpdb;
+    if (home_url() !== 'http://wordpress.test' || get_bloginfo('version') !== '7.2' || (string)$wpdb->get_var('SELECT 1') !== '1' || !defined('WPCONNECTOR_VERSION')) { http_response_code(503); exit; }
+    header('X-WP-Private-Fixture: native-wordpress-7.2');
     require $root . '/index.php';exit;
 }
 if (PHP_SAPI !== 'cli' || getenv('WPC_PRIVATE_NATIVE_BRIDGE') !== '1') throw new RuntimeException('Private CI bridge required.');
@@ -44,7 +48,10 @@ bridge_emit(array('ready'=>true,'site_public'=>$public,'catalog'=>251));
 $slug='wpconnector-private-chain-fixture';$file=$slug.'/fixture.php';$path=WP_PLUGIN_DIR.'/'.$slug;$zip=$root.'/../wpconnector-private-chain-fixture.zip';$package='https://native-ci-fixture.invalid/plugin-v2.zip';
 bridge_assert(!file_exists($path)&&!file_exists($zip),'Refusing existing test fixture paths');
 $state=static function()use($path,$file):array{
-    wp_clean_plugins_cache(true);$plugins=get_plugins();$manifest=array();foreach(array('fixture.php','proof.txt')as$n){$manifest[$n]=hash_file('sha256',$path.'/'.$n);}
+    wp_clean_plugins_cache(true);$plugins=get_plugins();$manifest=array();
+    $entries=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::SELF_FIRST);
+    foreach($entries as $entry){$name=str_replace(DIRECTORY_SEPARATOR,'/',substr($entry->getPathname(),strlen($path)+1));if($entry->isLink()||(!$entry->isFile()&&!$entry->isDir()))throw new RuntimeException('Unexpected fixture entry');$manifest[$name]=$entry->isDir()?'directory':hash_file('sha256',$entry->getPathname());}
+    ksort($manifest);
     return array('version'=>$plugins[$file]['Version']??null,'active'=>is_plugin_active($file),'manifest'=>$manifest,'tree'=>hash('sha256',json_encode($manifest,JSON_THROW_ON_ERROR)));
 };
 $booted=false;$revoked=false;

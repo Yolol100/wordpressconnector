@@ -2,6 +2,7 @@
 // A private pipe replaces internet/TLS; synthetic authenticated owner identity.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {request as httpRequest} from 'node:http';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {readFile} from 'node:fs/promises';
@@ -34,14 +35,16 @@ const central=createPrivateOutboundFirstSetup(env);
 const actor={verified:true,tenantId:STAGING.tenant,subject:owner,scopes:['sites:read',MANAGEMENT_READ_SCOPE]};
 // Actual WordPress home response on the disposable loopback HTTP server;
 // the bridge's only non-pipe request is this health endpoint, no public network.
-const health=spawn('php',['-S','127.0.0.1:18765','-t',root,source],{env:process.env,stdio:['ignore','ignore','ignore']});
+const health=spawn('php',['-S','127.0.0.1:18765','-t',root,source],{env:process.env,stdio:['ignore','ignore','pipe']});
+let healthErrors='';health.stderr.setEncoding('utf8');health.stderr.on('data',s=>{healthErrors=(healthErrors+s).slice(-2000);});
 const healthClosed=once(health,'close');
+const healthRequest=()=>new Promise((resolve,reject)=>{const req=httpRequest({hostname:'127.0.0.1',port:18765,path:'/',headers:{Host:'wordpress.test'},agent:false,timeout:2000},res=>{let bytes=0;res.on('data',b=>{bytes+=b.length;});res.on('end',()=>resolve({status:res.statusCode,marker:res.headers['x-wp-private-fixture'],bytes}));});req.on('error',reject);req.on('timeout',()=>req.destroy(new Error('health timeout')));req.end();});
 let php,closed,reader,lastWire,replay;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 try {
- let live=false;
- for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:18765/',{headers:{host:'wordpress.test'},redirect:'manual',signal:AbortSignal.timeout(2000)});if(r.status===200&&health.exitCode===null&&(await r.text()).includes('Connector Runtime')){live=true;break;}}catch{}await pause(250);}
- assert.ok(live,'Actual isolated WordPress HTTP health unavailable');
+ let live=false,lastHealth=null;
+ for(let i=0;i<20;i++){try{const r=await healthRequest();lastHealth=r;if(r.status===200&&r.marker==='native-wordpress-7.2'&&r.bytes>0&&health.exitCode===null){live=true;break;}}catch(e){lastHealth={error:e.code??e.message};}await pause(250);}
+ assert.ok(live,'Actual isolated WordPress HTTP health unavailable: '+JSON.stringify(lastHealth)+' / '+healthErrors.replace(/[A-Za-z0-9_-]{40,}/g,'[redacted]'));
  php=spawn('php',[source],{env:{...process.env,WPC_PRIVATE_NATIVE_BRIDGE:'1',WPC_PRIVATE_NATIVE_SERVER_PUBLIC:x,WPCONNECTOR_ALLOW_PRIVILEGED:'1',WPCONNECTOR_ALLOW_WRITES:'1',WPCONNECTOR_ALLOW_SYSTEM_UPDATES:'1'},stdio:['pipe','pipe','pipe']});
  // Test diagnostics only; never print raw PHP inputs, signatures or keys.
  let errors='';php.stderr.setEncoding('utf8');php.stderr.on('data',s=>{errors=(errors+s).slice(-4096);});closed=once(php,'close');reader=createInterface({input:php.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]();
@@ -58,7 +61,7 @@ try {
  const enrolled=await central.complete(token,origin,proof,ready.site_public);
  assert.equal(enrolled.origin,origin);assert.equal(enrolled.access,'read');await assert.rejects(central.complete(token,origin,proof,ready.site_public));
  const local=await command({cmd:'bind',binding:enrolled.binding_id});assert.equal(local.binding,enrolled.binding_id);assert.match(local.epoch,/^[a-f0-9]{64}$/);
- assert.equal(local.state.version,'1.0.0');assert.equal(local.state.active,false);
+ assert.equal(local.state.version,'1.0.0');assert.equal(local.state.active,false);assert.deepEqual(Object.keys(local.state.manifest),['fixture.php','proof.txt']);
  const initial=local.state;
  const beforeGrant=await central.managementGrantPreview(token,origin);assert.equal(beforeGrant.binding_id,local.binding);assert.equal(beforeGrant.local.epoch,local.epoch);assert.deepEqual(beforeGrant.local.actions,local.active);assert.equal(beforeGrant.write_granted,false);
  console.log('PASS actual native key, owner, signed registration, read-only binding and owner-grant epoch in isolated central D1');
@@ -93,7 +96,7 @@ try {
  const restorePreview=await preview('plugin_restore_control',restoreOps,restoreId);
  const restored=await apply('plugin_restore_control',restoreOps,restoreId,restorePreview);assert.equal(restored.data.restored_fingerprint,issued.data.backup_fingerprint);assert.deepEqual(restored.state,initial);
  console.log('PASS real native issue -> WordPress Plugin_Upgrader v1 to v2 -> restore, complete byte manifest equals initial');
- console.log('NATIVE_PRIVATE_CHAIN '+JSON.stringify({initial:initial.tree,updated:updated.state.tree,restored:restored.state.tree,files:2,versions:[initial.version,updated.state.version,restored.state.version]}));
+ console.log('NATIVE_PRIVATE_CHAIN '+JSON.stringify({initial:initial.tree,updated:updated.state.tree,restored:restored.state.tree,files:Object.keys(initial.manifest).length,versions:[initial.version,updated.state.version,restored.state.version]}));
  assert.deepEqual(await command({cmd:'revoke'}),initial);
  assert.equal((await central.managementGrantPreview(token,origin)).write_granted,false);
  await assert.rejects(queue('plugin_issue_control',issueOps,'preview',{request_id:'native-revoked-denied-001',operations:issueOps,confirm:true}));
