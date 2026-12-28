@@ -52,6 +52,8 @@ final class Policy {
 		'role.create'                    => 'role.delete',
 		'role.update'                    => 'role.update',
 		'role.delete'                    => 'role.create',
+		'cron.schedule'                  => 'cron.delete',
+		'cron.delete'                    => 'cron.schedule',
 		'widget.update'                  => 'widget.update',
 		'menu.item_delete'               => 'menu.item_restore',
 		'menu.delete'                    => 'menu.delete_restore',

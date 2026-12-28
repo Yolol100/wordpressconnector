@@ -1421,6 +1421,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function cron_delete( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_cron_mutation( 'cron.delete', $payload, $context );
+		}
 		$hook = isset( $payload['hook'] ) ? sanitize_key( (string) $payload['hook'] ) : '';
 		if ( '' === $hook ) {
 			throw new RuntimeException( 'hook is required.' );
@@ -1452,6 +1455,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function cron_schedule( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_cron_mutation( 'cron.schedule', $payload, $context );
+		}
 		$hook       = isset( $payload['hook'] ) ? sanitize_key( (string) $payload['hook'] ) : '';
 		$timestamp  = isset( $payload['timestamp'] ) ? (int) $payload['timestamp'] : time();
 		$recurrence = isset( $payload['recurrence'] ) ? sanitize_key( (string) $payload['recurrence'] ) : '';
@@ -1491,6 +1497,130 @@ trait SystemAdapterActions {
 			'event'              => $state,
 			'rollback_supported' => false,
 		);
+	}
+
+	/**
+	 * Bounded future one-shot native cron recovery; never execute a hook.
+	 * @param string $action Exact schedule/delete action.
+	 * @param array  $payload Requested event identity.
+	 * @param array  $context Trusted execution context.
+	 * @return array Guarded result.
+	 * @throws RuntimeException When native recovery cannot be verified.
+	 */
+	private function managed_cron_mutation( string $action, array $payload, array $context ): array {
+		$hook = $payload['hook'] ?? null;
+		$args = $payload['args'] ?? array();
+		if ( ! current_user_can( 'manage_options' ) || ! is_string( $hook ) ||
+			! preg_match( '/^[a-z][a-z0-9_]{2,100}\z/', $hook ) || 0 === strpos( $hook, 'wordpressconnector' ) ||
+			! is_array( $args ) || array_values( $args ) !== $args || count( $args ) > 8 ) {
+			throw new RuntimeException( 'Managed cron requires a bounded native event identity.' );
+		}
+		foreach ( $args as $arg ) {
+			if ( ! is_int( $arg ) && ! is_bool( $arg ) && ( ! is_string( $arg ) || strlen( $arg ) > 256 ) ) {
+				throw new RuntimeException( 'Managed cron requires bounded scalar arguments.' );
+			}
+		}
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_cron_restore'] ?? null;
+		$allowed   = $restoring ? array( 'hook', 'args', 'timestamp', '_cron_restore' ) : array( 'hook', 'args', 'timestamp', 'recurrence' );
+		if ( array_diff( array_keys( $payload ), $allowed ) || '' !== ( $payload['recurrence'] ?? '' ) ) {
+			throw new RuntimeException( 'Managed cron only supports one-shot events; unsolicited restore denied.' );
+		}
+		$cron   = $this->managed_cron_snapshot();
+		$hash   = Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $cron ) );
+		$key    = md5( maybe_serialize( $args ) );
+		$margin = $restoring ? 300 : 90000;
+		$times  = array();
+		if ( ! empty( $context['management_native_readback'] ) && ! empty( $context['dry_run'] ) ) {
+			return array( '_current_fingerprint' => $hash );
+		}
+		foreach ( $cron as $time => $hooks ) {
+			if ( isset( $hooks[ $hook ][ $key ] ) ) {
+				$event = $hooks[ $hook ][ $key ];
+				if ( array( 'schedule' => false, 'args' => $args ) !== $event || ! is_int( $time ) || $time <= time() + $margin ) {
+					throw new RuntimeException( 'Managed cron requires exact one-shot events beyond the recovery window.' );
+				}
+				$times[] = $time;
+			}
+		}
+		$timestamp = $payload['timestamp'] ?? null;
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) || ! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) || ! hash_equals( $restore['expected_current_fingerprint'], $hash ) ) {
+				throw new RuntimeException( 'Stored-source cron recovery state changed.' );
+			}
+		} else {
+			if ( 1 !== count( $times ) ) {
+				throw new RuntimeException( 'Managed cron requires exactly one existing matching one-shot event.' );
+			}
+			if ( 'cron.delete' === $action && null === $timestamp ) {
+				$timestamp = $times[0];
+			}
+			if ( 'cron.schedule' === $action && ( ! is_int( $timestamp ) || abs( $timestamp - $times[0] ) <= 600 ) ) {
+				throw new RuntimeException( 'Managed cron schedule requires a distinct timestamp outside native duplicate window.' );
+			}
+		}
+		if ( ! is_int( $timestamp ) || $timestamp <= time() + $margin ) {
+			throw new RuntimeException( 'Managed cron timestamp is inside the recovery window.' );
+		}
+		$projected_cron = $cron;
+		if ( 'cron.schedule' === $action ) {
+			if ( in_array( $timestamp, $times, true ) ) {
+				throw new RuntimeException( 'Managed cron target already exists.' );
+			}
+			$projected_cron[ $timestamp ][ $hook ][ $key ] = array( 'schedule' => false, 'args' => $args );
+		} else {
+			if ( ! in_array( $timestamp, $times, true ) ) {
+				throw new RuntimeException( 'Managed cron deletion target is absent.' );
+			}
+			unset( $projected_cron[ $timestamp ][ $hook ][ $key ] );
+			if ( empty( $projected_cron[ $timestamp ][ $hook ] ) ) {
+				unset( $projected_cron[ $timestamp ][ $hook ] );
+			}
+			if ( empty( $projected_cron[ $timestamp ] ) ) {
+				unset( $projected_cron[ $timestamp ] );
+			}
+		}
+		$projected = Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $projected_cron ) );
+		if ( $restoring && ! hash_equals( $restore['expected_restored_fingerprint'], $projected ) ) {
+			throw new RuntimeException( 'Stored-source cron projection differs from original state.' );
+		}
+		$inverse  = 'cron.schedule' === $action ? 'cron.delete' : 'cron.schedule';
+		$rollback = array( 'action' => $inverse, 'payload' => array( 'hook' => $hook, 'args' => $args, 'timestamp' => $timestamp, '_cron_restore' => array( 'expected_current_fingerprint' => $projected, 'expected_restored_fingerprint' => $hash ) ) );
+		$result   = array( 'before' => array( 'fingerprint' => $hash ), 'after' => array( 'timestamp' => $timestamp, 'fingerprint' => $projected ), '_current_fingerprint' => $hash, '_rollback' => $rollback );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		if ( ( ! $restoring && ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $context['expected_prewrite_fingerprint'], $hash ) ) ) ||
+			! hash_equals( $hash, Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $this->managed_cron_snapshot() ) ) ) ) {
+			throw new RuntimeException( 'Managed cron changed before native write.' );
+		}
+		$changed = 'cron.schedule' === $action ? wp_schedule_single_event( $timestamp, $hook, $args, true ) : wp_unschedule_event( $timestamp, $hook, $args, true );
+		if ( true !== $changed || ! hash_equals( $projected, Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $this->managed_cron_snapshot() ) ) ) ) {
+			throw new RuntimeException( 'Managed cron exact native readback failed; reconcile before retrying.' );
+		}
+		return $result + array( 'readback_verified' => true, 'restored' => $restoring );
+	}
+
+	/**
+	 * Observe exact native cron storage without scheduling, clearing or running it.
+	 * @return array Persisted native cron map.
+	 * @throws RuntimeException When native storage or scheduling hooks introduce uncertainty.
+	 */
+	private function managed_cron_snapshot(): array {
+		foreach ( array( 'pre_schedule_event', 'schedule_event', 'pre_unschedule_event', 'pre_get_scheduled_event', 'pre_update_option_cron', 'pre_update_option' ) as $filter ) {
+			if ( has_filter( $filter ) ) {
+				throw new RuntimeException( 'Managed cron rejects overridden native scheduling or storage.' );
+			}
+		}
+		$stored = OptionStorage::read( 'cron' );
+		$map    = get_option( 'cron' );
+		if ( ! is_array( $stored ) || ! is_array( $map ) || 2 !== ( $map['version'] ?? null ) ||
+			maybe_serialize( $map ) !== $stored['value'] || strlen( $stored['value'] ) > 1000000 ) {
+			throw new RuntimeException( 'Managed cron storage cannot be observed exactly.' );
+		}
+		unset( $map['version'] );
+		return $map;
 	}
 
 	/**

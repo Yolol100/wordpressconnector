@@ -187,6 +187,12 @@ try {
  assert.equal(await command({cmd:'role_cleanup'}),true);
  console.log('PASS actual signed unassigned custom role create/update/delete with whole-role-map restore; administrator and assigned role denied');
  console.log('NATIVE_MANAGED_ROLE '+JSON.stringify({create:roleCreated,update:roleUpdated,delete:roleDeleted}));
+ const firstCron=await command({cmd:'cron_seed'}),hook='webactueel_native_qa_cron',args=['fixture'];
+ const cronScheduled=await semanticCycle('settings','cron.schedule',{hook,args,timestamp:firstCron+3600},'native-cron-schedule-001','cron_state',s=>assert.deepEqual(s.times,[firstCron,firstCron+3600]));
+ const cronDeleted=await semanticCycle('settings','cron.delete',{hook,args},'native-cron-delete-001','cron_state',s=>assert.deepEqual(s.times,[]));
+ assert.equal(await command({cmd:'cron_cleanup'}),true);
+ console.log('PASS actual native signed one-shot cron schedule/delete and exact whole-map rollback; no hook execution');
+ console.log('NATIVE_MANAGED_CRON '+JSON.stringify({schedule:cronScheduled,delete:cronDeleted}));
   assert.deepEqual(await command({cmd:'revoke'}),initial);
  assert.equal((await central.managementGrantPreview(token,origin)).write_granted,false);
  await assert.rejects(queue('plugin_issue_control',issueOps,'preview',{request_id:'native-revoked-denied-001',operations:issueOps,confirm:true}));

@@ -847,3 +847,7 @@ The signed files domain supports one `filesystem.create_text`, `filesystem.write
 ### Bounded central role recovery
 
 The users domain requires its write plus sensitive OAuth scope for `role.create/update/delete`. Only unassigned non-core, non-default custom role blueprints with exact persisted native state are admitted. Roles with any assigned user are refused; updates change at most one capability the current administrator owns. The original complete role-map semantic fingerprint is restored and independently checked. No administration role or user's permissions are silently changed.
+
+### Bounded central cron recovery
+
+One existing native one-shot event with exact bounded scalar hook arguments may be duplicated at a distinct future timestamp or deleted. Both original and proposed times must lie beyond the 24-hour recovery window plus one hour. Rollback targets only the exact event, never clears unrelated events, and verifies the entire persisted native cron-map fingerprint. Active storage/scheduling overrides, recurring events, uncertain storage and near-term events are refused. No cron hook is executed.

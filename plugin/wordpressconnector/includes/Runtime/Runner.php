@@ -31,10 +31,10 @@ require_once __DIR__ . '/trait-runnermethods.php';
 final class Runner {
 
 	/** Existing actions with adapter-provided, independently checked recovery. */
-	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete' );
+	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'cron.schedule', 'cron.delete' );
 
 	/** Exact stored-source state adapters with explicit readback mode. */
-	private const NATIVE_EXACT_STATE_ACTIONS = array( 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete' );
+	private const NATIVE_EXACT_STATE_ACTIONS = array( 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'cron.schedule', 'cron.delete' );
 	use RunnerMethods {
 		read_batch_compat as public readBatch;
 		mutation_status as mutationStatus;
@@ -602,7 +602,7 @@ final class Runner {
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
 						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|term(?=\.assign|\.delete)|menu(?=\.location_set|\.update|\.delete|\.item_upsert|\.item_delete)|widget(?=\.update|\.instance)|post(?=\.revisions_prune)|comment(?=\.update)|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|settings(?=\.update)|shop(?=\.order_update|\.coupon)|woocommerce(?=\.product\.(update|create|delete))|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update|\.global_styles\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'settings.update', 'shop.order_update', 'shop.coupon', 'term.delete', 'post.revisions_prune', 'core.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'cron.schedule', 'cron.delete', 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'settings.update', 'shop.order_update', 'shop.coupon', 'term.delete', 'post.revisions_prune', 'core.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                                    = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -1418,6 +1418,8 @@ final class Runner {
 			'role.create'            => '_role_restore',
 			'role.update'            => '_role_restore',
 			'role.delete'            => '_role_restore',
+			'cron.schedule'          => '_cron_restore',
+			'cron.delete'            => '_cron_restore',
 		);
 		if ( 'term.assign' === $action ) {
 			$hash = $payload[ $restored ? '_expected_restored_assignment_fingerprint' : '_expected_assignment_fingerprint' ] ?? null;
@@ -1463,6 +1465,8 @@ final class Runner {
 					'role.create'            => array( 'role' ),
 					'role.update'            => array( 'role' ),
 					'role.delete'            => array( 'role' ),
+					'cron.schedule'          => array( 'hook', 'args', 'timestamp' ),
+					'cron.delete'            => array( 'hook', 'args', 'timestamp' ),
 				);
 				$probe = array_intersect_key( $expected, array_fill_keys( $keys[ $action ], true ) );
 				if ( 'theme_mod.update' === $action ) {
