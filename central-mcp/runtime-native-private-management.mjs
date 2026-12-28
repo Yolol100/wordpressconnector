@@ -1,0 +1,103 @@
+// Real disposable WordPress + native signed outbound protocol + Miniflare D1.
+// A private pipe replaces internet/TLS; synthetic authenticated owner identity.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import {readFile} from 'node:fs/promises';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {STAGING} from './staging-config.mjs';
+import {OUTBOUND_AUDIENCE} from './src/outbound-read-protocol.mjs';
+import {createPrivateOutboundFirstSetup} from './src/outbound-first-approval.mjs';
+import {handleOutboundReadHttp} from './src/outbound-read-http.mjs';
+import {handleManagementReadHttp,managementReadTool,MANAGEMENT_READ_SCOPE} from './src/outbound-management-read.mjs';
+import {managementExecutionTool} from './src/outbound-management-execution.mjs';
+import {managementScopesForOperations} from './src/management-execution-policy.mjs';
+const root=process.env.WPC_PRIVATE_WP_ROOT, source=new URL('../tests/central-private-management-native-runtime.php',import.meta.url).pathname;
+if(process.env.GITHUB_ACTIONS!=='true'||root!==`${process.env.RUNNER_TEMP}/wordpress`)throw Error('Disposable CI fixture required');
+const origin='https://test.vroomrijscholen.nl', owner='123456789', client='fixture-native-browser-client', token='fixture-native-synthetic-token-001';
+const signer=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',signer.privateKey);
+const cipher=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+const mf=new Miniflare(await convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[{name:'native-private-fixture',modules:true,script:'export default {fetch(){return new Response(null,{status:404})}}',d1Databases:{DB:'native-private-fixture'}}]}));
+const db=await mf.getD1Database('DB','native-private-fixture');
+const base=async f=>(await readFile(new URL('./'+f,import.meta.url),'utf8')).split(/\r?\n/).filter(x=>!x.trimStart().startsWith('--')).join('\n').split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('PRAGMA'));
+const migration=async f=>(await readFile(new URL('./'+f,import.meta.url),'utf8')).split('-- @statement').map(s=>s.split(/\r?\n/).filter(l=>!l.trimStart().startsWith('--')).join('\n').trim()).filter(Boolean);
+for(const sql of [...await base('schema.sql'),...await migration('schema-outbound-read.sql'),...await migration('schema-outbound-read-pins.sql'),...await migration('schema-outbound-origin-approvals.sql'),...await base('schema-enrollment.sql'),...await migration('schema-outbound-management-read.sql'),...await migration('schema-outbound-management-write.sql'),...await migration('schema-outbound-management-execution.sql')])await db.prepare(sql).run();
+const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,REGISTRY:db,
+ OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:STAGING.tenant,OUTBOUND_FIRST_OWNER:owner,OUTBOUND_FIRST_BROWSER_CLIENT_ID:client,OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,
+ OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:origin,
+ OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},
+ OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify({kty,crv,x,d})},OUTBOUND_READ_RESULT_KEY:{get:async()=>cipher},
+ AUTH_SERVER:{validateToken:async(a,t)=>t===token&&a===STAGING.resource?{audience:a,userId:owner,clientId:client,scope:['sites:read'],props:{tenantId:STAGING.tenant,userId:owner}}:null}};
+const central=createPrivateOutboundFirstSetup(env);
+const actor={verified:true,tenantId:STAGING.tenant,subject:owner,scopes:['sites:read',MANAGEMENT_READ_SCOPE]};
+// Actual WordPress home response on the disposable loopback HTTP server;
+// the bridge's only non-pipe request is this health endpoint, no public network.
+const health=spawn('php',['-S','127.0.0.1:18765','-t',root,source],{env:process.env,stdio:['ignore','ignore','ignore']});
+const healthClosed=once(health,'close');
+let php,closed,reader,lastWire,replay;
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+try {
+ let live=false;
+ for(let i=0;i<20;i++){try{const r=await fetch('http://127.0.0.1:18765/',{headers:{host:'wordpress.test'},redirect:'manual',signal:AbortSignal.timeout(2000)});if(r.status===200&&health.exitCode===null&&(await r.text()).includes('Connector Runtime')){live=true;break;}}catch{}await pause(250);}
+ assert.ok(live,'Actual isolated WordPress HTTP health unavailable');
+ php=spawn('php',[source],{env:{...process.env,WPC_PRIVATE_NATIVE_BRIDGE:'1',WPC_PRIVATE_NATIVE_SERVER_PUBLIC:x,WPCONNECTOR_ALLOW_PRIVILEGED:'1',WPCONNECTOR_ALLOW_WRITES:'1',WPCONNECTOR_ALLOW_SYSTEM_UPDATES:'1'},stdio:['pipe','pipe','pipe']});
+ // Test diagnostics only; never print raw PHP inputs, signatures or keys.
+ let errors='';php.stderr.setEncoding('utf8');php.stderr.on('data',s=>{errors=(errors+s).slice(-4096);});closed=once(php,'close');reader=createInterface({input:php.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]();
+ const next=async()=>{let timer;try{const q=await Promise.race([reader.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Native bridge timeout')),60000);})]);if(q.done)throw Error('Native bridge terminated: '+errors.replace(/[A-Za-z0-9_-]{40,}/g,'[redacted]'));return JSON.parse(q.value);}finally{clearTimeout(timer);}};
+ const write=p=>php.stdin.write(JSON.stringify(p)+'\n');
+ const send=async wire=>{assert.ok(wire.url.startsWith(OUTBOUND_AUDIENCE+'/wordpress/outbound/'));const req=new Request(wire.url,{method:'POST',headers:wire.headers,body:wire.body});const r=wire.url.includes('/management-read/')?await handleManagementReadHttp(req,env):await handleOutboundReadHttp(req,env);return {status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()};};
+ const command=async(call,{tamper=false}={})=>{write(call);while(true){const p=await next();if(p.wire){const wire=p.wire;lastWire=wire;let sent=wire;if(tamper&&wire.url.endsWith('/poll')){const body=JSON.parse(wire.body);body.epoch='0'.repeat(64);sent={...wire,body:JSON.stringify(body)};tamper=false;const result=await send(sent);assert.equal(result.status,403);write(result);continue;}const result=await send(sent);if(wire.url.endsWith('/result'))replay=wire;write(result);continue;}if(Object.hasOwn(p,'result'))return p.result;throw Error('Unexpected native bridge packet');}};
+ const ready=await next();assert.equal(ready.ready,true);assert.equal(ready.catalog,251);assert.match(ready.site_public,/^[A-Za-z0-9_-]{43}$/);
+ // The test deployment operator pins only this synthetic origin/site key.
+ await db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind('a'.repeat(32),STAGING.tenant,origin,ready.site_public).run();
+ await assert.rejects(central.prepare('fixture-wrong-token-00000000',origin,ready.site_public));
+ const claim=await central.prepare(token,origin,ready.site_public);
+ const proof=await command({cmd:'proof',challenge:claim});
+ const enrolled=await central.complete(token,origin,proof,ready.site_public);
+ assert.equal(enrolled.origin,origin);assert.equal(enrolled.access,'read');await assert.rejects(central.complete(token,origin,proof,ready.site_public));
+ const local=await command({cmd:'bind',binding:enrolled.binding_id});assert.equal(local.binding,enrolled.binding_id);assert.match(local.epoch,/^[a-f0-9]{64}$/);
+ assert.equal(local.state.version,'1.0.0');assert.equal(local.state.active,false);
+ const initial=local.state;
+ const beforeGrant=await central.managementGrantPreview(token,origin);assert.equal(beforeGrant.binding_id,local.binding);assert.equal(beforeGrant.local.epoch,local.epoch);assert.deepEqual(beforeGrant.local.actions,local.active);assert.equal(beforeGrant.write_granted,false);
+ console.log('PASS actual native key, owner, signed registration, read-only binding and owner-grant epoch in isolated central D1');
+ const tick=async opts=>{await pause(1100);return command({cmd:'tick'},opts);};
+ const inventory=await managementReadTool(env,actor,origin,'connector.actions');
+ await assert.rejects(managementReadTool(env,{...actor,subject:'999999999'},origin,'connector.actions'));
+ assert.deepEqual(await tick({tamper:true}),initial); // bad epoch/signature does not lease the job
+ assert.deepEqual(await tick(),initial);
+ const discovered=await managementReadTool(env,actor,origin,'connector.actions',inventory.job_id);
+ assert.equal(discovered.executed,true);assert.equal(discovered.result.items.length,251);assert.equal(new Set(discovered.result.items.map(a=>a.name)).size,251);
+ const groups=new Set(discovered.result.items.map(a=>a.name.split('.')[0]));assert.equal(groups.size,40);
+ console.log('PASS actual signed native central catalog discovery 251/40; wrong actor and altered epoch denied');
+ const scoped=(domain,ops,mode)=>({...actor,scopes:['sites:read',...managementScopesForOperations(domain,ops,mode)]});
+ const queue=(domain,ops,mode,input)=>managementExecutionTool(env,scoped(domain,ops,mode),domain,{site_url:origin,...input},mode);
+ const target={action:'plugin.update',type:'plugin',target:'wpconnector-private-chain-fixture/fixture.php'};
+ const preview=async(domain,ops,id)=>{const job=await queue(domain,ops,'preview',{request_id:id,operations:ops,confirm:true});const before=await command({cmd:'state'});assert.deepEqual(await tick(),before);const held=await queue(domain,ops,'preview',{request_id:id,job_id:job.job_id});assert.equal(held.status,'preview_ready');return {id:job.job_id,result:held.result.data};};
+ const apply=async(domain,ops,id,p)=>{const job=await queue(domain,ops,'apply',{request_id:id,preview_id:p.id,confirm:true});const state=await tick();const done=await queue(domain,ops,'apply',{request_id:id,job_id:job.job_id});assert.equal(done.receipt.status,'verified');assert.equal(done.receipt.executed,true);return {data:done.result.data,state};};
+ const issueOps=[{action:'recovery.issue',payload:target}],issueId='native-real-plugin-issue-001';
+ const issuedPreview=await preview('plugin_issue_control',issueOps,issueId);
+ await assert.rejects(queue('plugin_issue_control',issueOps,'apply',{request_id:issueId,preview_id:issuedPreview.id,confirm:true}));
+ assert.deepEqual(await command({cmd:'state'}),initial);
+ assert.equal((await central.managementGrantConfirm(token,origin,beforeGrant)).write_granted,true);
+ const issued=await apply('plugin_issue_control',issueOps,issueId,issuedPreview);assert.deepEqual(issued.state,initial);assert.equal(issued.data.backup_fingerprint,issuedPreview.result.current_fingerprint);
+ const recovery_id=issued.data.recovery_id;assert.match(recovery_id,/^[a-f0-9]{32}$/);
+ const verifyOps=[{action:'recovery.verify',payload:{...target,recovery_id}}];
+ const verified=await preview('plugin_verify_control',verifyOps,'native-real-plugin-verify-001');assert.equal(verified.result.verified,true);assert.equal(verified.result.backup_fingerprint,issued.data.backup_fingerprint);
+ const updateOps=[{action:'plugin.update',payload:{...target,recovery_id,expected_target_version:'2.0.0'}}],updateId='native-real-plugin-update-001';
+ const updPreview=await preview('plugin_update_control',updateOps,updateId);assert.equal(updPreview.result.target_version,'2.0.0');
+ const updated=await apply('plugin_update_control',updateOps,updateId,updPreview);assert.equal(updated.state.version,'2.0.0');assert.equal(updated.state.active,false);assert.notEqual(updated.state.tree,initial.tree);assert.equal(updated.data.backup_fingerprint,issued.data.backup_fingerprint);
+ const replayed=await send(replay);assert.equal(replayed.status,403);assert.deepEqual(await command({cmd:'state'}),updated.state);
+ const restoreOps=[{action:'recovery.restore',payload:{...target,recovery_id}}],restoreId='native-real-plugin-restore-001';
+ const restorePreview=await preview('plugin_restore_control',restoreOps,restoreId);
+ const restored=await apply('plugin_restore_control',restoreOps,restoreId,restorePreview);assert.equal(restored.data.restored_fingerprint,issued.data.backup_fingerprint);assert.deepEqual(restored.state,initial);
+ console.log('PASS real native issue -> WordPress Plugin_Upgrader v1 to v2 -> restore, complete byte manifest equals initial');
+ console.log('NATIVE_PRIVATE_CHAIN '+JSON.stringify({initial:initial.tree,updated:updated.state.tree,restored:restored.state.tree,files:2,versions:[initial.version,updated.state.version,restored.state.version]}));
+ assert.deepEqual(await command({cmd:'revoke'}),initial);
+ assert.equal((await central.managementGrantPreview(token,origin)).write_granted,false);
+ await assert.rejects(queue('plugin_issue_control',issueOps,'preview',{request_id:'native-revoked-denied-001',operations:issueOps,confirm:true}));
+ console.log('PASS actual native revoke closes central grant, replay and unauthorized write denied');
+ assert.equal(await command({cmd:'finish'}),true);
+ console.log('CENTRAL_NATIVE_PRIVATE_MANAGEMENT_PASS (isolated pipe, real WordPress+database+D1, synthetic identity; no live TLS/OIDC claim)');
+} finally {if(php){php.stdin.end();let timer;try{await Promise.race([closed,new Promise(r=>{timer=setTimeout(()=>{php.kill();r();},2000);})]);}finally{clearTimeout(timer);}}health.kill();await healthClosed;await mf.dispose();}

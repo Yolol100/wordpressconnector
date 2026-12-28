@@ -362,6 +362,22 @@ jobs:
           WPCONNECTOR_ALLOW_PRIVILEGED=1 WPCONNECTOR_ALLOW_SENSITIVE=1 \
             wp eval-file "$GITHUB_WORKSPACE/tests/wordpress-private-management-catalog-runtime.php" --user=admin --path="$root"
 
+
+      - name: Set up Node for isolated native-central integration
+        if: matrix.wordpress == '7.2' && matrix.storage == 'abilities'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.18.0'
+          package-manager-cache: false
+
+      - name: Prove actual native WordPress owner binding and recovery through isolated central D1
+        if: matrix.wordpress == '7.2' && matrix.storage == 'abilities'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix central-mcp
+          WPC_PRIVATE_WP_ROOT="$RUNNER_TEMP/wordpress" node central-mcp/runtime-native-private-management.mjs
+
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
