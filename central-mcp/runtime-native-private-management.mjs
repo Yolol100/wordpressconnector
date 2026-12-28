@@ -12,7 +12,7 @@ import {OUTBOUND_AUDIENCE} from './src/outbound-read-protocol.mjs';
 import {createPrivateOutboundFirstSetup} from './src/outbound-first-approval.mjs';
 import {handleOutboundReadHttp} from './src/outbound-read-http.mjs';
 import {handleManagementReadHttp,managementReadTool,MANAGEMENT_READ_SCOPE} from './src/outbound-management-read.mjs';
-import {managementExecutionTool} from './src/outbound-management-execution.mjs';
+import {managementExecutionTool,managementRollbackTool} from './src/outbound-management-execution.mjs';
 import {managementScopesForOperations} from './src/management-execution-policy.mjs';
 const root=process.env.WPC_PRIVATE_WP_ROOT, source=new URL('../tests/central-private-management-native-runtime.php',import.meta.url).pathname;
 if(process.env.GITHUB_ACTIONS!=='true'||root!==`${process.env.RUNNER_TEMP}/wordpress`)throw Error('Disposable CI fixture required');
@@ -88,7 +88,7 @@ try {
  const queue=(domain,ops,mode,input)=>managementExecutionTool(env,scoped(domain,ops,mode),domain,{site_url:origin,...input},mode);
  const target={action:'plugin.update',type:'plugin',target:'wpconnector-private-chain-fixture/fixture.php'};
  const preview=async(domain,ops,id)=>{const job=await queue(domain,ops,'preview',{request_id:id,operations:ops,confirm:true});const before=await command({cmd:'state'});assert.deepEqual(await tick(),before);const held=await queue(domain,ops,'preview',{request_id:id,job_id:job.job_id});assert.equal(held.status,'preview_ready');return {id:job.job_id,result:held.result.data};};
- const apply=async(domain,ops,id,p)=>{const job=await queue(domain,ops,'apply',{request_id:id,preview_id:p.id,confirm:true});const state=await tick();const done=await queue(domain,ops,'apply',{request_id:id,job_id:job.job_id});assert.equal(done.receipt.status,'verified');assert.equal(done.receipt.executed,true);return {data:done.result.data,state};};
+ const apply=async(domain,ops,id,p)=>{const job=await queue(domain,ops,'apply',{request_id:id,preview_id:p.id,confirm:true});const state=await tick();const done=await queue(domain,ops,'apply',{request_id:id,job_id:job.job_id});assert.equal(done.receipt.status,'verified');assert.equal(done.receipt.executed,true);return {id:job.job_id,data:done.result.data,state};};
  const issueOps=[{action:'recovery.issue',payload:target}],issueId='native-real-plugin-issue-001';
  const issuedPreview=await preview('plugin_issue_control',issueOps,issueId);
  await assert.rejects(queue('plugin_issue_control',issueOps,'apply',{request_id:issueId,preview_id:issuedPreview.id,confirm:true}));
@@ -107,7 +107,29 @@ try {
  const restored=await apply('plugin_restore_control',restoreOps,restoreId,restorePreview);assert.equal(restored.data.restored_fingerprint,issued.data.backup_fingerprint);assert.deepEqual(restored.state,initial);
  console.log('PASS real native issue -> WordPress Plugin_Upgrader v1 to v2 -> restore, complete byte manifest equals initial');
  console.log('NATIVE_PRIVATE_CHAIN '+JSON.stringify({initial:initial.tree,updated:updated.state.tree,restored:restored.state.tree,files:Object.keys(initial.manifest).length,versions:[initial.version,updated.state.version,restored.state.version]}));
- assert.deepEqual(await command({cmd:'revoke'}),initial);
+ // Prove the rollback-only action remains available through the signed stored-source
+ // route without ever granting it separately, using a real native option update.
+ const settingsBefore=await command({cmd:'settings_state'});
+ const description='Private settings fixture change';
+ const settingsOps=[{action:'settings.update',payload:{fields:{blogdescription:description}}}],settingsId='native-real-settings-update-001';
+ const settingsPreview=await preview('settings',settingsOps,settingsId);
+ assert.deepEqual(await command({cmd:'settings_state'}),settingsBefore);
+ const settingsApplied=await apply('settings',settingsOps,settingsId,settingsPreview);
+ const settingsChanged=await command({cmd:'settings_state'});
+ const descHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(description))).toString('hex');
+ assert.equal(settingsChanged.description_sha256,descHash);assert.notEqual(settingsChanged.fingerprint,settingsBefore.fingerprint);
+ await assert.rejects(queue('settings',[{action:'settings.restore',payload:{fields:{blogdescription:'arbitrary'}}}],'preview',{request_id:'native-direct-restore-denied-001',operations:[{action:'settings.restore',payload:{fields:{blogdescription:'arbitrary'}}}],confirm:true}));
+ const settingsActor=scoped('settings',settingsOps,'apply');
+ const rollback=(input)=>managementRollbackTool(env,settingsActor,{site_url:origin,source_job_id:settingsApplied.id,...input},'settings','settings.update');
+ await assert.rejects(rollback({confirm:true,payload:{fields:{blogdescription:'arbitrary'}}}));
+ const settingsRollback=await rollback({confirm:true});assert.equal(settingsRollback.status,'queued');
+ await tick();
+ const settingsRestored=await rollback({job_id:settingsRollback.job_id});
+ assert.equal(settingsRestored.receipt.status,'verified');assert.equal(settingsRestored.receipt.executed,true);
+ assert.deepEqual(await command({cmd:'settings_state'}),settingsBefore);
+ await assert.rejects(rollback({confirm:true}));
+ console.log('PASS actual settings update and stored-source restore, full settings fingerprint identical, standalone grant and arbitrary restore denied');
+  assert.deepEqual(await command({cmd:'revoke'}),initial);
  assert.equal((await central.managementGrantPreview(token,origin)).write_granted,false);
  await assert.rejects(queue('plugin_issue_control',issueOps,'preview',{request_id:'native-revoked-denied-001',operations:issueOps,confirm:true}));
  console.log('PASS actual native revoke closes central grant, replay and unauthorized write denied');

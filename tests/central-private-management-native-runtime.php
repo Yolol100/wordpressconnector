@@ -69,8 +69,9 @@ try {
             case 'bind':
                 $binding=$cmd['binding'];bridge_assert(Client::remember_binding($localRead,$binding,$siteKey,$serverKey),'Actual native binding persistence failed');
                 bridge_assert(Client::start($localRead,$binding,$siteKey,$serverKey),'Actual signed native connection start failed');
-                $selected=array('connector.actions','connector.batch','site.identity.update','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
+                $selected=array('connector.actions','connector.batch','site.identity.update','settings.update','settings.inspect','plugin.list','plugin.update','recovery.issue','recovery.verify','recovery.restore');
                 wp_set_current_user(0);bridge_assert(!Grant::approve($registry,$selected),'Anonymous native grant incorrectly accepted');wp_set_current_user((int)$owner->ID);
+                bridge_assert(!Grant::catalog($registry)['settings.restore']['eligible']&&!in_array('settings.restore',Grant::bulk_selection($registry)['actions'],true)&&!Grant::approve($registry,array('settings.restore')),'Rollback-only settings.restore cannot be selected as standalone grant');
                 bridge_assert(null===Grant::authorization($registry,'plugin.update')&&Grant::approve($registry,$selected),'Actual exact native owner grant failed');
                 $epoch=Grant::revocation_epoch();bridge_assert(strlen($epoch)===64&&null===Grant::authorization($registry,'plugin.delete'),'Native grant scope invalid');
                 bridge_assert(Management::synchronize($registry,false),'Signed native local grant announcement failed');
@@ -87,6 +88,11 @@ try {
             case 'tick':
                 bridge_assert($booted&&!$revoked,'Fixture not connected');wp_set_current_user(0);Management::tick($registry,$runner);bridge_assert(get_current_user_id()===0,'Native owner identity leaked after lease');wp_set_current_user((int)$owner->ID);bridge_emit(array('result'=>$state()));break;
             case 'state':bridge_assert($booted,'Fixture not initialized');bridge_emit(array('result'=>$state()));break;
+            case 'settings_state':
+                bridge_assert($booted,'Fixture not initialized');
+                $observed=$registry->execute('settings.inspect',array(),array('dry_run'=>true));
+                bridge_assert(is_array($observed['fields']??null)&&is_string($observed['fingerprint']??null),'Native settings readback unavailable');
+                bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')))));break;
             case 'revoke':wp_set_current_user((int)$owner->ID);bridge_assert(Management::revoke()==='revoked'&&null===Grant::authorization($registry,'plugin.update'),'Actual native signed revoke failed');$revoked=true;bridge_emit(array('result'=>$state()));break;
             case 'finish':bridge_emit(array('result'=>true));break 2;
             default:throw new RuntimeException('Unknown private fixture command');

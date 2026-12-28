@@ -228,6 +228,8 @@ namespace {
 	$GLOBALS['admin'] = true;
 	$GLOBALS['owner'] = 42;
 	check_grant( Grant::approve( $registry, array( 'connector.actions', 'plugin.list' ) ), 'Exact inventory approval' );
+	check_grant( ! Grant::catalog( $registry )['settings.restore']['eligible'] && ! in_array( 'settings.restore', Grant::bulk_selection( $registry )['actions'], true ), 'Stored-source restore is not a standalone owner grant' );
+	check_grant( ! Grant::approve( $registry, array( 'settings.restore' ) ) && null === Grant::authorization( $registry, 'settings.restore' ) && null !== Grant::authorization( $registry, 'connector.actions' ), 'Direct restore selection denied without disturbing valid grant' );
 	$GLOBALS['admin'] = false;
 	$GLOBALS['owner'] = 0;
 	ManagementRead::tick( $registry, $runner );

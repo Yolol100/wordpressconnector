@@ -80,7 +80,7 @@ final class OutboundManagementAuthorization {
 	 * @return bool Whether the descriptor is eligible for routine approval.
 	 */
 	private static function eligible( array $action, int $owner, string $name = '' ): bool {
-		if ( in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ) ||
+		if ( in_array( $name, array( 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved', 'settings.restore' ), true ) ||
 			$owner <= 0 || ! get_userdata( $owner ) || ! user_can( $owner, 'manage_options' ) ||
 			Policy::publicRepositoryContext() ) {
 			return false;
