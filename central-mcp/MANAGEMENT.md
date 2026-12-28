@@ -577,13 +577,19 @@ existing signed outbound management poll, encryption key, rate limiter,
 WordPress cron and native Runner. It does not add a bearer-token forwarding
 route, a second site connection or a generic WordPress REST proxy.
 
-The 219 registered action names in `docs/ACTION-CATALOG.md` are accounted for:
-213 leaf actions map exactly once across 11 domains, and six transport,
-rollback or Ability-control actions remain on their dedicated routes. The domains are
-content, media, Elementor/editor, ACF, SEO,
-plugins/snippets, themes/CSS, WooCommerce, files, settings/maintenance, and
-users/multisite. The six control/delegation actions are deliberately not
-nested as leaf operations: `connector.batch` is the signed queue envelope;
+The current canonical catalog contains 251 unique actions. Exact accounting
+is 241 named domain leaves, four dedicated control leaves, and six transport
+or Ability controls. The 241 leaf mappings are exact action-name entries;
+domain prefixes describe groups and never grant actions. The four dedicated
+leaves are `settings.restore` (stored before-image rollback only) and
+`recovery.issue`, `recovery.verify`, and `recovery.restore` (system-update
+recovery controls). Recovery controls remain excluded from the generic
+preview/apply batch until the separate signed action/target/token/fingerprint
+control is implemented and tested. Accounted does not mean eligible,
+approved, or executable. The domains are content, media, Elementor/editor,
+ACF, SEO, plugins/snippets, themes/CSS, WooCommerce, files,
+settings/maintenance, and users/multisite. The six control/delegation actions
+are deliberately not nested as leaf operations: `connector.batch` is the signed queue envelope;
 `connector.read_batch`, `connector.rollback` and `connector.cleanup` remain Runner controls;
 `wordpress.ability.execute` and `wordpress.ability.execute_approved`
 remain on their dedicated Ability path because they do not inherit the

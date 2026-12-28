@@ -36,6 +36,7 @@ run_php tests/outbound-file-canary-contract.php
 run_php tests/outbound-management-authorization-contract.php
 run_php tests/outbound-wake-contract.php
 run_php tests/outbound-management-execution-contract.php
+run_php tests/private-management-route-contract.php
 run_php tests/management-audit-contract.php
 run_php tests/management-failure-audit-contract.php
 run_php tests/managed-product-lifecycle-contract.php
