@@ -150,15 +150,29 @@ final class ShopManagementAdapter {
 		} else {
 			$coupon = new \WC_Coupon();
 		}
-		$before = 'create' === $operation ? null : $this->coupon_snapshot( $coupon );
+		$before = 'create' === $operation ? null : $this->coupon_snapshot( $coupon, $managed );
 		if ( in_array( $operation, array( 'update', 'delete' ), true ) && ! empty( $context['rollback_mode'] )
 			&& ( ! is_string( $payload['expected_fingerprint'] ?? null )
 				|| ! hash_equals( $payload['expected_fingerprint'], Fingerprint::make( $before ) ) ) ) {
 			throw new RuntimeException( 'WooCommerce coupon changed after the original mutation; rollback refused.' );
 		}
-		$validated = $this->validate_coupon_fields( $fields );
+		$validated = $this->validate_coupon_fields( $fields, $managed && ! empty( $context['rollback_mode'] ) );
 		$after = array_replace( $before ?? array(), $validated );
 		if ( $managed ) {
+			$restore_fields = $before;
+			unset( $restore_fields['id'] );
+			$restore_fields = $this->validate_coupon_fields( $restore_fields, true );
+			$roundtrip = clone $coupon;
+			foreach ( $restore_fields as $key => $value ) {
+				$setter = 'set_' . $key;
+				if ( ! method_exists( $roundtrip, $setter ) ) {
+					throw new RuntimeException( 'Managed coupon before-image cannot be restored by this provider.' );
+				}
+				$roundtrip->{$setter}( $value );
+			}
+			if ( ! hash_equals( Fingerprint::make( $before ), Fingerprint::make( $this->coupon_snapshot( $roundtrip, true ) ) ) ) {
+				throw new RuntimeException( 'Managed coupon before-image cannot roundtrip exactly; no update allowed.' );
+			}
 			// WooCommerce normalizes coupon fields in memory before save. Preview
 			// the exact native after-image, not the caller's raw JSON representation.
 			foreach ( $validated as $key => $value ) {
@@ -168,7 +182,7 @@ final class ShopManagementAdapter {
 				}
 				$coupon->{$setter}( $value );
 			}
-			$after = $this->coupon_snapshot( $coupon );
+			$after = $this->coupon_snapshot( $coupon, true );
 			if ( '' === $after['code'] || ! function_exists( 'wc_get_coupon_id_by_code' ) || wc_get_coupon_id_by_code( $after['code'], $id ) ) {
 				throw new RuntimeException( 'Managed coupon code uniqueness could not be verified.' );
 			}
@@ -197,7 +211,7 @@ final class ShopManagementAdapter {
 		}
 		if ( $managed ) {
 			$expected = $context['expected_prewrite_fingerprint'] ?? ( ! empty( $context['rollback_mode'] ) ? ( $payload['expected_fingerprint'] ?? null ) : null );
-			$observed = $this->coupon_snapshot( new \WC_Coupon( $id ) );
+			$observed = $this->coupon_snapshot( new \WC_Coupon( $id ), true );
 			if ( ! is_string( $expected ) || ! hash_equals( $expected, Fingerprint::make( $before ) ) ||
 				! hash_equals( $expected, Fingerprint::make( $observed ) ) || wc_get_coupon_id_by_code( $after['code'], $id ) ) {
 				throw new RuntimeException( 'Managed coupon changed before save or code is no longer unique.' );
@@ -219,7 +233,7 @@ final class ShopManagementAdapter {
 		if ( ! $readback->get_id() ) {
 			throw new RuntimeException( 'WooCommerce coupon save readback failed.' );
 		}
-		$snapshot = $this->coupon_snapshot( $readback );
+		$snapshot = $this->coupon_snapshot( $readback, $managed );
 		if ( $managed && ( $id !== (int) $saved_id || ! hash_equals( Fingerprint::make( $after ), Fingerprint::make( $snapshot ) ) ||
 			wc_get_coupon_id_by_code( $snapshot['code'], $id ) ) ) {
 			throw new RuntimeException( 'Managed coupon exact after-image or code uniqueness failed readback; reconcile before retrying.' );
@@ -242,22 +256,25 @@ final class ShopManagementAdapter {
 	 * Build a bounded coupon before-image.
 	 *
 	 * @param object $coupon WooCommerce coupon.
+	 * @param bool $managed Use persisted edit-context values and exact expiration epoch.
 	 * @return array Safe coupon fields.
 	 */
-	private function coupon_snapshot( object $coupon ): array {
+	private function coupon_snapshot( object $coupon, bool $managed = false ): array {
+		$context = $managed ? 'edit' : 'view';
+		$expiry  = $coupon->get_date_expires( $context );
 		return array(
 			'id' => (int) $coupon->get_id(),
-			'code' => (string) $coupon->get_code(),
-			'discount_type' => (string) $coupon->get_discount_type(),
-			'amount' => (string) $coupon->get_amount(),
-			'individual_use' => (bool) $coupon->get_individual_use(),
-			'product_ids' => array_map( 'intval', $coupon->get_product_ids() ),
-			'excluded_product_ids' => array_map( 'intval', $coupon->get_excluded_product_ids() ),
-			'usage_limit' => (int) $coupon->get_usage_limit(),
-			'usage_limit_per_user' => (int) $coupon->get_usage_limit_per_user(),
-			'date_expires' => $coupon->get_date_expires() ? $coupon->get_date_expires()->date( 'Y-m-d' ) : null,
-			'description' => (string) $coupon->get_description(),
-			'free_shipping' => (bool) $coupon->get_free_shipping(),
+			'code' => (string) $coupon->get_code( $context ),
+			'discount_type' => (string) $coupon->get_discount_type( $context ),
+			'amount' => (string) $coupon->get_amount( $context ),
+			'individual_use' => (bool) $coupon->get_individual_use( $context ),
+			'product_ids' => array_map( 'intval', $coupon->get_product_ids( $context ) ),
+			'excluded_product_ids' => array_map( 'intval', $coupon->get_excluded_product_ids( $context ) ),
+			'usage_limit' => (int) $coupon->get_usage_limit( $context ),
+			'usage_limit_per_user' => (int) $coupon->get_usage_limit_per_user( $context ),
+			'date_expires' => $expiry ? ( $managed ? $expiry->getTimestamp() : $expiry->date( 'Y-m-d' ) ) : null,
+			'description' => (string) $coupon->get_description( $context ),
+			'free_shipping' => (bool) $coupon->get_free_shipping( $context ),
 		);
 	}
 
@@ -265,10 +282,11 @@ final class ShopManagementAdapter {
 	 * Validate bounded coupon fields before calling WooCommerce CRUD.
 	 *
 	 * @param array $fields Requested coupon fields.
+	 * @param bool $native_restore Permit exact saved epoch only for trusted managed native restore.
 	 * @return array Validated coupon fields.
 	 * @throws \\RuntimeException If a field is outside the allowlist or invalid.
 	 */
-	private function validate_coupon_fields( array $fields ): array {
+	private function validate_coupon_fields( array $fields, bool $native_restore = false ): array {
 		$validated = array();
 		foreach ( $fields as $key => $value ) {
 			if ( in_array( $key, array( 'individual_use', 'free_shipping' ), true ) ) {
@@ -297,7 +315,8 @@ final class ShopManagementAdapter {
 					throw new RuntimeException( 'Coupon discount type is invalid.' );
 				}
 			} elseif ( 'date_expires' === $key ) {
-				if ( null !== $value && ( ! is_string( $value ) || ! preg_match( '/^\\d{4}-\\d{2}-\\d{2}$/D', $value ) ) ) {
+				if ( null !== $value && ! ( $native_restore && is_int( $value ) && $value > 0 ) &&
+					( ! is_string( $value ) || ! preg_match( '/^\\d{4}-\\d{2}-\\d{2}$/D', $value ) ) ) {
 					throw new RuntimeException( 'Coupon expiry must be an ISO date or null.' );
 				}
 			} elseif ( ! is_string( $value ) || strlen( $value ) > ( 'description' === $key ? 1000 : 100 ) || preg_match( '/[\\x00-\\x1F\\x7F]/', $value ) ) {

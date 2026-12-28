@@ -404,6 +404,9 @@ $managedCoupon = new WC_Coupon();
 $managedCoupon->set_code('connector-ci-' . bin2hex(random_bytes(6)));
 $managedCoupon->set_discount_type('fixed_cart');
 $managedCoupon->set_amount('5');
+$originalExpiry = strtotime('2031-02-14 16:37:19 UTC');
+$managedCoupon->set_date_expires($originalExpiry);
+$managedCoupon->set_description(str_repeat('x',1001));
 $managedCouponId = (int)$managedCoupon->save();
 $collision = new WC_Coupon();
 $collision->set_code('connector-ci-collision-' . bin2hex(random_bytes(6)));
@@ -413,7 +416,14 @@ $collisionId = (int)$collision->save();
 try {
     $couponAdapter = new \Webactueel\WordPressConnector\Adapters\ShopManagementAdapter();
     $managed = array('management_execution'=>true);
-    $couponPayload = array('operation'=>'update','id'=>$managedCouponId,'fields'=>array('amount'=>'8.00','description'=>'Synthetic CI managed coupon'));
+    $couponPayload = array('operation'=>'update','id'=>$managedCouponId,'fields'=>array('amount'=>'8.00','description'=>'Synthetic CI managed coupon','date_expires'=>'2032-03-19'));
+    try {
+        $couponAdapter->manage_coupon($couponPayload,$managed + array('dry_run'=>true));
+        throw new LogicException('Non-restorable existing description accepted');
+    } catch (RuntimeException $error) { }
+    $originalCoupon = new WC_Coupon($managedCouponId);
+    $originalCoupon->set_description('Original bounded synthetic description');
+    $originalCoupon->save();
     $previewCoupon = $couponAdapter->manage_coupon($couponPayload,$managed + array('dry_run'=>true));
     if ((new WC_Coupon($managedCouponId))->get_amount() !== '5') throw new RuntimeException('Coupon preview performed a save.');
     $rejectCoupon = static function (callable $call): void {
@@ -425,14 +435,14 @@ try {
     $rejectCoupon(fn()=>$couponAdapter->manage_coupon(array('operation'=>'delete','id'=>$managedCouponId),$managed + array('dry_run'=>true)));
     $rejectCoupon(fn()=>$couponAdapter->manage_coupon(array('operation'=>'create','fields'=>array()),$managed + array('dry_run'=>true)));
     $resultCoupon = $couponAdapter->manage_coupon($couponPayload,$managed + array('expected_prewrite_fingerprint'=>$previewCoupon['_current_fingerprint']));
-    if (($resultCoupon['readback_verified'] ?? false)!==true || $resultCoupon['coupon']!==$previewCoupon['after'] || $resultCoupon['coupon']['id']!==$managedCouponId) {
+    if (($resultCoupon['readback_verified'] ?? false)!==true || $resultCoupon['coupon']!==$previewCoupon['after'] || $previewCoupon['before']['date_expires']!==$originalExpiry || $resultCoupon['coupon']['id']!==$managedCouponId) {
         throw new RuntimeException('Managed coupon exact after-image did not match native provider readback.');
     }
     $rollbackCoupon = $couponAdapter->manage_coupon($resultCoupon['_rollback']['payload'],array('management_rollback'=>true,'rollback_mode'=>true));
-    if (($rollbackCoupon['readback_verified'] ?? false)!==true || ($rollbackCoupon['restored'] ?? false)!==true || $rollbackCoupon['coupon']!==$previewCoupon['before']) {
+    if (($rollbackCoupon['readback_verified'] ?? false)!==true || ($rollbackCoupon['restored'] ?? false)!==true || $rollbackCoupon['coupon']!==$previewCoupon['before'] || (new WC_Coupon($managedCouponId))->get_date_expires('edit')->getTimestamp()!==$originalExpiry) {
         throw new RuntimeException('Managed coupon rollback did not restore the exact original bounded state.');
     }
-    echo "PASS actual Woo managed coupon exact update/rollback, stale/duplicate/create/delete denial\n";
+    echo "PASS actual Woo managed coupon exact update/rollback including expiration epoch, stale/duplicate/unsupported/create/delete denial\n";
 } finally {
     (new WC_Coupon($managedCouponId))->delete(true);
     (new WC_Coupon($collisionId))->delete(true);
