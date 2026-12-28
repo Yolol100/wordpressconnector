@@ -307,7 +307,7 @@ final class OutboundManagementRead {
 			if ( ! is_array( $operation ) || ! isset( $operation['action'], $operation['payload'] ) ||
 				! is_string( $operation['action'] ) || ! is_array( $operation['payload'] ) ||
 				array_diff( array_keys( $operation ), array( 'action', 'payload', 'expected_fingerprint', 'expected_state_token' ) ) ||
-				in_array( $operation['action'], array( 'connector.batch', 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved', 'core.update', 'plugin.update', 'theme.update', 'recovery.issue', 'recovery.verify', 'recovery.restore', 'settings.restore' ), true ) ||
+				in_array( $operation['action'], array( 'connector.batch', 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved', 'core.update', 'plugin.update', 'theme.update', 'recovery.issue', 'recovery.verify', 'recovery.restore', 'settings.restore', 'woocommerce.coupon.create', 'woocommerce.coupon.update' ), true ) ||
 				! isset( $grants[ $operation['action'] ] ) ) {
 				return false;
 			}

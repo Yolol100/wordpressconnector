@@ -244,11 +244,11 @@ function createServer() {
   }
 
   if(managementExecutionWriteReady(bindings)){
-    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields']]){
+    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields'],['woocommerce','shop.coupon','woocommerce_coupon']]){
       server.registerTool('wordpress_management_'+suffix+'_rollback',{
         description:`Restore a single verified ${action} from this exact site within 24 hours, only after explicit user approval of that exact source job. The native restore checks that current state equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.`,
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,...(action==='shop.coupon'?[MANAGEMENT_EXECUTION_SENSITIVE_SCOPE]:[])]),
         inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
       },async(input,context)=>{
         try{

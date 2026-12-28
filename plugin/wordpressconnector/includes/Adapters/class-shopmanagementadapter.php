@@ -101,6 +101,10 @@ final class ShopManagementAdapter {
 	public function manage_coupon( array $payload, array $context ): array {
 		$this->require_woocommerce();
 		$operation = isset( $payload['operation'] ) && is_string( $payload['operation'] ) ? $payload['operation'] : '';
+		$managed = ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] );
+		if ( $managed && 'update' !== $operation ) {
+			throw new RuntimeException( 'Managed coupon create/delete requires a separately verified native recovery contract.' );
+		}
 		if ( 'restore' === $operation ) {
 			if ( empty( $context['rollback_mode'] )
 				|| array_diff( array_keys( $payload ), array( 'operation', 'id', 'expected_status' ) )
@@ -154,8 +158,29 @@ final class ShopManagementAdapter {
 		}
 		$validated = $this->validate_coupon_fields( $fields );
 		$after = array_replace( $before ?? array(), $validated );
+		if ( $managed ) {
+			// WooCommerce normalizes coupon fields in memory before save. Preview
+			// the exact native after-image, not the caller's raw JSON representation.
+			foreach ( $validated as $key => $value ) {
+				$setter = 'set_' . $key;
+				if ( ! method_exists( $coupon, $setter ) ) {
+					throw new RuntimeException( 'WooCommerce coupon field is not supported by this runtime.' );
+				}
+				$coupon->{$setter}( $value );
+			}
+			$after = $this->coupon_snapshot( $coupon );
+			if ( '' === $after['code'] || ! function_exists( 'wc_get_coupon_id_by_code' ) || wc_get_coupon_id_by_code( $after['code'], $id ) ) {
+				throw new RuntimeException( 'Managed coupon code uniqueness could not be verified.' );
+			}
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
-			return array( 'operation' => $operation, 'before' => $before, 'after' => $after, '_current_fingerprint' => Fingerprint::make( $before ) );
+			$preview = array( 'operation' => $operation, 'before' => $before, 'after' => $after, '_current_fingerprint' => Fingerprint::make( $before ) );
+			if ( $managed ) {
+				$restore_fields = $before;
+				unset( $restore_fields['id'] );
+				$preview['_rollback'] = array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => $id, 'fields' => $restore_fields, 'expected_fingerprint' => Fingerprint::make( $after ) ) );
+			}
+			return $preview;
 		}
 		if ( 'delete' === $operation ) {
 			$deleted_id = (int) $coupon->get_id();
@@ -170,12 +195,21 @@ final class ShopManagementAdapter {
 				'_rollback' => array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'restore', 'id' => $deleted_id, 'expected_status' => $original_status ) ),
 			);
 		}
-		foreach ( $validated as $key => $value ) {
-			$setter = 'set_' . $key;
-			if ( ! method_exists( $coupon, $setter ) ) {
-				throw new RuntimeException( 'WooCommerce coupon field is not supported by this runtime.' );
+		if ( $managed ) {
+			$expected = $context['expected_prewrite_fingerprint'] ?? ( ! empty( $context['rollback_mode'] ) ? ( $payload['expected_fingerprint'] ?? null ) : null );
+			$observed = $this->coupon_snapshot( new \WC_Coupon( $id ) );
+			if ( ! is_string( $expected ) || ! hash_equals( $expected, Fingerprint::make( $before ) ) ||
+				! hash_equals( $expected, Fingerprint::make( $observed ) ) || wc_get_coupon_id_by_code( $after['code'], $id ) ) {
+				throw new RuntimeException( 'Managed coupon changed before save or code is no longer unique.' );
 			}
-			$coupon->{$setter}( $value );
+		} else {
+			foreach ( $validated as $key => $value ) {
+				$setter = 'set_' . $key;
+				if ( ! method_exists( $coupon, $setter ) ) {
+					throw new RuntimeException( 'WooCommerce coupon field is not supported by this runtime.' );
+				}
+				$coupon->{$setter}( $value );
+			}
 		}
 		$saved_id = $coupon->save();
 		if ( ! $saved_id ) {
@@ -186,6 +220,10 @@ final class ShopManagementAdapter {
 			throw new RuntimeException( 'WooCommerce coupon save readback failed.' );
 		}
 		$snapshot = $this->coupon_snapshot( $readback );
+		if ( $managed && ( $id !== (int) $saved_id || ! hash_equals( Fingerprint::make( $after ), Fingerprint::make( $snapshot ) ) ||
+			wc_get_coupon_id_by_code( $snapshot['code'], $id ) ) ) {
+			throw new RuntimeException( 'Managed coupon exact after-image or code uniqueness failed readback; reconcile before retrying.' );
+		}
 		$restore_fields = $before;
 		if ( is_array( $restore_fields ) ) {
 			unset( $restore_fields['id'] );
@@ -197,7 +235,7 @@ final class ShopManagementAdapter {
 			'_rollback' => 'create' === $operation
 				? array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'delete', 'id' => (int) $saved_id, 'expected_fingerprint' => Fingerprint::make( $snapshot ) ) )
 				: array( 'action' => 'shop.coupon', 'payload' => array( 'operation' => 'update', 'id' => (int) $saved_id, 'fields' => $restore_fields, 'expected_fingerprint' => Fingerprint::make( $snapshot ) ) ),
-		);
+		) + ( $managed && ! empty( $context['rollback_mode'] ) ? array( 'restored' => true ) : array() );
 	}
 
 	/**

@@ -76,6 +76,7 @@ test('dedicated controls pin exact targets, opaque recovery references and syste
   }
   assert.throws(()=>validateManagementOperations('woocommerce',[{action:'shop.coupon',payload:{operation:'create'}}],'preview'));
   assert.throws(()=>validateManagementOperations('woocommerce',[{action:'shop.coupon',payload:{operation:'delete'}}],'preview'));
+  for(const action of ['woocommerce.coupon.create','woocommerce.coupon.update'])assert.throws(()=>validateManagementOperations('woocommerce',[{action,payload:{}}],'preview'));
 });
 
 test('contradictory dedicated result hashes fail closed',()=>{

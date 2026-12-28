@@ -253,7 +253,7 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
  const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
- const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update','core.update','plugin.update','theme.update','recovery.issue','recovery.verify','recovery.restore','settings.update'];
+ const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update','core.update','plugin.update','theme.update','recovery.issue','recovery.verify','recovery.restore','settings.update','shop.coupon'];
  const pollNow=()=>sendPromise(poll(epoch,actions));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
@@ -458,6 +458,25 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  assert.deepEqual(srResult.receipt.actions,[seoAction]);
  assert.equal(srResult.receipt.rollback_of,sa.job_id);
  await assert.rejects(seoRollback({confirm:true}));
+ // The managed coupon rollback is only a verified exact source job, never caller fields.
+ const coupon=[{action:'shop.coupon',payload:{operation:'update',id:42,fields:{amount:'8'}}}],couponId='fixture-coupon-update-001';
+ const cup=await call('woocommerce',coupon,'preview',{request_id:couponId,operations:coupon,confirm:true});
+ const cpj=await (await pollNow()).json();
+ const couponItem={action:'shop.coupon',mutation:true,expected_fingerprint:'a'.repeat(64),recovery_supported:true,readback_verified:false,result:{before:{id:42,amount:'5'},after:{id:42,amount:'8'}}};
+ assert.equal((await receipt(cpj,native(cpj,[couponItem]))).status,204);
+ const cua=await call('woocommerce',coupon,'apply',{request_id:couponId,preview_id:cup.job_id,confirm:true});
+ const cajob=await (await pollNow()).json();
+ assert.equal((await receipt(cajob,native(cajob,[{...couponItem,readback_verified:true}],{rollback_request_id:'management-exec-'+cajob.job}))).status,204);
+ const couponActor=scoped('woocommerce',coupon,'apply');
+ const couponRollback=(input,principal=couponActor)=>managementRollbackTool(env,principal,{site_url:origin,source_job_id:cua.job_id,...input},'woocommerce','shop.coupon');
+ await assert.rejects(couponRollback({}));await assert.rejects(couponRollback({confirm:true,operations:coupon}));
+ assert.equal((await couponRollback({confirm:true},identityActor)).isError,true);
+ const cur=await couponRollback({confirm:true});const curj=await (await pollNow()).json();
+ assert.equal(curj.rollback_of,cua.job_id);assert.deepEqual(curj.payload,{operations:[{action:'shop.coupon',payload:{}}]});
+ const couponRestored={request_id:'management-exec-'+curj.job,action:'connector.rollback',dry_run:false,ok:true,data:{stored_request_id:'management-exec-'+cua.job_id,stored_with:'connector.batch',result:{restored:true}}};
+ assert.equal((await receipt(curj,couponRestored)).status,204);
+ assert.equal((await couponRollback({job_id:cur.job_id})).receipt.status,'verified');
+ await assert.rejects(couponRollback({confirm:true}));
  // Dedicated signed queue contract: one opaque route with current grant and state binding.
  const core=[{action:'core.update',payload:{}}];
  const coreId='fixture-core-preview-001';

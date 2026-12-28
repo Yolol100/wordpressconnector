@@ -435,7 +435,7 @@ export function validateManagementOperations(domainKey,operations,mode){
       managementDomainForAction(op.action)?.key!==domainKey||!plain(op.payload)){
       throw new Error('Unsupported or malformed management operation at index '+index);
     }
-    if(op.action==='woocommerce.coupon.create'||(op.action==='shop.coupon'&&op.payload.operation!=='update'))throw new Error('Coupon create/delete not available without verified native recovery');
+    if(['woocommerce.coupon.create','woocommerce.coupon.update'].includes(op.action)||(op.action==='shop.coupon'&&op.payload.operation!=='update'))throw new Error('Coupon create/delete not available without verified native recovery');
     if(!validPayloadDepth(op.payload))throw new Error('Management payload exceeds maximum nesting depth at index '+index);
     const item={action:op.action,payload:op.payload};
     if(op.expected_fingerprint!==undefined){

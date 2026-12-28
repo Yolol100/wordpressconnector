@@ -15,7 +15,7 @@ import {
   managementScopesForOperations,validateManagementOperations,validateManagementPreviewResult,managementPreviewApplicable,isSensitiveManagementAction,isSystemManagementAction,
 } from './management-execution-policy.mjs';
 
-const RESTORABLE_ACTIONS=new Map([['settings',new Set(['site.identity.update','settings.update'])],['seo',new Set(['yoast.snippet.update'])]]);
+const RESTORABLE_ACTIONS=new Map([['settings',new Set(['site.identity.update','settings.update'])],['seo',new Set(['yoast.snippet.update'])],['woocommerce',new Set(['shop.coupon'])]]);
 const canRestore=(domain,action)=>RESTORABLE_ACTIONS.get(domain)?.has(action)===true;
 const MANAGEMENT_READ_SCOPE='sites:management-read';
 const MANAGEMENT_WRITE_SCOPE='sites:management-write';
@@ -187,20 +187,27 @@ async function loadJob(env,actor,siteUrl,domainKey,jobId,requestId,mode){
  if(!row)throw deny();
  return {site,row};
 }
+function normalizedJobOperations(row,payload){
+ if(payload?.rollback_of===undefined)return validateManagementOperations(row.domain,payload.operations,row.mode);
+ const op=Array.isArray(payload.operations)&&payload.operations.length===1?payload.operations[0]:null;
+ if(!hex(payload.rollback_of)||row.mode!=='apply'||!RESTORABLE_ACTIONS.has(row.domain)||row.request_id!=='rollback-'+payload.rollback_of||
+  !record(op)||!canRestore(row.domain,op.action)||!record(op.payload)||Object.keys(op.payload).length!==0||Object.keys(op).length!==2)throw deny();
+ return [{action:op.action,payload:{}}];
+}
 async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
  // Pending and terminal metadata are part of the same scoped request.
  // Unknown outcomes without a retained action list expose no native data.
  let operations=[];
  if(row.payload_ciphertext){
   const payload=await decryptPayload(await keys(env),row);
-  operations=validateManagementOperations(domainKey,payload.operations,mode);
+  operations=normalizedJobOperations(row,payload);
  }else if(row.receipt){
   const receipt=JSON.parse(row.receipt);
   if(Array.isArray(receipt?.actions)&&receipt.actions.length){
    if(directControlForDomain(domainKey)){
     if(JSON.stringify([...receipt.actions].sort())!==JSON.stringify(directControlGrants(domainKey).sort()))throw deny();
     operations=receipt.actions.map(action=>({action,payload:{}}));
-   }else operations=validateManagementOperations(domainKey,receipt.actions.map(action=>({action,payload:{}})),mode);
+   }else operations=validateManagementOperations(domainKey,receipt.actions.map(action=>({action,payload:action==='shop.coupon'?{operation:'update'}:{}})),mode);
   }else if(row.state==='complete')throw deny();
  }else if(row.state==='complete')throw deny();
  await selected(env,actor,siteUrl,domainKey,mode,operations);
@@ -297,10 +304,7 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  const payload=await decryptPayload(resultKey,row);
  if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||
   grantNames(row.domain,payload.operations).some(action=>!v.actions.includes(action)))return null;
- const normalized=validateManagementOperations(row.domain,payload.operations,row.mode);
- if(payload.rollback_of!==undefined&&(!hex(payload.rollback_of)||row.mode!=='apply'||!RESTORABLE_ACTIONS.has(row.domain)||
-  row.request_id!=='rollback-'+payload.rollback_of||normalized.length!==1||!canRestore(row.domain,normalized[0].action)||
-  Object.keys(normalized[0].payload).length!==0||Object.keys(normalized[0]).length!==2))return null;
+ const normalized=normalizedJobOperations(row,payload);
  if(typeof payload.confirm!=='boolean'||(confirmationRequired(normalized,row.mode)&&!payload.confirm))return null;
  const actionNames=grantNames(row.domain,normalized);
  const currentGrant=await db.prepare(`SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))`)

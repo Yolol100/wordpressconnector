@@ -596,9 +596,10 @@ the stored signature. Apply rechecks the approved state; restore requires
 verified update provenance and exact current target bytes. Ordinary local legacy
 recovery and public repository mode are unchanged. `settings.restore` is only
 the stored before-image of a verified single `settings.update` source job.
-Coupon create/delete remain unavailable through this managed route without a
-complete native uniqueness, recovery and readback contract; do not infer support
-from the catalog. No production writes or additional permission enablement are
+Coupon create/delete and the legacy standalone coupon mutation aliases remain
+unavailable through this managed route. A bounded `shop.coupon` update uses the
+exact native normalized after-image, duplicate-code and stale-state guards, and
+verified stored-source rollback. Do not infer support from the catalog. No production writes or additional permission enablement are
 part of this candidate. Live group/action capability and readiness remain
 unproven until an authorized site independently verifies them.
 
