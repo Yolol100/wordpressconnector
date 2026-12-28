@@ -79,9 +79,15 @@ try {
         'wordpress'=>array('wordpress.abilities',array(),true),
         'yoast'=>array('yoast.native.capabilities',array(),defined('WPSEO_VERSION')||defined('YOAST_SEO_VERSION')),
     );
+    // Strict supplement exercises only previously unavailable native groups.
+    // The full 40-group matrix retains its original coverage and accounting.
+    $selected = getenv('WPC_CATALOG_SUPPLEMENT') ?: '';
+    $supplements = array('providers'=>array('acf','auto_image_attributes','gtranslate','optimizer'),'multisite'=>array('multisite','network_option'));
+    if ($selected !== '' && !isset($supplements[$selected])) throw new RuntimeException('Unknown catalog supplement.');
     $proof = array('PASS'=>0,'ONBEWEZEN'=>0,'NO_NATIVE_READ'=>0,'FAIL'=>0);
     $missing = array();
     foreach ($groups as $group => $actions) {
+        if ($selected !== '' && !in_array($group,$supplements[$selected],true)) continue;
         $read = array_filter($actions, static fn($d) => $d['mutation'] === false);
         if (!$read) {
             ++$proof['NO_NATIVE_READ'];
@@ -112,11 +118,19 @@ try {
         ++$proof['PASS'];
         echo 'GROUP ' . $group . ' PASS ' . $action . " native_read\n";
     }
-    if (array_sum($proof) !== 40 || $proof['NO_NATIVE_READ'] !== 3 || count($mapping) !== 37) {
-        throw new RuntimeException('Native group proof accounting is incomplete.');
+    if ($selected !== '') {
+        $expected = count($supplements[$selected]);
+        echo 'NATIVE_GROUP_SUPPLEMENT ' . $selected . ' ' . wp_json_encode($proof) . "\n";
+        if (array_sum($proof) !== $expected || $proof['PASS'] !== $expected) {
+            throw new RuntimeException('Native supplemental read proof incomplete: ' . implode(',',$missing));
+        }
+    } else {
+        if (array_sum($proof) !== 40 || $proof['NO_NATIVE_READ'] !== 3 || count($mapping) !== 37) {
+            throw new RuntimeException('Native group proof accounting is incomplete.');
+        }
+        echo 'NATIVE_GROUP_PROOF ' . wp_json_encode($proof) . "\n";
+        if ($missing) throw new RuntimeException('Available native read probes failed: ' . implode(',',$missing));
     }
-    echo 'NATIVE_GROUP_PROOF ' . wp_json_encode($proof) . "\n";
-    if ($missing) throw new RuntimeException('Available native read probes failed: ' . implode(',',$missing));
 } finally {
     remove_filter('pre_http_request',$denyRemote,99);
 }

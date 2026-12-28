@@ -378,6 +378,31 @@ jobs:
           npm ci --prefix central-mcp
           WPC_PRIVATE_WP_ROOT="$RUNNER_TEMP/wordpress" node central-mcp/runtime-native-private-management.mjs
 
+      - name: Prove previously unavailable native provider and multisite read groups
+        if: matrix.wordpress == '7.2' && matrix.storage == 'abilities'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/wordpress"
+          # Only the disposable CI installation. Real free WordPress.org provider versions,
+          # pinned to adapter contracts; no external service accounts or paid APIs.
+          wp plugin install advanced-custom-fields --version=6.8.13.1 --activate --path="$root"
+          wp plugin install auto-image-attributes-from-filename-with-bulk-updater --version=4.9.1 --activate --path="$root"
+          wp plugin install gtranslate --version=5.0.3 --activate --path="$root"
+          wp plugin install ewww-image-optimizer --version=8.8.0 --activate --path="$root"
+          # EWWW 8.8.x is the existing adapter contract; this native test runs
+          # with no public server and never deploys this historical version.
+          wp plugin verify-checksums advanced-custom-fields auto-image-attributes-from-filename-with-bulk-updater gtranslate ewww-image-optimizer --path="$root"
+          wp eval 'if (false === get_option("GTranslate",false)) add_option("GTranslate",array("default_language"=>"en","incl_langs"=>array("en","nl")));' --path="$root"
+          WPC_CATALOG_SUPPLEMENT=providers WPCONNECTOR_ALLOW_PRIVILEGED=1 WPCONNECTOR_ALLOW_SENSITIVE=1 \
+            wp eval-file "$GITHUB_WORKSPACE/tests/wordpress-private-management-catalog-runtime.php" --user=admin --path="$root"
+          # Converts ONLY the disposable CI database after all single-site tests.
+          wp plugin deactivate advanced-custom-fields auto-image-attributes-from-filename-with-bulk-updater gtranslate ewww-image-optimizer wordpress-seo --path="$root"
+          wp core multisite-convert --title="Connector disposable network" --path="$root"
+          wp eval 'if (!is_multisite() || !is_super_admin()) throw new RuntimeException("Native multisite administrator unavailable."); update_site_option("blogname","Connector disposable network");' --user=admin --path="$root"
+          WPC_CATALOG_SUPPLEMENT=multisite WPCONNECTOR_ALLOW_PRIVILEGED=1 WPCONNECTOR_ALLOW_SENSITIVE=1 \
+            wp eval-file "$GITHUB_WORKSPACE/tests/wordpress-private-management-catalog-runtime.php" --user=admin --path="$root"
+
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
