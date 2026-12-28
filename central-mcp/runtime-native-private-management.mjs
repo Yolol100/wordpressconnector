@@ -111,13 +111,13 @@ try {
  // route without ever granting it separately, using a real native option update.
  const settingsBefore=await command({cmd:'settings_state'});
  const description='Private settings fixture change';
- const settingsOps=[{action:'settings.update',payload:{fields:{blogdescription:description}}}],settingsId='native-real-settings-update-001';
+ const settingsOps=[{action:'settings.update',payload:{fields:{blogdescription:description,posts_per_page:11}}}],settingsId='native-real-settings-update-001';
  const settingsPreview=await preview('settings',settingsOps,settingsId);
  assert.deepEqual(await command({cmd:'settings_state'}),settingsBefore);
  const settingsApplied=await apply('settings',settingsOps,settingsId,settingsPreview);
  const settingsChanged=await command({cmd:'settings_state'});
  const descHash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(description))).toString('hex');
- assert.equal(settingsChanged.description_sha256,descHash);assert.notEqual(settingsChanged.fingerprint,settingsBefore.fingerprint);
+ assert.equal(settingsChanged.description_sha256,descHash);assert.equal(settingsChanged.posts_per_page,'11');assert.equal(settingsChanged.presence_sha256,settingsBefore.presence_sha256);assert.notEqual(settingsChanged.fingerprint,settingsBefore.fingerprint);
  await assert.rejects(queue('settings',[{action:'settings.restore',payload:{fields:{blogdescription:'arbitrary'}}}],'preview',{request_id:'native-direct-restore-denied-001',operations:[{action:'settings.restore',payload:{fields:{blogdescription:'arbitrary'}}}],confirm:true}));
  const settingsActor=scoped('settings',settingsOps,'apply');
  const rollback=(input)=>managementRollbackTool(env,settingsActor,{site_url:origin,source_job_id:settingsApplied.id,...input},'settings','settings.update');

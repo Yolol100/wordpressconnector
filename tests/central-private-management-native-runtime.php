@@ -76,6 +76,14 @@ try {
                 $epoch=Grant::revocation_epoch();bridge_assert(strlen($epoch)===64&&null===Grant::authorization($registry,'plugin.delete'),'Native grant scope invalid');
                 bridge_assert(Management::synchronize($registry,false),'Signed native local grant announcement failed');
                 bridge_assert(null===Grant::authorization($registry,'theme_mod.update'),'Logo restore should require exact remove source grant, not generic update permission');
+                delete_option('WPLANG');
+                try {
+                    $registry->execute('settings.update',array('fields'=>array('WPLANG'=>'en_US')),array('dry_run'=>true,'management_execution'=>true));
+                    throw new LogicException('Absent persisted setting was allowed');
+                } catch (RuntimeException $error) {
+                    bridge_assert(str_contains($error->getMessage(),'existing persisted row'),'Unexpected absent-field failure');
+                }
+                global $wpdb;bridge_assert(null===$wpdb->get_var($wpdb->prepare('SELECT option_id FROM %i WHERE option_name = %s',$wpdb->options,'WPLANG')),'Absent setting mutated during preview');
                 set_theme_mod('custom_logo',0);
                 bridge_assert(array_key_exists('custom_logo',get_theme_mods()),'Native fixture custom_logo before-state missing');
                 bridge_assert(class_exists('ZipArchive')&&wp_mkdir_p($path),'Unable to create disposable plugin target');
@@ -95,7 +103,8 @@ try {
                 bridge_assert($booted,'Fixture not initialized');
                 $observed=$registry->execute('settings.inspect',array(),array('dry_run'=>true));
                 bridge_assert(is_array($observed['fields']??null)&&is_string($observed['fingerprint']??null),'Native settings readback unavailable');
-                bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')))));break;
+                global $wpdb;$presence=array();foreach(array_keys($observed['fields']) as $field){$presence[$field]=null!==$wpdb->get_var($wpdb->prepare('SELECT option_id FROM %i WHERE option_name = %s',$wpdb->options,$field));}
+                bridge_emit(array('result'=>array('fingerprint'=>$observed['fingerprint'],'description_sha256'=>hash('sha256',(string)get_option('blogdescription','')),'presence_sha256'=>hash('sha256',json_encode($presence,JSON_THROW_ON_ERROR)),'posts_per_page'=>(string)get_option('posts_per_page'))));break;
             case 'theme_state':
                 bridge_assert($booted,'Fixture not initialized');$mods=get_theme_mods();
                 $current=array('theme'=>get_stylesheet(),'present'=>is_array($mods)&&array_key_exists('custom_logo',$mods),'value'=>$mods['custom_logo']??null);

@@ -794,10 +794,17 @@ foreach (array(
     $GLOBALS['durable_core_health_failure'] = false;
     $snap_safe = $GLOBALS['durable_core_provider_snapshot'];
     $audit_safe = get_option('wpconnector_event_'.hash('sha256',$failed_safe['request_id'].':0'));
+    $after_theme = $GLOBALS['durable_theme_state'];
+    // Native remove/re-add changes associative insertion order only. Verify
+    // every key, exact value type and unrelated value without rewriting other mods.
+    if ('theme_mod.remove' === $operation['action']) {
+        ksort($before_theme);
+        ksort($after_theme);
+    }
     durableAssert(false === ($failed_safe['ok'] ?? true) && false !== strpos($failed_safe['error'] ?? '', 'Post-write health check failed.')
         && $before_writes + 2 === $GLOBALS['durable_core_writes']
         && 'restored' === ($audit_safe['recovery'] ?? null)
-        && $before_theme === $GLOBALS['durable_theme_state'] && $before_comment === $GLOBALS['durable_comment']->comment_content,
+        && $before_theme === $after_theme && $before_comment === $GLOBALS['durable_comment']->comment_content,
         'Provider failure did not restore exact original native state: '.json_encode($failed_safe));
     durableAssert(($snap_safe['action'] ?? null) === ('theme_mod.remove' === $operation['action'] ? 'theme_mod.update' : $operation['action']) && is_array($snap_safe['payload'] ?? null),
         'Provider ran before a durable action-bound before-image.');

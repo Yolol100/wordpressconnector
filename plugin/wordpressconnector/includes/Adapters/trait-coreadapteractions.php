@@ -2279,6 +2279,7 @@ trait CoreAdapterActions {
 	 * @param array $context Native execution context.
 	 * @param bool  $remove Whether the authorized operation removes the key.
 	 * @return array
+	 * @throws RuntimeException When native preflight, write or recovery cannot be verified.
 	 */
 	private function theme_mod_contract_write( array $payload, array $context, bool $remove ): array {
 		$name = $this->require_key( $payload, 'name' );
@@ -2392,6 +2393,7 @@ trait CoreAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 * @throws RuntimeException When managed removal is outside its exact scope.
 	 */
 	public function theme_mod_remove( array $payload, array $context ): array {
 		if ( ! empty( $context['management_execution'] ) ) {

@@ -94,8 +94,21 @@ final class AdministrationInspectAdapter {
 			throw new RuntimeException( 'settings.update accepts only fields.' );
 		}
 		$fields = $this->validate_settings_fields( $payload['fields'] ?? null );
+		// Native get_option can return typed cached scalars in the writing
+		// process, but persisted WordPress option scalars are strings.
+		$projected = array();
+		foreach ( $fields as $key => $value ) {
+			if ( ! $this->setting_exists( $key ) ) {
+				throw new RuntimeException( 'Settings without an existing persisted row require an existence-aware restore contract.' );
+			}
+			$clean = sanitize_option( $key, $value );
+			if ( ! is_scalar( $clean ) ) {
+				throw new RuntimeException( 'Unsupported sanitized WordPress setting value.' );
+			}
+			$projected[ $key ] = (string) $clean;
+		}
 		$before = $this->settings_snapshot();
-		$after  = array_replace( $before, $fields );
+		$after  = array_replace( $before, $projected );
 		$result = array(
 			'before'               => $before,
 			'after'                => $after,
@@ -112,11 +125,13 @@ final class AdministrationInspectAdapter {
 			return $result;
 		}
 		foreach ( $fields as $key => $value ) {
-			update_option( $key, $value );
+			if ( $before[ $key ] !== $after[ $key ] ) {
+				update_option( $key, $value );
+			}
 		}
 		if ( $this->settings_snapshot() !== $after ) {
 			foreach ( $before as $key => $value ) {
-				if ( array_key_exists( $key, $fields ) ) {
+				if ( array_key_exists( $key, $fields ) && $before[ $key ] !== $after[ $key ] ) {
 					update_option( $key, $value );
 				}
 			}
@@ -154,11 +169,23 @@ final class AdministrationInspectAdapter {
 			|| array_diff( self::SETTINGS, array_keys( $fields ) ) ) {
 			throw new RuntimeException( 'WordPress settings restore package is incomplete.' );
 		}
+		foreach ( $fields as $key => $value ) {
+			if ( ! is_string( $value ) ) {
+				throw new RuntimeException( 'WordPress settings restore package uses an unsupported scalar representation.' );
+			}
+			if ( $before[ $key ] !== $value && ! $this->setting_exists( $key ) ) {
+				throw new RuntimeException( 'WordPress settings restore target no longer has a persisted row.' );
+			}
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array( 'would_restore' => true, '_current_fingerprint' => Fingerprint::make( $before ) );
 		}
+		// Keep unrelated fields byte-untouched, including absent default
+		// options. Restore only the differences bound to the saved fingerprint.
 		foreach ( $fields as $key => $value ) {
-			update_option( $key, $value );
+			if ( $before[ $key ] !== $value ) {
+				update_option( $key, $value );
+			}
 		}
 		if ( $this->settings_snapshot() !== $fields ) {
 			throw new RuntimeException( 'WordPress settings restore readback failed.' );
@@ -180,9 +207,21 @@ final class AdministrationInspectAdapter {
 			if ( ! is_scalar( $value ) ) {
 				throw new RuntimeException( 'Unsupported WordPress settings value.' );
 			}
-			$values[ $key ] = is_bool( $value ) || is_int( $value ) ? $value : (string) $value;
+			$values[ $key ] = (string) $value;
 		}
 		return $values;
+	}
+
+	/**
+	 * Check exact persisted existence without trusting filtered option defaults.
+	 *
+	 * @param string $key Already allowlisted native option name.
+	 * @return bool
+	 */
+	private function setting_exists( string $key ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- exact read-only existence proof.
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT option_id FROM %i WHERE option_name = %s', $wpdb->options, $key ) );
 	}
 
 	/**
