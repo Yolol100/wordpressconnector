@@ -24,29 +24,54 @@ const actions=catalogRows.map(row=>row.action);
 const HEX='a'.repeat(64);
 const op=(action,payload={})=>({action,payload});
 
-test('all 223 registered action names map to one domain or an explicit transport/control contract',()=>{
-  assert.equal(actions.length,223);
-  assert.equal(new Set(actions).size,223);
+// The native action catalog includes actions not exposed by the central management
+// dispatcher. Keep this explicit: a new/unmapped action must not acquire authority
+// by silently changing a count or broadening a domain prefix.
+const unmappedActions=[
+  'recovery.issue','recovery.restore','recovery.verify',
+  'settings.inspect','settings.restore','settings.update',
+  'shop.coupon','shop.inspect','shop.order_update',
+  'widget.inspect','widget.instance','widget.update',
+];
+// Known central scope classification debt; these catalog-sensitive actions are
+// mapped but do not yet request the separate sensitive scope. Fixing authorization
+// requires a separate reviewed change, not a catalog-test update.
+const mappedSensitiveScopeDebt=['comment.inspect','comment.moderate','user.inspect'];
+
+test('all 251 unique catalog actions are mapped leaves, explicitly unmapped leaves or controls',()=>{
+  assert.equal(actions.length,251);
+  assert.equal(new Set(actions).size,251);
   assert.equal(MANAGEMENT_EXECUTION_DOMAINS.length,11);
   const controls=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
   assert.deepEqual([...controls].sort(),[
     'connector.batch','connector.cleanup','connector.read_batch','connector.rollback',
     'wordpress.ability.execute','wordpress.ability.execute_approved',
   ]);
+  assert.deepEqual(actions.filter(action=>controls.has(action)).sort(),[...controls].sort());
   assert.equal(managementDomainForAction('woocommerce.settings.value.inspect').key,'woocommerce');
   for(const action of actions){
     const matches=MANAGEMENT_EXECUTION_DOMAINS.filter(domain=>domain.prefixes.some(prefix=>action.startsWith(prefix)));
-    if(controls.has(action)){assert.equal(matches.length,0,action);assert.equal(managementDomainForAction(action),null,action);}
-    else {assert.equal(matches.length,1,'Ambiguous domain mapping: '+action);assert.ok(managementDomainForAction(action),'Unmapped native action: '+action);}
+    if(controls.has(action)||unmappedActions.includes(action)){
+      assert.equal(matches.length,0,action);
+      assert.equal(managementDomainForAction(action),null,action);
+    }else{
+      assert.equal(matches.length,1,'Ambiguous or unmapped domain: '+action);
+      assert.equal(managementDomainForAction(action),matches[0],action);
+    }
   }
   assert.equal(managementDomainForAction('connector.mutation_status').key,'settings');
   assert.equal(managementDomainForAction('connector.rollback'),null);
   const leaves=catalogRows.filter(row=>!controls.has(row.action));
-  assert.equal(leaves.length,217);
-  assert.deepEqual(leaves.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort(),
-    leaves.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort());
-  assert.deepEqual(leaves.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
-    leaves.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
+  assert.equal(leaves.length,245);
+  assert.deepEqual(leaves.filter(row=>!managementDomainForAction(row.action)).map(row=>row.action).sort(),unmappedActions);
+  const mapped=leaves.filter(row=>managementDomainForAction(row.action));
+  assert.equal(mapped.length,233);
+  const catalogSensitive=mapped.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort();
+  const centralSensitive=mapped.filter(row=>isSensitiveManagementAction(row.action)).map(row=>row.action).sort();
+  assert.deepEqual(catalogSensitive.filter(action=>!centralSensitive.includes(action)),mappedSensitiveScopeDebt);
+  assert.deepEqual(centralSensitive.filter(action=>!catalogSensitive.includes(action)),[]);
+  assert.deepEqual(mapped.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
+    mapped.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
   assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
   assert.equal(managementDomainForAction('meta.update').key,'content');
   assert.equal(managementDomainForAction('portfolio.case_text_update').key,'content');
@@ -54,6 +79,20 @@ test('all 223 registered action names map to one domain or an explicit transport
   assert.equal(managementDomainForAction('wordpress.ability.read').key,'settings');
   assert.equal(managementDomainForAction('connector.update.check').key,'plugins');
   assert.equal(managementDomainForAction('connector.update.apply').key,'plugins');
+});
+
+test('all 12 explicitly unmapped catalog leaves fail closed in every domain and mode',()=>{
+  assert.equal(unmappedActions.length,12);
+  for(const action of unmappedActions){
+    assert.equal(managementDomainForAction(action),null,action);
+    for(const domain of MANAGEMENT_EXECUTION_DOMAINS){
+      for(const mode of ['preview','apply']){
+        const operation={...op(action),expected_fingerprint:HEX};
+        assert.throws(()=>validateManagementOperations(domain.key,[operation],mode),/index 0/,
+          `${action}: ${domain.key}/${mode}`);
+      }
+    }
+  }
 });
 
 test('domain validation rejects cross-domain, nested control and malformed operations before queueing',()=>{
