@@ -15,7 +15,13 @@ if (PHP_SAPI === 'cli-server') {
 if (PHP_SAPI !== 'cli' || getenv('WPC_PRIVATE_NATIVE_BRIDGE') !== '1') throw new RuntimeException('Private CI bridge required.');
 $origin = 'https://test.vroomrijscholen.nl'; // Synthetic identity only; exact requests traverse private pipe.
 $_SERVER['HTTPS']='on';$_SERVER['HTTP_HOST']='test.vroomrijscholen.nl';$_SERVER['SERVER_PORT']='443';$_SERVER['REQUEST_METHOD']='POST';$_SERVER['DOCUMENT_ROOT']=$root;
-define('WP_HOME',$origin);define('WP_SITEURL',$origin);define('WP_ADMIN',true);define('WP_CLI',true);define('DISABLE_WP_CRON',true);define('FS_METHOD','direct');
+define('WP_HOME',$origin);define('WP_SITEURL',$origin);define('WP_ADMIN',true);define('DISABLE_WP_CRON',true);define('FS_METHOD','direct');
+// Native CLI, not an emulated WP-CLI process. Report fixture failures without WordPress fatal HTML.
+define('WP_DISABLE_FATAL_ERROR_HANDLER',true);ini_set('display_errors','stderr');
+$GLOBALS['wp_filter']['wp_die_handler'][10][]=array('function'=>static function(){return static function($message){
+    $text=is_object($message)&&method_exists($message,'get_error_message')?$message->get_error_message():(is_string($message)?$message:'WordPress denied the fixture request');
+    throw new RuntimeException('WordPress fixture rejected: '.strip_tags($text));
+};},'accepted_args'=>1);
 ob_start();require $root . '/wp-load.php';require_once ABSPATH . 'wp-admin/includes/plugin.php';
 use Webactueel\WordPressConnector\Security\OutboundReadClient as Client;
 use Webactueel\WordPressConnector\Security\OutboundLocalAuthorization as ReadGrant;
