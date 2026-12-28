@@ -630,7 +630,7 @@ final class FilesystemAdapter {
 		$snapshot = $this->managed_text_state( $relative, $absolute, $mode, $uid, $gid );
 		$before   = $snapshot['state'];
 		$current  = Fingerprint::make( $before );
-		if ( ! empty( $context['management_file_readback'] ) && ! empty( $context['dry_run'] ) ) {
+		if ( ! empty( $context['management_native_readback'] ) && ! empty( $context['dry_run'] ) ) {
 			return array( '_current_fingerprint' => $current );
 		}
 		$create = 'filesystem.create_text' === $action;

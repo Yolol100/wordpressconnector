@@ -306,6 +306,7 @@ const SENSITIVE_ACTIONS=new Set([
   'comment.get','comment.list','comment.trash','comment.update','comment.inspect','comment.moderate',
   'multisite.site.create','multisite.site.delete','multisite.site.list','multisite.site.update',
   'user.create','user.delete','user.get','user.list','user.update','user.force_password_reset','user.inspect',
+  'role.create','role.update','role.delete',
   'woocommerce.customer.get','woocommerce.order.get','woocommerce.order.list',
   'shop.inspect','shop.order_update','shop.coupon','wordpress.ability.read',
 ]);

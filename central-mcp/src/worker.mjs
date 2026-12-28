@@ -20,7 +20,7 @@ import {DIRECT_DRAFT_TITLE_SCOPE} from './direct-draft-title-broker.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES} from './management-policy.mjs';
 import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
 import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool,managementRollbackTool} from './outbound-management-execution.mjs';
-import {DIRECT_CORE_DOMAIN,directControlForDomain,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
+import {DIRECT_CORE_DOMAIN,directControlForDomain,isSensitiveManagementAction,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
 
 const READ_SCOPE = 'sites:read';
 // Each alternative still needs the exact capability scope and independent site consent.
@@ -244,11 +244,11 @@ function createServer() {
   }
 
   if(managementExecutionWriteReady(bindings)){
-    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields'],['woocommerce','shop.coupon','woocommerce_coupon'],['themes','theme_mod.remove','theme_mod_remove'],['files','filesystem.create_text','file_create'],['files','filesystem.write_text','file_write'],['files','filesystem.delete_text','file_delete']]){
+    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields'],['woocommerce','shop.coupon','woocommerce_coupon'],['themes','theme_mod.remove','theme_mod_remove'],['files','filesystem.create_text','file_create'],['files','filesystem.write_text','file_write'],['files','filesystem.delete_text','file_delete'],['settings','option.update','option_update'],['settings','option.delete','option_delete'],['users','role.create','role_create'],['users','role.update','role_update'],['users','role.delete','role_delete']]){
       server.registerTool('wordpress_management_'+suffix+'_rollback',{
         description:`Restore a single verified ${action} from this exact site within 24 hours, only after explicit user approval of that exact source job. The native restore checks that current state equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.`,
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,...(action==='shop.coupon'?[MANAGEMENT_EXECUTION_SENSITIVE_SCOPE]:[])]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,...(isSensitiveManagementAction(action)?[MANAGEMENT_EXECUTION_SENSITIVE_SCOPE]:[])]),
         inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
       },async(input,context)=>{
         try{

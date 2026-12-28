@@ -2036,10 +2036,8 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When managed recovery cannot be verified.
 	 */
 	public function option_update( array $payload, array $context ): array {
-		// The native Options API does not expose the exact stored autoload
-		// token. A value/effective-autoload preview cannot prove exact undo.
 		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
-			throw new RuntimeException( 'Managed option update cannot verify exact stored autoload recovery.' );
+			return $this->managed_option_mutation( 'option.update', $payload, $context );
 		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
@@ -2086,6 +2084,9 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When deletion or rollback state cannot be verified.
 	 */
 	public function option_delete( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_option_mutation( 'option.delete', $payload, $context );
+		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertOptionKeyAllowed( $name );
 		$storage_before = $this->option_storage_state( $name );
@@ -2116,6 +2117,103 @@ trait CoreAdapterActions {
 				),
 			),
 		);
+	}
+
+	/**
+	 * Exact native scalar option mutation for the signed central route.
+	 * Restore the native presence, value and explicit autoload token rather
+	 * than an effective cached value. No direct SQL writes are performed.
+	 *
+	 * @param string $action Exact registered source action.
+	 * @param array  $payload Request or stored recovery payload.
+	 * @param array  $context Authenticated Runner context.
+	 * @return array Preview or verified result.
+	 * @throws RuntimeException When the exact option state cannot be reproduced.
+	 */
+	private function managed_option_mutation( string $action, array $payload, array $context ): array {
+		$name = $this->require_key( $payload, 'name' );
+		Policy::assertOptionKeyAllowed( $name );
+		if ( ! current_user_can( 'manage_options' ) ||
+			! preg_match( '/^[a-z][a-z0-9_.-]{2,100}\z/', $name ) ||
+			0 === strpos( $name, 'wpconnector_' ) ||
+			preg_match( '/^(widget_|theme_mods_|transient_|site_transient_|wp_|woocommerce_|rewrite_|active_|cron$|sidebars_widgets$)/', $name ) ) {
+			throw new RuntimeException( 'Managed generic option requires a non-system, policy-allowed scalar option.' );
+		}
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_option_restore'] ?? null;
+		$allowed   = $restoring ? array( 'name', '_option_restore' ) : ( 'option.delete' === $action ? array( 'name' ) : array( 'name', 'value', 'autoload' ) );
+		if ( array_diff( array_keys( $payload ), $allowed ) ) {
+			throw new RuntimeException( 'Unsupported managed option fields or unsolicited restore payload.' );
+		}
+		$before = OptionStorage::explicit_scalar_row( $name );
+		$state  = array( 'name' => $name, 'row' => $before );
+		$hash   = Fingerprint::make( $state );
+		if ( ! empty( $context['management_native_readback'] ) && ! empty( $context['dry_run'] ) ) {
+			return array( '_current_fingerprint' => $hash );
+		}
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) ||
+				! array_key_exists( 'row', $restore ) ||
+				! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+				! hash_equals( $restore['expected_current_fingerprint'], $hash ) ) {
+				throw new RuntimeException( 'Stored-source option recovery state changed.' );
+			}
+			$after = $restore['row'];
+		} elseif ( 'option.delete' === $action ) {
+			if ( null === $before ) {
+				throw new RuntimeException( 'Managed option delete requires an existing persisted row.' );
+			}
+			$after = null;
+		} else {
+			$autoload = array_key_exists( 'autoload', $payload ) ? ( Input::bool( $payload, 'autoload' ) ? 'on' : 'off' ) : ( $before['autoload'] ?? 'off' );
+			$after    = array( 'value' => $payload['value'] ?? null, 'autoload' => $autoload );
+		}
+		if ( null !== $after &&
+			( ! is_array( $after ) || array_keys( $after ) !== array( 'value', 'autoload' ) ||
+				! is_string( $after['value'] ) || strlen( $after['value'] ) > 8192 ||
+				is_serialized( $after['value'] ) || wp_check_invalid_utf8( $after['value'] ) !== $after['value'] ||
+				sanitize_option( $name, $after['value'] ) !== $after['value'] ||
+				! in_array( $after['autoload'], array( 'on', 'off' ), true ) ) ) {
+			throw new RuntimeException( 'Managed option value or autoload mode is not exactly reproducible.' );
+		}
+		$projected = Fingerprint::make( array( 'name' => $name, 'row' => $after ) );
+		if ( $restoring && ! hash_equals( $restore['expected_restored_fingerprint'], $projected ) ) {
+			throw new RuntimeException( 'Stored-source option before-image is invalid.' );
+		}
+		$this->assert_managed_native_prewrite( $context, $hash );
+		$rollback = array(
+			'action'  => 'option.update',
+			'payload' => array(
+				'name'            => $name,
+				'_option_restore' => array( 'row' => $before, 'expected_current_fingerprint' => $projected, 'expected_restored_fingerprint' => $hash ),
+			),
+		);
+		// Do not return old or new value in preview receipts. The exact
+		// private before-image lives only in the native rollback snapshot.
+		$result = array( 'before' => array( 'present' => null !== $before, 'fingerprint' => $hash ), 'after' => array( 'present' => null !== $after, 'fingerprint' => $projected ), '_current_fingerprint' => $hash, '_rollback' => $rollback );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		if ( ! hash_equals( $hash, Fingerprint::make( array( 'name' => $name, 'row' => OptionStorage::explicit_scalar_row( $name ) ) ) ) ) {
+			throw new RuntimeException( 'Managed option changed before native write.' );
+		}
+		if ( null === $after ) {
+			if ( null !== $before ) {
+				delete_option( $name );
+			}
+		} elseif ( null === $before ) {
+			add_option( $name, $after['value'], '', 'on' === $after['autoload'] );
+		} elseif ( $before['value'] !== $after['value'] ) {
+			update_option( $name, $after['value'], 'on' === $after['autoload'] );
+		} elseif ( $before['autoload'] !== $after['autoload'] ) {
+			wp_set_option_autoload( $name, 'on' === $after['autoload'] );
+		}
+		$observed = OptionStorage::explicit_scalar_row( $name );
+		if ( ! hash_equals( $projected, Fingerprint::make( array( 'name' => $name, 'row' => $observed ) ) ) ) {
+			throw new RuntimeException( 'Managed option exact readback failed; reconcile before retrying.' );
+		}
+		return $result + array( 'readback_verified' => true, 'restored' => $restoring );
 	}
 
 	/**

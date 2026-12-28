@@ -12,6 +12,9 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 use Webactueel\WordPressConnector\Support\Input;
+use Webactueel\WordPressConnector\Support\OptionStorage;
+
+require_once __DIR__ . '/../Support/class-optionstorage.php';
 
 /**
  * Canonical implementations with native legacy method aliases in the host.
@@ -318,6 +321,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function role_create( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_role_mutation( 'role.create', $payload, $context );
+		}
 		$role = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
 		$name = isset( $payload['name'] ) ? sanitize_text_field( (string) $payload['name'] ) : '';
 		$caps = isset( $payload['capabilities'] ) && is_array( $payload['capabilities'] ) ? $payload['capabilities'] : array();
@@ -363,6 +369,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function role_update( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_role_mutation( 'role.update', $payload, $context );
+		}
 		$role_name = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
 		// Role capabilities affect every holder, including the last administrator.
 		if ( 'administrator' === $role_name ) {
@@ -409,6 +418,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function role_delete( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_role_mutation( 'role.delete', $payload, $context );
+		}
 		$role_name = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
 		$role      = get_role( $role_name );
 		if ( ! $role ) {
@@ -429,6 +441,187 @@ trait SystemAdapterActions {
 			'deleted'            => $role_name,
 			'rollback_supported' => false,
 		);
+	}
+
+	/**
+	 * Signed, bounded role blueprint lifecycle. Never touch core/default
+	 * roles, any assigned role, or a role whose native storage is filtered.
+	 *
+	 * @param string $action Exact registered action.
+	 * @param array  $payload Request or stored rollback.
+	 * @param array  $context Authenticated Runner context.
+	 * @return array Preview or verified result.
+	 * @throws RuntimeException When a reversible role blueprint is unavailable.
+	 */
+	private function managed_role_mutation( string $action, array $payload, array $context ): array {
+		$name = $payload['role'] ?? null;
+		if ( ! is_string( $name ) || ! preg_match( '/^[a-z][a-z0-9_]{2,63}\z/', $name ) ||
+			! current_user_can( 'promote_users' ) || ! current_user_can( 'manage_options' ) ||
+			in_array( $name, array( 'administrator', 'editor', 'author', 'contributor', 'subscriber' ), true ) ) {
+			throw new RuntimeException( 'Managed role requires an unassigned non-core role blueprint and administrator capability.' );
+		}
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_role_restore'] ?? null;
+		$allowed   = $restoring ? array( 'role', '_role_restore' ) : ( 'role.create' === $action ? array( 'role', 'name', 'capabilities' ) : ( 'role.delete' === $action ? array( 'role' ) : array( 'role', 'add', 'remove' ) ) );
+		if ( array_diff( array_keys( $payload ), $allowed ) ) {
+			throw new RuntimeException( 'Unsupported managed role fields or unsolicited restore payload.' );
+		}
+		$roles = $this->managed_roles_snapshot( $name );
+		$entry = $roles[ $name ] ?? null;
+		if ( null !== $entry &&
+			( ! is_array( $entry ) || array_keys( $entry ) !== array( 'name', 'capabilities' ) ||
+				! is_string( $entry['name'] ) || '' === $entry['name'] || strlen( $entry['name'] ) > 100 ||
+				sanitize_text_field( $entry['name'] ) !== $entry['name'] ||
+				$this->managed_role_caps( $entry['capabilities'] ) !== $entry['capabilities'] ) ) {
+			throw new RuntimeException( 'Existing role blueprint cannot be restored exactly.' );
+		}
+		$state = array( 'site' => get_current_blog_id(), 'role' => $name, 'roles' => Fingerprint::make( $roles ) );
+		$hash  = Fingerprint::make( $state );
+		if ( ! empty( $context['management_native_readback'] ) && ! empty( $context['dry_run'] ) ) {
+			return array( '_current_fingerprint' => $hash );
+		}
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) || ! array_key_exists( 'entry', $restore ) ||
+				! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+				! hash_equals( $restore['expected_current_fingerprint'], $hash ) ) {
+				throw new RuntimeException( 'Stored-source role recovery state changed.' );
+			}
+			$after = $restore['entry'];
+		} elseif ( 'role.create' === $action ) {
+			if ( null !== $entry || ! is_string( $payload['name'] ?? null ) ) {
+				throw new RuntimeException( 'Managed role create requires an absent role and exact display name.' );
+			}
+			$after = array( 'name' => $payload['name'], 'capabilities' => $this->managed_role_caps( $payload['capabilities'] ?? array() ) );
+		} elseif ( 'role.delete' === $action ) {
+			if ( null === $entry ) {
+				throw new RuntimeException( 'Managed role delete requires an existing role.' );
+			}
+			$after = null;
+		} else {
+			if ( ! is_array( $entry ) ) {
+				throw new RuntimeException( 'Managed role update requires an existing role.' );
+			}
+			$after  = $entry;
+			$add    = $this->managed_role_caps( $payload['add'] ?? array() );
+			$remove = $payload['remove'] ?? array();
+			if ( ! is_array( $remove ) || count( $remove ) > 1 || count( $add ) > 1 || count( $remove ) + count( $add ) !== 1 ) {
+				throw new RuntimeException( 'Managed role update requires exactly one native capability change.' );
+			}
+			foreach ( $add as $cap => $grant ) {
+				$after['capabilities'][ $cap ] = $grant;
+			}
+			foreach ( $remove as $cap ) {
+				if ( ! is_string( $cap ) || ! array_key_exists( $cap, $after['capabilities'] ) ) {
+					throw new RuntimeException( 'Managed role removal requires an existing capability.' );
+				}
+				unset( $after['capabilities'][ $cap ] );
+			}
+		}
+		if ( null !== $after &&
+			( ! is_array( $after ) || ! is_string( $after['name'] ?? null ) || '' === $after['name'] ||
+				strlen( $after['name'] ) > 100 || sanitize_text_field( $after['name'] ) !== $after['name'] ||
+				! is_array( $after['capabilities'] ?? null ) ||
+				$this->managed_role_caps( $after['capabilities'] ) !== $after['capabilities'] ) ) {
+			throw new RuntimeException( 'Managed role before-image cannot be reproduced safely.' );
+		}
+		$projected_roles = $roles;
+		if ( null === $after ) {
+			unset( $projected_roles[ $name ] );
+		} else {
+			$projected_roles[ $name ] = $after;
+		}
+		$projected = Fingerprint::make( array_merge( $state, array( 'roles' => Fingerprint::make( $projected_roles ) ) ) );
+		if ( $restoring && ! hash_equals( $restore['expected_restored_fingerprint'], $projected ) ) {
+			throw new RuntimeException( 'Stored-source role before-image is invalid.' );
+		}
+		if ( ! $restoring && empty( $context['dry_run'] ) &&
+			( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $context['expected_prewrite_fingerprint'], $hash ) ) ) {
+			throw new RuntimeException( 'Managed role pre-write state changed.' );
+		}
+		$inverse  = 'role.create' === $action ? 'role.delete' : ( 'role.delete' === $action ? 'role.create' : 'role.update' );
+		$rollback = array( 'action' => $inverse, 'payload' => array( 'role' => $name, '_role_restore' => array( 'entry' => $entry, 'expected_current_fingerprint' => $projected, 'expected_restored_fingerprint' => $hash ) ) );
+		$result   = array( 'before' => $state, 'after' => array( 'role' => $name, 'present' => null !== $after, 'fingerprint' => $projected ), '_current_fingerprint' => $hash, '_rollback' => $rollback );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		if ( ! hash_equals( $hash, Fingerprint::make( array_merge( $state, array( 'roles' => Fingerprint::make( $this->managed_roles_snapshot( $name ) ) ) ) ) ) ) {
+			throw new RuntimeException( 'Managed role changed before native write.' );
+		}
+		if ( null === $entry && null !== $after ) {
+			add_role( $name, $after['name'], $after['capabilities'] );
+		} elseif ( null === $after && null !== $entry ) {
+			remove_role( $name );
+		} elseif ( null !== $entry && null !== $after ) {
+			$role = get_role( $name );
+			$add  = array_diff_assoc( $after['capabilities'], $entry['capabilities'] );
+			$drop = array_diff_key( $entry['capabilities'], $after['capabilities'] );
+			if ( ! $role instanceof \WP_Role || $entry['name'] !== $after['name'] || count( $add ) + count( $drop ) > 1 ) {
+				throw new RuntimeException( 'Managed role update cannot restore more than one native capability.' );
+			}
+			foreach ( $add as $capability => $grant ) {
+				$role->add_cap( $capability, $grant );
+			}
+			foreach ( array_keys( $drop ) as $capability ) {
+				$role->remove_cap( $capability );
+			}
+		}
+		if ( ! hash_equals( $projected, Fingerprint::make( array_merge( $state, array( 'roles' => Fingerprint::make( $this->managed_roles_snapshot( $name ) ) ) ) ) ) ) {
+			throw new RuntimeException( 'Managed role exact readback failed; reconcile before retrying.' );
+		}
+		return $result + array( 'readback_verified' => true, 'restored' => $restoring );
+	}
+
+	/**
+	 * Observe persisted and current role map; no assigned or default role.
+	 *
+	 * @param string $name Exact custom role key.
+	 * @return array Native persisted role map.
+	 * @throws RuntimeException When native role ownership cannot be verified.
+	 */
+	private function managed_roles_snapshot( string $name ): array {
+		$roles = wp_roles();
+		if ( ! $roles instanceof \WP_Roles || ! $roles->use_db || ! is_array( $roles->roles ) ||
+			get_option( 'default_role' ) === $name ||
+			has_filter( 'pre_get_users' ) || has_filter( 'users_pre_query' ) || has_filter( 'pre_user_query' ) ) {
+			throw new RuntimeException( 'Managed role storage, default role or holder lookup is not verifiable.' );
+		}
+		$stored = OptionStorage::read( $roles->role_key );
+		if ( ! is_array( $stored ) || $stored['value'] !== maybe_serialize( $roles->roles ) ) {
+			throw new RuntimeException( 'Runtime role map differs from persisted storage.' );
+		}
+		$holders = get_users( array( 'role' => $name, 'number' => 1, 'fields' => 'ID', 'count_total' => false ) );
+		global $wpdb;
+		if ( ! empty( $wpdb->last_error ) || ! is_array( $holders ) || $holders ) {
+			throw new RuntimeException( 'Managed role has assigned users or holder lookup is unavailable.' );
+		}
+		return $roles->roles;
+	}
+
+	/**
+	 * Validate bounded capability keys and grants; never synthesize authority.
+	 *
+	 * @param mixed $caps Requested capability map.
+	 * @return array Validated native capability map.
+	 * @throws RuntimeException When grant inputs are invalid.
+	 */
+	private function managed_role_caps( $caps ): array {
+		if ( ! is_array( $caps ) || count( $caps ) > 100 ) {
+			throw new RuntimeException( 'Managed role capability map is invalid.' );
+		}
+		$normalized = array();
+		foreach ( $caps as $cap => $grant ) {
+			if ( is_int( $cap ) && is_string( $grant ) ) {
+				$cap   = $grant;
+				$grant = true;
+			}
+			if ( ! is_string( $cap ) || ! preg_match( '/^[a-z][a-z0-9_]{0,80}\z/', $cap ) ||
+				! is_bool( $grant ) || ( $grant && ! current_user_can( $cap ) ) ) {
+				throw new RuntimeException( 'Managed role capability is not owned by the current administrator.' );
+			}
+			$normalized[ $cap ] = $grant;
+		}
+		return $normalized;
 	}
 
 	/**
