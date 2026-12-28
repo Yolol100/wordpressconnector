@@ -77,3 +77,19 @@ test('dedicated controls pin exact targets, opaque recovery references and syste
   assert.throws(()=>validateManagementOperations('woocommerce',[{action:'shop.coupon',payload:{operation:'create'}}],'preview'));
   assert.throws(()=>validateManagementOperations('woocommerce',[{action:'shop.coupon',payload:{operation:'delete'}}],'preview'));
 });
+
+test('contradictory dedicated result hashes fail closed',()=>{
+ const target={action:'plugin.update',type:'plugin',target:'fixture/fixture.php'},recovery_id='b'.repeat(32),backup='a'.repeat(64),after='c'.repeat(64);
+ const issue={action:'recovery.issue',payload:target,expected_fingerprint:backup};
+ const result={...target,recovery_id,verified:true,readback_verified:true,backup_fingerprint:backup};
+ assert.ok(validDirectControlResult('plugin_issue_control',issue,result));
+ assert.equal(validDirectControlResult('plugin_issue_control',issue,{...result,backup_fingerprint:after}),false);
+ const restore={action:'recovery.restore',payload:{...target,recovery_id},expected_fingerprint:after};
+ const restored={...result,restored:true,health_verified:true,restored_fingerprint:backup};
+ assert.ok(validDirectControlResult('plugin_restore_control',restore,restored,{backup_fingerprint:backup}));
+ assert.equal(validDirectControlResult('plugin_restore_control',restore,{...restored,restored_fingerprint:after},{backup_fingerprint:backup}),false);
+ const update={action:'plugin.update',payload:{...target,recovery_id,expected_target_version:'2.0'},expected_fingerprint:after};
+ const updated={...result,updated:true,health_verified:true,rollback_supported:true,installed_version:'2.0',target_fingerprint:after};
+ assert.ok(validDirectControlResult('plugin_update_control',update,updated,{backup_fingerprint:backup}));
+ assert.equal(validDirectControlResult('plugin_update_control',update,{...updated,target_fingerprint:backup},{backup_fingerprint:backup}),false);
+});

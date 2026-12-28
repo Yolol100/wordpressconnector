@@ -18,7 +18,7 @@ foreach (array(
         throw new RuntimeException('Could not create recovery runtime fixture.');
     }
 }
-foreach (array($documentRoot . '/index.php', $wordpressRoot . '/index.php', $wordpressRoot . '/wp-admin/includes/file.php') as $fixtureFile) {
+foreach (array($documentRoot . '/index.php', $wordpressRoot . '/index.php', $wordpressRoot . '/wp-admin/includes/file.php', $wordpressRoot . '/wp-admin/includes/plugin.php', $wordpressRoot . '/wp-admin/includes/update.php', $wordpressRoot . '/wp-admin/includes/class-wp-upgrader.php') as $fixtureFile) {
     if (false === file_put_contents($fixtureFile, "<?php\n") || !is_file($fixtureFile)) {
         throw new RuntimeException('Could not write required recovery runtime fixture file.');
     }
@@ -76,6 +76,29 @@ function site_url($path = '/'): string { return 'https://recovery-runtime.exampl
 function trailingslashit($value): string { return rtrim($value, '/\\') . DIRECTORY_SEPARATOR; }
 function wp_json_encode($value): string { return (string) json_encode($value); }
 function get_current_user_id(): int { return 42; }
+function get_plugins(): array {
+    $items = array('demo/demo.php'=>array('Version'=>'1.0'));
+    if (is_file(WP_PLUGIN_DIR . '/managed/managed.php')) {
+        $items['managed/managed.php'] = array('Version'=>file_get_contents(WP_PLUGIN_DIR . '/managed/managed.php') === "managed-updated\n" ? '2.0' : '1.0');
+    }
+    return $items;
+}
+function get_site_transient($name) { return (object) array('response'=>array('managed/managed.php'=>(object) array('new_version'=>'2.0'))); }
+function wp_update_plugins(): void {}
+function wp_clean_plugins_cache($unused): void {}
+function home_url($path): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
+function wp_safe_remote_get($url,$args): array { return array('status'=>200,'body'=>'synthetic fixture'); }
+function is_wp_error($value): bool { return false; }
+function wp_remote_retrieve_response_code($value): int { return $value['status']; }
+function wp_remote_retrieve_body($value): string { return $value['body']; }
+class Automatic_Upgrader_Skin {}
+class Plugin_Upgrader {
+    public function __construct($skin) {}
+    public function upgrade($file): bool {
+        if ('managed/managed.php' !== $file) throw new RuntimeException('Unexpected fixture update target');
+        return false !== file_put_contents(WP_PLUGIN_DIR . '/' . $file, "managed-updated\n");
+    }
+}
 function wp_salt($scheme = 'auth'): string { return 'recovery-runtime-test-salt'; }
 function get_theme_root($stylesheet = ''): string {
     return $GLOBALS['recovery_runtime_theme_roots'][$stylesheet] ?? WP_CONTENT_DIR . '/themes';
@@ -131,6 +154,8 @@ final class WP_Filesystem_Direct {
 }
 
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/class-recoverypointprovider.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/Json.php';
+require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Support/class-fingerprint.php';
 require_once dirname(__DIR__) . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php';
 
 $assert = static function (bool $condition, string $message): void {
@@ -200,6 +225,7 @@ try {
         $assert(false, 'Managed recovery unexpectedly accepted an invalid state.');
     };
     $beforeManagedOptions = serialize($GLOBALS['recovery_runtime_options']);
+    $rejectManaged(fn() => $provider->issue(array_replace($managedPayload, array('target'=>'managed/nonexistent.php')), $managedContext + array('dry_run'=>true)));
     $managedPreview = $provider->issue($managedPayload, $managedContext + array('dry_run' => true));
     $assert($beforeManagedOptions === serialize($GLOBALS['recovery_runtime_options']), 'Preview wrote managed recovery options.');
     $rejectManaged(fn() => $provider->issue($managedPayload, $managedContext + array('expected_prewrite_fingerprint' => str_repeat('0',64))));
@@ -213,9 +239,15 @@ try {
     $rejectManaged(fn() => $provider->managed_reference($managedId, 'plugin.update', 'plugin', 'demo/demo.php', $managedContext));
     $restorePayload = array('id' => $managedId, 'signature' => $managedRecord['signature']) + $managedPayload;
     $rejectManaged(fn() => $provider->restore($restorePayload, $managedContext + array('rollback_mode' => true, 'dry_run' => true)));
-    // Synthetic installer changes actual fixture bytes; provider verifies the new state.
-    file_put_contents($managedTarget, "managed-updated\n");
-    $updatedHash = $provider->managed_mark_updated($managedId, 'plugin.update', 'plugin', 'managed/managed.php', $managedContext + array('request_id' => 'management-exec-' . str_repeat('d',32)));
+    // Exercise the real SystemAdapter with an isolated synthetic WordPress upgrader;
+    // do not manufacture the provider's successful update provenance directly.
+    $managedAdapter = new \Webactueel\WordPressConnector\Adapters\SystemAdapter();
+    $updatePayload = array('file'=>'managed/managed.php','expected_target_version'=>'2.0','recovery_point_id'=>$managedId,'recovery_point_signature'=>$managedRecord['signature']);
+    $updatePreview = $managedAdapter->plugin_update($updatePayload,$managedContext + array('dry_run'=>true));
+    $rejectManaged(fn() => $managedAdapter->plugin_update($updatePayload,$managedContext + array('expected_prewrite_fingerprint'=>str_repeat('0',64))));
+    $updated = $managedAdapter->plugin_update($updatePayload,$managedContext + array('expected_prewrite_fingerprint'=>$updatePreview['current_fingerprint'],'request_id'=>'management-exec-' . str_repeat('d',32)));
+    $assert($updated['installed_version']==='2.0' && $updated['readback_verified']===true && $updated['backup_fingerprint']===$managedIssued['backup_fingerprint'],'Native managed plugin update readback invalid');
+    $updatedHash = $updated['target_fingerprint'];
     $assert($updatedHash !== $managedIssued['backup_fingerprint'], 'Update did not change fixture bytes.');
     $managedRecord = $provider->managed_reference($managedId, 'plugin.update', 'plugin', 'managed/managed.php', $managedContext);
     $restorePayload['signature'] = $managedRecord['signature'];
@@ -225,10 +257,10 @@ try {
     file_put_contents($managedTarget, "managed-tampered\n");
     $rejectManaged(fn() => $provider->restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash)));
     file_put_contents($managedTarget, "managed-updated\n");
-    $managedRestored = $provider->restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash));
-    $assert($managedRestored['readback_verified'] === true && file_get_contents($managedTarget) === "managed-original\n", 'Managed restore did not recover exact original bytes.');
+    $managedRestored = $managedAdapter->recovery_restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash));
+    $assert($managedRestored['health_verified'] === true && $managedRestored['readback_verified'] === true && get_plugins()['managed/managed.php']['Version'] === '1.0' && $managedRestored['restored_fingerprint'] === $managedIssued['backup_fingerprint'] && file_get_contents($managedTarget) === "managed-original\n", 'Managed restore did not recover exact original bytes.');
     $rejectManaged(fn() => $provider->restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash)));
-    echo "PASS dedicated recovery issue/update provenance/restore exact bytes + negatives\n";
+    echo "PASS dedicated recovery issue/native adapter update/synthetic installer/restore exact bytes + negatives\n";
 
     // Force the preferred root unavailable, then make it available again. The
     // record must keep using the temporary root selected at issue time.

@@ -115,7 +115,7 @@ final class SystemAdapter {
 			throw new RuntimeException( 'Managed update changed after preview.' );
 		}
 		return array( 'would_update' => true, 'verified' => true, 'action' => $action, 'type' => $type, 'target' => $target,
-			'recovery_id' => $id, 'target_version' => $pinned, 'current_version' => $version, 'current_fingerprint' => $fingerprint, '_current_fingerprint' => $fingerprint );
+			'recovery_id' => $id, 'backup_fingerprint' => $record['fingerprint'], 'target_version' => $pinned, 'current_version' => $version, 'current_fingerprint' => $fingerprint, '_current_fingerprint' => $fingerprint );
 	}
 
 	/**
@@ -133,11 +133,12 @@ final class SystemAdapter {
 	private function managed_update_result( array $payload, array $context, string $action, string $type, string $target, string $version ): array {
 		$provider = new RecoveryPointProvider();
 		$id = $payload['recovery_point_id'];
+		$point = $provider->managed_reference( $id, $action, $type, $target, $context );
 		$this->verify_managed_system_health();
 		$after = $provider->managed_mark_updated( $id, $action, $type, $target, $context );
 		return array( 'updated' => true, 'verified' => true, 'readback_verified' => true, 'health_verified' => true,
 			'rollback_supported' => true, 'action' => $action, 'type' => $type, 'target' => $target,
-			'recovery_id' => $id, 'installed_version' => $version, 'target_fingerprint' => $after );
+			'recovery_id' => $id, 'backup_fingerprint' => $point['fingerprint'], 'installed_version' => $version, 'target_fingerprint' => $after );
 	}
 
 	/**
@@ -516,7 +517,7 @@ final class SystemAdapter {
 		);
 		if ( isset( $context['management_recovery_scope'] ) ) {
 			return array( 'verified' => true, 'action' => $record['action'], 'type' => $record['type'], 'target' => $record['target'],
-				'recovery_id' => $record['id'], 'current_fingerprint' => ( new RecoveryPointProvider() )->managed_target_fingerprint( $record ) );
+				'recovery_id' => $record['id'], 'backup_fingerprint' => $record['fingerprint'], 'current_fingerprint' => ( new RecoveryPointProvider() )->managed_target_fingerprint( $record ) );
 		}
 		return array(
 			'verified' => true,

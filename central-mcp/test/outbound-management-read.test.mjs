@@ -477,18 +477,19 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  for(const kind of ['issue','verify','update','restore']){
    const domain=`plugin_${kind}_control`,action=kind==='update'?'plugin.update':`recovery.${kind}`,recovery_id='b'.repeat(32);
    const target={action:'plugin.update',type:'plugin',target:'fixture/fixture.php'};
+   const backup='a'.repeat(64);
    const payload={...target,...(kind==='issue'?{}:{recovery_id}),...(kind==='update'?{expected_target_version:'2.0'}:{})};
    const ops=[{action,payload}],request_id=`fixture-plugin-${kind}-001`;
    const preview=await call(domain,ops,'preview',{request_id,operations:ops,confirm:true});
    const j=await (await pollNow()).json();assert.equal(j.direct_control,domain);assert.equal(j.job,preview.job_id);
-   const previewData={...target,...(kind==='issue'?{would_issue:true}:{recovery_id,verified:true}),current_fingerprint:ch,...(kind==='update'?{target_version:'2.0',would_update:true}:kind==='restore'?{would_restore:true}:{})};
+   const previewData={...target,...(kind==='issue'?{would_issue:true}:{recovery_id,verified:true}),current_fingerprint:ch,...(kind==='issue'?{}:{backup_fingerprint:backup}),...(kind==='update'?{target_version:'2.0',would_update:true}:kind==='restore'?{would_restore:true}:{})};
    assert.equal((await receipt(j,directNative(j,action,previewData))).status,204);
    if(kind==='verify'){
      await assert.rejects(call(domain,ops,'apply',{request_id,preview_id:preview.job_id,confirm:true}));continue;
    }
    const apply=await call(domain,ops,'apply',{request_id,preview_id:preview.job_id,confirm:true});
    const aj=await (await pollNow()).json();assert.equal(aj.direct_control,domain);assert.equal(aj.payload.operations[0].expected_fingerprint,ch);
-   const data={...target,recovery_id,verified:true,readback_verified:true,...(kind==='issue'?{backup_fingerprint:ch}:kind==='update'?{updated:true,installed_version:'2.0',health_verified:true,rollback_supported:true}:{restored:true,health_verified:true})};
+   const data={...target,recovery_id,verified:true,readback_verified:true,...(kind==='issue'?{backup_fingerprint:ch}:kind==='update'?{updated:true,installed_version:'2.0',health_verified:true,rollback_supported:true,backup_fingerprint:backup,target_fingerprint:ch}:{restored:true,health_verified:true,backup_fingerprint:backup,restored_fingerprint:backup})};
    assert.equal((await receipt(aj,directNative(aj,action,data))).status,204);
    const result=await call(domain,ops,'apply',{request_id,job_id:apply.job_id});assert.equal(result.receipt.status,'verified');
  }

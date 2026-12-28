@@ -387,21 +387,25 @@ export function validDirectControlPreview(domainKey,op,data){
   const p=op.payload;
   if(data.action!==p.action||data.type!==p.type||data.target!==p.target||
     (c.kind!=='issue'&&data.recovery_id!==p.recovery_id)||typeof data.current_fingerprint!=='string'||!HEX.test(data.current_fingerprint))return false;
-  if(c.kind==='verify')return data.verified===true;
+  if(c.kind==='verify')return data.verified===true&&typeof data.backup_fingerprint==='string'&&HEX.test(data.backup_fingerprint);
   if(c.kind==='issue')return data.would_issue===true;
-  if(c.kind==='restore')return data.would_restore===true&&data.verified===true;
+  if(typeof data.backup_fingerprint!=='string'||!HEX.test(data.backup_fingerprint))return false;
+  if(c.kind==='restore')return data.would_restore===true&&data.verified===true&&data.backup_fingerprint!==data.current_fingerprint;
   return c.kind==='update'&&data.would_update===true&&data.target_version===p.expected_target_version&&data.verified===true;
 }
-export function validDirectControlResult(domainKey,op,data){
+export function validDirectControlResult(domainKey,op,data,evidence){
   const c=directControlForDomain(domainKey);
   if(!c||!plain(data))return false;
-  if(c.kind==='core')return validDirectCoreResult(data);
+  if(c.kind==='core')return validDirectCoreResult(data)&&data.target_version===evidence?.target_version;
   const p=op.payload;
   if(data.action!==p.action||data.type!==p.type||data.target!==p.target||typeof data.recovery_id!=='string'||!/^[a-f0-9]{32}$/.test(data.recovery_id)||
     (c.kind!=='issue'&&data.recovery_id!==p.recovery_id)||data.verified!==true||data.readback_verified!==true)return false;
-  if(c.kind==='issue')return typeof data.backup_fingerprint==='string'&&HEX.test(data.backup_fingerprint)&&!Object.hasOwn(data,'signature');
-  if(c.kind==='restore')return data.restored===true&&data.health_verified===true;
-  return c.kind==='update'&&data.updated===true&&data.installed_version===p.expected_target_version&&data.health_verified===true&&data.rollback_supported===true;
+  if(c.kind==='issue')return typeof data.backup_fingerprint==='string'&&HEX.test(data.backup_fingerprint)&&data.backup_fingerprint===op.expected_fingerprint&&!Object.hasOwn(data,'signature');
+  const backup=evidence?.backup_fingerprint;
+  if(typeof backup!=='string'||!HEX.test(backup)||data.backup_fingerprint!==backup)return false;
+  if(c.kind==='restore')return data.restored===true&&data.health_verified===true&&data.restored_fingerprint===backup&&data.restored_fingerprint!==op.expected_fingerprint;
+  return c.kind==='update'&&data.updated===true&&data.installed_version===p.expected_target_version&&data.health_verified===true&&data.rollback_supported===true&&
+    typeof data.target_fingerprint==='string'&&HEX.test(data.target_fingerprint)&&data.target_fingerprint!==backup;
 }
 export function managementScopesForOperations(domainKey,operations,mode){
   const domain=managementExecutionDomain(domainKey);

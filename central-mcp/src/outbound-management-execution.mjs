@@ -105,7 +105,9 @@ function previewApplicable(domainKey,operations,result){
 function applyPayload(domainKey,operations,result){
  if(directControlForDomain(domainKey)){
   if(!validDirectControlPreview(domainKey,operations[0],result?.data))throw deny();
-  return {operations:validateManagementOperations(domainKey,[{...operations[0],expected_fingerprint:result.data.current_fingerprint}],'apply')};
+  const data=result.data,control=directControlForDomain(domainKey);
+  const direct_evidence=control.kind==='core'?{target_version:data.target_version}:control.kind==='issue'?{backup_fingerprint:data.current_fingerprint}:{backup_fingerprint:data.backup_fingerprint};
+  return {operations:validateManagementOperations(domainKey,[{...operations[0],expected_fingerprint:data.current_fingerprint}],'apply'),direct_evidence};
  }
  if(!previewApplicable(domainKey,operations,result))throw new AccessDenied('At least one requested mutation has no native fingerprint or verified recovery contract; no write was queued');
  const previews=result.data.operations;
@@ -130,7 +132,7 @@ async function retireExpired(db,binding,epoch,origin,t){
  await db.prepare("UPDATE outbound_management_execution_jobs SET state='unknown',lease=NULL,deadline=NULL,payload_ciphertext=NULL,receipt=COALESCE(receipt,?) WHERE binding_id=? AND epoch=? AND origin=? AND state='dispatched' AND deadline<=?")
   .bind(JSON.stringify({status:'unknown',executed:null,reason:'Dispatch deadline expired; reconcile before retry'}),binding,epoch,origin,t).run();
 }
-async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId,confirm,rollbackOf=null){
+async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,previewId,confirm,rollbackOf=null,directEvidence=null){
  if(typeof confirm!=='boolean'||(confirmationRequired(operations,mode)&&!confirm))throw deny();
  const selectedSite=await selected(env,actor,siteUrl,domainKey,mode,operations);
  const challenge=validateScopes(env,actor,domainKey,operations,mode);
@@ -153,7 +155,7 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
    .bind(selectedSite.tenant_id,selectedSite.site_id,siteUrl).first();
   if(unresolved)throw new AccessDenied('An earlier management write has an unknown outcome; reconcile it before another write');
  }
- const ciphertext=await encrypt(resultKey,row,{operations,confirm,...(rollbackOf?{rollback_of:rollbackOf}:{})});
+ const ciphertext=await encrypt(resultKey,row,{operations,confirm,...(rollbackOf?{rollback_of:rollbackOf}:{}),...(directEvidence?{direct_evidence:directEvidence}:{})});
  const inserted=await db.prepare(
   `INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,siteUrl)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id`
  ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(grantNames(domainKey,operations)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
@@ -279,7 +281,7 @@ export async function managementExecutionTool(env,actor,domainKey,input,mode){
   const challenge=validateScopes(env,actor,domainKey,operations,'apply');
   if(challenge)return challenge;
   const payload=applyPayload(domainKey,operations,previewResult);
-  return enqueue(env,actor,input.site_url,domainKey,input.request_id,'apply',payload.operations,input.preview_id,true);
+  return enqueue(env,actor,input.site_url,domainKey,input.request_id,'apply',payload.operations,input.preview_id,true,null,payload.direct_evidence??null);
  }
  throw deny();
 }
@@ -340,7 +342,7 @@ export async function submitManagementExecution(env,v){
   const normalized=validateManagementOperations(row.domain,intent.operations,row.mode);
   actionNames=grantNames(row.domain,normalized);
   if(result.ok===true&&row.mode==='preview'&&validDirectControlPreview(row.domain,normalized[0],result.data)){state='ready';receipt=null;}
-  else if(result.ok===true&&row.mode==='apply'&&validDirectControlResult(row.domain,normalized[0],result.data)){
+  else if(result.ok===true&&row.mode==='apply'&&validDirectControlResult(row.domain,normalized[0],result.data,intent.direct_evidence)){
    state='complete';receipt={status:'verified',executed:true,rollback_request_id:null,actions:actionNames};
   }else receipt={status:'unknown',executed:null,reason:'Dedicated system control readback was not verified',actions:actionNames};
  }else if(result.ok===true&&row.mode==='preview'){

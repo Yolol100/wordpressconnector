@@ -43,6 +43,15 @@ final class RecoveryPointProvider {
 		$target = $this->normalize_target( $type, $target );
 		$scope = $this->managed_scope( $context );
 		if ( null !== $scope ) {
+			if ( 'plugin' === $type ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+				$installed = get_plugins();
+				if ( ! isset( $installed[ $target ] ) || ! is_file( WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $target ) || is_link( WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $target ) ) {
+					throw new RuntimeException( 'Managed recovery requires the exact installed plugin file.' );
+				}
+			} elseif ( ! wp_get_theme( $target )->exists() ) {
+				throw new RuntimeException( 'Managed recovery requires the exact installed theme.' );
+			}
 			$actual = $this->directory_fingerprint( $this->target_path( $type, $target ) );
 			if ( ! empty( $context['dry_run'] ) ) {
 				return array( 'would_issue' => true, 'action' => $action, 'type' => $type, 'target' => $target,
@@ -292,7 +301,7 @@ final class RecoveryPointProvider {
 			$expected = $record['managed_post_fingerprint'];
 			if ( ! empty( $context['dry_run'] ) ) {
 				return array( 'would_restore' => true, 'verified' => true, 'recovery_id' => $id, 'action' => $action,
-					'type' => $type, 'target' => $record['target'], 'current_fingerprint' => $expected, '_current_fingerprint' => $expected );
+					'type' => $type, 'target' => $record['target'], 'backup_fingerprint' => $record['fingerprint'], 'current_fingerprint' => $expected, '_current_fingerprint' => $expected );
 			}
 			if ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $expected, $context['expected_prewrite_fingerprint'] ) ) {
 				throw new RuntimeException( 'Managed recovery fingerprint does not match approved preview.' );
@@ -391,8 +400,12 @@ final class RecoveryPointProvider {
 			throw new RuntimeException( 'Persisted recovery restore state failed its signature readback.' );
 		}
 		if ( null !== $scope ) {
+			$restored = $this->directory_fingerprint( $target_path );
+			if ( ! hash_equals( $record['fingerprint'], $restored ) ) {
+				throw new RuntimeException( 'Managed restored target changed before final readback.' );
+			}
 			return array( 'restored' => true, 'readback_verified' => true, 'verified' => true, 'recovery_id' => $id,
-				'action' => $action, 'type' => $type, 'target' => $record['target'] );
+				'action' => $action, 'type' => $type, 'target' => $record['target'], 'backup_fingerprint' => $record['fingerprint'], 'restored_fingerprint' => $restored );
 		}
 		return array( 'restored' => true, 'readback_verified' => true, 'target' => $record['target'] );
 	}
