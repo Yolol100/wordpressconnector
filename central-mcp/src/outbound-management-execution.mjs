@@ -11,10 +11,12 @@ import {outboundReady,loadOutboundKeys} from './outbound-read-http.mjs';
 import {
   MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,
   MANAGEMENT_EXECUTION_SYSTEM_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,
+  directControlForDomain,directControlGrants,managementExecutionDomain,validDirectControlPreview,validDirectControlResult,
   managementScopesForOperations,validateManagementOperations,validateManagementPreviewResult,managementPreviewApplicable,isSensitiveManagementAction,isSystemManagementAction,
 } from './management-execution-policy.mjs';
 
-const RESTORABLE_ACTIONS=new Map([['settings','site.identity.update'],['seo','yoast.snippet.update']]);
+const RESTORABLE_ACTIONS=new Map([['settings',new Set(['site.identity.update','settings.update'])],['seo',new Set(['yoast.snippet.update'])]]);
+const canRestore=(domain,action)=>RESTORABLE_ACTIONS.get(domain)?.has(action)===true;
 const MANAGEMENT_READ_SCOPE='sites:management-read';
 const MANAGEMENT_WRITE_SCOPE='sites:management-write';
 const DOMAIN='webactueel/wordpress-outbound-management-execution/v1';
@@ -73,7 +75,7 @@ async function selected(env,actor,siteUrl,domainKey,mode,operations){
  if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,siteUrl)||
   (!managementExecutionOriginAllowed(siteUrl,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&!managementExplicitApprovalRequired(env,siteUrl))||!record(actor)||actor.tenantId!==managementEnvironment(env).tenant)throw deny();
  assertReadPrincipal(actor);
- const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
+ const domain=managementExecutionDomain(domainKey);
  if(!domain)throw deny();
  if(mode==='apply'&&!managementExecutionWriteReady(env))throw deny();
  const {sites}=await loadAuthorizedSitesByOrigin(env.REGISTRY,actor,siteUrl);
@@ -86,11 +88,12 @@ async function selected(env,actor,siteUrl,domainKey,mode,operations){
  let granted;
  try{granted=JSON.parse(row.actions);}catch{throw deny();}
  if(!Array.isArray(granted)||!granted.includes('connector.batch')||
-   operations.some(op=>!granted.includes(op.action)))throw deny();
+   grantNames(domainKey,operations).some(action=>!granted.includes(action)))throw deny();
  if(mode==='apply'&&row.write_granted!==1)throw deny();
  return {site_id:sites[0].site_id,binding_id:row.binding_id,epoch:row.epoch,expires_at:row.expires_at,
   domain,tenant_id:actor.tenantId,subject:actor.subject};
 }
+const grantNames=(domain,operations)=>[...new Set([...operations.map(op=>op.action),...directControlGrants(domain)])];
 function validateScopes(env,actor,domain,operations,mode){
  const scopes=managementScopesForOperations(domain,operations,mode);
  return hasScopes(actor,scopes)?null:scopeChallenge(env,scopes);
@@ -100,6 +103,10 @@ function previewApplicable(domainKey,operations,result){
  return record(batch)&&managementPreviewApplicable(domainKey,operations,batch);
 }
 function applyPayload(domainKey,operations,result){
+ if(directControlForDomain(domainKey)){
+  if(!validDirectControlPreview(domainKey,operations[0],result?.data))throw deny();
+  return {operations:validateManagementOperations(domainKey,[{...operations[0],expected_fingerprint:result.data.current_fingerprint}],'apply')};
+ }
  if(!previewApplicable(domainKey,operations,result))throw new AccessDenied('At least one requested mutation has no native fingerprint or verified recovery contract; no write was queued');
  const previews=result.data.operations;
  if(!previews.some(item=>item.mutation===true))throw new AccessDenied('The selected preview contains no mutation to apply');
@@ -149,7 +156,7 @@ async function enqueue(env,actor,siteUrl,domainKey,requestId,mode,operations,pre
  const ciphertext=await encrypt(resultKey,row,{operations,confirm,...(rollbackOf?{rollback_of:rollbackOf}:{})});
  const inserted=await db.prepare(
   `INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,preview_id,expires_at,state,payload_ciphertext,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS(SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND b.subject=? AND b.site_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,siteUrl)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))) AND (? IS NULL OR EXISTS(SELECT 1 FROM outbound_management_execution_jobs p WHERE p.id=? AND p.binding_id=? AND p.epoch=? AND p.origin=? AND p.tenant_id=? AND p.subject=? AND p.site_id=? AND p.domain=? AND p.request_id=? AND p.mode='preview' AND p.state='ready' AND p.expires_at>?)) ON CONFLICT DO NOTHING RETURNING id`
- ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(operations.map(x=>x.action)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
+ ).bind(job,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,mode,requestId,previewId??null,expiresAt,ciphertext,t,selectedSite.binding_id,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,selectedSite.epoch,t,t-FRESH,mode,JSON.stringify(grantNames(domainKey,operations)),previewId??null,previewId??null,selectedSite.binding_id,selectedSite.epoch,siteUrl,selectedSite.tenant_id,selectedSite.subject,selectedSite.site_id,domainKey,requestId,now()).first();
  if(inserted?.id!==job){
   // A guarded insert can lose the site-wide queue slot. Expose only an
   // already authorized same-actor/same-binding/same-domain preview, never
@@ -188,7 +195,10 @@ async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
  }else if(row.receipt){
   const receipt=JSON.parse(row.receipt);
   if(Array.isArray(receipt?.actions)&&receipt.actions.length){
-   operations=validateManagementOperations(domainKey,receipt.actions.map(action=>({action,payload:{}})),mode);
+   if(directControlForDomain(domainKey)){
+    if(JSON.stringify([...receipt.actions].sort())!==JSON.stringify(directControlGrants(domainKey).sort()))throw deny();
+    operations=receipt.actions.map(action=>({action,payload:{}}));
+   }else operations=validateManagementOperations(domainKey,receipt.actions.map(action=>({action,payload:{}})),mode);
   }else if(row.state==='complete')throw deny();
  }else if(row.state==='complete')throw deny();
  await selected(env,actor,siteUrl,domainKey,mode,operations);
@@ -197,9 +207,8 @@ async function authorizeJob(env,actor,siteUrl,domainKey,row,mode){
 // Separate recovery command. The only initially eligible adapter has a native
 // after-state guard and verified restore readback. Never accept caller-supplied
 // restore payloads, and never retry a rollback whose execution is uncertain.
-export async function managementRollbackTool(env,actor,input,domainKey='settings'){
- const action=RESTORABLE_ACTIONS.get(domainKey);
- if(!action)throw deny();
+export async function managementRollbackTool(env,actor,input,domainKey='settings',action=domainKey==='settings'?'site.identity.update':'yoast.snippet.update'){
+ if(!canRestore(domainKey,action))throw deny();
  assertReadPrincipal(actor);
  if(!record(input)||typeof input.site_url!=='string'||!hex(input.source_job_id))throw deny();
  const requestId='rollback-'+input.source_job_id;
@@ -285,13 +294,13 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  if(!row||(row.mode==='apply'&&!managementExecutionWriteReady(env)))return null;
  const payload=await decryptPayload(resultKey,row);
  if(!record(payload)||!Array.isArray(payload.operations)||payload.operations.length<1||payload.operations.length>25||
-  payload.operations.some(op=>!v.actions.includes(op.action)))return null;
+  grantNames(row.domain,payload.operations).some(action=>!v.actions.includes(action)))return null;
  const normalized=validateManagementOperations(row.domain,payload.operations,row.mode);
  if(payload.rollback_of!==undefined&&(!hex(payload.rollback_of)||row.mode!=='apply'||!RESTORABLE_ACTIONS.has(row.domain)||
-  row.request_id!=='rollback-'+payload.rollback_of||normalized.length!==1||normalized[0].action!==RESTORABLE_ACTIONS.get(row.domain)||
+  row.request_id!=='rollback-'+payload.rollback_of||normalized.length!==1||!canRestore(row.domain,normalized[0].action)||
   Object.keys(normalized[0].payload).length!==0||Object.keys(normalized[0]).length!==2))return null;
  if(typeof payload.confirm!=='boolean'||(confirmationRequired(normalized,row.mode)&&!payload.confirm))return null;
- const actionNames=normalized.map(op=>op.action);
+ const actionNames=grantNames(row.domain,normalized);
  const currentGrant=await db.prepare(`SELECT 1 FROM outbound_current_bindings b JOIN outbound_management_read_grants g ON g.binding_id=b.id JOIN central_site_grants s ON s.tenant_id=b.tenant_id AND s.subject=b.subject AND s.site_id=b.site_id WHERE b.id=? AND b.origin=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND s.read_granted=1 AND s.revoked_at IS NULL AND (?='preview' OR ${managementWriteGrantedSql(env,v.site)}) AND EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value='connector.batch') AND NOT EXISTS(SELECT 1 FROM json_each(?) requested_action WHERE NOT EXISTS(SELECT 1 FROM json_each(g.actions) approved_action WHERE approved_action.value=requested_action.value))`)
   .bind(row.binding_id,row.origin,row.epoch,now(),now()-FRESH,row.mode,JSON.stringify(actionNames)).first();
  if(!currentGrant)return null;
@@ -302,7 +311,7 @@ export async function dispatchManagementExecution(env,v,attempt,lease,resultKey)
  ).bind(lease,deadline,row.id,stamp,row.binding_id,row.origin,row.epoch,stamp,stamp-FRESH,attempt,JSON.stringify(actionNames)).first();
  if(claimed?.id!==row.id)return null;
  return {aud:v.aud,site:v.site,grant:v.grant,nonce:v.nonce,epoch:v.epoch,job:row.id,lease,exp:deadline,
-  action:'connector.batch',mode:row.mode,confirm:payload.confirm,payload:{operations:normalized},...(payload.rollback_of?{rollback_of:payload.rollback_of}:{})};
+  action:'connector.batch',mode:row.mode,confirm:payload.confirm,payload:{operations:normalized},...(directControlForDomain(row.domain)?{direct_control:row.domain}:{}),...(payload.rollback_of?{rollback_of:payload.rollback_of}:{})};
 }
 export async function submitManagementExecution(env,v){
  if(!managementExecutionReady(env)||!managementExecutionTargetAllowed(env,v.site)||!hex(v.job)||!hex(v.lease)||v.action!=='connector.batch'||!record(v.data))return false;
@@ -313,19 +322,26 @@ export async function submitManagementExecution(env,v){
  if(!row)return false;
  const result=v.data,requestId='management-exec-'+row.id;
  const resultKey=await keys(env),stamp=now(),intent=await decryptPayload(resultKey,row);
- const rollbackOf=intent.rollback_of;
- if(result.request_id!==requestId||result.action!==(rollbackOf?'connector.rollback':'connector.batch')||result.dry_run!==(row.mode==='preview')||
-  typeof result.ok!=='boolean'||!record(result.data)||(!rollbackOf&&!Array.isArray(result.data.operations)))return false;
+ const rollbackOf=intent.rollback_of,directControl=directControlForDomain(row.domain);
+ if(result.request_id!==requestId||result.action!==(rollbackOf?'connector.rollback':directControl?directControl.action:'connector.batch')||result.dry_run!==(row.mode==='preview')||
+  typeof result.ok!=='boolean'||!record(result.data)||(!rollbackOf&&!directControl&&!Array.isArray(result.data.operations)))return false;
  let state='unknown',receipt={status:'unknown',executed:null},actionNames=[];
  if(rollbackOf){
-  const action=RESTORABLE_ACTIONS.get(row.domain);
-  if(!action||!hex(rollbackOf)||row.mode!=='apply'||row.request_id!=='rollback-'+rollbackOf||
+  const action=intent.operations?.[0]?.action;
+  if(!canRestore(row.domain,action)||!hex(rollbackOf)||row.mode!=='apply'||row.request_id!=='rollback-'+rollbackOf||
    intent.operations?.length!==1||intent.operations[0]?.action!==action)return false;
   actionNames=[action];
   if(result.ok===true&&result.data.stored_request_id==='management-exec-'+rollbackOf&&
    result.data.stored_with==='connector.batch'&&result.data.result?.restored===true){
    state='complete';receipt={status:'verified',executed:true,rollback_of:rollbackOf,rollback_request_id:null,actions:actionNames};
   }else receipt={status:'unknown',executed:null,rollback_of:rollbackOf,actions:actionNames};
+ }else if(directControl){
+  const normalized=validateManagementOperations(row.domain,intent.operations,row.mode);
+  actionNames=grantNames(row.domain,normalized);
+  if(result.ok===true&&row.mode==='preview'&&validDirectControlPreview(row.domain,normalized[0],result.data)){state='ready';receipt=null;}
+  else if(result.ok===true&&row.mode==='apply'&&validDirectControlResult(row.domain,normalized[0],result.data)){
+   state='complete';receipt={status:'verified',executed:true,rollback_request_id:null,actions:actionNames};
+  }else receipt={status:'unknown',executed:null,reason:'Dedicated system control readback was not verified',actions:actionNames};
  }else if(result.ok===true&&row.mode==='preview'){
   const original=await decryptPayload(resultKey,row);
   if(!record(original)||!Array.isArray(original.operations)||!validateManagementPreviewResult(row.domain,original.operations,result.data))return false;
@@ -355,7 +371,7 @@ export async function submitManagementExecution(env,v){
  // Extend only applicable ordinary mutation-only previews, still capped by
  // the original job lifetime and grant. Sensitive/system/read results retain
  // the existing short data-retention window.
- const approvalWindow=state==='ready'&&result.data.operations.every(item=>item.mutation===true)&&
+ const approvalWindow=state==='ready'&&!directControl&&result.data.operations.every(item=>item.mutation===true)&&
   intent.operations.every(op=>!isSensitiveManagementAction(op.action)&&!isSystemManagementAction(op.action))&&
   managementPreviewApplicable(row.domain,intent.operations,result.data)?PREVIEW_RESULT_TTL:RESULT_TTL;
  const cipher=await encrypt(resultKey,row,result);

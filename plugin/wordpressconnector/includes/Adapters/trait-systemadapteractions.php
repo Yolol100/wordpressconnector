@@ -675,6 +675,10 @@ trait SystemAdapterActions {
 			throw new RuntimeException( 'Pinned plugin update target must be newer than the installed version.' );
 		}
 		$offered_version = $this->available_update_version( 'update_plugins', $file );
+		$managed_preview = $this->managed_update_preview( $payload, $context, 'plugin.update', 'plugin', $file, $previous_version, $offered_version );
+		if ( null !== $managed_preview && ! empty( $context['dry_run'] ) ) {
+			return $managed_preview;
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			if ( null !== $expected_target && $offered_version !== $expected_target ) {
 				throw new RuntimeException( 'Plugin update offer differs from the pinned target version.' );
@@ -686,7 +690,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
-		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file, $context );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
@@ -694,6 +698,9 @@ trait SystemAdapterActions {
 		if ( null !== $expected_target
 		&& $this->available_update_version( 'update_plugins', $file ) !== $expected_target ) {
 			throw new RuntimeException( 'Plugin update offer changed before execution; no update was started.' );
+		}
+		if ( null !== $managed_preview ) {
+			$this->managed_update_preview( $payload, $context, 'plugin.update', 'plugin', $file, $previous_version, $this->available_update_version( 'update_plugins', $file ) );
 		}
 		$upgrader = new \Plugin_Upgrader( new \Automatic_Upgrader_Skin() );
 		$updated  = $upgrader->upgrade( $file );
@@ -707,6 +714,9 @@ trait SystemAdapterActions {
 		}
 		if ( null !== $expected_target && ! hash_equals( $expected_target, $version ) ) {
 			throw new RuntimeException( 'Plugin update installed an unexpected version; inspect live state before retrying.' );
+		}
+		if ( null !== $managed_preview ) {
+			return $this->managed_update_result( $payload, $context, 'plugin.update', 'plugin', $file, $version );
 		}
 		return array(
 			'updated'            => $file,
@@ -919,6 +929,10 @@ trait SystemAdapterActions {
 			throw new RuntimeException( 'Pinned theme update target must be newer than the installed version.' );
 		}
 		$offered_version = $this->available_update_version( 'update_themes', $stylesheet );
+		$managed_preview = $this->managed_update_preview( $payload, $context, 'theme.update', 'theme', $stylesheet, $previous_version, $offered_version );
+		if ( null !== $managed_preview && ! empty( $context['dry_run'] ) ) {
+			return $managed_preview;
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			if ( null !== $expected_target && $offered_version !== $expected_target ) {
 				throw new RuntimeException( 'Theme update offer differs from the pinned target version.' );
@@ -930,7 +944,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
-		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet, $context );
 		require_once ABSPATH . 'wp-admin/includes/theme.php';
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -939,6 +953,9 @@ trait SystemAdapterActions {
 		if ( null !== $expected_target
 		&& $this->available_update_version( 'update_themes', $stylesheet ) !== $expected_target ) {
 			throw new RuntimeException( 'Theme update offer changed before execution; no update was started.' );
+		}
+		if ( null !== $managed_preview ) {
+			$this->managed_update_preview( $payload, $context, 'theme.update', 'theme', $stylesheet, $previous_version, $this->available_update_version( 'update_themes', $stylesheet ) );
 		}
 		$upgrader = new \Theme_Upgrader( new \Automatic_Upgrader_Skin() );
 		$updated  = $upgrader->upgrade( $stylesheet );
@@ -953,6 +970,9 @@ trait SystemAdapterActions {
 		}
 		if ( null !== $expected_target && ! hash_equals( $expected_target, $version ) ) {
 			throw new RuntimeException( 'Theme update installed an unexpected version; inspect live state before retrying.' );
+		}
+		if ( null !== $managed_preview ) {
+			return $this->managed_update_result( $payload, $context, 'theme.update', 'theme', $stylesheet, $version );
 		}
 		return array(
 			'updated'            => $stylesheet,
@@ -1052,6 +1072,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function core_update( array $payload, array $context ): array {
+		if ( ! empty( $context['management_direct_core'] ) ) {
+			return $this->direct_core_update( $payload, $context );
+		}
 		if ( $payload ) {
 			throw new RuntimeException( 'core.update does not accept a recovery point or backup reference.' );
 		}
@@ -1098,6 +1121,65 @@ trait SystemAdapterActions {
 			'rollback_supported' => false,
 		);
 	}
+	/** Read installed version from Core's version file, not the pre-update global. */
+	private function direct_core_disk_version(): string {
+		$source = file_get_contents( ABSPATH . WPINC . '/version.php' );
+		if ( ! is_string( $source ) || 1 !== preg_match( '/^\s*\$wp_version\s*=\s*[\'"]([0-9][0-9A-Za-z.+-]{0,79})[\'"]\s*;/m', $source, $match ) ) {
+			throw new RuntimeException( 'Cannot independently read installed Core version.' );
+		}
+		return $match[1];
+	}
+
+	/** The dedicated managed Core contract never creates a recovery point. */
+	private function direct_core_update( array $payload, array $context ): array {
+		if ( $payload || empty( $context['confirm'] ) || ! current_user_can( 'update_core' ) ) {
+			throw new RuntimeException( 'Direct Core requires explicit confirmation, exact empty payload and update_core capability.' );
+		}
+		require_once ABSPATH . 'wp-admin/includes/update.php';
+		$current = $this->direct_core_disk_version();
+		if ( empty( $context['dry_run'] ) ) {
+			wp_version_check();
+		}
+		$candidate = null;
+		$updates = get_core_updates( array( 'dismissed' => false ) );
+		foreach ( is_array( $updates ) ? $updates : array() as $update ) {
+			if ( 'upgrade' === ( $update->response ?? null ) && is_string( $update->current ?? null ) &&
+				is_string( $update->locale ?? null ) && version_compare( $update->current, $current, '>' ) ) {
+				$candidate = $update;
+				break;
+			}
+		}
+		if ( null === $candidate ) {
+			throw new RuntimeException( 'No verified Core upgrade offer is available.' );
+		}
+		$fingerprint = Fingerprint::make( array( 'current' => $current, 'target' => $candidate->current, 'locale' => $candidate->locale ) );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_update' => true, 'current_version' => $current, 'target_version' => $candidate->current,
+				'rollback_supported' => false, 'current_fingerprint' => $fingerprint, '_current_fingerprint' => $fingerprint );
+		}
+		if ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) ||
+			! hash_equals( $fingerprint, $context['expected_prewrite_fingerprint'] ) ) {
+			throw new RuntimeException( 'Core version or upgrade offer changed; no update started.' );
+		}
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		$upgrader = new \Core_Upgrader( new \Automatic_Upgrader_Skin() );
+		$updated = $upgrader->upgrade( $candidate );
+		if ( is_wp_error( $updated ) || false === $updated ) {
+			throw new RuntimeException( 'Core update failed; reconcile the installed version.' );
+		}
+		clearstatcache( true, ABSPATH . WPINC . '/version.php' );
+		$installed = $this->direct_core_disk_version();
+		$response = wp_safe_remote_get( home_url( '/' ), array( 'timeout' => 5, 'redirection' => 0,
+			'limit_response_size' => 8192, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) );
+		if ( ! hash_equals( $candidate->current, $installed ) || is_wp_error( $response ) ||
+			200 !== wp_remote_retrieve_response_code( $response ) || '' === trim( wp_remote_retrieve_body( $response ) ) ) {
+			throw new RuntimeException( 'Core version or health readback failed; reconcile before retrying.' );
+		}
+		return array( 'updated' => true, 'target_version' => $candidate->current, 'installed_version' => $installed,
+			'rollback_supported' => false, 'readback_verified' => true, 'health_verified' => true );
+	}
+
 	/**
 	 * Handle the cron list connector action.
 	 *

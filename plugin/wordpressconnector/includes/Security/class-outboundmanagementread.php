@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Webactueel\WordPressConnector\Security;
 
 use Throwable;
+use Webactueel\WordPressConnector\Adapters\RecoveryPointProvider;
 use Webactueel\WordPressConnector\Runtime\Registry;
 use Webactueel\WordPressConnector\Runtime\Request;
 use Webactueel\WordPressConnector\Runtime\Runner;
@@ -188,9 +189,15 @@ final class OutboundManagementRead {
 						return null;
 					}
 				}
+				if ( array_key_exists( 'direct_control', $job ) ) {
+					$keys[] = 'direct_control';
+					if ( isset( $job['rollback_of'] ) || ! self::valid_direct_control( $job, $grants ) ) {
+						return null;
+					}
+				}
 				if ( ! in_array( $job['mode'] ?? null, array( 'preview', 'apply' ), true ) ||
 					! is_bool( $job['confirm'] ?? null ) || ( 'apply' === $job['mode'] && ! $job['confirm'] ) ||
-					! self::valid_execution_payload( $job['payload'] ?? null, $job['mode'], $grants ) ) {
+					( ! isset( $job['direct_control'] ) && ! self::valid_execution_payload( $job['payload'] ?? null, $job['mode'], $grants ) ) ) {
 					return null;
 				}
 			}
@@ -207,6 +214,66 @@ final class OutboundManagementRead {
 		} catch ( Throwable $error ) {
 			return null;
 		}
+	}
+
+	/** Return only the explicit dedicated control identifiers. */
+	private static function direct_control( $key ): ?array {
+		if ( 'core_control' === $key ) {
+			return array( 'kind' => 'core', 'action' => 'core.update', 'target_action' => 'core.update' );
+		}
+		if ( ! is_string( $key ) || 1 !== preg_match( '/^(plugin|theme)_(issue|verify|update|restore)_control\z/', $key, $match ) ) {
+			return null;
+		}
+		return array( 'kind' => $match[2], 'type' => $match[1], 'action' => 'update' === $match[2] ? $match[1] . '.update' : 'recovery.' . $match[2], 'target_action' => $match[1] . '.update' );
+	}
+
+	/** Validate the signed typed control and every local grant under the same owner epoch. */
+	private static function valid_direct_control( array $job, array $grants ): bool {
+		$payload = $job['payload'] ?? null;
+		$mode = $job['mode'] ?? null;
+		$control = self::direct_control( $job['direct_control'] ?? null );
+		if ( null === $control || true !== ( $job['confirm'] ?? null ) || ! in_array( $mode, array( 'preview', 'apply' ), true ) ||
+			( 'verify' === $control['kind'] && 'apply' === $mode ) || ! is_array( $payload ) || array_keys( $payload ) !== array( 'operations' ) ||
+			! is_array( $payload['operations'] ) || array_keys( $payload['operations'] ) !== array( 0 ) ) {
+			return false;
+		}
+		$op = $payload['operations'][0];
+		$expected_keys = 'preview' === $mode ? array( 'action', 'payload' ) : array( 'action', 'payload', 'expected_fingerprint' );
+		if ( ! is_array( $op ) || count( $op ) !== count( $expected_keys ) || array_diff( $expected_keys, array_keys( $op ) ) ||
+			$control['action'] !== ( $op['action'] ?? null ) || ! is_array( $op['payload'] ?? null ) ||
+			( 'apply' === $mode && ! self::hex( $op['expected_fingerprint'] ?? null, 64 ) ) ) {
+			return false;
+		}
+		$fields = $op['payload'];
+		if ( 'core' === $control['kind'] ) {
+			if ( array() !== $fields ) {
+				return false;
+			}
+		} else {
+			$keys = array( 'action', 'type', 'target' );
+			if ( 'issue' !== $control['kind'] ) { $keys[] = 'recovery_id'; }
+			if ( 'update' === $control['kind'] ) { $keys[] = 'expected_target_version'; }
+			if ( count( $keys ) !== count( $fields ) || array_diff( $keys, array_keys( $fields ) ) ||
+				$control['target_action'] !== ( $fields['action'] ?? null ) || $control['type'] !== ( $fields['type'] ?? null ) ||
+				! is_string( $fields['target'] ?? null ) || strlen( $fields['target'] ) > 160 ||
+				1 !== preg_match( 'plugin' === $control['type'] ? '/^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+\.php\z/' : '/^[A-Za-z0-9_-]+\z/', $fields['target'] ) ||
+				( 'issue' !== $control['kind'] && ! self::hex( $fields['recovery_id'] ?? null ) ) ||
+				( 'update' === $control['kind'] && ( ! is_string( $fields['expected_target_version'] ?? null ) || 1 !== preg_match( '/^[0-9][0-9A-Za-z.+-]{0,79}\z/', $fields['expected_target_version'] ) ) ) ) {
+				return false;
+			}
+		}
+		$batch = $grants['connector.batch'] ?? null;
+		if ( ! is_array( $batch ) || ! is_int( $batch['owner'] ?? null ) || $batch['owner'] < 1 ) {
+			return false;
+		}
+		foreach ( array( 'connector.batch', $control['action'], $control['target_action'] ) as $action ) {
+			$grant = $grants[ $action ] ?? null;
+			if ( ! is_array( $grant ) || ( $grant['epoch'] ?? null ) !== ( $job['epoch'] ?? null ) || $batch['owner'] !== ( $grant['owner'] ?? null ) ||
+				! is_int( $grant['expires_at'] ?? null ) || ( $job['exp'] ?? PHP_INT_MAX ) > $grant['expires_at'] ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -229,7 +296,7 @@ final class OutboundManagementRead {
 			if ( ! is_array( $operation ) || ! isset( $operation['action'], $operation['payload'] ) ||
 				! is_string( $operation['action'] ) || ! is_array( $operation['payload'] ) ||
 				array_diff( array_keys( $operation ), array( 'action', 'payload', 'expected_fingerprint', 'expected_state_token' ) ) ||
-				in_array( $operation['action'], array( 'connector.batch', 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved' ), true ) ||
+				in_array( $operation['action'], array( 'connector.batch', 'connector.read_batch', 'connector.rollback', 'connector.cleanup', 'wordpress.ability.execute', 'wordpress.ability.execute_approved', 'core.update', 'plugin.update', 'theme.update', 'recovery.issue', 'recovery.verify', 'recovery.restore', 'settings.restore' ), true ) ||
 				! isset( $grants[ $operation['action'] ] ) ) {
 				return false;
 			}
@@ -474,6 +541,51 @@ final class OutboundManagementRead {
 		return is_string( $raw ) && strlen( $raw ) <= 65536 ? $out : null;
 	}
 
+	/** Execute one exact signed control under the current owner. No generic batch leaf. */
+	private static function execute_direct_control( Registry $registry, Runner $runner, array $job, array $active ): ?array {
+		if ( ! self::valid_direct_control( $job, $active ) ) { return null; }
+		$control = self::direct_control( $job['direct_control'] );
+		foreach ( array( 'connector.batch', $control['action'], $control['target_action'] ) as $action ) {
+			if ( OutboundManagementAuthorization::authorization( $registry, $action ) !== $active[ $action ] ) { return null; }
+		}
+		// The corresponding update capability and the system policy must be
+		// current even for a recovery verification whose native descriptor is read-only.
+		Policy::assertActionAllowed( $registry->descriptor( $control['target_action'] ), true, true );
+		$id = 'management-exec-' . $job['job'];
+		$op = $job['payload']['operations'][0];
+		$payload = $op['payload'];
+		$context = array( 'management_execution' => true );
+		if ( 'core' === $control['kind'] ) {
+			$context['management_direct_core'] = true;
+		} else {
+			$context['management_recovery_scope'] = array( 'binding' => $job['grant'], 'epoch' => $job['epoch'], 'owner' => $active['connector.batch']['owner'] );
+			if ( 'issue' !== $control['kind'] ) {
+				$point = ( new RecoveryPointProvider() )->managed_reference( $payload['recovery_id'], $payload['action'], $payload['type'], $payload['target'], $context );
+				if ( 'update' === $control['kind'] ) {
+					$payload = array( 'plugin' === $payload['type'] ? 'file' : 'stylesheet' => $payload['target'],
+						'expected_target_version' => $payload['expected_target_version'], 'recovery_point_id' => $point['id'], 'recovery_point_signature' => $point['signature'] );
+				} else {
+					$payload = array( 'id' => $point['id'], 'signature' => $point['signature'], 'action' => $point['action'], 'type' => $point['type'], 'target' => $point['target'] );
+					if ( 'restore' === $control['kind'] ) { $context['rollback_mode'] = true; }
+				}
+			}
+		}
+		$data = $runner->run(
+			Request::fromArray(
+				array( 'version' => 1, 'request_id' => $id, 'action' => $control['action'], 'payload' => $payload,
+					'dry_run' => 'preview' === $job['mode'], 'confirm' => true ) +
+				( isset( $op['expected_fingerprint'] ) ? array( 'expected_fingerprint' => $op['expected_fingerprint'] ) : array() )
+			),
+			$context
+		);
+		if ( true !== ( $data['ok'] ?? false ) || ( $data['request_id'] ?? null ) !== $id ||
+			$control['action'] !== ( $data['action'] ?? null ) || ( $data['dry_run'] ?? null ) !== ( 'preview' === $job['mode'] ) ) { return null; }
+		foreach ( array( 'connector.batch', $control['action'], $control['target_action'] ) as $action ) {
+			if ( OutboundManagementAuthorization::authorization( $registry, $action ) !== $active[ $action ] ) { return null; }
+		}
+		return $data;
+	}
+
 	/**
 	 * Use the existing scheduled connection to execute one signed read lease.
 	 *
@@ -590,6 +702,10 @@ final class OutboundManagementRead {
 				}
 				if ( OutboundManagementWrite::ACTION === $job['action'] ) {
 					$data = OutboundManagementWrite::execute( $registry, $runner, $job, $grant );
+				} elseif ( 'connector.batch' === $job['action'] && isset( $job['direct_control'] ) ) {
+					$data = self::execute_direct_control( $registry, $runner, $job, $active );
+					if ( null === $data ) { return; }
+
 				} elseif ( 'connector.batch' === $job['action'] ) {
 					if ( ! self::valid_execution_payload( $job['payload'], $job['mode'], $active ) ) {
 						return;

@@ -75,6 +75,7 @@ function wp_parse_url($url, $component = -1) { return parse_url($url, $component
 function site_url($path = '/'): string { return 'https://recovery-runtime.example.test/wordpress' . $path; }
 function trailingslashit($value): string { return rtrim($value, '/\\') . DIRECTORY_SEPARATOR; }
 function wp_json_encode($value): string { return (string) json_encode($value); }
+function get_current_user_id(): int { return 42; }
 function wp_salt($scheme = 'auth'): string { return 'recovery-runtime-test-salt'; }
 function get_theme_root($stylesheet = ''): string {
     return $GLOBALS['recovery_runtime_theme_roots'][$stylesheet] ?? WP_CONTENT_DIR . '/themes';
@@ -186,6 +187,48 @@ try {
     ), array('rollback_mode' => true));
     $assert(($externalRestore['readback_verified'] ?? false) === true, 'External recovery restore did not verify.');
     $assert(file_get_contents($pluginRoot . '/demo/demo.php') === "original-plugin-bytes\n", 'External recovery restore bytes differ.');
+
+    // Dedicated provider runtime: actual bytes, scoped signed records, no caller secret.
+    $managedTarget = $pluginRoot . '/managed/managed.php';
+    mkdir(dirname($managedTarget), 0700, true);
+    file_put_contents($managedTarget, "managed-original\n");
+    $managedPayload = array('action' => 'plugin.update', 'type' => 'plugin', 'target' => 'managed/managed.php');
+    $managedScope = array('binding' => str_repeat('a',32), 'epoch' => str_repeat('b',64), 'owner' => 42);
+    $managedContext = array('management_recovery_scope' => $managedScope);
+    $rejectManaged = static function (callable $call) use ($assert): void {
+        try { $call(); } catch (RuntimeException $error) { return; }
+        $assert(false, 'Managed recovery unexpectedly accepted an invalid state.');
+    };
+    $beforeManagedOptions = serialize($GLOBALS['recovery_runtime_options']);
+    $managedPreview = $provider->issue($managedPayload, $managedContext + array('dry_run' => true));
+    $assert($beforeManagedOptions === serialize($GLOBALS['recovery_runtime_options']), 'Preview wrote managed recovery options.');
+    $rejectManaged(fn() => $provider->issue($managedPayload, $managedContext + array('expected_prewrite_fingerprint' => str_repeat('0',64))));
+    $managedIssued = $provider->issue($managedPayload, $managedContext + array('expected_prewrite_fingerprint' => $managedPreview['current_fingerprint']));
+    $assert(!isset($managedIssued['signature']) && $managedIssued['backup_fingerprint'] === $managedPreview['current_fingerprint'], 'Managed opaque issue did not verify bytes.');
+    $managedId = $managedIssued['recovery_id'];
+    $managedRecord = $provider->managed_reference($managedId, 'plugin.update', 'plugin', 'managed/managed.php', $managedContext);
+    $rejectManaged(fn() => $provider->verify($managedId, $managedRecord['signature'], 'plugin.update', 'plugin', 'managed/managed.php'));
+    $wrongScope = array('management_recovery_scope' => array('binding' => str_repeat('c',32), 'epoch' => str_repeat('b',64), 'owner' => 42));
+    $rejectManaged(fn() => $provider->managed_reference($managedId, 'plugin.update', 'plugin', 'managed/managed.php', $wrongScope));
+    $rejectManaged(fn() => $provider->managed_reference($managedId, 'plugin.update', 'plugin', 'demo/demo.php', $managedContext));
+    $restorePayload = array('id' => $managedId, 'signature' => $managedRecord['signature']) + $managedPayload;
+    $rejectManaged(fn() => $provider->restore($restorePayload, $managedContext + array('rollback_mode' => true, 'dry_run' => true)));
+    // Synthetic installer changes actual fixture bytes; provider verifies the new state.
+    file_put_contents($managedTarget, "managed-updated\n");
+    $updatedHash = $provider->managed_mark_updated($managedId, 'plugin.update', 'plugin', 'managed/managed.php', $managedContext + array('request_id' => 'management-exec-' . str_repeat('d',32)));
+    $assert($updatedHash !== $managedIssued['backup_fingerprint'], 'Update did not change fixture bytes.');
+    $managedRecord = $provider->managed_reference($managedId, 'plugin.update', 'plugin', 'managed/managed.php', $managedContext);
+    $restorePayload['signature'] = $managedRecord['signature'];
+    $restoreContext = $managedContext + array('rollback_mode' => true);
+    $restorePreview = $provider->restore($restorePayload, $restoreContext + array('dry_run' => true));
+    $assert($restorePreview['current_fingerprint'] === $updatedHash, 'Restore preview did not bind updated bytes.');
+    file_put_contents($managedTarget, "managed-tampered\n");
+    $rejectManaged(fn() => $provider->restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash)));
+    file_put_contents($managedTarget, "managed-updated\n");
+    $managedRestored = $provider->restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash));
+    $assert($managedRestored['readback_verified'] === true && file_get_contents($managedTarget) === "managed-original\n", 'Managed restore did not recover exact original bytes.');
+    $rejectManaged(fn() => $provider->restore($restorePayload, $restoreContext + array('expected_prewrite_fingerprint' => $updatedHash)));
+    echo "PASS dedicated recovery issue/update provenance/restore exact bytes + negatives\n";
 
     // Force the preferred root unavailable, then make it available again. The
     // record must keep using the temporary root selected at issue time.

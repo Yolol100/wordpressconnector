@@ -5,7 +5,7 @@ import {
   MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES,MANAGEMENT_EXECUTION_CONTROL_ACTIONS,
   MANAGEMENT_EXECUTION_DEDICATED_ACTIONS,MANAGEMENT_EXECUTION_DOMAINS,
   MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,managementDomainForAction,
-  managementScopesForOperations,isSensitiveManagementAction,isSystemManagementAction,validateManagementOperations,
+  managementScopesForOperations,validateDirectControlOperations,validDirectControlPreview,validDirectControlResult,directControlGrants,isSensitiveManagementAction,isSystemManagementAction,validateManagementOperations,
 } from '../src/management-execution-policy.mjs';
 
 const rows=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),'utf8').split('\n').flatMap(line=>{
@@ -52,4 +52,28 @@ test('unknown, control and rollback-only leaves stay denied in both modes',()=>{
       }
     }
   }
+});
+
+test('dedicated controls pin exact targets, opaque recovery references and system scope',()=>{
+  const core=[{action:'core.update',payload:{}}];
+  assert.deepEqual(validateDirectControlOperations('core_control',core,'preview'),core);
+  assert.throws(()=>validateManagementOperations('settings',core,'preview'));
+  assert.throws(()=>validateDirectControlOperations('core_control',[{action:'core.update',payload:{backup:'x'}}],'preview'));
+  assert.throws(()=>validateDirectControlOperations('core_control',core,'apply'));
+  assert.throws(()=>validateDirectControlOperations('core_control',[...core,...core],'preview'));
+  const id='b'.repeat(32);
+  for(const type of ['plugin','theme'])for(const kind of ['issue','verify','update','restore']){
+    const domain=`${type}_${kind}_control`,action=kind==='update'?`${type}.update`:`recovery.${kind}`;
+    const payload={action:`${type}.update`,type,target:type==='plugin'?'fixture/fixture.php':'fixture',...(kind==='issue'?{}:{recovery_id:id}),...(kind==='update'?{expected_target_version:'2.0'}:{})};
+    const op={action,payload};
+    assert.deepEqual(validateDirectControlOperations(domain,[op],'preview'),[op]);
+    assert.ok(directControlGrants(domain).includes(`${type}.update`));
+    assert.throws(()=>validateDirectControlOperations(domain,[{action,payload:{...payload,signature:hex}}],'preview'));
+    assert.throws(()=>validateDirectControlOperations(domain,[{action,payload:{...payload,target:'../evil'}}],'preview'));
+    assert.throws(()=>validateDirectControlOperations(domain,[op],'apply'));
+    if(kind==='verify')assert.throws(()=>validateDirectControlOperations(domain,[{...op,expected_fingerprint:hex}],'apply'));
+    else assert.deepEqual(validateDirectControlOperations(domain,[{...op,expected_fingerprint:hex}],'apply'),[{...op,expected_fingerprint:hex}]);
+  }
+  assert.throws(()=>validateManagementOperations('woocommerce',[{action:'shop.coupon',payload:{operation:'create'}}],'preview'));
+  assert.throws(()=>validateManagementOperations('woocommerce',[{action:'shop.coupon',payload:{operation:'delete'}}],'preview'));
 });

@@ -303,6 +303,38 @@ namespace {
 		check_grant( null === $verify( $native, $native_grants ), 'Internal compensation does not add a public signed undo' );
 	}
 
+	$direct = $batch;
+	$direct['direct_control'] = 'core_control';
+	$direct['confirm'] = true;
+	$direct['payload'] = array( 'operations' => array( array( 'action' => 'core.update', 'payload' => array() ) ) );
+	$direct_grants = $batch_grants + array( 'core.update' => $batch_grants['connector.batch'] );
+	check_grant( $direct === $verify( $direct, $direct_grants ), 'Exact signed dedicated Core preview accepted' );
+	$bad_direct = $direct;
+	unset( $bad_direct['direct_control'] );
+	check_grant( null === $verify( $bad_direct, $direct_grants ), 'Generic Core batch rejected' );
+	$bad_direct = $direct;
+	$bad_direct['confirm'] = false;
+	check_grant( null === $verify( $bad_direct, $direct_grants ), 'Missing dedicated confirmation rejected' );
+	$bad_direct = $direct;
+	$bad_direct['mode'] = 'apply';
+	check_grant( null === $verify( $bad_direct, $direct_grants ), 'Apply without exact pre-state fingerprint rejected' );
+	$bad_direct['payload']['operations'][0]['expected_fingerprint'] = str_repeat( 'd', 64 );
+	check_grant( $bad_direct === $verify( $bad_direct, $direct_grants ), 'Exact signed dedicated Core apply accepted' );
+	$recovery_direct = $direct;
+	$recovery_direct['direct_control'] = 'plugin_issue_control';
+	$recovery_direct['payload']['operations'][0] = array( 'action' => 'recovery.issue', 'payload' => array( 'action' => 'plugin.update', 'type' => 'plugin', 'target' => 'fixture/fixture.php' ) );
+	$recovery_direct_grants = $batch_grants + array( 'recovery.issue' => $batch_grants['connector.batch'], 'plugin.update' => $batch_grants['connector.batch'] );
+	check_grant( $recovery_direct === $verify( $recovery_direct, $recovery_direct_grants ), 'Exact signed recovery issue with both grants accepted' );
+	$bad_grants = $recovery_direct_grants;
+	unset( $bad_grants['plugin.update'] );
+	check_grant( null === $verify( $recovery_direct, $bad_grants ), 'Missing target action grant rejected' );
+	$bad_grants = $recovery_direct_grants;
+	$bad_grants['plugin.update']['owner'] = 99;
+	check_grant( null === $verify( $recovery_direct, $bad_grants ), 'Mismatched target grant owner rejected' );
+	$bad_direct = $recovery_direct;
+	$bad_direct['payload']['operations'][0]['payload']['signature'] = str_repeat( 'b', 64 );
+	check_grant( null === $verify( $bad_direct, $recovery_direct_grants ), 'Caller recovery signature rejected' );
+
 	$unicode = $batch;
 	$unicode['payload']['operations'][0]['payload']['content'] = str_repeat( "\xc3\xa9", 50000 );
 	check_grant( $unicode === $verify( $unicode, $batch_grants ), 'UTF-8 transport size allows Unicode-heavy native payload' );

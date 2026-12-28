@@ -253,7 +253,7 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
  const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
- const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update'];
+ const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update','core.update','plugin.update','theme.update','recovery.issue','recovery.verify','recovery.restore','settings.update'];
  const pollNow=()=>sendPromise(poll(epoch,actions));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
@@ -458,6 +458,40 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  assert.deepEqual(srResult.receipt.actions,[seoAction]);
  assert.equal(srResult.receipt.rollback_of,sa.job_id);
  await assert.rejects(seoRollback({confirm:true}));
+ // Dedicated signed queue contract: one opaque route with current grant and state binding.
+ const core=[{action:'core.update',payload:{}}];
+ const coreId='fixture-core-preview-001';
+ await assert.rejects(call('core_control',core,'preview',{request_id:coreId,operations:core}));
+ const cp=await call('core_control',core,'preview',{request_id:coreId,operations:core,confirm:true});
+ const cj=await (await pollNow()).json();
+ assert.equal(cj.direct_control,'core_control');assert.equal(cj.job,cp.job_id);
+ const directNative=(j,action,data)=>({request_id:'management-exec-'+j.job,action,dry_run:j.mode==='preview',ok:true,data});
+ const ch='d'.repeat(64);
+ assert.equal((await receipt(cj,directNative(cj,'core.update',{would_update:true,current_version:'6.8.5',target_version:'7.2',rollback_supported:false,current_fingerprint:ch}))).status,204);
+ const ca=await call('core_control',core,'apply',{request_id:coreId,preview_id:cp.job_id,confirm:true});
+ const caj=await (await pollNow()).json();
+ assert.equal(caj.direct_control,'core_control');assert.equal(caj.payload.operations[0].expected_fingerprint,ch);
+ assert.equal((await receipt(caj,directNative(caj,'core.update',{updated:true,target_version:'7.2',installed_version:'7.2',rollback_supported:false,readback_verified:true,health_verified:true}))).status,204);
+ const cr=await call('core_control',core,'apply',{request_id:coreId,job_id:ca.job_id});
+ assert.equal(cr.receipt.status,'verified');assert.equal(cr.receipt.rollback_request_id,null);
+ for(const kind of ['issue','verify','update','restore']){
+   const domain=`plugin_${kind}_control`,action=kind==='update'?'plugin.update':`recovery.${kind}`,recovery_id='b'.repeat(32);
+   const target={action:'plugin.update',type:'plugin',target:'fixture/fixture.php'};
+   const payload={...target,...(kind==='issue'?{}:{recovery_id}),...(kind==='update'?{expected_target_version:'2.0'}:{})};
+   const ops=[{action,payload}],request_id=`fixture-plugin-${kind}-001`;
+   const preview=await call(domain,ops,'preview',{request_id,operations:ops,confirm:true});
+   const j=await (await pollNow()).json();assert.equal(j.direct_control,domain);assert.equal(j.job,preview.job_id);
+   const previewData={...target,...(kind==='issue'?{would_issue:true}:{recovery_id,verified:true}),current_fingerprint:ch,...(kind==='update'?{target_version:'2.0',would_update:true}:kind==='restore'?{would_restore:true}:{})};
+   assert.equal((await receipt(j,directNative(j,action,previewData))).status,204);
+   if(kind==='verify'){
+     await assert.rejects(call(domain,ops,'apply',{request_id,preview_id:preview.job_id,confirm:true}));continue;
+   }
+   const apply=await call(domain,ops,'apply',{request_id,preview_id:preview.job_id,confirm:true});
+   const aj=await (await pollNow()).json();assert.equal(aj.direct_control,domain);assert.equal(aj.payload.operations[0].expected_fingerprint,ch);
+   const data={...target,recovery_id,verified:true,readback_verified:true,...(kind==='issue'?{backup_fingerprint:ch}:kind==='update'?{updated:true,installed_version:'2.0',health_verified:true,rollback_supported:true}:{restored:true,health_verified:true})};
+   assert.equal((await receipt(aj,directNative(aj,action,data))).status,204);
+   const result=await call(domain,ops,'apply',{request_id,job_id:apply.job_id});assert.equal(result.receipt.status,'verified');
+ }
  const nextPreview=await read('fixture-preview-002');
  const nextDispatch=await pollNow();assert.equal(nextDispatch.status,200);
  const nj=await nextDispatch.json();

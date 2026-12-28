@@ -331,13 +331,85 @@ export function isSensitiveManagementAction(action){
 export function isSystemManagementAction(action){
   return SYSTEM_ACTIONS.has(action)||/^(?:core|plugin|theme)\.(?:update|install|delete)(?:_|$)/.test(action);
 }
+// The direct core route is not a generic domain and cannot be selected by a
+// normal batch tool. It reuses the established settings/system OAuth scopes.
+export const DIRECT_CORE_DOMAIN='core_control';
+const DIRECT_TARGETS=new Map(['plugin','theme'].flatMap(type=>['issue','verify','update','restore'].map(kind=>[
+  `${type}_${kind}_control`,Object.freeze({type,kind,action:kind==='update'?`${type}.update`:`recovery.${kind}`,targetAction:`${type}.update`,domain:type==='plugin'?'plugins':'themes'})
+])));
+export function directControlForDomain(domainKey){
+  return domainKey===DIRECT_CORE_DOMAIN?{kind:'core',action:'core.update',targetAction:'core.update',domain:'settings'}:DIRECT_TARGETS.get(domainKey)??null;
+}
+export function directControlGrants(domainKey){
+  const control=directControlForDomain(domainKey);
+  return control?[...new Set([control.action,control.targetAction])]:[];
+}
+export function managementExecutionDomain(domainKey){
+  return MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===(directControlForDomain(domainKey)?.domain??domainKey));
+}
+// All recovery references are opaque IDs. The signed native provider token is
+// retained locally, never supplied by a caller or returned to the model.
+export function validateDirectControlOperations(domainKey,operations,mode){
+  const control=directControlForDomain(domainKey);
+  const op=Array.isArray(operations)&&operations.length===1?operations[0]:null;
+  if(!control||!['preview','apply'].includes(mode)||!plain(op)||op.action!==control.action||!plain(op.payload)||
+    Object.keys(op).some(k=>!['action','payload','expected_fingerprint'].includes(k))||
+    (mode==='preview'?Object.hasOwn(op,'expected_fingerprint'):typeof op.expected_fingerprint!=='string'||!HEX.test(op.expected_fingerprint))||
+    (control.kind==='verify'&&mode==='apply'))throw new Error('Invalid dedicated system control');
+  const payload=op.payload;
+  if(control.kind==='core'){
+    if(Object.keys(payload).length!==0)throw new Error('Direct Core requires an empty payload');
+  }else{
+    const keys=['type','target','action',...(control.kind==='issue'?[]:['recovery_id']),...(control.kind==='update'?['expected_target_version']:[])];
+    if(Object.keys(payload).length!==keys.length||keys.some(k=>!Object.hasOwn(payload,k))||payload.type!==control.type||payload.action!==control.targetAction||
+      typeof payload.target!=='string'||!(control.type==='plugin'?/^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+\.php$/:/^[A-Za-z0-9_-]+$/).test(payload.target)||payload.target.length>160||
+      (control.kind!=='issue'&&(typeof payload.recovery_id!=='string'||!/^[a-f0-9]{32}$/.test(payload.recovery_id)))||
+      (control.kind==='update'&&(typeof payload.expected_target_version!=='string'||!/^([0-9][0-9A-Za-z.+-]{0,79})$/.test(payload.expected_target_version))))throw new Error('Invalid exact recovery target or reference');
+  }
+  return [{action:control.action,payload:{...payload},...(mode==='apply'?{expected_fingerprint:op.expected_fingerprint}:{})}];
+}
+export function validateDirectCoreOperations(operations,mode){return validateDirectControlOperations(DIRECT_CORE_DOMAIN,operations,mode);}
+export function validDirectCorePreview(data){
+  return plain(data)&&data.would_update===true&&data.rollback_supported===false&&
+    typeof data.current_fingerprint==='string'&&HEX.test(data.current_fingerprint)&&
+    typeof data.current_version==='string'&&data.current_version.length>0&&typeof data.target_version==='string'&&
+    data.target_version.length>0&&data.target_version!==data.current_version;
+}
+export function validDirectCoreResult(data){
+  return plain(data)&&data.updated===true&&data.rollback_supported===false&&data.readback_verified===true&&
+    data.health_verified===true&&!Object.hasOwn(data,'rollback_request_id')&&
+    typeof data.target_version==='string'&&data.target_version.length>0&&data.installed_version===data.target_version;
+}
+export function validDirectControlPreview(domainKey,op,data){
+  const c=directControlForDomain(domainKey);
+  if(!c||!plain(data))return false;
+  if(c.kind==='core')return validDirectCorePreview(data);
+  const p=op.payload;
+  if(data.action!==p.action||data.type!==p.type||data.target!==p.target||
+    (c.kind!=='issue'&&data.recovery_id!==p.recovery_id)||typeof data.current_fingerprint!=='string'||!HEX.test(data.current_fingerprint))return false;
+  if(c.kind==='verify')return data.verified===true;
+  if(c.kind==='issue')return data.would_issue===true;
+  if(c.kind==='restore')return data.would_restore===true&&data.verified===true;
+  return c.kind==='update'&&data.would_update===true&&data.target_version===p.expected_target_version&&data.verified===true;
+}
+export function validDirectControlResult(domainKey,op,data){
+  const c=directControlForDomain(domainKey);
+  if(!c||!plain(data))return false;
+  if(c.kind==='core')return validDirectCoreResult(data);
+  const p=op.payload;
+  if(data.action!==p.action||data.type!==p.type||data.target!==p.target||typeof data.recovery_id!=='string'||!/^[a-f0-9]{32}$/.test(data.recovery_id)||
+    (c.kind!=='issue'&&data.recovery_id!==p.recovery_id)||data.verified!==true||data.readback_verified!==true)return false;
+  if(c.kind==='issue')return typeof data.backup_fingerprint==='string'&&HEX.test(data.backup_fingerprint)&&!Object.hasOwn(data,'signature');
+  if(c.kind==='restore')return data.restored===true&&data.health_verified===true;
+  return c.kind==='update'&&data.updated===true&&data.installed_version===p.expected_target_version&&data.health_verified===true&&data.rollback_supported===true;
+}
 export function managementScopesForOperations(domainKey,operations,mode){
-  const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
+  const domain=managementExecutionDomain(domainKey);
   if(!domain||!Array.isArray(operations)||!['preview','apply'].includes(mode))throw new Error('Unsupported management domain or mode');
   const scopes=[MANAGEMENT_EXECUTION_SCOPE,mode==='preview'?'sites:management-read':'sites:management-write',
     mode==='preview'?domain.readScope:domain.writeScope];
   if(operations.some(op=>isSensitiveManagementAction(op?.action)))scopes.push(MANAGEMENT_EXECUTION_SENSITIVE_SCOPE);
-  if(operations.some(op=>isSystemManagementAction(op?.action)))scopes.push(MANAGEMENT_EXECUTION_SYSTEM_SCOPE);
+  if(directControlForDomain(domainKey)||operations.some(op=>isSystemManagementAction(op?.action)))scopes.push(MANAGEMENT_EXECUTION_SYSTEM_SCOPE);
   return [...new Set(scopes)];
 }
 export const MANAGEMENT_EXECUTION_PAYLOAD_DEPTH=59;
@@ -347,6 +419,7 @@ function validPayloadDepth(value,depth=1){
   return Object.values(value).every(child=>validPayloadDepth(child,depth+1));
 }
 export function validateManagementOperations(domainKey,operations,mode){
+  if(directControlForDomain(domainKey))return validateDirectControlOperations(domainKey,operations,mode);
   const domain=MANAGEMENT_EXECUTION_DOMAINS.find(x=>x.key===domainKey);
   if(!domain||!Array.isArray(operations)||operations.length<1||operations.length>25||
     !['preview','apply'].includes(mode))throw new Error('Management batch must contain 1-25 operations for one domain');
@@ -354,10 +427,11 @@ export function validateManagementOperations(domainKey,operations,mode){
   for(const [index,op] of operations.entries()){
     if(!plain(op)||!Object.hasOwn(op,'action')||!Object.hasOwn(op,'payload')||
       Object.keys(op).some(k=>!['action','payload','expected_fingerprint','expected_state_token'].includes(k))||
-      typeof op.action!=='string'||!ACTION.test(op.action)||CONTROL_ACTIONS.has(op.action)||
+      typeof op.action!=='string'||!ACTION.test(op.action)||CONTROL_ACTIONS.has(op.action)||['core.update','plugin.update','theme.update'].includes(op.action)||
       managementDomainForAction(op.action)?.key!==domainKey||!plain(op.payload)){
       throw new Error('Unsupported or malformed management operation at index '+index);
     }
+    if(op.action==='woocommerce.coupon.create'||(op.action==='shop.coupon'&&op.payload.operation!=='update'))throw new Error('Coupon create/delete not available without verified native recovery');
     if(!validPayloadDepth(op.payload))throw new Error('Management payload exceeds maximum nesting depth at index '+index);
     const item={action:op.action,payload:op.payload};
     if(op.expected_fingerprint!==undefined){
