@@ -23,7 +23,7 @@ if (strpos($theme, 'last installed Twenty Twenty fallback theme') === false) {
 $system = file_get_contents($root . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php');
 if (strpos($system, 'function require_verified_recovery_point') === false
     || strpos($system, 'recovery_point_signature') === false
-    || strpos($system, '->verify( $id, $signature, $action, $type, $target )') === false) {
+    || strpos($system, '->verify( $id, $signature, $action, $type, $target, $context[\'management_recovery_scope\'] ?? null )') === false) {
     throw new RuntimeException('System updates must verify a signed provider recovery reference.');
 }
 foreach (array(
@@ -31,7 +31,7 @@ foreach (array(
     array('theme.update', 'theme', '$stylesheet'),
 ) as $contract) {
     list($action, $type, $target) = $contract;
-    $needle = '$this->require_verified_recovery_point( $payload, \'' . $action . '\', \'' . $type . '\', ' . $target . ' )';
+    $needle = '$this->require_verified_recovery_point( $payload, \'' . $action . '\', \'' . $type . '\', ' . $target . ', $context )';
     if (strpos($theme, $needle) === false) {
         throw new RuntimeException('Missing target-bound recovery point guard for ' . $action);
     }

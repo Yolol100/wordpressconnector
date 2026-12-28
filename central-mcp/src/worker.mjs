@@ -214,7 +214,7 @@ function createServer() {
     server.registerTool('wordpress_management_recovery_preview',{
       description:'Preview or collect one target-bound plugin/theme recovery control. Fully scoped owner and system permissions required. Issue/verify/update/restore are bounded to one exact existing target. Recovery IDs are opaque; never supply a signature. No mutation in preview.',
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
-      _meta:scopedSchemes([MANAGEMENT_EXECUTION_SYSTEM_SCOPE]),
+      _meta:{securitySchemes:['plugins','themes'].map(domain=>({type:'oauth2',scopes:[READ_SCOPE,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,`sites:management:${domain}:read`,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]}))},
       inputSchema:{...controlInput,payload:z.record(z.string(),z.any()).optional(),confirm:z.literal(true).optional()},
     },async(input,context)=>{
       try{
@@ -229,7 +229,7 @@ function createServer() {
     if(managementExecutionWriteReady(bindings))server.registerTool('wordpress_management_recovery_apply',{
       description:'Apply precisely one approved target-bound recovery issue, update or restore preview. Requires explicit confirm=true, original preview ID, current owner/system scopes and exact target grant. Verify is preview-only. Never retry uncertainty.',
       annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-      _meta:scopedSchemes([MANAGEMENT_EXECUTION_SYSTEM_SCOPE]),
+      _meta:{securitySchemes:['plugins','themes'].map(domain=>({type:'oauth2',scopes:[READ_SCOPE,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]}))},
       inputSchema:{...controlInput,preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional()},
     },async(input,context)=>{
       try{

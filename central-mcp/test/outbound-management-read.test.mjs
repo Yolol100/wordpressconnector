@@ -464,13 +464,13 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  await assert.rejects(call('core_control',core,'preview',{request_id:coreId,operations:core}));
  const cp=await call('core_control',core,'preview',{request_id:coreId,operations:core,confirm:true});
  const cj=await (await pollNow()).json();
- assert.equal(cj.direct_control,'core_control');assert.equal(cj.job,cp.job_id);
+ assert.equal(cj.direct_control,'core_control');assert.equal(cj.job,cp.job_id);assert.equal(cj.exp-stamp(),25);
  const directNative=(j,action,data)=>({request_id:'management-exec-'+j.job,action,dry_run:j.mode==='preview',ok:true,data});
  const ch='d'.repeat(64);
  assert.equal((await receipt(cj,directNative(cj,'core.update',{would_update:true,current_version:'6.8.5',target_version:'7.2',rollback_supported:false,current_fingerprint:ch}))).status,204);
  const ca=await call('core_control',core,'apply',{request_id:coreId,preview_id:cp.job_id,confirm:true});
  const caj=await (await pollNow()).json();
- assert.equal(caj.direct_control,'core_control');assert.equal(caj.payload.operations[0].expected_fingerprint,ch);
+ assert.equal(caj.direct_control,'core_control');assert.equal(caj.payload.operations[0].expected_fingerprint,ch);assert.equal(caj.exp-stamp(),300);
  assert.equal((await receipt(caj,directNative(caj,'core.update',{updated:true,target_version:'7.2',installed_version:'7.2',rollback_supported:false,readback_verified:true,health_verified:true}))).status,204);
  const cr=await call('core_control',core,'apply',{request_id:coreId,job_id:ca.job_id});
  assert.equal(cr.receipt.status,'verified');assert.equal(cr.receipt.rollback_request_id,null);

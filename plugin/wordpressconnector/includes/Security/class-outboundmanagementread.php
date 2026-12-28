@@ -204,7 +204,7 @@ final class OutboundManagementRead {
 			if ( ! is_array( $job ) || count( $keys ) !== count( $job ) || array_diff( $keys, array_keys( $job ) ) ||
 				$job['aud'] !== $scope['aud'] || $job['site'] !== $scope['site'] || $job['grant'] !== $scope['grant'] ||
 				$job['nonce'] !== $nonce || ! self::hex( $job['epoch'], 64 ) || ! self::hex( $job['job'] ) || ! self::hex( $job['lease'] ) ||
-				! is_int( $job['exp'] ) || $job['exp'] <= time() || $job['exp'] > time() + 30 ||
+				! is_int( $job['exp'] ) || $job['exp'] <= time() || $job['exp'] > time() + ( isset( $job['direct_control'] ) && 'apply' === $job['mode'] ? 305 : 30 ) ||
 				! is_string( $job['action'] ) || ( ! in_array( $job['action'], self::ACTIONS, true ) && 'connector.batch' !== $job['action'] ) ||
 				! isset( $grants[ $job['action'] ] ) || $grants[ $job['action'] ]['epoch'] !== $job['epoch'] ||
 				$job['exp'] > $grants[ $job['action'] ]['expires_at'] ) {
@@ -216,7 +216,12 @@ final class OutboundManagementRead {
 		}
 	}
 
-	/** Return only the explicit dedicated control identifiers. */
+	/**
+	 * Return only the explicit dedicated control identifiers.
+	 *
+	 * @param mixed $key Dedicated route key.
+	 * @return array|null
+	 */
 	private static function direct_control( $key ): ?array {
 		if ( 'core_control' === $key ) {
 			return array( 'kind' => 'core', 'action' => 'core.update', 'target_action' => 'core.update' );
@@ -227,7 +232,13 @@ final class OutboundManagementRead {
 		return array( 'kind' => $match[2], 'type' => $match[1], 'action' => 'update' === $match[2] ? $match[1] . '.update' : 'recovery.' . $match[2], 'target_action' => $match[1] . '.update' );
 	}
 
-	/** Validate the signed typed control and every local grant under the same owner epoch. */
+	/**
+	 * Validate the signed typed control and every local grant under the same owner epoch.
+	 *
+	 * @param array $job Signed work lease.
+	 * @param array $grants Current local owner grants.
+	 * @return bool
+	 */
 	private static function valid_direct_control( array $job, array $grants ): bool {
 		$payload = $job['payload'] ?? null;
 		$mode = $job['mode'] ?? null;
@@ -240,7 +251,7 @@ final class OutboundManagementRead {
 		$op = $payload['operations'][0];
 		$expected_keys = 'preview' === $mode ? array( 'action', 'payload' ) : array( 'action', 'payload', 'expected_fingerprint' );
 		if ( ! is_array( $op ) || count( $op ) !== count( $expected_keys ) || array_diff( $expected_keys, array_keys( $op ) ) ||
-			$control['action'] !== ( $op['action'] ?? null ) || ! is_array( $op['payload'] ?? null ) ||
+			! in_array( ( $op['action'] ?? null ), array( $control['action'] ), true ) || ! is_array( $op['payload'] ?? null ) ||
 			( 'apply' === $mode && ! self::hex( $op['expected_fingerprint'] ?? null, 64 ) ) ) {
 			return false;
 		}
@@ -254,7 +265,7 @@ final class OutboundManagementRead {
 			if ( 'issue' !== $control['kind'] ) { $keys[] = 'recovery_id'; }
 			if ( 'update' === $control['kind'] ) { $keys[] = 'expected_target_version'; }
 			if ( count( $keys ) !== count( $fields ) || array_diff( $keys, array_keys( $fields ) ) ||
-				$control['target_action'] !== ( $fields['action'] ?? null ) || $control['type'] !== ( $fields['type'] ?? null ) ||
+				! in_array( ( $fields['action'] ?? null ), array( $control['target_action'] ), true ) || ! in_array( ( $fields['type'] ?? null ), array( $control['type'] ), true ) ||
 				! is_string( $fields['target'] ?? null ) || strlen( $fields['target'] ) > 160 ||
 				1 !== preg_match( 'plugin' === $control['type'] ? '/^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+\.php\z/' : '/^[A-Za-z0-9_-]+\z/', $fields['target'] ) ||
 				( 'issue' !== $control['kind'] && ! self::hex( $fields['recovery_id'] ?? null ) ) ||
@@ -268,7 +279,7 @@ final class OutboundManagementRead {
 		}
 		foreach ( array( 'connector.batch', $control['action'], $control['target_action'] ) as $action ) {
 			$grant = $grants[ $action ] ?? null;
-			if ( ! is_array( $grant ) || ( $grant['epoch'] ?? null ) !== ( $job['epoch'] ?? null ) || $batch['owner'] !== ( $grant['owner'] ?? null ) ||
+			if ( ! is_array( $grant ) || ! in_array( ( $grant['epoch'] ?? null ), array( ( $job['epoch'] ?? null ) ), true ) || ! in_array( ( $grant['owner'] ?? null ), array( $batch['owner'] ), true ) ||
 				! is_int( $grant['expires_at'] ?? null ) || ( $job['exp'] ?? PHP_INT_MAX ) > $grant['expires_at'] ) {
 				return false;
 			}
@@ -541,7 +552,16 @@ final class OutboundManagementRead {
 		return is_string( $raw ) && strlen( $raw ) <= 65536 ? $out : null;
 	}
 
-	/** Execute one exact signed control under the current owner. No generic batch leaf. */
+	/**
+	 * Execute one exact signed control under the current owner.
+	 *
+	 * @param Registry $registry Installed native registry.
+	 * @param Runner $runner Existing native runner.
+	 * @param array $job Signed work lease.
+	 * @param array $active Current local owner grants.
+	 * @return array|null
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private static function execute_direct_control( Registry $registry, Runner $runner, array $job, array $active ): ?array {
 		if ( ! self::valid_direct_control( $job, $active ) ) { return null; }
 		$control = self::direct_control( $job['direct_control'] );
@@ -579,7 +599,7 @@ final class OutboundManagementRead {
 			$context
 		);
 		if ( true !== ( $data['ok'] ?? false ) || ( $data['request_id'] ?? null ) !== $id ||
-			$control['action'] !== ( $data['action'] ?? null ) || ( $data['dry_run'] ?? null ) !== ( 'preview' === $job['mode'] ) ) { return null; }
+			! in_array( ( $data['action'] ?? null ), array( $control['action'] ), true ) || ! in_array( ( $data['dry_run'] ?? null ), array( ( 'preview' === $job['mode'] ) ), true ) ) { return null; }
 		foreach ( array( 'connector.batch', $control['action'], $control['target_action'] ) as $action ) {
 			if ( OutboundManagementAuthorization::authorization( $registry, $action ) !== $active[ $action ] ) { return null; }
 		}

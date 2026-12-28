@@ -148,6 +148,7 @@ final class RecoveryPointProvider {
 	 * @param string $action Expected update action.
 	 * @param string $type Expected target type.
 	 * @param string $target Expected target identity.
+	 * @param array|null $scope Exact managed owner scope or null for ordinary native recovery.
 	 * @return array Verified recovery record.
 	 * @throws RuntimeException If the record or backup is missing or changed.
 	 */
@@ -177,7 +178,13 @@ final class RecoveryPointProvider {
 		return $record;
 	}
 
-	/** Resolve the exact owner/binding/epoch from a trusted native dispatch context. */
+	/**
+	 * Resolve the exact owner binding and epoch from a trusted dispatch context.
+	 *
+	 * @param array $context Trusted execution context.
+	 * @return array|null
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private function managed_scope( array $context ): ?array {
 		if ( ! array_key_exists( 'management_recovery_scope', $context ) ) {
 			return null;
@@ -192,7 +199,17 @@ final class RecoveryPointProvider {
 		return $scope;
 	}
 
-	/** Read only an opaque reference bound to the exact current signed owner grant. */
+	/**
+	 * Read only an opaque reference bound to the current signed owner grant.
+	 *
+	 * @param string $id Opaque recovery point ID.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param array $context Trusted execution context.
+	 * @return array
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	public function managed_reference( string $id, string $action, string $type, string $target, array $context ): array {
 		$scope = $this->managed_scope( $context );
 		if ( null === $scope || 1 !== preg_match( '/^[a-f0-9]{32}\z/', $id ) ) {
@@ -205,12 +222,27 @@ final class RecoveryPointProvider {
 		return $this->verify( $id, $record['signature'], $action, $type, $target, $scope );
 	}
 
-	/** Read back a local bounded target directory under the same signed point. */
+	/**
+	 * Read back a local bounded target directory under the same signed point.
+	 *
+	 * @param array $record Verified recovery point record.
+	 * @return string
+	 */
 	public function managed_target_fingerprint( array $record ): string {
 		return $this->directory_fingerprint( $this->target_path( $record['type'], $record['target'] ) );
 	}
 
-	/** Bind successful update provenance to the consumed update entitlement. */
+	/**
+	 * Bind successful update provenance to the consumed update entitlement.
+	 *
+	 * @param string $id Opaque recovery point ID.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param array $context Trusted execution context.
+	 * @return string
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	public function managed_mark_updated( string $id, string $action, string $type, string $target, array $context ): string {
 		$record = $this->managed_reference( $id, $action, $type, $target, $context );
 		$request = $context['request_id'] ?? null;

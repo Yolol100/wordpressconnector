@@ -65,6 +65,7 @@ final class SystemAdapter {
 	 * @param string $action Action being guarded.
 	 * @param string $type Recovery target type.
 	 * @param string $target Exact recovery target.
+	 * @param array  $context Trusted execution context.
 	 * @throws RuntimeException If no verified recovery point is bound to this request.
 	 */
 	private function require_verified_recovery_point( array $payload, string $action, string $type, string $target, array $context = array() ): array {
@@ -82,7 +83,19 @@ final class SystemAdapter {
 			),
 		);
 	}
-	/** Bind managed update preview to original directory bytes, version, offer and recovery point. */
+	/**
+	 * Bind managed update preview to original directory bytes and update offer.
+	 *
+	 * @param array $payload Exact native signed point and version.
+	 * @param array $context Trusted execution context.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param string $version Installed version.
+	 * @param string|null $offer Available version.
+	 * @return array|null
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private function managed_update_preview( array $payload, array $context, string $action, string $type, string $target, string $version, ?string $offer ): ?array {
 		if ( ! isset( $context['management_recovery_scope'] ) ) {
 			return null;
@@ -105,7 +118,18 @@ final class SystemAdapter {
 			'recovery_id' => $id, 'target_version' => $pinned, 'current_version' => $version, 'current_fingerprint' => $fingerprint, '_current_fingerprint' => $fingerprint );
 	}
 
-	/** Record a verified update only after exact installed version and health readback. */
+	/**
+	 * Record a verified update only after exact installed version and health readback.
+	 *
+	 * @param array $payload Exact native signed point and version.
+	 * @param array $context Trusted execution context.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param string $version Installed version.
+	 * @return array
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private function managed_update_result( array $payload, array $context, string $action, string $type, string $target, string $version ): array {
 		$provider = new RecoveryPointProvider();
 		$id = $payload['recovery_point_id'];
@@ -116,7 +140,12 @@ final class SystemAdapter {
 			'recovery_id' => $id, 'installed_version' => $version, 'target_fingerprint' => $after );
 	}
 
-	/** Check exact safe origin health without redirects. */
+	/**
+	 * Check exact safe origin health without redirects.
+	 *
+	 * @return void
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private function verify_managed_system_health(): void {
 		$response = wp_safe_remote_get( home_url( '/' ), array( 'timeout' => 5, 'redirection' => 0,
 			'limit_response_size' => 8192, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) );

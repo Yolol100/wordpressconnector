@@ -1121,7 +1121,12 @@ trait SystemAdapterActions {
 			'rollback_supported' => false,
 		);
 	}
-	/** Read installed version from Core's version file, not the pre-update global. */
+	/**
+	 * Read installed version from the Core version file, not the pre-update global.
+	 *
+	 * @return string
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private function direct_core_disk_version(): string {
 		$source = file_get_contents( ABSPATH . WPINC . '/version.php' );
 		if ( ! is_string( $source ) || 1 !== preg_match( '/^\s*\$wp_version\s*=\s*[\'"]([0-9][0-9A-Za-z.+-]{0,79})[\'"]\s*;/m', $source, $match ) ) {
@@ -1130,7 +1135,14 @@ trait SystemAdapterActions {
 		return $match[1];
 	}
 
-	/** The dedicated managed Core contract never creates a recovery point. */
+	/**
+	 * The dedicated managed Core contract never creates a recovery point.
+	 *
+	 * @param array $payload Exact empty payload.
+	 * @param array $context Trusted execution context.
+	 * @return array
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
 	private function direct_core_update( array $payload, array $context ): array {
 		if ( $payload || empty( $context['confirm'] ) || ! current_user_can( 'update_core' ) ) {
 			throw new RuntimeException( 'Direct Core requires explicit confirmation, exact empty payload and update_core capability.' );
