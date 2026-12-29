@@ -161,6 +161,15 @@ namespace {
 	$GLOBALS['status'] = 204;
 	attempt( 'POST', array( 'wpconnector_outbound_decision' => 'connect' ) );
 	check( 4 === $GLOBALS['requests'] && false !== $GLOBALS['event'], 'Explicit retry schedules same acknowledged binding' );
+	// Rendering an already scheduled connection must not imply execution or change state.
+	$render_options = $GLOBALS['opts'];
+	$render_event   = $GLOBALS['event'];
+	$render_requests = $GLOBALS['requests'];
+	ob_start();
+	Admin::render();
+	$screen = ob_get_clean();
+	check( str_contains( $screen, 'Automatische verwerking is ingepland. Dit bevestigt niet dat een opdracht is uitgevoerd. Het laatste bevestigde uitvoeringsmoment is hier niet beschikbaar.' ), 'Scheduled status does not claim a confirmed execution' );
+	check( $render_options === $GLOBALS['opts'] && $render_event === $GLOBALS['event'] && $render_requests === $GLOBALS['requests'], 'Rendering scheduled status is read-only' );
 	attempt( 'POST', array( 'wpconnector_outbound_decision' => 'disconnect' ) );
 	check( 5 === $GLOBALS['requests'] && false === $GLOBALS['event'] && '' === Client::saved_binding() && false === get_option( Authorization::OPTION, false ), 'One revoke stops local and central processing' );
 	echo "PASS: single owner Connect, real local key/proof, session-bound PKCE callback, replay denial, stored binding recovery and revoke\n";
