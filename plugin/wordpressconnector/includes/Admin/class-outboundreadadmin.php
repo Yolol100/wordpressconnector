@@ -539,7 +539,7 @@ final class OutboundReadAdmin {
 		echo '<p class="description">' . esc_html( $site ) . '</p>';
 		self::render_status();
 		if ( $connected ) {
-			echo '<p>' . esc_html__( 'Automatische verwerking is ingepland. Controleer de verbinding met een leesopdracht in ChatGPT.', 'wordpressconnector' ) . '</p>';
+			echo '<p>' . esc_html__( 'Automatische verwerking is ingepland. Dit bevestigt niet dat een opdracht is uitgevoerd. Het laatste bevestigde uitvoeringsmoment is hier niet beschikbaar. Controleer de verbinding met een leesopdracht in ChatGPT.', 'wordpressconnector' ) . '</p>';
 		} elseif ( '' !== $binding ) {
 			echo '<p>De koppeling is opgeslagen, maar automatische verwerking is niet bevestigd.</p>';
 		} else {
