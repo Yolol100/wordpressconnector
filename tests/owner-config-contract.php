@@ -154,6 +154,53 @@ namespace {
 	$assert( 1 === $count_defines( (string) $out, 'WPCONNECTOR_PUBLIC_REPOSITORY' ), 'Guarded define is not duplicated' );
 	$assert( false !== strpos( (string) $out, "if (!defined('WPCONNECTOR_PUBLIC_REPOSITORY')) { define('WPCONNECTOR_PUBLIC_REPOSITORY', false); }" ), 'Guard structure is preserved' );
 
+	// Stand-in for WordPress core's direct filesystem adapter. OwnerConfig
+	// maintains wp-config.php through WP_Filesystem_Direct, which only
+	// exists inside a real WordPress bootstrap, so the contract provides a
+	// faithful local version: same surface OwnerConfig calls, same
+	// semantics (method 'direct' set by the constructor as in core,
+	// boolean results, octal-string getchmod), backed by the fixture
+	// directory. ensure() therefore runs its real code path end to end.
+	if ( ! class_exists( 'WP_Filesystem_Direct' ) ) {
+		class WP_Filesystem_Direct {
+			public $method = '';
+			public function __construct( $arg = null ) {
+				$this->method = 'direct';
+			}
+			public function get_contents( $file ) {
+				return is_readable( $file ) ? file_get_contents( $file ) : false;
+			}
+			public function put_contents( $file, $contents, $mode = false ) {
+				if ( false === file_put_contents( $file, $contents ) ) {
+					return false;
+				}
+				if ( $mode ) {
+					chmod( $file, $mode );
+				}
+				return true;
+			}
+			public function move( $source, $destination, $overwrite = false ) {
+				if ( ! $overwrite && file_exists( $destination ) ) {
+					return false;
+				}
+				return rename( $source, $destination );
+			}
+			public function delete( $file ) {
+				return file_exists( $file ) ? unlink( $file ) : false;
+			}
+			public function exists( $file ) {
+				return file_exists( $file );
+			}
+			public function is_writable( $file ) {
+				return is_writable( $file );
+			}
+			public function getchmod( $file ) {
+				$perms = fileperms( $file );
+				return false === $perms ? false : substr( sprintf( '%o', $perms ), -4 );
+			}
+		}
+	}
+
 	// Integration: ensure() against a real temporary WordPress root.
 	$root = sys_get_temp_dir() . '/wpconnector-owner-config-' . getmypid() . '-' . bin2hex( random_bytes( 4 ) );
 	if ( ! mkdir( $root, 0777, true ) ) {

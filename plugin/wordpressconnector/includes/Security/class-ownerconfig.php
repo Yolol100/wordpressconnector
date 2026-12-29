@@ -263,24 +263,56 @@ final class OwnerConfig {
 	}
 
 	/**
+	 * WordPress' direct filesystem adapter, loaded the same way the rest
+	 * of this plugin loads it. wp-config.php is maintained through the
+	 * WordPress filesystem layer, exactly like core's own file updates;
+	 * the code runs in wp-admin with WordPress fully bootstrapped.
+	 *
+	 * @return \WP_Filesystem_Direct|null The direct adapter, or null when it
+	 *                                    cannot be loaded or is not direct.
+	 */
+	private static function filesystem(): ?\WP_Filesystem_Direct {
+		if ( ! defined( 'ABSPATH' ) ) {
+			return null;
+		}
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
+			$base   = ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+			$direct = ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+			if ( is_file( $base ) && is_file( $direct ) ) {
+				require_once $base;
+				require_once $direct;
+			}
+		}
+		if ( ! class_exists( '\WP_Filesystem_Direct' ) ) {
+			return null;
+		}
+		$filesystem = new \WP_Filesystem_Direct( null );
+		return isset( $filesystem->method ) && 'direct' === $filesystem->method ? $filesystem : null;
+	}
+
+	/**
 	 * Replace a file atomically through a temporary file in the same
 	 * directory, preserving the original permissions.
 	 *
-	 * @param string $path Target file.
-	 * @param string $contents New contents.
+	 * @param \WP_Filesystem_Direct $filesystem Direct filesystem adapter.
+	 * @param string                $path Target file.
+	 * @param string                $contents New contents.
 	 * @return bool Whether the target now holds exactly the new contents.
 	 */
-	private static function write_atomic( string $path, string $contents ): bool {
-		$temporary = @tempnam( dirname( $path ), 'wpconnector-config-' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- The false result is checked on the next line; a PHP warning would only duplicate that handled failure.
-		if ( false === $temporary ) {
+	private static function write_atomic( \WP_Filesystem_Direct $filesystem, string $path, string $contents ): bool {
+		$permissions = $filesystem->getchmod( $path );
+		$mode        = is_string( $permissions ) && '' !== $permissions ? intval( $permissions, 8 ) : false;
+		$temporary   = dirname( $path ) . '/wpconnector-config-' . gmdate( 'YmdHis' ) . '-' . substr( md5( $path . $contents ), 0, 12 ) . '.tmp';
+		if ( $filesystem->exists( $temporary ) ) {
+			$filesystem->delete( $temporary );
+		}
+		if ( ! $filesystem->put_contents( $temporary, $contents, $mode )
+			|| $filesystem->get_contents( $temporary ) !== $contents ) {
+			$filesystem->delete( $temporary );
 			return false;
 		}
-		$permissions = @fileperms( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- The false result is checked below; permissions are best-effort and the write itself is verified by readback.
-		if ( false !== $permissions ) {
-			@chmod( $temporary, $permissions & 0777 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Local temp file next to wp-config.php; WP_Filesystem is not reliably available for config writes and the atomic rename result is checked.
-		}
-		if ( @file_put_contents( $temporary, $contents ) !== strlen( $contents ) || ! @rename( $temporary, $path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.WP.AlternativeFunctions.rename_rename -- Atomic same-directory replace of wp-config.php must stay outside WP_Filesystem; byte count and rename result are checked and any failure restores the original.
-			@unlink( $temporary ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Best-effort cleanup of this plugin's own temp file after a failed atomic write; no other path is ever deleted here.
+		if ( ! $filesystem->move( $temporary, $path, true ) ) {
+			$filesystem->delete( $temporary );
 			return false;
 		}
 		return true;
@@ -316,7 +348,12 @@ final class OwnerConfig {
 		if ( null === $path ) {
 			return 'unchanged';
 		}
-		$original = is_readable( $path ) ? @file_get_contents( $path ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Resolved local wp-config.php path, never a URL; wp_remote_get() cannot read local files and the result is type-checked before use.
+		$filesystem = self::filesystem();
+		if ( null === $filesystem ) {
+			self::apply_runtime_constants();
+			return 'failed';
+		}
+		$original = $filesystem->get_contents( $path );
 		if ( ! is_string( $original ) ) {
 			self::apply_runtime_constants();
 			return 'failed';
@@ -331,19 +368,19 @@ final class OwnerConfig {
 			return 'unchanged';
 		}
 		$directory = dirname( $path );
-		if ( ! is_writable( $directory ) || ! is_writable( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Local config-path preflight only; the write below is attempted atomically and proven by readback, so a stale preflight cannot corrupt the file.
+		if ( ! $filesystem->is_writable( $directory ) || ! $filesystem->is_writable( $path ) ) {
 			self::apply_runtime_constants();
 			return 'failed';
 		}
 		$backup = $directory . '/wp-config.wpconnector-backup-' . gmdate( 'YmdHis' ) . '.php';
-		if ( false === @file_put_contents( $backup, self::backup_contents( $original ) ) || // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Timestamped backup in the same local directory before wp-config.php changes; the false result aborts the update and WP_Filesystem is not assumed for config files.
-			! self::write_atomic( $path, $updated ) ) {
+		if ( ! $filesystem->put_contents( $backup, self::backup_contents( $original ) )
+			|| ! self::write_atomic( $filesystem, $path, $updated ) ) {
 			self::apply_runtime_constants();
 			return 'failed';
 		}
-		$readback = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Readback of the just-written local wp-config.php so the new contents are verified byte for byte; not a URL.
+		$readback = $filesystem->get_contents( $path );
 		if ( ! is_string( $readback ) || ! self::contents_match( $readback ) ) {
-			self::write_atomic( $path, $original );
+			self::write_atomic( $filesystem, $path, $original );
 			self::apply_runtime_constants();
 			return 'failed';
 		}
