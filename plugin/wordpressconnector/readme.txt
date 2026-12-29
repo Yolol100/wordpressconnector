@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.22.0
+Stable tag: 1.23.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,10 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.23.0 =
+* The wp-admin Connect button now maintains the owner management constants in wp-config.php itself: when a site administrator connects, the plugin ensures WPCONNECTOR_PUBLIC_REPOSITORY is false and WPCONNECTOR_ALLOW_SENSITIVE and WPCONNECTOR_ALLOW_SYSTEM_UPDATES are true, so the full management catalog can be granted with one click and no manual wp-config edit on any site. The write is preceded by a timestamped backup copy, is atomic, is verified by readback, and is idempotent; when the file changed, the settings page asks for one more click because the owner nonce is bound to the exact selection shown. All file operations run on WP_Filesystem_Direct.
+* Fix central read discovery for the production-read profile: the gateway now expects the selected profile's own environment instead of a hardcoded staging expectation, so discover no longer fails with INVALID_ARGUMENT for production-read sites.
 
 = 1.22.0 =
 * Store verified recovery snapshots in a per-site directory under the canonical system temporary filesystem, and fail closed if that filesystem is inside the detected webroot. WP-CLI subdirectory installs resolve the public root from site_url() and ABSPATH; an explicit WPCONNECTOR_RECOVERY_DOCUMENT_ROOT override is available for non-standard mappings. Existing seven-day recovery records remain restorable from the legacy location; expiry cleanup scans both layouts and removes indexed and unindexed orphan directories before dropping their registration.
