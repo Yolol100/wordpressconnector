@@ -41,6 +41,26 @@ final class RecoveryPointProvider {
 			throw new RuntimeException( 'recovery.issue requires an exact supported update action and target.' );
 		}
 		$target = $this->normalize_target( $type, $target );
+		$scope = $this->managed_scope( $context );
+		if ( null !== $scope ) {
+			if ( 'plugin' === $type ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+				$installed = get_plugins();
+				if ( ! isset( $installed[ $target ] ) || ! is_file( WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $target ) || is_link( WP_PLUGIN_DIR . DIRECTORY_SEPARATOR . $target ) ) {
+					throw new RuntimeException( 'Managed recovery requires the exact installed plugin file.' );
+				}
+			} elseif ( ! wp_get_theme( $target )->exists() ) {
+				throw new RuntimeException( 'Managed recovery requires the exact installed theme.' );
+			}
+			$actual = $this->directory_fingerprint( $this->target_path( $type, $target ) );
+			if ( ! empty( $context['dry_run'] ) ) {
+				return array( 'would_issue' => true, 'action' => $action, 'type' => $type, 'target' => $target,
+					'current_fingerprint' => $actual, '_current_fingerprint' => $actual );
+			}
+			if ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $actual, $context['expected_prewrite_fingerprint'] ) ) {
+				throw new RuntimeException( 'Recovery target changed after preview; no point issued.' );
+			}
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			return array(
 				'would_issue' => true,
@@ -50,13 +70,17 @@ final class RecoveryPointProvider {
 				'target_fingerprint' => hash( 'sha256', $action . ':' . $type . ':' . $target ),
 			);
 		}
-		$this->cleanup_expired();
-		// Migration changes signed metadata and storage; it is allowed only on
-		// this explicitly authorized recovery.issue mutation path.
-		$this->migrate_legacy_recovery_points();
+		if ( null === $scope ) {
+			$this->cleanup_expired();
+			// Preserve ordinary native maintenance, never broaden a scoped job.
+			$this->migrate_legacy_recovery_points();
+		}
 		$normalized = $this->normalize_target( $type, $target );
 		$source     = $this->target_path( $type, $normalized );
 		$before     = $this->directory_fingerprint( $source );
+		if ( null !== $scope && ! hash_equals( $before, $context['expected_prewrite_fingerprint'] ) ) {
+			throw new RuntimeException( 'Recovery target changed before copy.' );
+		}
 		$this->filesystem_ready();
 		$id          = bin2hex( random_bytes( 16 ) );
 		$backup_root_kind = '';
@@ -86,6 +110,9 @@ final class RecoveryPointProvider {
 			'expires_at' => time() + DAY_IN_SECONDS * 7,
 			'state' => 'issued',
 		);
+		if ( null !== $scope ) {
+			$record['management_scope'] = $scope;
+		}
 		$signature = $this->sign( $record );
 		$record['signature'] = $signature;
 		update_option( self::OPTION_PREFIX . $id, $record, false );
@@ -96,7 +123,7 @@ final class RecoveryPointProvider {
 		}
 		try {
 			$this->index_recovery_point( $id );
-			$this->verify( $id, $signature, $action, $type, $normalized );
+			$this->verify( $id, $signature, $action, $type, $normalized, $scope );
 		} catch ( \Throwable $error ) {
 			delete_option( self::OPTION_PREFIX . $id );
 			$this->remove_directory( $backup_path, $backup_root );
@@ -105,6 +132,10 @@ final class RecoveryPointProvider {
 			}
 			$this->unindex_recovery_point( $id );
 			throw $error;
+		}
+		if ( null !== $scope ) {
+			return array( 'recovery_id' => $id, 'action' => $action, 'type' => $type, 'target' => $normalized,
+				'backup_fingerprint' => $before, 'verified' => true, 'readback_verified' => true );
 		}
 		return array(
 			'id' => $id,
@@ -126,15 +157,16 @@ final class RecoveryPointProvider {
 	 * @param string $action Expected update action.
 	 * @param string $type Expected target type.
 	 * @param string $target Expected target identity.
+	 * @param array|null $scope Exact managed owner scope or null for ordinary native recovery.
 	 * @return array Verified recovery record.
 	 * @throws RuntimeException If the record or backup is missing or changed.
 	 */
-	public function verify( string $id, string $signature, string $action, string $type, string $target ): array {
+	public function verify( string $id, string $signature, string $action, string $type, string $target, ?array $scope = null ): array {
 		if ( ! preg_match( '/^[a-f0-9]{32}$/D', $id ) || ! preg_match( '/^[a-f0-9]{64}$/D', $signature ) ) {
 			throw new RuntimeException( 'Recovery point reference is malformed.' );
 		}
 		$record = get_option( self::OPTION_PREFIX . $id, null );
-		if ( ! is_array( $record ) || ! $this->record_accepts_signature( $record, $signature ) ) {
+		if ( ! is_array( $record ) || ( $record['management_scope'] ?? null ) !== $scope || ! $this->record_accepts_signature( $record, $signature ) ) {
 			throw new RuntimeException( 'Recovery point was not issued by this WordPress site.' );
 		}
 		$saved_signature = $record['signature'];
@@ -156,6 +188,92 @@ final class RecoveryPointProvider {
 	}
 
 	/**
+	 * Resolve the exact owner binding and epoch from a trusted dispatch context.
+	 *
+	 * @param array $context Trusted execution context.
+	 * @return array|null
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	private function managed_scope( array $context ): ?array {
+		if ( ! array_key_exists( 'management_recovery_scope', $context ) ) {
+			return null;
+		}
+		$scope = $context['management_recovery_scope'];
+		if ( ! is_array( $scope ) || array_keys( $scope ) !== array( 'binding', 'epoch', 'owner' ) ||
+			! is_string( $scope['binding'] ) || 1 !== preg_match( '/^[a-f0-9]{32}\z/', $scope['binding'] ) ||
+			! is_string( $scope['epoch'] ) || 1 !== preg_match( '/^[a-f0-9]{64}\z/', $scope['epoch'] ) ||
+			! is_int( $scope['owner'] ) || $scope['owner'] < 1 || get_current_user_id() !== $scope['owner'] ) {
+			throw new RuntimeException( 'Invalid recovery owner binding.' );
+		}
+		return $scope;
+	}
+
+	/**
+	 * Read only an opaque reference bound to the current signed owner grant.
+	 *
+	 * @param string $id Opaque recovery point ID.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param array $context Trusted execution context.
+	 * @return array
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	public function managed_reference( string $id, string $action, string $type, string $target, array $context ): array {
+		$scope = $this->managed_scope( $context );
+		if ( null === $scope || 1 !== preg_match( '/^[a-f0-9]{32}\z/', $id ) ) {
+			throw new RuntimeException( 'Managed recovery requires an exact owner grant and point ID.' );
+		}
+		$record = get_option( self::OPTION_PREFIX . $id, null );
+		if ( ! is_array( $record ) || ! is_string( $record['signature'] ?? null ) ) {
+			throw new RuntimeException( 'Managed recovery reference unavailable.' );
+		}
+		return $this->verify( $id, $record['signature'], $action, $type, $target, $scope );
+	}
+
+	/**
+	 * Read back a local bounded target directory under the same signed point.
+	 *
+	 * @param array $record Verified recovery point record.
+	 * @return string
+	 */
+	public function managed_target_fingerprint( array $record ): string {
+		return $this->directory_fingerprint( $this->target_path( $record['type'], $record['target'] ) );
+	}
+
+	/**
+	 * Bind successful update provenance to the consumed update entitlement.
+	 *
+	 * @param string $id Opaque recovery point ID.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param array $context Trusted execution context.
+	 * @return string
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	public function managed_mark_updated( string $id, string $action, string $type, string $target, array $context ): string {
+		$record = $this->managed_reference( $id, $action, $type, $target, $context );
+		$request = $context['request_id'] ?? null;
+		if ( isset( $record['managed_update_job'] ) || ! is_string( $request ) || 1 !== preg_match( '/^management-exec-[a-f0-9]{32}\z/', $request ) ) {
+			throw new RuntimeException( 'Recovery update entitlement was already used or is invalid.' );
+		}
+		$after = $this->managed_target_fingerprint( $record );
+		if ( hash_equals( $record['fingerprint'], $after ) ) {
+			throw new RuntimeException( 'Updated target did not change; reconcile before retrying.' );
+		}
+		$record['managed_update_job'] = $request;
+		$record['managed_post_fingerprint'] = $after;
+		unset( $record['signature'] );
+		$record['signature'] = $this->sign( $record );
+		update_option( self::OPTION_PREFIX . $id, $record, false );
+		if ( get_option( self::OPTION_PREFIX . $id, null ) !== $record ) {
+			throw new RuntimeException( 'Managed update provenance could not be verified; reconcile before retrying.' );
+		}
+		return $after;
+	}
+
+	/**
 	 * Restore one verified native recovery point.
 	 *
 	 * @param array $payload Recovery reference.
@@ -173,12 +291,28 @@ final class RecoveryPointProvider {
 		$action    = (string) ( $payload['action'] ?? '' );
 		$type      = (string) ( $payload['type'] ?? '' );
 		$target    = (string) ( $payload['target'] ?? '' );
+		$scope = $this->managed_scope( $context );
+		if ( null !== $scope ) {
+			$record = $this->managed_reference( $id, $action, $type, $target, $context );
+			if ( ! is_string( $record['managed_update_job'] ?? null ) || ! is_string( $record['managed_post_fingerprint'] ?? null ) ||
+				! hash_equals( $record['signature'], $signature ) || ! hash_equals( $record['managed_post_fingerprint'], $this->managed_target_fingerprint( $record ) ) ) {
+				throw new RuntimeException( 'Managed restoration lacks verified update provenance or target changed.' );
+			}
+			$expected = $record['managed_post_fingerprint'];
+			if ( ! empty( $context['dry_run'] ) ) {
+				return array( 'would_restore' => true, 'verified' => true, 'recovery_id' => $id, 'action' => $action,
+					'type' => $type, 'target' => $record['target'], 'backup_fingerprint' => $record['fingerprint'], 'current_fingerprint' => $expected, '_current_fingerprint' => $expected );
+			}
+			if ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $expected, $context['expected_prewrite_fingerprint'] ) ) {
+				throw new RuntimeException( 'Managed recovery fingerprint does not match approved preview.' );
+			}
+		}
 		try {
-			$record = $this->verify( $id, $signature, $action, $type, $target );
+			$record = $this->verify( $id, $signature, $action, $type, $target, $scope );
 		} catch ( RuntimeException $verification_error ) {
 			$legacy_record = get_option( self::OPTION_PREFIX . $id, null );
 			$legacy_backup = is_array( $legacy_record ) ? ( $legacy_record['backup'] ?? null ) : null;
-			$authenticated_legacy = 'Recovery backup ID exists in more than one external root.' === $verification_error->getMessage()
+			$authenticated_legacy = null === $scope && 'Recovery backup ID exists in more than one external root.' === $verification_error->getMessage()
 				&& is_array( $legacy_record )
 				&& is_array( $legacy_backup )
 				&& in_array( $legacy_backup['root'] ?? 'legacy-wp-content', array( 'legacy-wp-content', 'wp-content-protected-v1' ), true )
@@ -196,7 +330,7 @@ final class RecoveryPointProvider {
 			// interrupted migration. Authenticate before resuming it here.
 			$this->cleanup_expired();
 			$this->migrate_legacy_recovery_points();
-			$record = $this->verify( $id, $signature, $action, $type, $target );
+			$record = $this->verify( $id, $signature, $action, $type, $target, $scope );
 		}
 		if ( in_array( $record['backup']['root'] ?? 'legacy-wp-content', array( 'legacy-wp-content', 'wp-content-protected-v1' ), true ) ) {
 			// Authenticate the original reference above before this authorized
@@ -208,19 +342,23 @@ final class RecoveryPointProvider {
 				$signature,
 				$action,
 				$type,
-				$target
+				$target,
+				$scope
 			);
 		}
 		if ( isset( $record['legacy_record'], $record['legacy_signature'] ) ) {
 			// Finish any authenticated source cleanup before changing the signed
 			// record to restored, so a later issue can safely retry cleanup.
 			$this->migrate_legacy_recovery_points();
-			$record = $this->verify( $id, $signature, $action, $type, $target );
+			$record = $this->verify( $id, $signature, $action, $type, $target, $scope );
 		}
 		$this->filesystem_ready();
 		$backup_path = $this->backup_path( $record['backup'] );
 		$target_path = $this->target_path( $record['type'], $record['target'] );
 		$rollback_path = dirname( $target_path ) . DIRECTORY_SEPARATOR . '.wpconnector-restore-' . $record['id'];
+		if ( null !== $scope && ! hash_equals( $expected, $this->directory_fingerprint( $target_path ) ) ) {
+			throw new RuntimeException( 'Managed target changed before restore.' );
+		}
 		$had_target = file_exists( $target_path );
 		if ( file_exists( $rollback_path ) || ( $had_target && ! $this->filesystem()->move( $target_path, $rollback_path, false ) ) ) {
 			throw new RuntimeException( 'Current update files could not be quarantined before recovery.' );
@@ -260,6 +398,14 @@ final class RecoveryPointProvider {
 		unset( $saved['signature'] );
 		if ( ! hash_equals( $saved_signature, $this->sign( $saved ) ) ) {
 			throw new RuntimeException( 'Persisted recovery restore state failed its signature readback.' );
+		}
+		if ( null !== $scope ) {
+			$restored = $this->directory_fingerprint( $target_path );
+			if ( ! hash_equals( $record['fingerprint'], $restored ) ) {
+				throw new RuntimeException( 'Managed restored target changed before final readback.' );
+			}
+			return array( 'restored' => true, 'readback_verified' => true, 'verified' => true, 'recovery_id' => $id,
+				'action' => $action, 'type' => $type, 'target' => $record['target'], 'backup_fingerprint' => $record['fingerprint'], 'restored_fingerprint' => $restored );
 		}
 		return array( 'restored' => true, 'readback_verified' => true, 'target' => $record['target'] );
 	}

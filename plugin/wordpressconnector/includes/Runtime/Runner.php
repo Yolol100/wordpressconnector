@@ -31,7 +31,10 @@ require_once __DIR__ . '/trait-runnermethods.php';
 final class Runner {
 
 	/** Existing actions with adapter-provided, independently checked recovery. */
-	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update' );
+	private const NATIVE_RESTORE_CANDIDATES = array( 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'cron.schedule', 'cron.delete' );
+
+	/** Exact stored-source state adapters with explicit readback mode. */
+	private const NATIVE_EXACT_STATE_ACTIONS = array( 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'cron.schedule', 'cron.delete' );
 	use RunnerMethods {
 		read_batch_compat as public readBatch;
 		mutation_status as mutationStatus;
@@ -597,9 +600,9 @@ final class Runner {
 					update_option( 'wpconnector_event_index', array_slice( array_values( array_unique( $event_index ) ), -100 ), false );
 					$audit_created   = true;
 					$protected_write = ! empty( $descriptor['mutation'] ) && empty( $context['dry_run'] ) &&
-						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|term(?=\.assign|\.delete)|menu(?=\.location_set|\.update|\.delete|\.item_upsert|\.item_delete)|widget(?=\.update|\.instance)|post(?=\.revisions_prune)|comment(?=\.update)|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|woocommerce(?=\.product\.(update|create|delete))|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update|\.global_styles\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
+						preg_match( '/^(core|theme|theme_mod|plugin|file|filesystem|role|user|multisite|custom_css|term(?=\.assign|\.delete)|menu(?=\.location_set|\.update|\.delete|\.item_upsert|\.item_delete)|widget(?=\.update|\.instance)|post(?=\.revisions_prune)|comment(?=\.update)|acf(?=\.update|\.schema\.(create_field_group|delete_field_group))|yoast\.features|yoast\.templates|yoast\.site_representation|yoast(?=\.update)|gtranslate\.settings|optimizer\.settings|woocommerce\.settings|settings(?=\.update)|shop(?=\.order_update|\.coupon)|woocommerce(?=\.product\.(update|create|delete))|elementor(?=\.patch_element|\.replace_document|\.form_upsert)|gutenberg(?=\.patch|\.replace)|site_editor(?=\.template\.update|\.global_styles\.update)|media(?=\.update|\.assign|\.import|\.rename|\.regenerate)|connector|code_snippet|code_snippets|snippet|[w]ordpress|option|network_option|system|optimizer|maintenance|cache|rewrite|cron)\./', $action );
 					if ( $protected_write ) {
-						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'comment.update', 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'term.delete', 'post.revisions_prune', 'core.update' ), true ) || 1 !== count( $prepared ) ) {
+						if ( ! in_array( $action, array( 'custom_css.update', 'custom_css.patch', 'site.identity.update', 'yoast.snippet.update', 'yoast.site_representation.update', 'gtranslate.settings.update', 'optimizer.settings.update', 'woocommerce.settings.update', 'plugin.settings.update', 'yoast.features.update', 'yoast.templates.update', 'yoast.update', 'acf.update', 'acf.schema.create_field_group', 'acf.schema.delete_field_group', 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'term.assign', 'menu.location_set', 'menu.update', 'theme_mod.update', 'theme_mod.remove', 'comment.update', 'filesystem.create_text', 'filesystem.write_text', 'filesystem.delete_text', 'role.create', 'role.update', 'role.delete', 'cron.schedule', 'cron.delete', 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'settings.update', 'shop.order_update', 'shop.coupon', 'term.delete', 'post.revisions_prune', 'core.update' ), true ) || 1 !== count( $prepared ) ) {
 							throw new RuntimeException( 'No verified pre-write recovery adapter for this operation.' );
 						}
 						$probe                                    = $this->registry->execute( $action, $operation['payload'], array_merge( $context, array( 'dry_run' => true ) ) );
@@ -607,17 +610,38 @@ final class Runner {
 						$native_restore_hash                      = $native_restore_candidate && is_array( $probe['_rollback']['payload'] ?? null )
 							? $this->native_restore_fingerprint( $action, $probe['_rollback']['payload'] ) : null;
 						$native_restore_invalid                   = $native_restore_candidate && (
-							( $probe['_rollback']['action'] ?? null ) !== $action ||
+							( $probe['_rollback']['action'] ?? null ) !== ( Policy::management_restore_action( $action ) ?? $action ) ||
 							null === $native_restore_hash || ! is_string( $probe['_current_fingerprint'] ?? null ) ||
 							! hash_equals( $probe['_current_fingerprint'], $native_restore_hash ) ||
 							null === $this->native_restore_fingerprint( $action, $probe['_rollback']['payload'], false )
 						);
 						$core_update_probe_invalid                 = 'core.update' === $action && ( ! is_string( $probe['_current_fingerprint'] ?? null ) || false !== ( $probe['rollback_supported'] ?? null ) );
+						$settings_update_probe_invalid             = 'settings.update' === $action && (
+							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
+							! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! is_array( $probe['_rollback'] ?? null ) || 'settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
+							! is_array( $probe['_rollback']['payload']['fields'] ?? null ) || $probe['_rollback']['payload']['fields'] !== $probe['before'] ||
+							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null )
+						);
+						$shop_order_probe_invalid                = 'shop.order_update' === $action && (
+							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
+							! is_int( $probe['before']['id'] ?? null ) || ( $probe['before']['id'] ?? null ) !== ( $operation['payload']['id'] ?? null ) ||
+							! is_string( $probe['before']['status'] ?? null ) || ! is_string( $probe['after']['status'] ?? null ) ||
+							! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! hash_equals( Fingerprint::make( $probe['before'] ), $probe['_current_fingerprint'] )
+						);
+						$shop_coupon_probe_invalid               = 'shop.coupon' === $action && (
+							'update' !== ( $operation['payload']['operation'] ?? null ) ||
+							! is_array( $probe['before'] ?? null ) || ! is_array( $probe['after'] ?? null ) ||
+							( $probe['before']['id'] ?? null ) !== ( $operation['payload']['id'] ?? null ) ||
+							! is_string( $probe['_current_fingerprint'] ?? null ) ||
+							! hash_equals( Fingerprint::make( $probe['before'] ), $probe['_current_fingerprint'] )
+						);
 						$contract_restore_probe_invalid            = in_array( $action, array( 'menu.delete', 'menu.item_upsert', 'menu.item_delete', 'widget.update', 'widget.instance', 'term.delete', 'post.revisions_prune' ), true )
 							&& ( ! is_array( $probe['_rollback'] ?? null )
 								|| ! is_string( $probe['_rollback']['action'] ?? null )
 								|| ! is_array( $probe['_rollback']['payload'] ?? null )
-								|| Policy::managementRestoreAction( $action, $operation['payload'] ) !== $probe['_rollback']['action'] );
+								|| Policy::management_restore_action( $action, $operation['payload'] ) !== $probe['_rollback']['action'] );
 						$plugin_settings_probe_invalid            = 'plugin.settings.update' === $action && (
 							! is_string( $probe['plugin'] ?? null ) || ! in_array( $probe['plugin'], array( 'wp_rocket', 'imagify', 'really_simple_security', 'joinchat' ), true ) ||
 							! is_array( $probe['_rollback'] ?? null ) || 'plugin.settings.update' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -812,7 +836,7 @@ final class Runner {
 							! is_string( $probe['_rollback']['payload']['expected_after_fingerprint'] ?? null ) ||
 							! is_string( $probe['_rollback']['payload']['expected_restored_fingerprint'] ?? null )
 						);
-						if ( $native_restore_invalid || $core_update_probe_invalid || $contract_restore_probe_invalid || $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || $woocommerce_product_probe_invalid || $woocommerce_product_create_probe_invalid || $woocommerce_product_delete_probe_invalid || $media_update_probe_invalid || $media_assign_probe_invalid || $media_import_probe_invalid || $media_rename_probe_invalid || $media_regenerate_probe_invalid || $gutenberg_probe_invalid || $site_editor_template_probe_invalid || $site_editor_global_styles_probe_invalid || ( ! $native_restore_candidate && ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'post.revisions_prune', 'core.update' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
+						if ( $native_restore_invalid || $core_update_probe_invalid || $settings_update_probe_invalid || $shop_order_probe_invalid || $shop_coupon_probe_invalid || $contract_restore_probe_invalid || $plugin_settings_probe_invalid || $yoast_features_probe_invalid || $yoast_templates_probe_invalid || $yoast_post_probe_invalid || $acf_probe_invalid || $acf_schema_create_probe_invalid || $acf_schema_delete_probe_invalid || $elementor_probe_invalid || $woocommerce_product_probe_invalid || $woocommerce_product_create_probe_invalid || $woocommerce_product_delete_probe_invalid || $media_update_probe_invalid || $media_assign_probe_invalid || $media_import_probe_invalid || $media_rename_probe_invalid || $media_regenerate_probe_invalid || $gutenberg_probe_invalid || $site_editor_template_probe_invalid || $site_editor_global_styles_probe_invalid || ( ! $native_restore_candidate && ! in_array( $action, array( 'woocommerce.settings.update', 'elementor.patch_element', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'post.revisions_prune', 'core.update' ), true ) && ! is_array( $probe['before'] ?? null ) ) ||
 							( 'woocommerce.settings.update' === $action
 								? ( ! is_array( $probe['_rollback'] ?? null ) ||
 									'woocommerce.settings.restore' !== ( $probe['_rollback']['action'] ?? null ) ||
@@ -836,7 +860,7 @@ final class Runner {
 								: ( 'yoast.snippet.update' === $action
 									? ( ! is_array( $probe['before']['fields'] ?? null ) || ! is_int( $probe['before']['post_id'] ?? null ) ||
 										! is_array( $probe['_rollback'] ?? null ) || 'yoast.snippet.restore' !== ( $probe['_rollback']['action'] ?? null ) )
-									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! $native_restore_candidate && ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'core.update' ), true ) &&
+									: ( 0 === strpos( $action, 'acf.schema.' ) ? false : ( 'acf.update' === $action ? false : ( 'yoast.update' === $action ? false : ( 'yoast.templates.update' === $action ? false : ( 'plugin.settings.update' === $action ? false : ( ! $native_restore_candidate && ! in_array( $action, array( 'elementor.patch_element', 'elementor.replace_document', 'elementor.form_upsert', 'woocommerce.product.update', 'woocommerce.product.create', 'woocommerce.product.delete', 'media.update', 'media.assign', 'media.import', 'media.rename', 'media.regenerate', 'gutenberg.patch', 'gutenberg.replace', 'site_editor.template.update', 'site_editor.global_styles.update', 'core.update', 'settings.update', 'shop.order_update', 'shop.coupon' ), true ) &&
 										( ! isset( $probe['before']['css'], $probe['before']['stylesheet'] ) ||
 										! is_string( $probe['before']['css'] ) || ! is_string( $probe['before']['stylesheet'] ) ) ) ) ) ) ) ) ) ) ) ) ) ) ||
 							! hash_equals( $operation['expected_fingerprint'], (string) ( $probe['_current_fingerprint'] ?? '' ) ) || ! $this->management_health() ) {
@@ -902,6 +926,17 @@ final class Runner {
 							// bind their exact before-state restore package.
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'settings.update' === $action ) {
+							$restore_action  = $probe['_rollback']['action'];
+							$restore_payload = $probe['_rollback']['payload'];
+						} elseif ( 'shop.order_update' === $action ) {
+							$restore_action  = 'shop.order_update';
+							$restore_payload = array( 'id' => $probe['before']['id'], 'status' => $probe['before']['status'], 'expected_fingerprint' => Fingerprint::make( $probe['after'] ) );
+						} elseif ( 'shop.coupon' === $action ) {
+							$restore_action  = 'shop.coupon';
+							$restore_fields = $probe['before'];
+							unset( $restore_fields['id'] );
+							$restore_payload = array( 'operation' => 'update', 'id' => $probe['before']['id'], 'fields' => $restore_fields, 'expected_fingerprint' => Fingerprint::make( $probe['after'] ) );
 						} elseif ( 'woocommerce.product.update' === $action ) {
 							$restore_action  = $probe['_rollback']['action'];
 							$restore_payload = $probe['_rollback']['payload'];
@@ -982,7 +1017,7 @@ final class Runner {
 					preg_match( '/^[a-f0-9]{64}\\z/', $result['_current_fingerprint'] )
 					? $result['_current_fingerprint'] : null;
 				$readback_verified   = true === ( $result['readback_verified'] ?? false );
-				if ( $protected_write && 'menu.update' === $action ) {
+				if ( $protected_write && ( 'menu.update' === $action || in_array( $action, self::NATIVE_EXACT_STATE_ACTIONS, true ) ) ) {
 					$recorded_restore = array(
 						'action'  => $restore_action,
 						'payload' => $restore_payload,
@@ -997,8 +1032,9 @@ final class Runner {
 						array_merge(
 							$context,
 							array(
-								'dry_run' => true,
-								'confirm' => false,
+								'dry_run'                  => true,
+								'confirm'                  => false,
+								'management_native_readback' => true,
 							)
 						)
 					);
@@ -1075,7 +1111,7 @@ final class Runner {
 				$event['result'] = $execution_started ? 'unknown' : 'blocked_before_execution';
 				if ( in_array( $action, self::NATIVE_RESTORE_CANDIDATES, true ) && $execution_started ) {
 					$event['recovery'] = 1 === count( $compensation ) && true === ( $compensation[0]['ok'] ?? null ) &&
-						( $compensation[0]['action'] ?? null ) === $action && $this->management_health() ? 'restored' : 'unknown';
+						( $compensation[0]['action'] ?? null ) === ( Policy::management_restore_action( $action ) ?? $action ) && $this->management_health() ? 'restored' : 'unknown';
 					if ( 'menu.update' === $action && ! $compensation && isset( $restore_action, $restore_payload ) &&
 						'WordPress menu rename failed; original term state independently verified.' === $error->getMessage() ) {
 						$event['recovery'] = $this->verify_management_restore_readback(
@@ -1371,10 +1407,19 @@ final class Runner {
 	 */
 	private function native_restore_fingerprint( string $action, array $payload, bool $restored = true ): ?string {
 		$fields = array(
-			'menu.location_set' => '_location_restore',
-			'menu.update'       => '_menu_restore',
-			'theme_mod.update'  => '_theme_mod_restore',
-			'comment.update'    => '_comment_restore',
+			'menu.location_set'      => '_location_restore',
+			'menu.update'            => '_menu_restore',
+			'theme_mod.update'       => '_theme_mod_restore',
+			'theme_mod.remove'       => '_theme_mod_restore',
+			'comment.update'         => '_comment_restore',
+			'filesystem.create_text' => '_file_restore',
+			'filesystem.write_text'  => '_file_restore',
+			'filesystem.delete_text' => '_file_restore',
+			'role.create'            => '_role_restore',
+			'role.update'            => '_role_restore',
+			'role.delete'            => '_role_restore',
+			'cron.schedule'          => '_cron_restore',
+			'cron.delete'            => '_cron_restore',
 		);
 		if ( 'term.assign' === $action ) {
 			$hash = $payload[ $restored ? '_expected_restored_assignment_fingerprint' : '_expected_assignment_fingerprint' ] ?? null;
@@ -1409,18 +1454,26 @@ final class Runner {
 			$action       = $rollback['action'] ?? null;
 			if ( in_array( $action, self::NATIVE_RESTORE_CANDIDATES, true ) ) {
 				$keys  = array(
-					'term.assign'       => array( 'object_id', 'taxonomy', 'terms', 'append' ),
-					'menu.location_set' => array( 'location', 'menu_id' ),
-					'menu.update'       => array( 'id', 'name' ),
-					'theme_mod.update'  => array( 'name' ),
-					'comment.update'    => array( 'id', 'content' ),
+					'term.assign'            => array( 'object_id', 'taxonomy', 'terms', 'append' ),
+					'menu.location_set'      => array( 'location', 'menu_id' ),
+					'menu.update'            => array( 'id', 'name' ),
+					'theme_mod.update'       => array( 'name' ),
+					'comment.update'         => array( 'id', 'content' ),
+					'filesystem.create_text' => array( 'path' ),
+					'filesystem.write_text'  => array( 'path' ),
+					'filesystem.delete_text' => array( 'path' ),
+					'role.create'            => array( 'role' ),
+					'role.update'            => array( 'role' ),
+					'role.delete'            => array( 'role' ),
+					'cron.schedule'          => array( 'hook', 'args', 'timestamp' ),
+					'cron.delete'            => array( 'hook', 'args', 'timestamp' ),
 				);
 				$probe = array_intersect_key( $expected, array_fill_keys( $keys[ $action ], true ) );
 				if ( 'theme_mod.update' === $action ) {
 					$probe['value'] = 0;
 				}
 				$hash     = $this->native_restore_fingerprint( $action, $expected );
-				$observed = $this->registry->execute( $action, $probe, $read_context );
+				$observed = $this->registry->execute( $action, $probe, array_merge( $read_context, array( 'management_native_readback' => true ) ) );
 				return null !== $hash && is_string( $observed['_current_fingerprint'] ?? null ) &&
 					hash_equals( $hash, $observed['_current_fingerprint'] );
 			}
@@ -1892,7 +1945,9 @@ final class Runner {
 			Policy::assertActionAllowed( $this->registry->descriptor( $source_action ), false, true );
 			Policy::assertActionAllowed( $this->registry->descriptor( $restore_action ), false, true );
 			$restored = $this->registry->execute( $restore_action, $operations[0]['payload'], array_merge( $context, array( 'rollback_mode' => true ) ) );
-			if ( true !== ( $restored['restored'] ?? false ) ) {
+			if ( true !== ( $restored['restored'] ?? false ) ||
+				( in_array( $restore_action, self::NATIVE_EXACT_STATE_ACTIONS, true ) &&
+					! $this->verify_management_restore_readback( $operations[0], $context ) ) ) {
 				throw new RuntimeException( 'Central recovery did not verify native readback.' );
 			}
 			return array(

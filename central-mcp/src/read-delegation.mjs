@@ -1,5 +1,5 @@
 import { AccessDenied } from './site-policy.mjs';
-import {MANAGED_READ,matchesReadEnvironment} from './native-read-profile.mjs';
+import {MANAGED_READ,matchesReadEnvironment,readProfile} from './native-read-profile.mjs';
 import { loadAuthorizedSite, loadAuthorizedSiteRead } from './registry.mjs';
 import { boundedJson, READ_INGRESS, IDENTITY_FIELDS, BUILDER_FIELDS } from './site-read-broker.mjs';
 import { exact } from './wordpress-oauth-contract.mjs';
@@ -15,7 +15,14 @@ function validDelegatedResult(action, result, profile) {
       typeof result.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(result.fingerprint);
   }
   if (action === 'connector.discover') {
-    return exact(result, ['environment', 'builders']) && matchesReadEnvironment(profile===MANAGED_READ?MANAGED_READ:'staging',result.environment) &&
+    // The broker narrows the result against the profile's own environment
+    // (site-read-broker narrowResult). The gateway must expect that same
+    // environment: hardcoding 'staging' for every non-managed profile made
+    // discover structurally impossible for production-read sites, whose
+    // WordPress environment is 'production'. Managed read accepts the actual
+    // Core environment of the verified site.
+    const expected = profile === MANAGED_READ ? MANAGED_READ : readProfile(profile).environment;
+    return exact(result, ['environment', 'builders']) && matchesReadEnvironment(expected, result.environment) &&
       exact(result.builders, BUILDER_FIELDS) && BUILDER_FIELDS.every(k => typeof result.builders[k] === 'boolean');
   }
   return false;

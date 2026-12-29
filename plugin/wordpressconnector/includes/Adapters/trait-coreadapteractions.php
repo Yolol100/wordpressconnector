@@ -13,6 +13,9 @@ use RuntimeException;
 use Webactueel\WordPressConnector\Security\Policy;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 use Webactueel\WordPressConnector\Support\Input;
+use Webactueel\WordPressConnector\Support\OptionStorage;
+
+require_once __DIR__ . '/../Support/class-optionstorage.php';
 
 /**
  * Native action implementations shared with the Core adapter's legacy PHP aliases.
@@ -2123,28 +2126,7 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When the database observation is unavailable.
 	 */
 	private function option_storage_state( string $name ): ?array {
-		// These hooks can bypass storage or fabricate a default. Only admit
-		// exact recovery when the native Options API can observe the row.
-		foreach ( array( 'pre_option', 'pre_option_' . $name, 'default_option_' . $name, 'option_' . $name, 'pre_wp_load_alloptions', 'pre_cache_alloptions', 'alloptions' ) as $hook ) {
-			if ( function_exists( 'has_filter' ) && has_filter( $hook ) ) {
-				throw new RuntimeException( 'Exact WordPress option storage cannot be verified with active option filters.' );
-			}
-		}
-		wp_cache_delete( $name, 'options' );
-		wp_cache_delete( 'alloptions', 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-		$missing = new \stdClass();
-		$value   = get_option( $name, $missing );
-		global $wpdb;
-		if ( ! empty( $wpdb->last_error ) ) {
-			throw new RuntimeException( 'Exact WordPress option storage could not be verified.' );
-		}
-		if ( $value === $missing ) {
-			return null;
-		}
-		// Core stores scalars as strings and serializes arrays/objects.
-		// Normalize to that encoding, independent of same-request cache types.
-		return array( 'value' => (string) maybe_serialize( $value ) );
+		return OptionStorage::read( $name );
 	}
 
 	/**
@@ -2269,9 +2251,22 @@ trait CoreAdapterActions {
 	 * @throws RuntimeException When preflight, save, or recovery cannot be verified.
 	 */
 	public function theme_mod_update( array $payload, array $context ): array {
+		return $this->theme_mod_contract_write( $payload, $context, false );
+	}
+
+	/**
+	 * Execute the existing exact theme modification before-image contract.
+	 *
+	 * @param array $payload Requested modification.
+	 * @param array $context Native execution context.
+	 * @param bool  $remove Whether the authorized operation removes the key.
+	 * @return array
+	 * @throws RuntimeException When native preflight, write or recovery cannot be verified.
+	 */
+	private function theme_mod_contract_write( array $payload, array $context, bool $remove ): array {
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertKeyAllowed( $name );
-		$managed = ! empty( $context['management_execution'] );
+		$managed = ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] );
 		if ( $managed && ( 'custom_logo' !== $name || ! current_user_can( 'edit_theme_options' ) ) ) {
 			throw new RuntimeException( 'WordPress theme modification target is not authorized.' );
 		}
@@ -2280,7 +2275,7 @@ trait CoreAdapterActions {
 		$restoring = ! empty( $context['rollback_mode'] );
 		$restore   = $payload['_theme_mod_restore'] ?? null;
 		if ( $managed &&
-			( ( ( ! $restoring || null !== $value ) && ( ! is_int( $value ) || $value < 0 ) ) ||
+			( ( ! $remove && ( ! $restoring || null !== $value ) && ( ! is_int( $value ) || $value < 0 ) ) ||
 				( is_int( $value ) && 0 < $value && ! wp_attachment_is_image( $value ) ) ||
 				( null !== $before['value'] && ! is_int( $before['value'] ) ) ||
 				( is_int( $before['value'] ) && ( $before['value'] < 0 || ( 0 < $before['value'] && ! wp_attachment_is_image( $before['value'] ) ) ) )
@@ -2291,8 +2286,8 @@ trait CoreAdapterActions {
 		$after                = array(
 			'theme'   => $before['theme'],
 			'name'    => $name,
-			'present' => true,
-			'value'   => $value,
+			'present' => ! $remove,
+			'value'   => $remove ? null : $value,
 		);
 		$original_fingerprint = Fingerprint::make( $before );
 		$this->assert_managed_native_prewrite( $context, $original_fingerprint );
@@ -2380,8 +2375,19 @@ trait CoreAdapterActions {
 	 * @param array $context Execution context, including dry-run state.
 	 *
 	 * @return array Result of this operation.
+	 * @throws RuntimeException When managed removal is outside its exact scope.
 	 */
 	public function theme_mod_remove( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) ) {
+			if ( array_diff( array_keys( $payload ), array( 'name' ) ) || ! empty( $context['rollback_mode'] ) ) {
+				throw new RuntimeException( 'WordPress theme modification removal requires only an authorized name.' );
+			}
+			$result = $this->theme_mod_contract_write( $payload, $context, true );
+			if ( empty( $context['dry_run'] ) ) {
+				$result['removed'] = $payload['name'];
+			}
+			return $result;
+		}
 		$name = $this->require_key( $payload, 'name' );
 		Policy::assertKeyAllowed( $name );
 		$before = get_theme_mod( $name, null );

@@ -20,7 +20,7 @@ import {DIRECT_DRAFT_TITLE_SCOPE} from './direct-draft-title-broker.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES} from './management-policy.mjs';
 import { delegateManagement, managementAvailable, delegateDirectManagement, directManagementAvailable } from './management-delegation.mjs';
 import {managementExecutionReady,managementExecutionWriteReady,managementExecutionTool,managementRollbackTool} from './outbound-management-execution.mjs';
-import {MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
+import {DIRECT_CORE_DOMAIN,directControlForDomain,isSensitiveManagementAction,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_WRITE_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './management-execution-policy.mjs';
 
 const READ_SCOPE = 'sites:read';
 // Each alternative still needs the exact capability scope and independent site consent.
@@ -175,18 +175,86 @@ function createServer() {
     }
   }
 
+  if(managementExecutionReady(bindings)){
+    server.registerTool('wordpress_management_core_preview',{
+      description:'Preview exactly one native Core update on the approved site, without mutation or recovery snapshot. Requires explicit system scope and confirm=true. Collect with job_id.',
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,'sites:management:settings:read',MANAGEMENT_EXECUTION_SYSTEM_SCOPE]),
+      inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async(input,context)=>{
+      try{
+        const actor=requestActor(context);
+        if(input.job_id===undefined)await refreshForRequest(bindings,actor,input.site_url,loadOutboundKeys);
+        const request=input.job_id===undefined?{...input,operations:[{action:'core.update',payload:{}}]}:input;
+        const result=await managementExecutionTool(bindings,actor,DIRECT_CORE_DOMAIN,request,'preview');
+        return result?.isError?result:toolResponse(input.job_id===undefined?await wakeQueued(bindings,actor,result,'management',loadOutboundKeys):result);
+      }catch{return toolFailure();}
+    });
+  }
   if(managementExecutionWriteReady(bindings)){
-    for(const [domain,action] of [['settings','site.identity.update'],['seo','yoast.snippet.update']]){
-      server.registerTool('wordpress_management_'+domain+'_rollback',{
+    server.registerTool('wordpress_management_core_apply',{
+      description:'Apply one exact approved Core preview, with no Connector rollback. A successful result requires independent installed version and health readback. Never retry an uncertain update.',
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,'sites:management:settings:write',MANAGEMENT_EXECUTION_SYSTEM_SCOPE]),
+      inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
+    },async(input,context)=>{
+      try{
+        const actor=requestActor(context);
+        if(input.job_id===undefined)await refreshForRequest(bindings,actor,input.site_url,loadOutboundKeys);
+        const result=await managementExecutionTool(bindings,actor,DIRECT_CORE_DOMAIN,input,'apply');
+        return result?.isError?result:toolResponse(input.job_id===undefined?await wakeQueued(bindings,actor,result,'management',loadOutboundKeys):result);
+      }catch{return toolFailure();}
+    });
+  }
+
+  if(managementExecutionReady(bindings)){
+    const controlInput={site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
+      kind:z.enum(['issue','verify','update','restore']),type:z.enum(['plugin','theme']),
+      job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()};
+    server.registerTool('wordpress_management_recovery_preview',{
+      description:'Preview or collect one target-bound plugin/theme recovery control. Fully scoped owner and system permissions required. Issue/verify/update/restore are bounded to one exact existing target. Recovery IDs are opaque; never supply a signature. No mutation in preview.',
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+      _meta:{securitySchemes:['plugins','themes'].map(domain=>({type:'oauth2',scopes:[READ_SCOPE,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,`sites:management:${domain}:read`,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]}))},
+      inputSchema:{...controlInput,payload:z.record(z.string(),z.any()).optional(),confirm:z.literal(true).optional()},
+    },async(input,context)=>{
+      try{
+        const actor=requestActor(context),domain=`${input.type}_${input.kind}_control`,control=directControlForDomain(domain);
+        if(!control||(!input.job_id&&input.confirm!==true))throw new Error('Unconfirmed control');
+        if(input.job_id===undefined)await refreshForRequest(bindings,actor,input.site_url,loadOutboundKeys);
+        const request={site_url:input.site_url,request_id:input.request_id,...(input.job_id===undefined?{operations:[{action:control.action,payload:input.payload}],confirm:input.confirm}:{job_id:input.job_id})};
+        const result=await managementExecutionTool(bindings,actor,domain,request,'preview');
+        return result?.isError?result:toolResponse(input.job_id===undefined?await wakeQueued(bindings,actor,result,'management',loadOutboundKeys):result);
+      }catch{return toolFailure();}
+    });
+    if(managementExecutionWriteReady(bindings))server.registerTool('wordpress_management_recovery_apply',{
+      description:'Apply precisely one approved target-bound recovery issue, update or restore preview. Requires explicit confirm=true, original preview ID, current owner/system scopes and exact target grant. Verify is preview-only. Never retry uncertainty.',
+      annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
+      _meta:{securitySchemes:['plugins','themes'].map(domain=>({type:'oauth2',scopes:[READ_SCOPE,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]}))},
+      inputSchema:{...controlInput,preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional()},
+    },async(input,context)=>{
+      try{
+        const actor=requestActor(context),domain=`${input.type}_${input.kind}_control`;
+        if(input.kind==='verify')throw new Error('Verify is preview-only');
+        if(input.job_id===undefined)await refreshForRequest(bindings,actor,input.site_url,loadOutboundKeys);
+        const request={site_url:input.site_url,request_id:input.request_id,...(input.job_id===undefined?{preview_id:input.preview_id,confirm:input.confirm}:{job_id:input.job_id})};
+        const result=await managementExecutionTool(bindings,actor,domain,request,'apply');
+        return result?.isError?result:toolResponse(input.job_id===undefined?await wakeQueued(bindings,actor,result,'management',loadOutboundKeys):result);
+      }catch{return toolFailure();}
+    });
+  }
+
+  if(managementExecutionWriteReady(bindings)){
+    for(const [domain,action,suffix] of [['settings','site.identity.update','settings'],['seo','yoast.snippet.update','seo'],['settings','settings.update','settings_fields'],['woocommerce','shop.coupon','woocommerce_coupon'],['themes','theme_mod.remove','theme_mod_remove'],['files','filesystem.create_text','file_create'],['files','filesystem.write_text','file_write'],['files','filesystem.delete_text','file_delete'],['users','role.create','role_create'],['users','role.update','role_update'],['users','role.delete','role_delete'],['settings','cron.schedule','cron_schedule'],['settings','cron.delete','cron_delete']]){
+      server.registerTool('wordpress_management_'+suffix+'_rollback',{
         description:`Restore a single verified ${action} from this exact site within 24 hours, only after explicit user approval of that exact source job. The native restore checks that current state equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.`,
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,...(isSensitiveManagementAction(action)?[MANAGEMENT_EXECUTION_SENSITIVE_SCOPE]:[])]),
         inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
       },async(input,context)=>{
         try{
           const actor=requestActor(context);
           if(input.job_id===undefined)await refreshForRequest(bindings,actor,input.site_url,loadOutboundKeys);
-          const result=await managementRollbackTool(bindings,actor,input,domain);
+          const result=await managementRollbackTool(bindings,actor,input,domain,action);
           return result?.isError?result:toolResponse(input.job_id===undefined?await wakeQueued(bindings,actor,result,'management',loadOutboundKeys):result);
         }catch{return toolFailure();}
       });

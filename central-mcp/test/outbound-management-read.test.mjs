@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {STAGING} from '../staging-config.mjs';
 import {OUTBOUND_AUDIENCE} from '../src/outbound-read-protocol.mjs';
-import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp} from '../src/outbound-management-read.mjs';
+import {MANAGEMENT_READ_SCOPE,managementReadReady,managementReadTool,managementReadScopeChallenge,handleManagementReadHttp,validManagementReadResult} from '../src/outbound-management-read.mjs';
 import {MANAGEMENT_WRITE_SCOPE,MANAGEMENT_WRITE_ACTION,managementWriteReady,managementWriteTool,managementWriteScopeChallenge} from '../src/outbound-management-write.mjs';
 import {managementExecutionTool,managementRollbackTool} from '../src/outbound-management-execution.mjs';
 import {managementScopesForOperations} from '../src/management-execution-policy.mjs';
@@ -17,6 +17,13 @@ const baseActor={verified:true,tenantId:STAGING.tenant,subject,scopes:['sites:re
 const actor={...baseActor,scopes:['sites:read',MANAGEMENT_READ_SCOPE]};
 const epoch='b'.repeat(64),epoch2='c'.repeat(64);
 const stamp=()=>Math.floor(Date.now()/1000);
+
+test('catalog projection keeps stored-source settings.restore registered but never generic-transport approved',()=>{
+ const row={name:'settings.restore',mutation:true,privileged:true,sensitive:true,system_update:false,capability:'manage_options',transport_supported:false,approved:false};
+ assert.equal(validManagementReadResult('connector.actions',{items:[row]}),true);
+ assert.equal(validManagementReadResult('connector.actions',{items:[{...row,transport_supported:true}]}),false);
+ assert.equal(validManagementReadResult('connector.actions',{items:[{...row,approved:true}]}),false);
+});
 
 test('existing signed connection: separate inventory grant, native action selection, encrypted one-use receipt, isolation and retirement',async t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
@@ -253,7 +260,7 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  const send=packet=>handleManagementReadHttp(new Request(OUTBOUND_AUDIENCE+'/wordpress/outbound/management-read/'+packet.kind,{method:'POST',headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':packet.sig},body:packet.body}),env);
  const exp=stamp()+3600;
  const poll=(e=epoch,actions=['connector.actions','plugin.list','theme.list'])=>signed('poll',{epoch:e,consent_exp:exp,actions});
- const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update'];
+ const actions=['connector.actions','connector.batch','post.update','user.list','role.list','site.identity.update','yoast.snippet.update','core.update','plugin.update','theme.update','recovery.issue','recovery.verify','recovery.restore','settings.update','shop.coupon'];
  const pollNow=()=>sendPromise(poll(epoch,actions));
  const sendPromise=async packet=>send(await packet);
  assert.equal((await pollNow()).status,204);
@@ -458,6 +465,60 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  assert.deepEqual(srResult.receipt.actions,[seoAction]);
  assert.equal(srResult.receipt.rollback_of,sa.job_id);
  await assert.rejects(seoRollback({confirm:true}));
+ // The managed coupon rollback is only a verified exact source job, never caller fields.
+ const coupon=[{action:'shop.coupon',payload:{operation:'update',id:42,fields:{amount:'8'}}}],couponId='fixture-coupon-update-001';
+ const cup=await call('woocommerce',coupon,'preview',{request_id:couponId,operations:coupon,confirm:true});
+ const cpj=await (await pollNow()).json();
+ const couponItem={action:'shop.coupon',mutation:true,expected_fingerprint:'a'.repeat(64),recovery_supported:true,readback_verified:false,result:{before:{id:42,amount:'5'},after:{id:42,amount:'8'}}};
+ assert.equal((await receipt(cpj,native(cpj,[couponItem]))).status,204);
+ const cua=await call('woocommerce',coupon,'apply',{request_id:couponId,preview_id:cup.job_id,confirm:true});
+ const cajob=await (await pollNow()).json();
+ assert.equal((await receipt(cajob,native(cajob,[{...couponItem,readback_verified:true}],{rollback_request_id:'management-exec-'+cajob.job}))).status,204);
+ const couponActor=scoped('woocommerce',coupon,'apply');
+ const couponRollback=(input,principal=couponActor)=>managementRollbackTool(env,principal,{site_url:origin,source_job_id:cua.job_id,...input},'woocommerce','shop.coupon');
+ await assert.rejects(couponRollback({}));await assert.rejects(couponRollback({confirm:true,operations:coupon}));
+ assert.equal((await couponRollback({confirm:true},identityActor)).isError,true);
+ const cur=await couponRollback({confirm:true});const curj=await (await pollNow()).json();
+ assert.equal(curj.rollback_of,cua.job_id);assert.deepEqual(curj.payload,{operations:[{action:'shop.coupon',payload:{}}]});
+ const couponRestored={request_id:'management-exec-'+curj.job,action:'connector.rollback',dry_run:false,ok:true,data:{stored_request_id:'management-exec-'+cua.job_id,stored_with:'connector.batch',result:{restored:true}}};
+ assert.equal((await receipt(curj,couponRestored)).status,204);
+ assert.equal((await couponRollback({job_id:cur.job_id})).receipt.status,'verified');
+ await assert.rejects(couponRollback({confirm:true}));
+ // Dedicated signed queue contract: one opaque route with current grant and state binding.
+ const core=[{action:'core.update',payload:{}}];
+ const coreId='fixture-core-preview-001';
+ await assert.rejects(call('core_control',core,'preview',{request_id:coreId,operations:core}));
+ const cp=await call('core_control',core,'preview',{request_id:coreId,operations:core,confirm:true});
+ const cj=await (await pollNow()).json();
+ assert.equal(cj.direct_control,'core_control');assert.equal(cj.job,cp.job_id);assert.equal(cj.exp-stamp(),25);
+ const directNative=(j,action,data)=>({request_id:'management-exec-'+j.job,action,dry_run:j.mode==='preview',ok:true,data});
+ const ch='d'.repeat(64);
+ assert.equal((await receipt(cj,directNative(cj,'core.update',{would_update:true,current_version:'6.8.5',target_version:'7.2',rollback_supported:false,current_fingerprint:ch}))).status,204);
+ const ca=await call('core_control',core,'apply',{request_id:coreId,preview_id:cp.job_id,confirm:true});
+ const caj=await (await pollNow()).json();
+ assert.equal(caj.direct_control,'core_control');assert.equal(caj.payload.operations[0].expected_fingerprint,ch);assert.equal(caj.exp-stamp(),300);
+ assert.equal((await receipt(caj,directNative(caj,'core.update',{updated:true,target_version:'7.2',installed_version:'7.2',rollback_supported:false,readback_verified:true,health_verified:true}))).status,204);
+ const cr=await call('core_control',core,'apply',{request_id:coreId,job_id:ca.job_id});
+ assert.equal(cr.receipt.status,'verified');assert.equal(cr.receipt.rollback_request_id,null);
+ for(const kind of ['issue','verify','update','restore']){
+   const domain=`plugin_${kind}_control`,action=kind==='update'?'plugin.update':`recovery.${kind}`,recovery_id='b'.repeat(32);
+   const target={action:'plugin.update',type:'plugin',target:'fixture/fixture.php'};
+   const backup='a'.repeat(64);
+   const payload={...target,...(kind==='issue'?{}:{recovery_id}),...(kind==='update'?{expected_target_version:'2.0'}:{})};
+   const ops=[{action,payload}],request_id=`fixture-plugin-${kind}-001`;
+   const preview=await call(domain,ops,'preview',{request_id,operations:ops,confirm:true});
+   const j=await (await pollNow()).json();assert.equal(j.direct_control,domain);assert.equal(j.job,preview.job_id);
+   const previewData={...target,...(kind==='issue'?{would_issue:true}:{recovery_id,verified:true}),current_fingerprint:ch,...(kind==='issue'?{}:{backup_fingerprint:backup}),...(kind==='update'?{target_version:'2.0',would_update:true}:kind==='restore'?{would_restore:true}:{})};
+   assert.equal((await receipt(j,directNative(j,action,previewData))).status,204);
+   if(kind==='verify'){
+     await assert.rejects(call(domain,ops,'apply',{request_id,preview_id:preview.job_id,confirm:true}));continue;
+   }
+   const apply=await call(domain,ops,'apply',{request_id,preview_id:preview.job_id,confirm:true});
+   const aj=await (await pollNow()).json();assert.equal(aj.direct_control,domain);assert.equal(aj.payload.operations[0].expected_fingerprint,ch);
+   const data={...target,recovery_id,verified:true,readback_verified:true,...(kind==='issue'?{backup_fingerprint:ch}:kind==='update'?{updated:true,installed_version:'2.0',health_verified:true,rollback_supported:true,backup_fingerprint:backup,target_fingerprint:ch}:{restored:true,health_verified:true,backup_fingerprint:backup,restored_fingerprint:backup})};
+   assert.equal((await receipt(aj,directNative(aj,action,data))).status,204);
+   const result=await call(domain,ops,'apply',{request_id,job_id:apply.job_id});assert.equal(result.receipt.status,'verified');
+ }
  const nextPreview=await read('fixture-preview-002');
  const nextDispatch=await pollNow();assert.equal(nextDispatch.status,200);
  const nj=await nextDispatch.json();

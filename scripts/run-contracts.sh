@@ -34,8 +34,10 @@ run_php tests/central-draft-title-transaction-contract.php
 run_php tests/outbound-read-protocol-contract.php
 run_php tests/outbound-file-canary-contract.php
 run_php tests/outbound-management-authorization-contract.php
+run_php tests/owner-config-contract.php
 run_php tests/outbound-wake-contract.php
 run_php tests/outbound-management-execution-contract.php
+run_php tests/private-management-route-contract.php
 run_php tests/management-audit-contract.php
 run_php tests/management-failure-audit-contract.php
 run_php tests/managed-product-lifecycle-contract.php
@@ -182,6 +184,7 @@ run_php tests/single-plugin-contract.php
 run_php tests/contracts-18-26-initial-boundaries.php
 run_php tests/recovery-point-provider-contract.php
 run_php tests/recovery-point-provider-runtime-contract.php
+run_php tests/direct-core-runtime-contract.php
 run_php tests/contracts-21-22-25-boundaries.php
 run_php tests/contracts-20-23-24-safety.php
 run_php tests/contracts-26-maintenance-boundary.php

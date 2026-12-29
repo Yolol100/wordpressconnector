@@ -12,6 +12,9 @@ namespace Webactueel\WordPressConnector\Adapters;
 use RuntimeException;
 use Webactueel\WordPressConnector\Support\Fingerprint;
 use Webactueel\WordPressConnector\Support\Input;
+use Webactueel\WordPressConnector\Support\OptionStorage;
+
+require_once __DIR__ . '/../Support/class-optionstorage.php';
 
 /**
  * Canonical implementations with native legacy method aliases in the host.
@@ -318,6 +321,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function role_create( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_role_mutation( 'role.create', $payload, $context );
+		}
 		$role = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
 		$name = isset( $payload['name'] ) ? sanitize_text_field( (string) $payload['name'] ) : '';
 		$caps = isset( $payload['capabilities'] ) && is_array( $payload['capabilities'] ) ? $payload['capabilities'] : array();
@@ -363,6 +369,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function role_update( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_role_mutation( 'role.update', $payload, $context );
+		}
 		$role_name = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
 		// Role capabilities affect every holder, including the last administrator.
 		if ( 'administrator' === $role_name ) {
@@ -409,6 +418,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function role_delete( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_role_mutation( 'role.delete', $payload, $context );
+		}
 		$role_name = isset( $payload['role'] ) ? sanitize_key( (string) $payload['role'] ) : '';
 		$role      = get_role( $role_name );
 		if ( ! $role ) {
@@ -429,6 +441,187 @@ trait SystemAdapterActions {
 			'deleted'            => $role_name,
 			'rollback_supported' => false,
 		);
+	}
+
+	/**
+	 * Signed, bounded role blueprint lifecycle. Never touch core/default
+	 * roles, any assigned role, or a role whose native storage is filtered.
+	 *
+	 * @param string $action Exact registered action.
+	 * @param array  $payload Request or stored rollback.
+	 * @param array  $context Authenticated Runner context.
+	 * @return array Preview or verified result.
+	 * @throws RuntimeException When a reversible role blueprint is unavailable.
+	 */
+	private function managed_role_mutation( string $action, array $payload, array $context ): array {
+		$name = $payload['role'] ?? null;
+		if ( ! is_string( $name ) || ! preg_match( '/^[a-z][a-z0-9_]{2,63}\z/', $name ) ||
+			! current_user_can( 'promote_users' ) || ! current_user_can( 'manage_options' ) ||
+			in_array( $name, array( 'administrator', 'editor', 'author', 'contributor', 'subscriber' ), true ) ) {
+			throw new RuntimeException( 'Managed role requires an unassigned non-core role blueprint and administrator capability.' );
+		}
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_role_restore'] ?? null;
+		$allowed   = $restoring ? array( 'role', '_role_restore' ) : ( 'role.create' === $action ? array( 'role', 'name', 'capabilities' ) : ( 'role.delete' === $action ? array( 'role' ) : array( 'role', 'add', 'remove' ) ) );
+		if ( array_diff( array_keys( $payload ), $allowed ) ) {
+			throw new RuntimeException( 'Unsupported managed role fields or unsolicited restore payload.' );
+		}
+		$roles = $this->managed_roles_snapshot( $name );
+		$entry = $roles[ $name ] ?? null;
+		if ( null !== $entry &&
+			( ! is_array( $entry ) || array_keys( $entry ) !== array( 'name', 'capabilities' ) ||
+				! is_string( $entry['name'] ) || '' === $entry['name'] || strlen( $entry['name'] ) > 100 ||
+				sanitize_text_field( $entry['name'] ) !== $entry['name'] ||
+				$this->managed_role_caps( $entry['capabilities'] ) !== $entry['capabilities'] ) ) {
+			throw new RuntimeException( 'Existing role blueprint cannot be restored exactly.' );
+		}
+		$state = array( 'site' => get_current_blog_id(), 'role' => $name, 'roles' => Fingerprint::make( $roles ) );
+		$hash  = Fingerprint::make( $state );
+		if ( ! empty( $context['management_native_readback'] ) && ! empty( $context['dry_run'] ) ) {
+			return array( '_current_fingerprint' => $hash );
+		}
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) || ! array_key_exists( 'entry', $restore ) ||
+				! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) ||
+				! hash_equals( $restore['expected_current_fingerprint'], $hash ) ) {
+				throw new RuntimeException( 'Stored-source role recovery state changed.' );
+			}
+			$after = $restore['entry'];
+		} elseif ( 'role.create' === $action ) {
+			if ( null !== $entry || ! is_string( $payload['name'] ?? null ) ) {
+				throw new RuntimeException( 'Managed role create requires an absent role and exact display name.' );
+			}
+			$after = array( 'name' => $payload['name'], 'capabilities' => $this->managed_role_caps( $payload['capabilities'] ?? array() ) );
+		} elseif ( 'role.delete' === $action ) {
+			if ( null === $entry ) {
+				throw new RuntimeException( 'Managed role delete requires an existing role.' );
+			}
+			$after = null;
+		} else {
+			if ( ! is_array( $entry ) ) {
+				throw new RuntimeException( 'Managed role update requires an existing role.' );
+			}
+			$after  = $entry;
+			$add    = $this->managed_role_caps( $payload['add'] ?? array() );
+			$remove = $payload['remove'] ?? array();
+			if ( ! is_array( $remove ) || count( $remove ) > 1 || count( $add ) > 1 || count( $remove ) + count( $add ) !== 1 ) {
+				throw new RuntimeException( 'Managed role update requires exactly one native capability change.' );
+			}
+			foreach ( $add as $cap => $grant ) {
+				$after['capabilities'][ $cap ] = $grant;
+			}
+			foreach ( $remove as $cap ) {
+				if ( ! is_string( $cap ) || ! array_key_exists( $cap, $after['capabilities'] ) ) {
+					throw new RuntimeException( 'Managed role removal requires an existing capability.' );
+				}
+				unset( $after['capabilities'][ $cap ] );
+			}
+		}
+		if ( null !== $after &&
+			( ! is_array( $after ) || ! is_string( $after['name'] ?? null ) || '' === $after['name'] ||
+				strlen( $after['name'] ) > 100 || sanitize_text_field( $after['name'] ) !== $after['name'] ||
+				! is_array( $after['capabilities'] ?? null ) ||
+				$this->managed_role_caps( $after['capabilities'] ) !== $after['capabilities'] ) ) {
+			throw new RuntimeException( 'Managed role before-image cannot be reproduced safely.' );
+		}
+		$projected_roles = $roles;
+		if ( null === $after ) {
+			unset( $projected_roles[ $name ] );
+		} else {
+			$projected_roles[ $name ] = $after;
+		}
+		$projected = Fingerprint::make( array_merge( $state, array( 'roles' => Fingerprint::make( $projected_roles ) ) ) );
+		if ( $restoring && ! hash_equals( $restore['expected_restored_fingerprint'], $projected ) ) {
+			throw new RuntimeException( 'Stored-source role before-image is invalid.' );
+		}
+		if ( ! $restoring && empty( $context['dry_run'] ) &&
+			( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $context['expected_prewrite_fingerprint'], $hash ) ) ) {
+			throw new RuntimeException( 'Managed role pre-write state changed.' );
+		}
+		$inverse  = 'role.create' === $action ? 'role.delete' : ( 'role.delete' === $action ? 'role.create' : 'role.update' );
+		$rollback = array( 'action' => $inverse, 'payload' => array( 'role' => $name, '_role_restore' => array( 'entry' => $entry, 'expected_current_fingerprint' => $projected, 'expected_restored_fingerprint' => $hash ) ) );
+		$result   = array( 'before' => $state, 'after' => array( 'role' => $name, 'present' => null !== $after, 'fingerprint' => $projected ), '_current_fingerprint' => $hash, '_rollback' => $rollback );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		if ( ! hash_equals( $hash, Fingerprint::make( array_merge( $state, array( 'roles' => Fingerprint::make( $this->managed_roles_snapshot( $name ) ) ) ) ) ) ) {
+			throw new RuntimeException( 'Managed role changed before native write.' );
+		}
+		if ( null === $entry && null !== $after ) {
+			add_role( $name, $after['name'], $after['capabilities'] );
+		} elseif ( null === $after && null !== $entry ) {
+			remove_role( $name );
+		} elseif ( null !== $entry && null !== $after ) {
+			$role = get_role( $name );
+			$add  = array_diff_assoc( $after['capabilities'], $entry['capabilities'] );
+			$drop = array_diff_key( $entry['capabilities'], $after['capabilities'] );
+			if ( ! $role instanceof \WP_Role || $entry['name'] !== $after['name'] || count( $add ) + count( $drop ) > 1 ) {
+				throw new RuntimeException( 'Managed role update cannot restore more than one native capability.' );
+			}
+			foreach ( $add as $capability => $grant ) {
+				$role->add_cap( $capability, $grant );
+			}
+			foreach ( array_keys( $drop ) as $capability ) {
+				$role->remove_cap( $capability );
+			}
+		}
+		if ( ! hash_equals( $projected, Fingerprint::make( array_merge( $state, array( 'roles' => Fingerprint::make( $this->managed_roles_snapshot( $name ) ) ) ) ) ) ) {
+			throw new RuntimeException( 'Managed role exact readback failed; reconcile before retrying.' );
+		}
+		return $result + array( 'readback_verified' => true, 'restored' => $restoring );
+	}
+
+	/**
+	 * Observe persisted and current role map; no assigned or default role.
+	 *
+	 * @param string $name Exact custom role key.
+	 * @return array Native persisted role map.
+	 * @throws RuntimeException When native role ownership cannot be verified.
+	 */
+	private function managed_roles_snapshot( string $name ): array {
+		$roles = wp_roles();
+		if ( ! $roles instanceof \WP_Roles || ! $roles->use_db || ! is_array( $roles->roles ) ||
+			get_option( 'default_role' ) === $name ||
+			has_filter( 'pre_get_users' ) || has_filter( 'users_pre_query' ) || has_filter( 'pre_user_query' ) ) {
+			throw new RuntimeException( 'Managed role storage, default role or holder lookup is not verifiable.' );
+		}
+		$stored = OptionStorage::read( $roles->role_key );
+		if ( ! is_array( $stored ) || maybe_serialize( $roles->roles ) !== $stored['value'] ) {
+			throw new RuntimeException( 'Runtime role map differs from persisted storage.' );
+		}
+		$holders = get_users( array( 'role' => $name, 'number' => 1, 'fields' => 'ID', 'count_total' => false ) );
+		global $wpdb;
+		if ( ! empty( $wpdb->last_error ) || ! is_array( $holders ) || $holders ) {
+			throw new RuntimeException( 'Managed role has assigned users or holder lookup is unavailable.' );
+		}
+		return $roles->roles;
+	}
+
+	/**
+	 * Validate bounded capability keys and grants; never synthesize authority.
+	 *
+	 * @param mixed $caps Requested capability map.
+	 * @return array Validated native capability map.
+	 * @throws RuntimeException When grant inputs are invalid.
+	 */
+	private function managed_role_caps( $caps ): array {
+		if ( ! is_array( $caps ) || count( $caps ) > 100 ) {
+			throw new RuntimeException( 'Managed role capability map is invalid.' );
+		}
+		$normalized = array();
+		foreach ( $caps as $cap => $grant ) {
+			if ( is_int( $cap ) && is_string( $grant ) ) {
+				$cap   = $grant;
+				$grant = true;
+			}
+			if ( ! is_string( $cap ) || ! preg_match( '/^[a-z][a-z0-9_]{0,80}\z/', $cap ) ||
+				! is_bool( $grant ) || ( $grant && ! current_user_can( $cap ) ) ) {
+				throw new RuntimeException( 'Managed role capability is not owned by the current administrator.' );
+			}
+			$normalized[ $cap ] = $grant;
+		}
+		return $normalized;
 	}
 
 	/**
@@ -675,6 +868,10 @@ trait SystemAdapterActions {
 			throw new RuntimeException( 'Pinned plugin update target must be newer than the installed version.' );
 		}
 		$offered_version = $this->available_update_version( 'update_plugins', $file );
+		$managed_preview = $this->managed_update_preview( $payload, $context, 'plugin.update', 'plugin', $file, $previous_version, $offered_version );
+		if ( null !== $managed_preview && ! empty( $context['dry_run'] ) ) {
+			return $managed_preview;
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			if ( null !== $expected_target && $offered_version !== $expected_target ) {
 				throw new RuntimeException( 'Plugin update offer differs from the pinned target version.' );
@@ -686,7 +883,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
-		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'plugin.update', 'plugin', $file, $context );
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
@@ -694,6 +891,9 @@ trait SystemAdapterActions {
 		if ( null !== $expected_target
 		&& $this->available_update_version( 'update_plugins', $file ) !== $expected_target ) {
 			throw new RuntimeException( 'Plugin update offer changed before execution; no update was started.' );
+		}
+		if ( null !== $managed_preview ) {
+			$this->managed_update_preview( $payload, $context, 'plugin.update', 'plugin', $file, $previous_version, $this->available_update_version( 'update_plugins', $file ) );
 		}
 		$upgrader = new \Plugin_Upgrader( new \Automatic_Upgrader_Skin() );
 		$updated  = $upgrader->upgrade( $file );
@@ -707,6 +907,9 @@ trait SystemAdapterActions {
 		}
 		if ( null !== $expected_target && ! hash_equals( $expected_target, $version ) ) {
 			throw new RuntimeException( 'Plugin update installed an unexpected version; inspect live state before retrying.' );
+		}
+		if ( null !== $managed_preview ) {
+			return $this->managed_update_result( $payload, $context, 'plugin.update', 'plugin', $file, $version );
 		}
 		return array(
 			'updated'            => $file,
@@ -919,6 +1122,10 @@ trait SystemAdapterActions {
 			throw new RuntimeException( 'Pinned theme update target must be newer than the installed version.' );
 		}
 		$offered_version = $this->available_update_version( 'update_themes', $stylesheet );
+		$managed_preview = $this->managed_update_preview( $payload, $context, 'theme.update', 'theme', $stylesheet, $previous_version, $offered_version );
+		if ( null !== $managed_preview && ! empty( $context['dry_run'] ) ) {
+			return $managed_preview;
+		}
 		if ( ! empty( $context['dry_run'] ) ) {
 			if ( null !== $expected_target && $offered_version !== $expected_target ) {
 				throw new RuntimeException( 'Theme update offer differs from the pinned target version.' );
@@ -930,7 +1137,7 @@ trait SystemAdapterActions {
 				'_current_fingerprint' => Fingerprint::make( $previous_version ),
 			);
 		}
-		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet );
+		$recovery_rollback = $this->require_verified_recovery_point( $payload, 'theme.update', 'theme', $stylesheet, $context );
 		require_once ABSPATH . 'wp-admin/includes/theme.php';
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -939,6 +1146,9 @@ trait SystemAdapterActions {
 		if ( null !== $expected_target
 		&& $this->available_update_version( 'update_themes', $stylesheet ) !== $expected_target ) {
 			throw new RuntimeException( 'Theme update offer changed before execution; no update was started.' );
+		}
+		if ( null !== $managed_preview ) {
+			$this->managed_update_preview( $payload, $context, 'theme.update', 'theme', $stylesheet, $previous_version, $this->available_update_version( 'update_themes', $stylesheet ) );
 		}
 		$upgrader = new \Theme_Upgrader( new \Automatic_Upgrader_Skin() );
 		$updated  = $upgrader->upgrade( $stylesheet );
@@ -953,6 +1163,9 @@ trait SystemAdapterActions {
 		}
 		if ( null !== $expected_target && ! hash_equals( $expected_target, $version ) ) {
 			throw new RuntimeException( 'Theme update installed an unexpected version; inspect live state before retrying.' );
+		}
+		if ( null !== $managed_preview ) {
+			return $this->managed_update_result( $payload, $context, 'theme.update', 'theme', $stylesheet, $version );
 		}
 		return array(
 			'updated'            => $stylesheet,
@@ -1052,6 +1265,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function core_update( array $payload, array $context ): array {
+		if ( ! empty( $context['management_direct_core'] ) ) {
+			return $this->direct_core_update( $payload, $context );
+		}
 		if ( $payload ) {
 			throw new RuntimeException( 'core.update does not accept a recovery point or backup reference.' );
 		}
@@ -1099,6 +1315,77 @@ trait SystemAdapterActions {
 		);
 	}
 	/**
+	 * Read installed version from the Core version file, not the pre-update global.
+	 *
+	 * @return string
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	private function direct_core_disk_version(): string {
+		$source = file_get_contents( ABSPATH . WPINC . '/version.php' );
+		if ( ! is_string( $source ) || 1 !== preg_match( '/^\s*\$wp_version\s*=\s*[\'"]([0-9][0-9A-Za-z.+-]{0,79})[\'"]\s*;/m', $source, $match ) ) {
+			throw new RuntimeException( 'Cannot independently read installed Core version.' );
+		}
+		return $match[1];
+	}
+
+	/**
+	 * The dedicated managed Core contract never creates a recovery point.
+	 *
+	 * @param array $payload Exact empty payload.
+	 * @param array $context Trusted execution context.
+	 * @return array
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	private function direct_core_update( array $payload, array $context ): array {
+		if ( $payload || empty( $context['confirm'] ) || ! current_user_can( 'update_core' ) ) {
+			throw new RuntimeException( 'Direct Core requires explicit confirmation, exact empty payload and update_core capability.' );
+		}
+		require_once ABSPATH . 'wp-admin/includes/update.php';
+		$current = $this->direct_core_disk_version();
+		if ( empty( $context['dry_run'] ) ) {
+			wp_version_check();
+		}
+		$candidate = null;
+		$updates = get_core_updates( array( 'dismissed' => false ) );
+		foreach ( is_array( $updates ) ? $updates : array() as $update ) {
+			if ( 'upgrade' === ( $update->response ?? null ) && is_string( $update->current ?? null ) &&
+				is_string( $update->locale ?? null ) && version_compare( $update->current, $current, '>' ) ) {
+				$candidate = $update;
+				break;
+			}
+		}
+		if ( null === $candidate ) {
+			throw new RuntimeException( 'No verified Core upgrade offer is available.' );
+		}
+		$fingerprint = Fingerprint::make( array( 'current' => $current, 'target' => $candidate->current, 'locale' => $candidate->locale ) );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return array( 'would_update' => true, 'current_version' => $current, 'target_version' => $candidate->current,
+				'rollback_supported' => false, 'current_fingerprint' => $fingerprint, '_current_fingerprint' => $fingerprint );
+		}
+		if ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) ||
+			! hash_equals( $fingerprint, $context['expected_prewrite_fingerprint'] ) ) {
+			throw new RuntimeException( 'Core version or upgrade offer changed; no update started.' );
+		}
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+		$upgrader = new \Core_Upgrader( new \Automatic_Upgrader_Skin() );
+		$updated = $upgrader->upgrade( $candidate );
+		if ( is_wp_error( $updated ) || false === $updated ) {
+			throw new RuntimeException( 'Core update failed; reconcile the installed version.' );
+		}
+		clearstatcache( true, ABSPATH . WPINC . '/version.php' );
+		$installed = $this->direct_core_disk_version();
+		$response = wp_safe_remote_get( home_url( '/' ), array( 'timeout' => 5, 'redirection' => 0,
+			'limit_response_size' => 8192, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) );
+		if ( ! hash_equals( $candidate->current, $installed ) || is_wp_error( $response ) ||
+			200 !== wp_remote_retrieve_response_code( $response ) || '' === trim( wp_remote_retrieve_body( $response ) ) ) {
+			throw new RuntimeException( 'Core version or health readback failed; reconcile before retrying.' );
+		}
+		return array( 'updated' => true, 'target_version' => $candidate->current, 'installed_version' => $installed,
+			'rollback_supported' => false, 'readback_verified' => true, 'health_verified' => true );
+	}
+
+	/**
 	 * Handle the cron list connector action.
 	 *
 	 * @return array Result of this operation.
@@ -1134,6 +1421,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function cron_delete( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_cron_mutation( 'cron.delete', $payload, $context );
+		}
 		$hook = isset( $payload['hook'] ) ? sanitize_key( (string) $payload['hook'] ) : '';
 		if ( '' === $hook ) {
 			throw new RuntimeException( 'hook is required.' );
@@ -1165,6 +1455,9 @@ trait SystemAdapterActions {
 	 * @throws \RuntimeException When validation or the requested operation fails.
 	 */
 	public function cron_schedule( array $payload, array $context ): array {
+		if ( ! empty( $context['management_execution'] ) || ! empty( $context['management_rollback'] ) ) {
+			return $this->managed_cron_mutation( 'cron.schedule', $payload, $context );
+		}
 		$hook       = isset( $payload['hook'] ) ? sanitize_key( (string) $payload['hook'] ) : '';
 		$timestamp  = isset( $payload['timestamp'] ) ? (int) $payload['timestamp'] : time();
 		$recurrence = isset( $payload['recurrence'] ) ? sanitize_key( (string) $payload['recurrence'] ) : '';
@@ -1204,6 +1497,130 @@ trait SystemAdapterActions {
 			'event'              => $state,
 			'rollback_supported' => false,
 		);
+	}
+
+	/**
+	 * Bounded future one-shot native cron recovery; never execute a hook.
+	 * @param string $action Exact schedule/delete action.
+	 * @param array  $payload Requested event identity.
+	 * @param array  $context Trusted execution context.
+	 * @return array Guarded result.
+	 * @throws RuntimeException When native recovery cannot be verified.
+	 */
+	private function managed_cron_mutation( string $action, array $payload, array $context ): array {
+		$hook = $payload['hook'] ?? null;
+		$args = $payload['args'] ?? array();
+		if ( ! current_user_can( 'manage_options' ) || ! is_string( $hook ) ||
+			! preg_match( '/^[a-z][a-z0-9_]{2,100}\z/', $hook ) || 0 === strpos( $hook, 'wordpressconnector' ) ||
+			! is_array( $args ) || array_values( $args ) !== $args || count( $args ) > 8 ) {
+			throw new RuntimeException( 'Managed cron requires a bounded native event identity.' );
+		}
+		foreach ( $args as $arg ) {
+			if ( ! is_int( $arg ) && ! is_bool( $arg ) && ( ! is_string( $arg ) || strlen( $arg ) > 256 ) ) {
+				throw new RuntimeException( 'Managed cron requires bounded scalar arguments.' );
+			}
+		}
+		$restoring = ! empty( $context['rollback_mode'] );
+		$restore   = $payload['_cron_restore'] ?? null;
+		$allowed   = $restoring ? array( 'hook', 'args', 'timestamp', '_cron_restore' ) : array( 'hook', 'args', 'timestamp', 'recurrence' );
+		if ( array_diff( array_keys( $payload ), $allowed ) || '' !== ( $payload['recurrence'] ?? '' ) ) {
+			throw new RuntimeException( 'Managed cron only supports one-shot events; unsolicited restore denied.' );
+		}
+		$cron   = $this->managed_cron_snapshot();
+		$hash   = Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $cron ) );
+		$key    = md5( maybe_serialize( $args ) );
+		$margin = $restoring ? 300 : 90000;
+		$times  = array();
+		if ( ! empty( $context['management_native_readback'] ) && ! empty( $context['dry_run'] ) ) {
+			return array( '_current_fingerprint' => $hash );
+		}
+		foreach ( $cron as $time => $hooks ) {
+			if ( isset( $hooks[ $hook ][ $key ] ) ) {
+				$event = $hooks[ $hook ][ $key ];
+				if ( array( 'schedule' => false, 'args' => $args ) !== $event || ! is_int( $time ) || $time <= time() + $margin ) {
+					throw new RuntimeException( 'Managed cron requires exact one-shot events beyond the recovery window.' );
+				}
+				$times[] = $time;
+			}
+		}
+		$timestamp = $payload['timestamp'] ?? null;
+		if ( $restoring ) {
+			if ( ! is_array( $restore ) || ! is_string( $restore['expected_current_fingerprint'] ?? null ) ||
+				! is_string( $restore['expected_restored_fingerprint'] ?? null ) || ! hash_equals( $restore['expected_current_fingerprint'], $hash ) ) {
+				throw new RuntimeException( 'Stored-source cron recovery state changed.' );
+			}
+		} else {
+			if ( 1 !== count( $times ) ) {
+				throw new RuntimeException( 'Managed cron requires exactly one existing matching one-shot event.' );
+			}
+			if ( 'cron.delete' === $action && null === $timestamp ) {
+				$timestamp = $times[0];
+			}
+			if ( 'cron.schedule' === $action && ( ! is_int( $timestamp ) || abs( $timestamp - $times[0] ) <= 600 ) ) {
+				throw new RuntimeException( 'Managed cron schedule requires a distinct timestamp outside native duplicate window.' );
+			}
+		}
+		if ( ! is_int( $timestamp ) || $timestamp <= time() + $margin ) {
+			throw new RuntimeException( 'Managed cron timestamp is inside the recovery window.' );
+		}
+		$projected_cron = $cron;
+		if ( 'cron.schedule' === $action ) {
+			if ( in_array( $timestamp, $times, true ) ) {
+				throw new RuntimeException( 'Managed cron target already exists.' );
+			}
+			$projected_cron[ $timestamp ][ $hook ][ $key ] = array( 'schedule' => false, 'args' => $args );
+		} else {
+			if ( ! in_array( $timestamp, $times, true ) ) {
+				throw new RuntimeException( 'Managed cron deletion target is absent.' );
+			}
+			unset( $projected_cron[ $timestamp ][ $hook ][ $key ] );
+			if ( empty( $projected_cron[ $timestamp ][ $hook ] ) ) {
+				unset( $projected_cron[ $timestamp ][ $hook ] );
+			}
+			if ( empty( $projected_cron[ $timestamp ] ) ) {
+				unset( $projected_cron[ $timestamp ] );
+			}
+		}
+		$projected = Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $projected_cron ) );
+		if ( $restoring && ! hash_equals( $restore['expected_restored_fingerprint'], $projected ) ) {
+			throw new RuntimeException( 'Stored-source cron projection differs from original state.' );
+		}
+		$inverse  = 'cron.schedule' === $action ? 'cron.delete' : 'cron.schedule';
+		$rollback = array( 'action' => $inverse, 'payload' => array( 'hook' => $hook, 'args' => $args, 'timestamp' => $timestamp, '_cron_restore' => array( 'expected_current_fingerprint' => $projected, 'expected_restored_fingerprint' => $hash ) ) );
+		$result   = array( 'before' => array( 'fingerprint' => $hash ), 'after' => array( 'timestamp' => $timestamp, 'fingerprint' => $projected ), '_current_fingerprint' => $hash, '_rollback' => $rollback );
+		if ( ! empty( $context['dry_run'] ) ) {
+			return $result;
+		}
+		if ( ( ! $restoring && ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) || ! hash_equals( $context['expected_prewrite_fingerprint'], $hash ) ) ) ||
+			! hash_equals( $hash, Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $this->managed_cron_snapshot() ) ) ) ) {
+			throw new RuntimeException( 'Managed cron changed before native write.' );
+		}
+		$changed = 'cron.schedule' === $action ? wp_schedule_single_event( $timestamp, $hook, $args, true ) : wp_unschedule_event( $timestamp, $hook, $args, true );
+		if ( true !== $changed || ! hash_equals( $projected, Fingerprint::make( array( 'site' => get_current_blog_id(), 'cron' => $this->managed_cron_snapshot() ) ) ) ) {
+			throw new RuntimeException( 'Managed cron exact native readback failed; reconcile before retrying.' );
+		}
+		return $result + array( 'readback_verified' => true, 'restored' => $restoring );
+	}
+
+	/**
+	 * Observe exact native cron storage without scheduling, clearing or running it.
+	 * @return array Persisted native cron map.
+	 * @throws RuntimeException When native storage or scheduling hooks introduce uncertainty.
+	 */
+	private function managed_cron_snapshot(): array {
+		foreach ( array( 'pre_schedule_event', 'schedule_event', 'pre_unschedule_event', 'pre_get_scheduled_event', 'pre_update_option_cron', 'pre_update_option' ) as $filter ) {
+			if ( has_filter( $filter ) ) {
+				throw new RuntimeException( 'Managed cron rejects overridden native scheduling or storage.' );
+			}
+		}
+		$stored = OptionStorage::read( 'cron' );
+		$map    = get_option( 'cron' );
+		if ( ! is_array( $stored ) || ! is_array( $map ) || 2 !== ( $map['version'] ?? null ) ||
+			maybe_serialize( $map ) !== $stored['value'] || strlen( $stored['value'] ) > 1000000 ) {
+			throw new RuntimeException( 'Managed cron storage cannot be observed exactly.' );
+		}
+		unset( $map['version'] );
+		return $map;
 	}
 
 	/**

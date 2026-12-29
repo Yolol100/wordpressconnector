@@ -577,18 +577,31 @@ existing signed outbound management poll, encryption key, rate limiter,
 WordPress cron and native Runner. It does not add a bearer-token forwarding
 route, a second site connection or a generic WordPress REST proxy.
 
-The 219 registered action names in `docs/ACTION-CATALOG.md` are accounted for:
-213 leaf actions map exactly once across 11 domains, and six transport,
-rollback or Ability-control actions remain on their dedicated routes. The domains are
-content, media, Elementor/editor, ACF, SEO,
-plugins/snippets, themes/CSS, WooCommerce, files, settings/maintenance, and
-users/multisite. The six control/delegation actions are deliberately not
-nested as leaf operations: `connector.batch` is the signed queue envelope;
-`connector.read_batch`, `connector.rollback` and `connector.cleanup` remain Runner controls;
-`wordpress.ability.execute` and `wordpress.ability.execute_approved`
-remain on their dedicated Ability path because they do not inherit the
-Connector batch rollback contract. `connector.rollback` remains a dedicated Runner control and is not exposed
-as a leaf in the domain-scoped batch tools. The separate settings rollback tool rechecks the original action scopes and local grants; other actions remain excluded until their native recovery contract is verified.
+The current canonical catalog contains 251 unique actions. Its exact map is
+241 named domain leaves, four dedicated control leaves, and six transport or
+Ability controls. Of the 241 mapped leaves, `core.update`, `plugin.update`,
+and `theme.update` are excluded from generic execution. Thus 238 mapped generic
+leaves, seven dedicated leaves, and six transport/Ability controls are accounted
+for; none is granted by its category or mapping. Actual authorization requires
+an exact per-action local grant, central OAuth and native policy/capabilities.
+
+Dedicated system controls reuse the existing signed encrypted queue, one-use
+lease, exact origin, binding, owner grant epoch, system-update scope and native
+Runner. Core is single-action, no recovery reference or rollback, with current
+and offered version/locale fingerprint and independent installed version/health
+readback. `plugin.update` and `theme.update` require separate signed issue,
+verify, update and restore controls. The local point stores a signed owner-bound
+reference and verified original bytes; the caller receives an opaque ID, never
+the stored signature. Apply rechecks the approved state; restore requires
+verified update provenance and exact current target bytes. Ordinary local legacy
+recovery and public repository mode are unchanged. `settings.restore` is only
+the stored before-image of a verified single `settings.update` source job.
+Coupon create/delete and the legacy standalone coupon mutation aliases remain
+unavailable through this managed route. A bounded `shop.coupon` update uses the
+exact native normalized after-image, duplicate-code and stale-state guards, and
+verified stored-source rollback. Do not infer support from the catalog. No production writes or additional permission enablement are
+part of this candidate. Live group/action capability and readiness remain
+unproven until an authorized site independently verifies them.
 
 Every ordinary leaf action must be present in the current exact local owner
 grant. The local poll signs the current action list and grant epoch. The
@@ -826,3 +839,15 @@ the candidate code. Shared Worker activation still requires separate owner
 authorization and version-pinned rollback, because the existing additional
 site is a production website. The new wake remains off by default, and cannot
 signal the additional site even when the shared compatibility flag is enabled.
+
+### Bounded central text assets
+
+The signed files domain supports one `filesystem.create_text`, `filesystem.write_text`, or `filesystem.delete_text` for a policy-allowed non-executable `.txt` or `.md` asset in an existing plugin/theme directory. It requires a local direct filesystem, the existing filesystem gate and WordPress editor capability, exact SHA-256 for replace/delete, and a fresh presence/byte/mode/owner/group fingerprint. Only a single-link regular file with the native reproducible POSIX owner/group/mode and a non-shared parent is admitted. No PHP, active HTML/JS/CSS, sensitive path, package manifest, symlink, hardlink, or arbitrary path primitive. Preview persists no change. Central apply saves the before-image before mutation; recovery uses the signed opaque source-job-ID-only rollback tool for the source action, a guarded inverse, and independent presence/byte/mode/owner/group readback. Inode and timestamps are not promised across recreation. Changed/unknown state is never blindly retried.
+
+### Bounded central role recovery
+
+The users domain requires its write plus sensitive OAuth scope for `role.create/update/delete`. Only unassigned non-core, non-default custom role blueprints with exact persisted native state are admitted. Roles with any assigned user are refused; updates change at most one capability the current administrator owns. The original complete role-map semantic fingerprint is restored and independently checked. No administration role or user's permissions are silently changed.
+
+### Bounded central cron recovery
+
+One existing native one-shot event with exact bounded scalar hook arguments may be duplicated at a distinct future timestamp or deleted. Both original and proposed times must lie beyond the 24-hour recovery window plus one hour. Rollback targets only the exact event, never clears unrelated events, and verifies the entire persisted native cron-map fingerprint. Active storage/scheduling overrides, recurring events, uncertain storage and near-term events are refused. No cron hook is executed.

@@ -219,6 +219,7 @@ namespace {
 	$registry->register( 'connector.actions', static function () use ( $registry ) { return array( 'actions' => $registry->catalog() ); } );
 	$registry->register( 'plugin.list', static function () { return array( 'plugins' => array( array( 'file' => 'fixture/fixture.php', 'name' => 'Fixture plugin', 'version' => '1.0', 'active' => true, 'update_available' => null, 'available_version' => null, 'private' => 'not projected' ) ) ); } );
 	$registry->register( 'post.update', static function () { throw new RuntimeException( 'Must never execute' ); }, array( 'mutation' => true ) );
+	$registry->register( 'settings.restore', static function () { throw new RuntimeException( 'Must never execute generic restore' ); }, array( 'mutation' => true ) );
 	$runner = new Runner( $registry );
 	$GLOBALS['owner'] = 0;
 	$GLOBALS['admin'] = false;
@@ -227,12 +228,16 @@ namespace {
 	$GLOBALS['admin'] = true;
 	$GLOBALS['owner'] = 42;
 	check_grant( Grant::approve( $registry, array( 'connector.actions', 'plugin.list' ) ), 'Exact inventory approval' );
+	check_grant( ! Grant::catalog( $registry )['settings.restore']['eligible'] && ! in_array( 'settings.restore', Grant::bulk_selection( $registry )['actions'], true ), 'Stored-source restore is not a standalone owner grant' );
+	check_grant( ! Grant::approve( $registry, array( 'settings.restore' ) ) && null === Grant::authorization( $registry, 'settings.restore' ) && null !== Grant::authorization( $registry, 'connector.actions' ), 'Direct restore selection denied without disturbing valid grant' );
 	$GLOBALS['admin'] = false;
 	$GLOBALS['owner'] = 0;
 	ManagementRead::tick( $registry, $runner );
 	check_grant( array( 'connector.actions' ) === $GLOBALS['fixture_calls'] && 0 === get_current_user_id(), 'Signed catalog reaches existing Runner contract under owner; cron identity restored' );
 	$receipt = end( $GLOBALS['fixture_messages'] );
-	check_grant( 'result' === $receipt['kind'] && 3 === count( $receipt['data']['items'] ), 'Actual registry catalog projected' );
+	check_grant( 'result' === $receipt['kind'] && 4 === count( $receipt['data']['items'] ), 'Actual registry catalog projected' );
+	$catalog = array_column( $receipt['data']['items'], null, 'name' );
+	check_grant( false === $catalog['settings.restore']['transport_supported'] && false === $catalog['settings.restore']['approved'], 'Stored-source settings.restore stays catalogued, not generic-transport supported or approved' );
 	$GLOBALS['fixture_action'] = 'plugin.list';
 	ManagementRead::tick( $registry, $runner );
 	$receipt = end( $GLOBALS['fixture_messages'] );
@@ -302,6 +307,38 @@ namespace {
 		unset( $native['payload']['operations'][0]['expected_fingerprint'] );
 		check_grant( null === $verify( $native, $native_grants ), 'Internal compensation does not add a public signed undo' );
 	}
+
+	$direct = $batch;
+	$direct['direct_control'] = 'core_control';
+	$direct['confirm'] = true;
+	$direct['payload'] = array( 'operations' => array( array( 'action' => 'core.update', 'payload' => array() ) ) );
+	$direct_grants = $batch_grants + array( 'core.update' => $batch_grants['connector.batch'] );
+	check_grant( $direct === $verify( $direct, $direct_grants ), 'Exact signed dedicated Core preview accepted' );
+	$bad_direct = $direct;
+	unset( $bad_direct['direct_control'] );
+	check_grant( null === $verify( $bad_direct, $direct_grants ), 'Generic Core batch rejected' );
+	$bad_direct = $direct;
+	$bad_direct['confirm'] = false;
+	check_grant( null === $verify( $bad_direct, $direct_grants ), 'Missing dedicated confirmation rejected' );
+	$bad_direct = $direct;
+	$bad_direct['mode'] = 'apply';
+	check_grant( null === $verify( $bad_direct, $direct_grants ), 'Apply without exact pre-state fingerprint rejected' );
+	$bad_direct['payload']['operations'][0]['expected_fingerprint'] = str_repeat( 'd', 64 );
+	check_grant( $bad_direct === $verify( $bad_direct, $direct_grants ), 'Exact signed dedicated Core apply accepted' );
+	$recovery_direct = $direct;
+	$recovery_direct['direct_control'] = 'plugin_issue_control';
+	$recovery_direct['payload']['operations'][0] = array( 'action' => 'recovery.issue', 'payload' => array( 'action' => 'plugin.update', 'type' => 'plugin', 'target' => 'fixture/fixture.php' ) );
+	$recovery_direct_grants = $batch_grants + array( 'recovery.issue' => $batch_grants['connector.batch'], 'plugin.update' => $batch_grants['connector.batch'] );
+	check_grant( $recovery_direct === $verify( $recovery_direct, $recovery_direct_grants ), 'Exact signed recovery issue with both grants accepted' );
+	$bad_grants = $recovery_direct_grants;
+	unset( $bad_grants['plugin.update'] );
+	check_grant( null === $verify( $recovery_direct, $bad_grants ), 'Missing target action grant rejected' );
+	$bad_grants = $recovery_direct_grants;
+	$bad_grants['plugin.update']['owner'] = 99;
+	check_grant( null === $verify( $recovery_direct, $bad_grants ), 'Mismatched target grant owner rejected' );
+	$bad_direct = $recovery_direct;
+	$bad_direct['payload']['operations'][0]['payload']['signature'] = str_repeat( 'b', 64 );
+	check_grant( null === $verify( $bad_direct, $recovery_direct_grants ), 'Caller recovery signature rejected' );
 
 	$unicode = $batch;
 	$unicode['payload']['operations'][0]['payload']['content'] = str_repeat( "\xc3\xa9", 50000 );

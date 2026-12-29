@@ -65,12 +65,13 @@ final class SystemAdapter {
 	 * @param string $action Action being guarded.
 	 * @param string $type Recovery target type.
 	 * @param string $target Exact recovery target.
+	 * @param array  $context Trusted execution context.
 	 * @throws RuntimeException If no verified recovery point is bound to this request.
 	 */
-	private function require_verified_recovery_point( array $payload, string $action, string $type, string $target ): array {
+	private function require_verified_recovery_point( array $payload, string $action, string $type, string $target, array $context = array() ): array {
 		$id        = isset( $payload['recovery_point_id'] ) && is_string( $payload['recovery_point_id'] ) ? $payload['recovery_point_id'] : '';
 		$signature = isset( $payload['recovery_point_signature'] ) && is_string( $payload['recovery_point_signature'] ) ? $payload['recovery_point_signature'] : '';
-		$record    = ( new RecoveryPointProvider() )->verify( $id, $signature, $action, $type, $target );
+		$record    = ( new RecoveryPointProvider() )->verify( $id, $signature, $action, $type, $target, $context['management_recovery_scope'] ?? null );
 		return array(
 			'action'  => 'recovery.restore',
 			'payload' => array(
@@ -82,6 +83,78 @@ final class SystemAdapter {
 			),
 		);
 	}
+	/**
+	 * Bind managed update preview to original directory bytes and update offer.
+	 *
+	 * @param array $payload Exact native signed point and version.
+	 * @param array $context Trusted execution context.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param string $version Installed version.
+	 * @param string|null $offer Available version.
+	 * @return array|null
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	private function managed_update_preview( array $payload, array $context, string $action, string $type, string $target, string $version, ?string $offer ): ?array {
+		if ( ! isset( $context['management_recovery_scope'] ) ) {
+			return null;
+		}
+		$id = $payload['recovery_point_id'] ?? '';
+		$pinned = $payload['expected_target_version'] ?? null;
+		$provider = new RecoveryPointProvider();
+		$record = $provider->managed_reference( $id, $action, $type, $target, $context );
+		if ( isset( $record['managed_update_job'] ) || ! is_string( $pinned ) || $offer !== $pinned ||
+			! hash_equals( $record['signature'], (string) ( $payload['recovery_point_signature'] ?? '' ) ) ||
+			! hash_equals( $record['fingerprint'], $provider->managed_target_fingerprint( $record ) ) ) {
+			throw new RuntimeException( 'Managed update requires the original verified point and exact current target offer.' );
+		}
+		$fingerprint = Fingerprint::make( array( 'before' => $record['fingerprint'], 'version' => $version, 'offer' => $offer, 'point' => $id ) );
+		if ( empty( $context['dry_run'] ) && ( ! is_string( $context['expected_prewrite_fingerprint'] ?? null ) ||
+			! hash_equals( $fingerprint, $context['expected_prewrite_fingerprint'] ) ) ) {
+			throw new RuntimeException( 'Managed update changed after preview.' );
+		}
+		return array( 'would_update' => true, 'verified' => true, 'action' => $action, 'type' => $type, 'target' => $target,
+			'recovery_id' => $id, 'backup_fingerprint' => $record['fingerprint'], 'target_version' => $pinned, 'current_version' => $version, 'current_fingerprint' => $fingerprint, '_current_fingerprint' => $fingerprint );
+	}
+
+	/**
+	 * Record a verified update only after exact installed version and health readback.
+	 *
+	 * @param array $payload Exact native signed point and version.
+	 * @param array $context Trusted execution context.
+	 * @param string $action Exact update action.
+	 * @param string $type Target kind.
+	 * @param string $target Exact target ID.
+	 * @param string $version Installed version.
+	 * @return array
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	private function managed_update_result( array $payload, array $context, string $action, string $type, string $target, string $version ): array {
+		$provider = new RecoveryPointProvider();
+		$id = $payload['recovery_point_id'];
+		$point = $provider->managed_reference( $id, $action, $type, $target, $context );
+		$this->verify_managed_system_health();
+		$after = $provider->managed_mark_updated( $id, $action, $type, $target, $context );
+		return array( 'updated' => true, 'verified' => true, 'readback_verified' => true, 'health_verified' => true,
+			'rollback_supported' => true, 'action' => $action, 'type' => $type, 'target' => $target,
+			'recovery_id' => $id, 'backup_fingerprint' => $point['fingerprint'], 'installed_version' => $version, 'target_fingerprint' => $after );
+	}
+
+	/**
+	 * Check exact safe origin health without redirects.
+	 *
+	 * @return void
+	 * @throws RuntimeException If the operation cannot be verified.
+	 */
+	private function verify_managed_system_health(): void {
+		$response = wp_safe_remote_get( home_url( '/' ), array( 'timeout' => 5, 'redirection' => 0,
+			'limit_response_size' => 8192, 'headers' => array( 'Cache-Control' => 'no-cache' ) ) );
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) || '' === trim( wp_remote_retrieve_body( $response ) ) ) {
+			throw new RuntimeException( 'Managed update or restore health readback failed; reconcile before retrying.' );
+		}
+	}
+
 	/**
 	 * Register connector actions and their handlers.
 	 *
@@ -431,7 +504,6 @@ final class SystemAdapter {
 	 * @throws RuntimeException If the reference is missing, stale or changed.
 	 */
 	public function recovery_verify( array $payload, array $context ): array {
-		unset( $context );
 		if ( array_diff( array_keys( $payload ), array( 'id', 'signature', 'action', 'type', 'target' ) ) ) {
 			throw new RuntimeException( 'recovery.verify contains unsupported fields.' );
 		}
@@ -440,8 +512,13 @@ final class SystemAdapter {
 			(string) ( $payload['signature'] ?? '' ),
 			(string) ( $payload['action'] ?? '' ),
 			(string) ( $payload['type'] ?? '' ),
-			(string) ( $payload['target'] ?? '' )
+			(string) ( $payload['target'] ?? '' ),
+			$context['management_recovery_scope'] ?? null
 		);
+		if ( isset( $context['management_recovery_scope'] ) ) {
+			return array( 'verified' => true, 'action' => $record['action'], 'type' => $record['type'], 'target' => $record['target'],
+				'recovery_id' => $record['id'], 'backup_fingerprint' => $record['fingerprint'], 'current_fingerprint' => ( new RecoveryPointProvider() )->managed_target_fingerprint( $record ) );
+		}
 		return array(
 			'verified' => true,
 			'provider' => (string) ( $record['provider'] ?? 'external' ),
@@ -461,7 +538,12 @@ final class SystemAdapter {
 	 * @throws RuntimeException If the provider cannot verify or restore the backup.
 	 */
 	public function recovery_restore( array $payload, array $context ): array {
-		return ( new RecoveryPointProvider() )->restore( $payload, $context );
+		$result = ( new RecoveryPointProvider() )->restore( $payload, $context );
+		if ( isset( $context['management_recovery_scope'] ) && empty( $context['dry_run'] ) ) {
+			$this->verify_managed_system_health();
+			$result['health_verified'] = true;
+		}
+		return $result;
 	}
 
 	/**

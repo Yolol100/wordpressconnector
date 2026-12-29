@@ -725,7 +725,12 @@ function set_theme_mod($name,$value): void {
     ++$GLOBALS['durable_core_writes'];
     $GLOBALS['durable_theme_state'][$name] = $value;
 }
-function remove_theme_mod($name): void { ++$GLOBALS['durable_core_writes']; unset($GLOBALS['durable_theme_state'][$name]); }
+function remove_theme_mod($name): void {
+    if (null === $GLOBALS['durable_core_provider_snapshot']) {
+        $GLOBALS['durable_core_provider_snapshot'] = (new SnapshotStore())->get('pre-'.$GLOBALS['durable_core_request']);
+    }
+    ++$GLOBALS['durable_core_writes']; unset($GLOBALS['durable_theme_state'][$name]);
+}
 class WP_Comment {
     public int $comment_ID = 101;
     public int $comment_post_ID = 202;
@@ -761,11 +766,12 @@ $core_run = static function(array $operation,bool $dry=false) use ($runner,&$dur
         'dry_run'=>$dry,'confirm'=>true,
     )),array('management_execution'=>true));
 };
-$controls = array('menu.location_set','theme_mod.update','comment.update');
+$controls = array('menu.location_set','theme_mod.update','theme_mod.remove','comment.update');
 durableAssert(ManagementGrant::approve($registry,array_merge(array('connector.batch'),$controls)), 'Exact signed fixture grant was not available for the safe subset.');
 foreach (array(
     array('action'=>'menu.location_set','payload'=>array('location'=>'main','menu_id'=>200)),
     array('action'=>'theme_mod.update','payload'=>array('name'=>'custom_logo','value'=>301)),
+    array('action'=>'theme_mod.remove','payload'=>array('name'=>'custom_logo')),
     array('action'=>'comment.update','payload'=>array('id'=>101,'content'=>'Synthetic new content')),
 ) as $operation) {
     $before_theme = $GLOBALS['durable_theme_state'];
@@ -788,23 +794,34 @@ foreach (array(
     $GLOBALS['durable_core_health_failure'] = false;
     $snap_safe = $GLOBALS['durable_core_provider_snapshot'];
     $audit_safe = get_option('wpconnector_event_'.hash('sha256',$failed_safe['request_id'].':0'));
+    $after_theme = $GLOBALS['durable_theme_state'];
+    // Native remove/re-add changes associative insertion order only. Verify
+    // every key, exact value type and unrelated value without rewriting other mods.
+    if ('theme_mod.remove' === $operation['action']) {
+        ksort($before_theme);
+        ksort($after_theme);
+    }
     durableAssert(false === ($failed_safe['ok'] ?? true) && false !== strpos($failed_safe['error'] ?? '', 'Post-write health check failed.')
         && $before_writes + 2 === $GLOBALS['durable_core_writes']
         && 'restored' === ($audit_safe['recovery'] ?? null)
-        && $before_theme === $GLOBALS['durable_theme_state'] && $before_comment === $GLOBALS['durable_comment']->comment_content,
+        && $before_theme === $after_theme && $before_comment === $GLOBALS['durable_comment']->comment_content,
         'Provider failure did not restore exact original native state: '.json_encode($failed_safe));
-    durableAssert(($snap_safe['action'] ?? null) === $operation['action'] && is_array($snap_safe['payload'] ?? null),
+    durableAssert(($snap_safe['action'] ?? null) === ('theme_mod.remove' === $operation['action'] ? 'theme_mod.update' : $operation['action']) && is_array($snap_safe['payload'] ?? null),
         'Provider ran before a durable action-bound before-image.');
     if ('comment.update' === $operation['action']) {
         durableAssert(!isset($snap_safe['payload']['author_email'],$snap_safe['payload']['author_url'],$snap_safe['payload']['author']),
             'Managed content-only recovery recorded unnecessary author data.');
     }
 }
+$theme_before_unauthorized = $GLOBALS['durable_theme_state'];
+$writes_before_unauthorized = $GLOBALS['durable_core_writes'];
+$unauthorized_remove = $core_run(array('action'=>'theme_mod.remove','payload'=>array('name'=>'unrelated')),true);
+durableAssert(false === ($unauthorized_remove['ok'] ?? true) && $GLOBALS['durable_theme_state'] === $theme_before_unauthorized && $GLOBALS['durable_core_writes'] === $writes_before_unauthorized, 'Managed logo remove must reject arbitrary theme modification names before mutation.');
 durableAssert(ManagementGrant::revoke(), 'Synthetic safe grants could not be revoked.');
 echo "PASS: exact synthetic native menu location, logo and comment grants; durable state, stale rejection and independently verified automatic restore\n";
 
 $restricted_calls = 0;
-foreach (array('option.update','user.update','role.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
+foreach (array('option.update','user.update','network_option.update','plugin.activate','theme.switch') as $blocked) {
     if (!isset($registry->catalog()[$blocked])) {
         $registry->register($blocked, static function () use (&$restricted_calls): array {
             ++$restricted_calls;
@@ -816,7 +833,13 @@ foreach (array('option.update','user.update','role.update','network_option.updat
         'Central uncertified user, network or lifecycle mutation not denied at the recovery boundary: '.json_encode($r));
 }
 durableAssert(0 === $restricted_calls,'Uncertified central mutation entered its provider.');
-echo "PASS: uncertified option, user, role, network settings and plugin/theme lifecycle denied before provider\n";
+echo "PASS: uncertified option, user, network settings and plugin/theme lifecycle denied before provider\n";
 
+foreach (array('role.update') as $bounded) {
+    $result = $core_run(array('action'=>$bounded,'payload'=>array(),'expected_fingerprint'=>str_repeat('b',64)));
+    durableAssert(false === ($result['ok'] ?? true), 'Managed bounded role accepted missing native identity: '.json_encode($result));
+}
+echo "PASS: bounded role still rejects missing native identity and unverified recovery
+";
 require __DIR__ . '/fixtures/management-menu-rename-fixture.php';
 require __DIR__ . '/fixtures/management-lifecycle-denial-fixture.php';
