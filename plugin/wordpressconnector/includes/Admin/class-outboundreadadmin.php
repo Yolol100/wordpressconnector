@@ -16,6 +16,7 @@ use Webactueel\WordPressConnector\Security\OutboundReadClient;
 use Webactueel\WordPressConnector\Security\OutboundReadEnrollment;
 use Webactueel\WordPressConnector\Security\OutboundFileCanary;
 use Webactueel\WordPressConnector\Security\OutboundManagementAuthorization;
+use Webactueel\WordPressConnector\Security\OwnerConfig;
 use Webactueel\WordPressConnector\Security\OutboundManagementRead;
 use Webactueel\WordPressConnector\Runtime\Registry;
 
@@ -282,6 +283,21 @@ final class OutboundReadAdmin {
 		}
 		if ( ! in_array( $decision, array( 'connect', 'connect_management' ), true ) ) {
 			self::back( 'unconfirmed' );
+		}
+		// The Connect button itself maintains the owner management constants
+		// in wp-config.php, before any selection is built: no site needs a
+		// manual wp-config edit. When the file changed, this form was rendered
+		// under the old configuration and its owner nonce is bound to the exact
+		// selection shown then, so return once and let the settings page render
+		// the new exact selection for the owner's next click.
+		if ( class_exists( OwnerConfig::class ) ) {
+			$owner_config = OwnerConfig::ensure();
+			if ( 'updated' === $owner_config ) {
+				self::back( 'config_enabled' );
+			}
+			if ( 'failed' === $owner_config ) {
+				self::back( 'config_manual' );
+			}
 		}
 		$management = '';
 		if ( 'connect_management' === $decision ) {
@@ -585,6 +601,8 @@ final class OutboundReadAdmin {
 			return;
 		}
 		$messages = array(
+			'config_enabled'         => __( 'Beheerinstellingen aangezet — klik nogmaals op Verbind met ChatGPT om het beheer te verbinden.', 'wordpressconnector' ),
+			'config_manual'          => __( 'De beheerinstellingen konden niet automatisch in wp-config.php worden gezet. Voeg deze drie regels handmatig toe boven de regel met "stop editing": define(\'WPCONNECTOR_PUBLIC_REPOSITORY\', false); define(\'WPCONNECTOR_ALLOW_SENSITIVE\', true); define(\'WPCONNECTOR_ALLOW_SYSTEM_UPDATES\', true);', 'wordpressconnector' ),
 			'management_synced'      => __( 'Verbonden. De centrale dienst heeft de schrijfmachtiging voor deze site bevestigd.', 'wordpressconnector' ),
 			'management_pending'     => __( 'Alleen lokaal verbonden. Centrale schrijftoestemming is niet bevestigd. Controleer het serverprofiel en verbreek de verbinding voordat je opnieuw verbindt.', 'wordpressconnector' ),
 			'management_unavailable' => __( 'Het beheerprofiel is niet gewijzigd. Controleer de verbinding en de actuele rechten.', 'wordpressconnector' ),
