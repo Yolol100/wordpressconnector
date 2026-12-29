@@ -67,6 +67,20 @@ test('hard deadline fails closed even if the broker ignores its abort signal',as
   assert.equal(signal.aborted,true);
 });
 
+test('discover environment expectation follows the selected read profile',async()=>{
+  const brokerFor=env=>({async fetch(){return json({...envelope('connector.discover'),result:{...discovery,environment:env}});}});
+  // Production-read sites report the production Core environment; the gateway
+  // must accept exactly that and keep rejecting a staging report.
+  assert.equal((await executeDelegatedRead(registry(),brokerFor('production'),actor,row.id,'connector.discover','production-read')).result.environment,'production');
+  await assert.rejects(executeDelegatedRead(registry(),brokerFor('staging'),actor,row.id,'connector.discover','production-read'),AccessDenied);
+  // Staging keeps its exact expectation in both directions.
+  assert.equal((await executeDelegatedRead(registry(),brokerFor('staging'),actor,row.id,'connector.discover','staging')).result.environment,'staging');
+  await assert.rejects(executeDelegatedRead(registry(),brokerFor('production'),actor,row.id,'connector.discover','staging'),AccessDenied);
+  // Managed read keeps accepting the site's actual Core environment.
+  assert.equal((await executeDelegatedRead(registry(),brokerFor('production'),actor,row.id,'connector.discover','managed-read')).result.environment,'production');
+  assert.equal((await executeDelegatedRead(registry(),brokerFor('staging'),actor,row.id,'connector.discover','managed-read')).result.environment,'staging');
+});
+
 test('deadline covers stalled initial registry lookup and prevents late dispatch',{timeout:8000},async()=>{
   let release,called=0;
   const db={prepare(){return {bind(){return {all(){return new Promise(r=>{release=r;});}};}};}};

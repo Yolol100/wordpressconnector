@@ -377,6 +377,9 @@ try{
     assert.deepEqual(calls.slice(last),['connector.discover']);
     reportedEnvironment='production';
     pass('production reader rejects staging at native discovery before identity data');
+    const discovered=toolData(await rpc(appToken,'wordpress_site_read_execute',{site_id:sites[0].site_id,action:'connector.discover'}));
+    assert.equal(discovered.result.environment,'production');
+    pass('production reader executes discover for a production-environment site');
   }
   await db.prepare('UPDATE central_site_grants SET revoked_at=CURRENT_TIMESTAMP WHERE site_id=?').bind(sites[0].site_id).run();
   assert.deepEqual(toolData(await rpc(appToken,'wordpress_sites_list',{})),{sites:multi?[secondSite]:[]});
