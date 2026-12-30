@@ -535,7 +535,7 @@ final class OutboundReadAdmin {
 		$connected = '' !== $scheduled && false !== wp_next_scheduled( OutboundReadClient::CRON_HOOK );
 		$grant     = OutboundLocalAuthorization::current( $site_key, $server_key );
 		echo '<section class="wpconnector-card" aria-labelledby="wpconnector-connection-title"><div class="wpconnector-card-heading"><h3 id="wpconnector-connection-title">' . esc_html__( 'ChatGPT-verbinding', 'wordpressconnector' ) . '</h3>';
-		echo '<span class="wpconnector-status ' . ( $connected ? 'is-ready' : 'is-pending' ) . '">' . esc_html( $connected ? __( 'Lokaal verbonden', 'wordpressconnector' ) : __( 'Niet verbonden', 'wordpressconnector' ) ) . '</span></div>';
+		echo '<span class="wpconnector-status ' . ( $connected ? 'is-ready' : 'is-pending' ) . '">' . esc_html( $connected ? __( 'Lokale planning actief', 'wordpressconnector' ) : ( '' !== $binding ? __( 'Koppeling opgeslagen; verwerking onbevestigd', 'wordpressconnector' ) : __( 'Niet verbonden', 'wordpressconnector' ) ) ) . '</span></div>';
 		echo '<p class="description">' . esc_html( $site ) . '</p>';
 		self::render_status();
 		if ( $connected ) {
