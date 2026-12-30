@@ -23,6 +23,16 @@ Use the same released WordPress Connector plugin on each eligible site and the e
 
 This profile provides only `connector.discover` and `site.identity.inspect`. Content, media, orders, file operations and mutations are not exposed through this central profile. Native plugin activation may separately approve the guarded GitHub transport; it never supplies the central ChatGPT grant. Root HTTPS, matching native WordPress REST/admin URLs and independent consent are required. WordPress multisite and non-root installations are not supported by this enrollment. Production rollout, recovery, additional actions and live ChatGPT acceptance require separate evidence.
 
+## Ordinary content management — owner experience roadmap (not implemented)
+
+The central managed-read profile above remains read-only. This is a product acceptance goal, not an available management feature or a change to existing permissions.
+
+- Show the exact connected website and its existing authorized scope. Clearly distinguish available, allowed, unconfirmed and successfully executed actions. A saved connection or local schedule is not proof of execution.
+- Present ordinary content tasks in plain language: create or edit a draft post/page, or edit media title, caption, description and alternative text, only where the existing permissions allow the task.
+- Show the proposed change and target before confirmation. After confirmation, show the actual result and independent readback, or clearly label an unavailable, failed or unknown outcome. Never imply that success occurred just because processing was scheduled.
+- Keep the existing owner control for disconnecting and withdrawing access visible. No change to grants, permissions or WordPress safeguards is proposed.
+- Acceptance starts with isolated synthetic fixtures for the owner interface and those content tasks; distinguish test results from separately approved real-site verification. Do not show an ordinary task as working on a connected website until its end-to-end behavior has been verified there.
+
 ## Outbound read (one-click staging candidate)
 
 One package serves every independently approved HTTPS WordPress installation.
