@@ -131,6 +131,7 @@ namespace {
 	$screen = ob_get_clean();
 	check( 1 === substr_count( $screen, 'Verbind met ChatGPT' ) && ! str_contains( $screen, '<textarea' ) && ! str_contains( $screen, 'Koppelcode' ), 'No manual setup fields' );
 	check( str_contains( $screen, 'Niet verbonden' ) && ! str_contains( $screen, 'Lokale planning actief' ), 'Unconnected screen does not claim active processing' );
+	check( str_contains( $screen, 'Het leesprofiel geeft alleen toegang tot de site-identiteit.' ) && str_contains( $screen, 'Conceptberichten, pagina’s en media bewerken zijn via dit leesprofiel niet beschikbaar.' ), 'Read profile clearly excludes content editing' );
 	check( ! $GLOBALS['opts'] && 0 === $GLOBALS['requests'], 'Opening page is read-only' );
 	$link = Admin::plugin_link( array() );
 	check( count( $link ) === 1 && str_contains( $link[0], 'page=wordpressconnector#wpconnector-chatgpt' ), 'Plugin row points to the sole settings screen' );
