@@ -557,7 +557,7 @@ final class OutboundReadAdmin {
 			}
 			echo '</ul></details>';
 		} else {
-			echo '<p>' . esc_html__( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
+			echo '<p>' . esc_html__( 'Het leesprofiel geeft alleen toegang tot de site-identiteit. Conceptberichten, pagina’s en media bewerken zijn via dit leesprofiel niet beschikbaar. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( self::CONNECT );
