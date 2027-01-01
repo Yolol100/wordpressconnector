@@ -4,7 +4,7 @@ Tags: rest-api, github, automation, elementor, woocommerce
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.23.0
+Stable tag: 1.23.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,9 @@ WordPress Connector uses the native WordPress plugin updater. It checks the cano
 Background updates are optional. In Plugins, the site administrator can enable **Enable auto-updates** for WordPress Connector only. The Connector never adds itself to WordPress' `auto_update_plugins` selection and never forces an unattended installation. WordPress Core must honour that per-plugin opt-in, cron, filesystem, compatibility and hosting policy. Leave automatic updates disabled until a tested files-and-database backup/restore and a supervised staging update are available.
 
 == Changelog ==
+
+= 1.23.1 =
+* Fix GitHub OIDC authentication for the private control plane: update the pinned workflow SHA to the current main HEAD of Yolol100/webactueel-wordpress-control-plane, restoring private management requests that were rejected with wpconnector_oidc_rejected after the control-plane main branch moved.
 
 = 1.23.0 =
 * The wp-admin Connect button now maintains the owner management constants in wp-config.php itself: when a site administrator connects, the plugin ensures WPCONNECTOR_PUBLIC_REPOSITORY is false and WPCONNECTOR_ALLOW_SENSITIVE and WPCONNECTOR_ALLOW_SYSTEM_UPDATES are true, so the full management catalog can be granted with one click and no manual wp-config edit on any site. The write is preceded by a timestamped backup copy, is atomic, is verified by readback, and is idempotent; when the file changed, the settings page asks for one more click because the owner nonce is bound to the exact selection shown. All file operations run on WP_Filesystem_Direct.

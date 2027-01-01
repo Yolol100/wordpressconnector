@@ -35,7 +35,7 @@ final class GitHubOidc {
 		'Yolol100/webactueel-wordpress-control-plane' => array(
 			'repository_id' => '1496408450',
 			'workflow_ref'  => 'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-			'workflow_sha'  => '4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+			'workflow_sha'  => 'deb2d93f8f5e08413e8280946f450fac0d5a0dd8',
 			'visibility'    => array( 'private' ),
 		),
 	);
