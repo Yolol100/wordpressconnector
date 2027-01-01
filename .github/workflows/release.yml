@@ -15,6 +15,10 @@ on:
         description: 'Type PUBLISH to approve creation of a public GitHub release'
         required: true
         type: string
+      expected_control_plane_sha:
+        description: 'Exact current main commit SHA of Yolol100/webactueel-wordpress-control-plane (the plugin OIDC pin must match it)'
+          required: true
+            type: string
 
 permissions:
   actions: read
@@ -36,6 +40,7 @@ jobs:
       RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
       RELEASE_SHA_INPUT: ${{ inputs.expected_main_sha }}
       PUBLISH_CONFIRMATION_INPUT: ${{ inputs.publish_confirmation }}
+      CONTROL_PLANE_SHA_INPUT: ${{ inputs.expected_control_plane_sha }}
     steps:
       - name: Checkout exact tested revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +63,18 @@ jobs:
           # Only a completed, successful push CI for this exact main SHA is eligible.
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&head_sha=$RELEASE_SHA_INPUT&per_page=20" \
             --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha' | grep -Fxq "$RELEASE_SHA_INPUT"
-
+      - name: Validate control-plane OIDC pin matches approved control-plane main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CONTROL_PLANE_SHA_INPUT" =~ ^[a-f0-9]{40}$ ]]
+          # The plugin pins the control-plane workflow SHA in GitHubOidc.php.
+          # A stale pin makes every control-plane write fail with
+          # wpconnector_oidc_rejected (proven 2027-01-01), so a release may
+          # only ship when the pin equals the approved control-plane main SHA.
+          pin="$(php -r '$s=file_get_contents("plugin/wordpressconnector/includes/Security/GitHubOidc.php"); if(!preg_match("/\x27workflow_sha\x27\s*=>\s*\x27([a-f0-9]{40})\x27/",$s,$m)){exit(2);} echo $m[1];')"
+          test "$pin" = "$CONTROL_PLANE_SHA_INPUT"
+          
       - name: Read and validate release version
         id: version
         shell: bash
