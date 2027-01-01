@@ -17,8 +17,8 @@ on:
         type: string
       expected_control_plane_sha:
         description: 'Exact current main commit SHA of Yolol100/webactueel-wordpress-control-plane (the plugin OIDC pin must match it)'
-          required: true
-            type: string
+        required: true
+        type: string
 
 permissions:
   actions: read
