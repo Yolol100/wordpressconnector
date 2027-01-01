@@ -107,8 +107,8 @@ $token=static function(array $overrides=array())use($key,$b64url):string{
     $now=time();$header=array('alg'=>'RS256','typ'=>'JWT','kid'=>'test-key');
     $claims=array_merge(array(
         'iss'=>'https://token.actions.githubusercontent.com','aud'=>'https://example.com/wp-json/webactueel-wordpress-connector/v1','exp'=>$now+300,'iat'=>$now,'nbf'=>$now-1,'jti'=>bin2hex(random_bytes(16)),
-        'repository'=>'Yolol100/wordpressconnector','repository_id'=>'1341990468','repository_owner_id'=>'22932777','repository_visibility'=>'public','ref'=>'refs/heads/main',
-        'workflow_ref'=>'Yolol100/wordpressconnector/.github/workflows/wordpress-zero-config-execute.yml@refs/heads/main','event_name'=>'workflow_dispatch','runner_environment'=>'github-hosted',
+        'repository'=>'Yolol100/webactueel-wordpress-control-plane','repository_id'=>'1496408450','repository_owner_id'=>'22932777','repository_visibility'=>'private','ref'=>'refs/heads/main',
+        'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main','workflow_sha'=>'deb2d93f8f5e08413e8280946f450fac0d5a0dd8','event_name'=>'workflow_dispatch','runner_environment'=>'github-hosted',
     ),$overrides);
     $segments=array($b64url(json_encode($header,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),$b64url(json_encode($claims,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)));
     $input=implode('.',$segments);if(!openssl_sign($input,$signature,$key,OPENSSL_ALGO_SHA256))throw new RuntimeException('Could not sign test JWT.');
@@ -173,7 +173,7 @@ $GLOBALS['wpconnector_base_url'] = 'https://moved.example.com';
 if (SitePairing::pairedAdministratorId() !== 0) throw new RuntimeException('Pairing survived site URL change.');
 $GLOBALS['wpconnector_base_url'] = 'https://example.com';
 $userId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$jwt)));
-if(1!==$userId||!Policy::publicRepositoryContext()){fwrite(STDERR,"Valid GitHub OIDC token was not accepted.\n");exit(1);}
+if(1!==$userId||Policy::publicRepositoryContext()){fwrite(STDERR,"Valid private control-plane OIDC token was not accepted.\n");exit(1);}
 try{$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$jwt)));fwrite(STDERR,"Replayed token accepted.\n");exit(1);}catch(RuntimeException $e){if(false===strpos($e->getMessage(),'already used'))throw $e;}
 
 // Database-backed one-use claims must survive cache loss and reject failed
@@ -247,37 +247,25 @@ try {
 }
 try{$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array('aud'=>'https://evil.example/wp-json/webactueel-wordpress-connector/v1')))));fwrite(STDERR,"Wrong audience accepted.\n");exit(1);}catch(RuntimeException $e){if(false===strpos($e->getMessage(),'audience'))throw $e;}
 
-// The canonical connector repository may be private while retaining exactly
-// the same repository ID and pinned trusted workflow. Private mode must be
-// derived from a verified GitHub visibility claim, never a request flag.
-$sameRepoPrivateJwt=$token(array('repository_visibility'=>'private'));
-$sameRepoPrivateId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$sameRepoPrivateJwt)));
-if(1!==$sameRepoPrivateId||Policy::publicRepositoryContext()){
-    fwrite(STDERR,"Canonical private GitHub OIDC claim did not enter private policy mode.\\n");exit(1);
+// The retired connector-repository executor must be rejected regardless of visibility.
+foreach (array('public', 'private') as $visibility) {
+    try {
+        $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
+            'repository'=>'Yolol100/wordpressconnector',
+            'repository_id'=>'1341990468',
+            'repository_visibility'=>$visibility,
+            'workflow_ref'=>'Yolol100/wordpressconnector/.github/workflows/wordpress-zero-config-execute.yml@refs/heads/main',
+        )))));
+        throw new RuntimeException('Retired connector executor was accepted for '.$visibility.' visibility.');
+    } catch (RuntimeException $error) {
+        if (false === strpos($error->getMessage(), 'repository is not trusted')) throw $error;
+    }
 }
-Policy::assertActionAllowed(array(
-    'name'=>'user.create',
-    'mutation'=>true,
-    'privileged'=>true,
-    'sensitive'=>true,
-    'capability'=>'manage_options',
-),false,true);
-try {
-    $auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token(array(
-        'repository_visibility'=>'private',
-        'workflow_ref'=>'Yolol100/wordpressconnector/.github/workflows/another.yml@refs/heads/main',
-    )))));
-    fwrite(STDERR,"Private canonical repository accepted an untrusted workflow.\\n");exit(1);
-} catch (RuntimeException $e) {
-    if (false===strpos($e->getMessage(),'workflow_ref')) throw $e;
-}
-$restoredPublicId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$token())));
-if(1!==$restoredPublicId||!Policy::publicRepositoryContext()){
-    fwrite(STDERR,"Public canonical repo must retain public safety mode.\\n");exit(1);
-}
+// Public policy remains restrictive even though no public GitHub executor is trusted.
+Policy::setPublicRepositoryContext(true);
 try {
     Policy::assertActionAllowed(array('name'=>'site.identity.inspect','sensitive'=>true),true,true);
-    fwrite(STDERR,"Public canonical repository exposed sensitive actions.\\n");exit(1);
+    fwrite(STDERR,"Public repository context exposed sensitive actions.\n");exit(1);
 } catch (RuntimeException $e) {
     if(false===strpos($e->getMessage(),'Sensitive actions are blocked')) throw $e;
 }
