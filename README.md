@@ -26,9 +26,9 @@ WordPress Connector is the canonical Webactueel bridge for controlled WordPress 
 
 ## Trusted private control plane
 
-The canonical `Yolol100/wordpressconnector` GitHub OIDC executor is bound to its exact repository ID, owner ID, trusted workflow on `main`, site-specific audience and short-lived, non-replayed GitHub token. It can operate in either GitHub visibility mode: signed `repository_visibility=private` activates the existing guarded private policy; signed `repository_visibility=public` keeps the restrictive public action allowlist and sanitized-receipt behavior. This is not a request-selectable mode and does **not** weaken confirmation, capability, stale-state, rollback or sensitive-action checks.
+The current source trusts only the private `Yolol100/webactueel-wordpress-control-plane` GitHub OIDC executor. The connector-repository executor is no longer trusted by the source. Installed Connector 1.23.1 still trusts both until a separately approved release is installed. Confirmation, capability, stale-state, rollback and sensitive-action checks remain in force.
 
-The dedicated private `Yolol100/webactueel-wordpress-control-plane` runtime is pinned to repository ID `1496408450` and its exact trusted `main` workflow commit (`workflow_sha`), `deb2d93f8f5e08413e8280946f450fac0d5a0dd8` in Connector 1.23.1. It is the guarded private action transport; the public connector repository remains restricted to its public-safe action contract. A change to the trusted control-plane `main` commit, even a documentation-only merge, may require a coordinated reviewed pin and plugin release before that branch advances. Verify release compatibility before merging; do not weaken the pin.
+The dedicated private `Yolol100/webactueel-wordpress-control-plane` runtime is pinned to repository ID `1496408450` and its exact trusted `main` workflow commit (`workflow_sha`), `deb2d93f8f5e08413e8280946f450fac0d5a0dd8` in Connector 1.23.1. It is the guarded private GitHub OIDC action transport. A change to the trusted control-plane `main` commit, even a documentation-only merge, may require a coordinated reviewed pin and plugin release before that branch advances. Verify release compatibility before merging; do not weaken the pin.
 
 **Security and lifecycle:** switching any repository that has stored private request/result branches, workflow artifacts or logs back to public may expose historical client information. Do **not** change private to public until a documented security audit removes sensitive history and verifies exposure risks. Do not publish private request results in public branches or logs. This code change does not update an already installed WordPress plugin by itself; deploy a verified plugin release to each site using an authorized update path before expecting private OIDC to work.
 
@@ -51,9 +51,9 @@ Version **1.19.6** introduced administrator activation pairing for the pinned Gi
 1. Install and activate the plugin on the WordPress site.
 2. Presence can be checked at `/wp-json/webactueel-wordpress-connector/v1/presence`, **but this does not prove authorization**. After the applicable local owner authorization, verify a trusted read-only GitHub OIDC request before claiming access.
 3. A ChatGPT-created runtime request includes its canonical `site_url` in `requests/*.json`.
-4. `wordpress-request.yml` validates the request without production credentials.
-5. The trusted `wordpress-zero-config-execute.yml` workflow requests a short-lived GitHub Actions OIDC token.
-6. WordPress verifies the JWT signature against GitHub's JWKS and binds it to repository ID `1341990468`, owner ID `22932777`, `main`, the exact executor workflow, the site-specific audience and a GitHub-hosted runner.
+4. The control-plane `wordpressconnector-request.yml` validates the request without production credentials.
+5. The trusted control-plane `wordpressconnector-zero-config-execute.yml` workflow requests a short-lived GitHub Actions OIDC token.
+6. WordPress verifies the JWT signature against GitHub's JWKS and binds it to control-plane repository ID `1496408450`, owner ID `22932777`, `main`, the exact pinned executor workflow commit, the site-specific audience and a GitHub-hosted runner.
 7. Request-scoped assets and the final connector request are sent through authenticated HTTPS REST using short-lived OIDC tokens.
 
 The request itself remains strict: mutations require `confirm=true`; stale-state guards, capability checks, idempotency, readback and rollback remain active. Sensitive actions additionally require request-level confirmation and are blocked in public-repository mode.
@@ -62,9 +62,9 @@ The request itself remains strict: mutations require `confirm=true`; stale-state
 
 Installation makes a plugin presence endpoint recognizable once its domain is known, but GitHub cannot securely enumerate arbitrary unknown WordPress domains merely because a plugin was installed. Presence does not imply permission to make changes. Approved managed-central discovery is a separate authenticated registry and pairing service; it returns only sites with current grants and verified origins. The connector does not discover arbitrary unregistered installations by web crawling or public data leakage.
 
-## Public vs private GitHub runtime
+## GitHub runtime visibility
 
-The same canonical connector repository supports both modes, but never simultaneously. GitHub's signed `repository_visibility` determines the WordPress policy. Public runs are restricted to a reviewed action allowlist with sanitized receipts; private runs may access more registered actions only with the usual authorization, role, dry-run, confirmation and sensitive-data gates. Private GitHub-hosted runners can consume the account's Actions allowance.
+The current source accepts GitHub OIDC only from the pinned private control-plane repository. The connector-repository executor is not trusted, irrespective of its visibility. The private route retains its authorization, role, dry-run, confirmation and sensitive-data gates. Private GitHub-hosted runners can consume the account's Actions allowance.
 
 GitHub OIDC requires **no WordPress Application Password**. A directly connected REST/MCP client may use a separately revocable WordPress Application Password over HTTPS; never commit that credential to GitHub or store it in request files.
 
