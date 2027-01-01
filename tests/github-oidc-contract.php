@@ -288,7 +288,7 @@ $privateJwt=$token(array(
     'repository_visibility'=>'private',
     'ref'=>'refs/heads/main',
     'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+    'workflow_sha'=>'deb2d93f8f5e08413e8280946f450fac0d5a0dd8',
 ));
 $privateUserId=$auth->authenticate(new WP_REST_Request(array('x-webactueel-github-oidc'=>$privateJwt)));
 if(1!==$privateUserId||Policy::publicRepositoryContext()){fwrite(STDERR,"Trusted private control-plane token was not accepted as private runtime.\n");exit(1);}
@@ -301,7 +301,7 @@ try {
         'repository_visibility'=>'private',
         'ref'=>'refs/heads/oidc-runtime-v1',
         'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-        'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+        'workflow_sha'=>'deb2d93f8f5e08413e8280946f450fac0d5a0dd8',
     )))));
     throw new RuntimeException('Private control-plane accepted an alternate ref.');
 } catch (RuntimeException $error) {
@@ -350,7 +350,7 @@ try{
         'repository_visibility'=>'public',
         'ref'=>'refs/heads/main',
         'workflow_ref'=>'Yolol100/webactueel-wordpress-control-plane/.github/workflows/wordpressconnector-zero-config-execute.yml@refs/heads/main',
-    'workflow_sha'=>'4337cb9b09da8838daf68a8d0910785a1ad9a1e5',
+    'workflow_sha'=>'deb2d93f8f5e08413e8280946f450fac0d5a0dd8',
     )))));
     fwrite(STDERR,"Private control-plane accepted public visibility.\n");exit(1);
 }catch(RuntimeException $e){if(false===strpos($e->getMessage(),'visibility'))throw $e;}
