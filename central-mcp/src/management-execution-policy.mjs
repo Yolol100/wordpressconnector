@@ -28,7 +28,7 @@ export const MANAGEMENT_EXECUTION_DOMAINS=Object.freeze([
     'connector.actions','connector.rest_catalog','connector.setup.inspect','connector.mutation_status','connector.discover','settings.',
     'site.identity.','option.','network_option.','optimizer.','maintenance.','cache.','rewrite.','cron.','system.','core.','wordpress.abilities','wordpress.ability.read'
   ],readScope:'sites:management:settings:read',writeScope:'sites:management:settings:write'}),
-  Object.freeze({key:'users',label:'Users and multisite',prefixes:['user.','role.','multisite.'],
+  Object.freeze({key:'users',label:'Users and roles',prefixes:['user.','role.'],
     readScope:'sites:management:users:read',writeScope:'sites:management:users:write'}),
 ]);
 
@@ -153,10 +153,6 @@ export const MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES=Object.freeze([
   Object.freeze(['meta.delete','content']),
   Object.freeze(['meta.get','content']),
   Object.freeze(['meta.update','content']),
-  Object.freeze(['multisite.site.create','users']),
-  Object.freeze(['multisite.site.delete','users']),
-  Object.freeze(['multisite.site.list','users']),
-  Object.freeze(['multisite.site.update','users']),
   Object.freeze(['network_option.delete','settings']),
   Object.freeze(['network_option.get','settings']),
   Object.freeze(['network_option.update','settings']),
@@ -304,14 +300,13 @@ export const MANAGEMENT_EXECUTION_DEDICATED_ACTIONS=Object.freeze({
 
 const SENSITIVE_ACTIONS=new Set([
   'comment.get','comment.list','comment.trash','comment.update','comment.inspect','comment.moderate',
-  'multisite.site.create','multisite.site.delete','multisite.site.list','multisite.site.update',
   'user.create','user.delete','user.get','user.list','user.update','user.force_password_reset','user.inspect',
   'role.create','role.update','role.delete',
   'woocommerce.customer.get','woocommerce.order.get','woocommerce.order.list',
   'shop.inspect','shop.order_update','shop.coupon','wordpress.ability.read',
 ]);
 const SYSTEM_ACTIONS=new Set([
-  'connector.update.apply','core.update','multisite.site.delete',
+  'connector.update.apply','core.update',
   'recovery.issue','recovery.verify','recovery.restore',
   'plugin.delete','plugin.install','plugin.install_package','plugin.update',
   'theme.delete','theme.install','theme.install_package','theme.update',

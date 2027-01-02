@@ -78,9 +78,9 @@ test('new canonical site needs its own current site and action grants',async()=>
 // by silently changing a count or broadening a domain prefix.
 const dedicatedActions=['recovery.issue','recovery.restore','recovery.verify','settings.restore'];
 
-test('all 251 catalog actions are exact mapped leaves, dedicated leaves or controls',()=>{
-  assert.equal(actions.length,251);
-  assert.equal(new Set(actions).size,251);
+test('all 247 catalog actions are exact mapped leaves, dedicated leaves or controls',()=>{
+  assert.equal(actions.length,247);
+  assert.equal(new Set(actions).size,247);
   assert.equal(MANAGEMENT_EXECUTION_DOMAINS.length,11);
   const controls=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
   assert.deepEqual([...controls].sort(),[
@@ -101,10 +101,10 @@ test('all 251 catalog actions are exact mapped leaves, dedicated leaves or contr
   assert.equal(managementDomainForAction('connector.mutation_status').key,'settings');
   assert.equal(managementDomainForAction('connector.rollback'),null);
   const leaves=catalogRows.filter(row=>!controls.has(row.action));
-  assert.equal(leaves.length,245);
+  assert.equal(leaves.length,241);
   assert.deepEqual(leaves.filter(row=>!managementDomainForAction(row.action)).map(row=>row.action).sort(),dedicatedActions.slice().sort());
   const mapped=leaves.filter(row=>managementDomainForAction(row.action));
-  assert.equal(mapped.length,241);
+  assert.equal(mapped.length,237);
   assert.deepEqual(mapped.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
     mapped.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
   const catalogSensitive=mapped.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort();
@@ -170,7 +170,12 @@ test('OAuth scopes are domain-specific and add separate sensitive/system permiss
   assert.ok(isSensitiveManagementAction('wordpress.ability.read'));
   assert.ok(!isSensitiveManagementAction('role.list'));
   assert.ok(!isSensitiveManagementAction('woocommerce.fulfillment.create'));
-  assert.ok(isSystemManagementAction('multisite.site.delete'));
+  for(const leaf of ['create','delete','list','update']){
+    const action='multisite.site.'+leaf;
+    assert.equal(managementDomainForAction(action),null);
+    assert.throws(()=>validateManagementOperations('users',[op(action)],'preview'),/Unsupported/);
+    assert.throws(()=>validateManagementOperations('users',[op(action)],'apply'),/Unsupported/);
+  }
   assert.ok(isSystemManagementAction('connector.update.apply'));
   const system=managementScopesForOperations('plugins',[op('plugin.install')],'apply');
   assert.ok(system.includes('sites:management-write'));

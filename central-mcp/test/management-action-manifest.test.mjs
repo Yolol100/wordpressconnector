@@ -15,12 +15,12 @@ const rows=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),
 const hex='a'.repeat(64);
 test('exact native catalog accounting has no prefix-only grants',()=>{
   const actions=rows.map(x=>x.action);
-  assert.equal(actions.length,251);assert.equal(new Set(actions).size,251);
-  assert.equal(MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES.length,241);
-  assert.equal(new Set(MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES.map(x=>x[0])).size,241);
+  assert.equal(actions.length,247);assert.equal(new Set(actions).size,247);
+  assert.equal(MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES.length,237);
+  assert.equal(new Set(MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES.map(x=>x[0])).size,237);
   assert.equal(Object.keys(MANAGEMENT_EXECUTION_DEDICATED_ACTIONS).length,4);
   assert.equal(MANAGEMENT_EXECUTION_CONTROL_ACTIONS.length,6);
-  assert.equal(241+4+6,251);
+  assert.equal(237+4+6,247);
   const accounted=new Set([...MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES.map(x=>x[0]),...Object.keys(MANAGEMENT_EXECUTION_DEDICATED_ACTIONS),...MANAGEMENT_EXECUTION_CONTROL_ACTIONS]);
   assert.deepEqual([...accounted].sort(),actions.slice().sort());
   for(const [action,domain] of MANAGEMENT_EXECUTION_ACTION_DOMAIN_ENTRIES){

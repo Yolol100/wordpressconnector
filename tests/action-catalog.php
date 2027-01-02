@@ -31,10 +31,6 @@ $expected = array(
     'code_snippets.catalog_only.undo' => 'mutation, privileged',
     'code_snippets.restore_code' => 'mutation, privileged',
     'elementor.inventory' => 'read-only',
-    'multisite.site.create' => 'mutation, privileged, sensitive',
-    'multisite.site.delete' => 'mutation, privileged, sensitive, system_update',
-    'multisite.site.list' => 'privileged, sensitive',
-    'multisite.site.update' => 'mutation, privileged, sensitive',
     'post.draft_title.read' => 'privileged',
     'post.draft_title.prepare' => 'mutation, privileged',
     'post.draft_title.apply' => 'mutation, privileged',
@@ -280,10 +276,16 @@ foreach (array('plugin.install', 'plugin.update', 'plugin.delete', 'theme.instal
     }
 }
 
-foreach (array('user.list', 'user.get', 'user.force_password_reset', 'multisite.site.list') as $action) {
+foreach (array('user.list', 'user.get', 'user.force_password_reset') as $action) {
     if (! isset($registrationLines[$action]) || strpos($registrationLines[$action], '$sensitive') === false) {
         fwrite(STDERR, "Sensitive registration contract missing for {$action}.\n");
         exit(1);
+    }
+}
+
+foreach (array('multisite.site.create', 'multisite.site.delete', 'multisite.site.list', 'multisite.site.update') as $removed) {
+    if (isset($registrationLines[$removed]) || strpos($catalog, '`' . $removed . '`') !== false) {
+        throw new RuntimeException('Retired multisite action must not remain exposed: ' . $removed);
     }
 }
 

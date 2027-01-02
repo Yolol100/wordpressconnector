@@ -35,7 +35,7 @@ function bridge_input(): array { $line=fgets(STDIN);if(false===$line)throw new R
 $owner=get_user_by('login','admin');bridge_assert($owner instanceof WP_User,'Missing synthetic owner');wp_set_current_user((int)$owner->ID);
 bridge_assert(ReadGrant::origin()===$origin&&is_admin()&&current_user_can('manage_options'),'Actual native HTTPS administrator unavailable');
 $registryProperty=new ReflectionProperty(\Webactueel\WordPressConnector\Admin\OutboundReadAdmin::class,'registry');$registryProperty->setAccessible(true);$registry=$registryProperty->getValue();$runner=$registry->descriptor('connector.actions')['handler'][0];
-bridge_assert(count($registry->catalog())===251,'Actual installed catalog mismatch');
+bridge_assert(count($registry->catalog())===247,'Actual installed catalog mismatch');
 // Exact same native admin bootstrap as the signed integration, before any
 // enrollment or mutations. In CI prove the installed provider's override
 // is rejected, then run positive integration in the isolated clean fixture.
@@ -73,7 +73,7 @@ add_filter('pre_wp_mail','__return_true');
 $serverPublic=(string)getenv('WPC_PRIVATE_NATIVE_SERVER_PUBLIC');bridge_assert(Client::prepare_keys($serverPublic),'Actual native encrypted key preparation failed');
 list($siteKey,$serverKey)=Client::configured_keys();bridge_assert(ReadGrant::approve($siteKey,$serverKey),'Actual native read consent failed');$localRead=ReadGrant::current($siteKey,$serverKey);
 $public=sodium_bin2base64(sodium_crypto_sign_publickey_from_secretkey($siteKey),SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
-bridge_emit(array('ready'=>true,'site_public'=>$public,'catalog'=>251));
+bridge_emit(array('ready'=>true,'site_public'=>$public,'catalog'=>247));
 $slug='wpconnector-private-chain-fixture';$file=$slug.'/fixture.php';$path=WP_PLUGIN_DIR.'/'.$slug;$zip=$root.'/../wpconnector-private-chain-fixture.zip';$package='https://native-ci-fixture.invalid/plugin-v2.zip';
 bridge_assert(!file_exists($path)&&!file_exists($zip),'Refusing existing test fixture paths');
 $state=static function()use($path,$file):array{
