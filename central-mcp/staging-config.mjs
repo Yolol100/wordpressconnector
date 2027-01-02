@@ -167,8 +167,13 @@ export function managementExecutionTargets(env){
   return {primary,additional:[extra]};
 }
 export function managementExecutionTargetAllowed(env,origin){
-  const targets=managementExecutionTargets(env);
-  return targets!==null&&(targets.primary===origin||targets.additional.includes(origin));
+  // This validates the transport target only; the caller must still select
+  // an active grant for the authenticated subject and exact site binding.
+  if(managementExecutionTargets(env)===null)return false;
+  try {
+    return canonicalSiteOrigin(origin)===origin &&
+      ![STAGING.issuer,PRODUCTION.issuer,new URL(STAGING.resource).origin,new URL(PRODUCTION.resource).origin].includes(origin);
+  } catch {return false;}
 }
 export function managementExplicitApprovalRequired(env,origin){
   return managementExecutionTargets(env)?.additional.includes(origin)===true;

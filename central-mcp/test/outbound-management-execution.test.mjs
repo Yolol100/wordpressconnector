@@ -11,6 +11,7 @@ import {
   validateManagementPreviewResult,
 } from '../src/management-execution-policy.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
+import {managementExecutionTool} from '../src/outbound-management-execution.mjs';
 
 const actionCatalog=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),'utf8');
 // The table includes two summary rows with multiple already-listed names.
@@ -23,6 +24,40 @@ const catalogRows=actionCatalog.split('\n').flatMap(line=>{
 const actions=catalogRows.map(row=>row.action);
 const HEX='a'.repeat(64);
 const op=(action,payload={})=>({action,payload});
+
+test('new canonical site needs its own current site and action grants',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    for(const file of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql',
+      'schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
+      db.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+    const tenant=STAGING.tenant,subject='123456789',origin='https://new.example.org',site='new-site';
+    const binding='a'.repeat(32),epoch='b'.repeat(64),publicKey='A'.repeat(43),now=Math.floor(Date.now()/1000);
+    db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active','fixture')").run(subject,tenant,subject);
+    db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)").run(site,tenant,origin);
+    db.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted) VALUES(?,?,?,1,1)').run(site,tenant,subject);
+    db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').run('c'.repeat(32),tenant,origin,publicKey);
+    db.prepare('INSERT INTO outbound_read_bindings(id,tenant_id,site_id,subject,origin,public_key,active) VALUES(?,?,?,?,?,?,1)').run(binding,tenant,site,subject,origin,publicKey);
+    db.prepare('INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) VALUES(?,?,?,1,?,?,?)')
+      .run(binding,epoch,now+3600,JSON.stringify(['connector.batch','site.identity.update']),now,'d'.repeat(32));
+    const registry={batch:async()=>{throw Error('No job should be created');},prepare(sql){return {bind(...args){return {
+      all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args),
+    };}};}};
+    const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+      OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:'E'.repeat(43),REGISTRY:registry,
+      OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},OUTBOUND_READ_JOB_SIGNER:{get:async()=>''},OUTBOUND_READ_RESULT_KEY:{get:async()=>''},
+      OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl'};
+    const actor={verified:true,tenantId:tenant,subject,scopes:['sites:read']};
+    const input={site_url:origin,request_id:'request-fixture-01',operations:[op('site.identity.update')]};
+    const challenge=await managementExecutionTool(env,actor,'settings',input,'preview');
+    assert.equal(challenge.isError,true);
+    assert.match(challenge._meta['mcp/www_authenticate'][0],/insufficient_scope/);
+    await assert.rejects(managementExecutionTool(env,{...actor,subject:'987654321'},'settings',input,'preview'));
+    await assert.rejects(managementExecutionTool(env,actor,'settings',{...input,site_url:'https://other.example.org'},'preview'));
+    db.prepare('UPDATE outbound_management_read_grants SET active=0 WHERE binding_id=? AND epoch=?').run(binding,epoch);
+    await assert.rejects(managementExecutionTool(env,actor,'settings',input,'preview'));
+  }finally{db.close();}
+});
 
 // The native action catalog includes actions not exposed by the central management
 // dispatcher. Keep this explicit: a new/unmapped action must not acquire authority
