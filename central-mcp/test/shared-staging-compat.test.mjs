@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {managementExecutionTargets,managementExecutionConfiguredTargetAllowed,managementExecutionTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
+import {managementExecutionTargets,managementExecutionConfiguredTargetAllowed,managementExecutionTargetAllowed,managementOwnerConnectTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
 import {managementWriteGrantedSql} from '../src/management-site-consent.mjs';
 import {wakeEnabled,wakeQueued,WAKE_ORIGIN} from '../src/outbound-wake.mjs';
 import {STAGING} from '../staging-config.mjs';
@@ -24,9 +24,24 @@ test('canonical targets can be considered without granting any site access',()=>
   {OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://new.example.org'},
   {OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:extra+',https://new.example.org'},
   {OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:extra+'/'},
-  {OUTBOUND_MANAGEMENT_PROFILE:'owner-v1'},{DEPLOYMENT_MODE:'production'},
+  {OUTBOUND_MANAGEMENT_PROFILE:'unknown'},{DEPLOYMENT_MODE:'production'},
   {OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:extra},{OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:extra}
  ]){assert.equal(managementExecutionTargets({...shared,...patch}),null);}
+});
+test('shared owner-v1 is explicitly restricted to the primary and preserves the manual secondary',()=>{
+ const owner={...baseline,OUTBOUND_MANAGEMENT_PROFILE:'owner-v1',OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:extra};
+ assert.deepEqual(managementExecutionTargets(owner),{primary:WAKE_ORIGIN,additional:[extra]});
+ assert.equal(managementOwnerConnectTargetAllowed(owner,WAKE_ORIGIN),true);
+ assert.equal(managementOwnerConnectTargetAllowed(owner,extra),false);
+ assert.equal(managementOwnerConnectTargetAllowed(owner,'https://new.example.org'),false);
+ assert.equal(managementOwnerConnectTargetAllowed({...owner,OUTBOUND_MANAGEMENT_PROFILE:undefined},WAKE_ORIGIN),false);
+ assert.equal(managementExplicitApprovalRequired(owner,extra),true);
+ assert.equal(managementWriteGrantedSql(owner,extra),"(s.write_granted=1 AND s.manual_write_binding_epoch=b.id||':'||g.epoch)");
+ assert.equal(managementWriteGrantedSql(owner,WAKE_ORIGIN),'s.write_granted=1');
+ for(const patch of [{DEPLOYMENT_MODE:'production'},{OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:extra+'/'},
+  {OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:extra},{OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:extra}]){
+   assert.equal(managementOwnerConnectTargetAllowed({...owner,...patch},WAKE_ORIGIN),false);
+ }
 });
 test('existing additional site does not acquire a new wake path',async()=>{
  const shared={...baseline,OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:extra,OUTBOUND_WAKE_ENABLED:'1',REGISTRY:{prepare(){return {bind(){return {first:async()=>null}}}}}};

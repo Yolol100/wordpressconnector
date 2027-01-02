@@ -146,3 +146,55 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  assert.equal(grant(),1);
  db.close();
 });
+
+test('shared owner-v1 promotes primary only; legacy secondary keeps exact manual epoch',async t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ for(const f of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql','schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql','schema-outbound-management-manual-consent.sql'])
+  db.exec(readFileSync(new URL('../'+f,import.meta.url),'utf8'));
+ const run=(sql,...args)=>db.prepare(sql).run(...args),get=(sql,...args)=>db.prepare(sql).get(...args);
+ const registry={prepare(sql){return {bind(...args){return {first:async()=>get(sql,...args),run:async()=>run(sql,...args),all:async()=>({results:db.prepare(sql).all(...args)})}}}},
+  async batch(stmts){db.exec('BEGIN IMMEDIATE');try{const out=[];for(const s of stmts)out.push(await s.all());db.exec('COMMIT');return out;}catch(error){db.exec('ROLLBACK');throw error;}}};
+ const tenant=STAGING.tenant,subject='123',server=generateKeyPairSync('ed25519').privateKey.export({format:'jwk'});
+ const primary='https://test.vroomrijscholen.nl',secondary='https://andrewbaeten.nl',third='https://new.example.org';
+ const runtime={DEPLOYMENT_MODE:'staging',AUTH_SERVER_URL:STAGING.issuer,MCP_SERVER_URL:STAGING.resource,
+  OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:primary,OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:secondary,OUTBOUND_MANAGEMENT_PROFILE:'owner-v1',
+  OUTBOUND_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',
+  OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',REGISTRY:registry,
+  OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},OUTBOUND_FIRST_SERVER_PUBLIC_KEY:server.x,
+  OUTBOUND_READ_JOB_SIGNER:{get:async()=>JSON.stringify(server)},OUTBOUND_READ_RESULT_KEY:{get:async()=>Buffer.alloc(32,1).toString('base64url')}};
+ run("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active','fixture')",subject,tenant,subject);
+ const cards=[primary,secondary,third].map((origin,i)=>{
+  const siteId='site-fixture-'+i,key=generateKeyPairSync('ed25519').privateKey,binding=String(i+1).repeat(32),epoch=String(i+4).repeat(64),pub=key.export({format:'jwk'}).x;
+  run("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)",siteId,tenant,origin);
+  run('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES(?,?,?,1)',siteId,tenant,subject);
+  run('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)',String(i+7).repeat(32),tenant,origin,pub);
+  run('INSERT INTO outbound_read_bindings VALUES(?,?,?,?,?,?,1)',binding,tenant,siteId,subject,origin,pub);
+  return {origin,siteId,key,binding,epoch};
+ });
+ const [testsite,oldsite,other]=cards,ts=Math.floor(Date.now()/1000),expires=ts+600,aud=new URL(STAGING.resource).origin;
+ let clock=ts,nonce=0;t.mock.method(Date,'now',()=>clock*1000);
+ const actions=['connector.batch','site.identity.update'];
+ const grant=c=>get('SELECT write_granted,manual_write_binding_epoch FROM central_site_grants WHERE site_id=?',c.siteId);
+ const send=(c,kind,flag)=>{
+  const payload={aud,site:c.origin,grant:c.binding,nonce:(++nonce).toString(16).padStart(32,'0'),ts:++clock,epoch:c.epoch,
+   ...(kind==='revoke'?{}:{actions,consent_exp:expires,...(flag===undefined?{}:{has_write_actions:flag})})};
+  const body=JSON.stringify(payload),sig=sign(null,Buffer.from('webactueel/wordpress-outbound-management-read/v1\n'+kind+'\n'+body),c.key).toString('base64url');
+  return handleManagementReadHttp(new Request(aud+'/wordpress/outbound/management-read/'+kind,{method:'POST',body,headers:{'content-type':'application/json','x-wp-read-binding':c.binding,'x-wp-read-signature':sig}}),runtime);
+ };
+ // Fresh inventory (including legacy wire form) must never grant permission.
+ assert.equal((await send(testsite,'announce',true)).status,204);assert.equal(grant(testsite).write_granted,0);
+ assert.equal((await send(testsite,'poll',true)).status,204);assert.equal(grant(testsite).write_granted,0);
+ assert.equal((await send(testsite,'connect',false)).status,403);assert.equal(grant(testsite).write_granted,0);
+ assert.equal((await send(oldsite,'poll')).status,204);assert.equal(grant(oldsite).write_granted,0);
+ assert.equal((await send(oldsite,'connect',true)).status,403);assert.equal(grant(oldsite).write_granted,0);
+ assert.equal((await send(other,'connect',true)).status,403);assert.equal(grant(other).write_granted,0);
+ // Simulate the existing independent browser approval exactly once; new
+ // primary signed connect must not touch the secondary's standing grant.
+ run('UPDATE central_site_grants SET write_granted=1,manual_write_binding_epoch=? WHERE site_id=?',oldsite.binding+':'+oldsite.epoch,oldsite.siteId);
+ const manual={...grant(oldsite)};
+ assert.equal((await send(testsite,'connect',true)).status,204);assert.equal(grant(testsite).write_granted,1);
+ assert.equal((await send(oldsite,'poll')).status,204);assert.deepEqual({...grant(oldsite)},manual);
+ assert.equal((await send(oldsite,'connect',true)).status,403);assert.deepEqual({...grant(oldsite)},manual);
+ assert.equal((await send(testsite,'revoke')).status,204);assert.equal(grant(testsite).write_granted,0);assert.deepEqual({...grant(oldsite)},manual);
+ assert.equal((await send(testsite,'connect',true)).status,403);assert.equal(grant(testsite).write_granted,0);
+});

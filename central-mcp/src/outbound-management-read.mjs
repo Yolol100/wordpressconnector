@@ -3,7 +3,7 @@ import {managementEnvironment} from './management-environment.mjs';
 // Shared opt-in management transport on the existing signed site binding,
 // encryption key, rate limiter and native cron. Inventory and bounded writes
 // retain separate permissions, feature flags and durable job contracts.
-import {managementExecutionTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
+import {managementExecutionTargetAllowed,managementOwnerConnectTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys,limitedBody} from './outbound-read-http.mjs';
@@ -181,8 +181,7 @@ export async function handleManagementReadHttp(request,env){
    // is independent. A poll can retain or remove a permission, never create it.
    const localWrite=hasWriteFlag?v.has_write_actions:v.actions.includes('site.identity.update');
    const manual=managementExplicitApprovalRequired(env,v.site);
-   const explicitConnect=connect&&!manual&&env.OUTBOUND_MANAGEMENT_PROFILE==='owner-v1'&&
-    managementExecutionTargetAllowed(env,v.site)&&
+   const explicitConnect=connect&&!manual&&managementOwnerConnectTargetAllowed(env,v.site)&&
     env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
     env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED==='1'&&localWrite&&
     v.actions.includes('connector.batch')&&v.actions.includes('site.identity.update');
