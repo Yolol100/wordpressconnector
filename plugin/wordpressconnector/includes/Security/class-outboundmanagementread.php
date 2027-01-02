@@ -43,7 +43,13 @@ final class OutboundManagementRead {
 		return OutboundManagementAuthorization::approved_actions( $registry );
 	}
 
-	/** Whether the approved installed action descriptors contain a real mutation. */
+	/**
+	 * Whether the approved installed action descriptors contain a real mutation.
+	 *
+	 * @param Registry $registry Installed registry.
+	 * @param array    $grants Approved action descriptors.
+	 * @return bool
+	 */
 	private static function has_write_actions( Registry $registry, array $grants ): bool {
 		foreach ( array_keys( $grants ) as $name ) {
 			if ( 'connector.batch' !== $name && true === ( $registry->descriptor( $name )['mutation'] ?? false ) ) {
