@@ -535,11 +535,11 @@ final class OutboundReadAdmin {
 		$connected = '' !== $scheduled && false !== wp_next_scheduled( OutboundReadClient::CRON_HOOK );
 		$grant     = OutboundLocalAuthorization::current( $site_key, $server_key );
 		echo '<section class="wpconnector-card" aria-labelledby="wpconnector-connection-title"><div class="wpconnector-card-heading"><h3 id="wpconnector-connection-title">' . esc_html__( 'ChatGPT-verbinding', 'wordpressconnector' ) . '</h3>';
-		echo '<span class="wpconnector-status ' . ( $connected ? 'is-ready' : 'is-pending' ) . '">' . esc_html( $connected ? __( 'Lokaal verbonden', 'wordpressconnector' ) : __( 'Niet verbonden', 'wordpressconnector' ) ) . '</span></div>';
+		echo '<span class="wpconnector-status ' . ( $connected ? 'is-ready' : 'is-pending' ) . '">' . esc_html( $connected ? __( 'Lokale planning actief', 'wordpressconnector' ) : ( '' !== $binding ? __( 'Koppeling opgeslagen; verwerking onbevestigd', 'wordpressconnector' ) : __( 'Niet verbonden', 'wordpressconnector' ) ) ) . '</span></div>';
 		echo '<p class="description">' . esc_html( $site ) . '</p>';
 		self::render_status();
 		if ( $connected ) {
-			echo '<p>' . esc_html__( 'Automatische verwerking is ingepland. Controleer de verbinding met een leesopdracht in ChatGPT.', 'wordpressconnector' ) . '</p>';
+			echo '<p>' . esc_html__( 'Automatische verwerking is ingepland. Dit bevestigt niet dat een opdracht is uitgevoerd. Het laatste bevestigde uitvoeringsmoment is hier niet beschikbaar. Controleer de verbinding met een leesopdracht in ChatGPT.', 'wordpressconnector' ) . '</p>';
 		} elseif ( '' !== $binding ) {
 			echo '<p>De koppeling is opgeslagen, maar automatische verwerking is niet bevestigd.</p>';
 		} else {
@@ -557,7 +557,7 @@ final class OutboundReadAdmin {
 			}
 			echo '</ul></details>';
 		} else {
-			echo '<p>' . esc_html__( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
+			echo '<p>' . esc_html__( 'Het leesprofiel geeft alleen toegang tot de site-identiteit. Conceptberichten, pagina’s en media bewerken zijn via dit leesprofiel niet beschikbaar. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( self::CONNECT );
