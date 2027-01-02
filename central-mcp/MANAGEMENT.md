@@ -1,5 +1,42 @@
 # Central management: bounded capability candidate
 
+## Current rollout status: blocked
+
+This document contains architecture, code-candidate and fixture details. It is
+not a setup guide for enabling live ChatGPT writes. The documented deployed
+central ChatGPT app issues read-only tokens and provides only limited identity
+read plus the separately approved staging file-test surface. The full
+management owner-grant lifecycle and deployed native management port are not
+available. Names such as `sites:management-read` and
+`sites:management-write` in source are reserved scope identifiers; they are
+not proof that the current OAuth issuer grants those scopes.
+
+The blockers documented here are:
+
+1. **OAuth issuance:** the existing central issuer does not issue the separate
+   management scopes required by the candidate.
+2. **Owner authorization:** the current read enrollment and its local consent
+   cover identity inspection only. A live, separately consented local and
+   central site/action grant lifecycle for the management profile is not
+   deployed.
+3. **Execution and recovery:** the identity-only signed outbound contract is
+   not a deployed management job contract. A versioned signed write path,
+   deployed private RPC/native management port, durable unknown-outcome
+   reconciliation, verified readback and restoration are still required.
+4. **Acceptance evidence:** synthetic Worker/SQLite/Miniflare fixtures and
+   green CI do not prove real WordPress, Elementor or WooCommerce mutations,
+   external ChatGPT approval, or a tested staging restore. Those checks must
+   pass on an explicitly approved disposable staging target before any live
+   write is advertised.
+
+Therefore, there is no WordPress settings switch that can turn the current
+read-only ChatGPT connection into a live management connection. The sections
+below describe candidate architecture and the remaining gates; do not treat
+their routes, screens, scopes or flags as deployed merely because they are
+implemented in source or described here. Existing read-only grants remain
+unchanged.
+
+
 ## Target architecture: unified owner-authorized management
 
 The product goal is one existing ChatGPT app and one installed Connector per
