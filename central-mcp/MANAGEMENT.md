@@ -577,10 +577,10 @@ existing signed outbound management poll, encryption key, rate limiter,
 WordPress cron and native Runner. It does not add a bearer-token forwarding
 route, a second site connection or a generic WordPress REST proxy.
 
-The current canonical catalog contains 251 unique actions. Its exact map is
-241 named domain leaves, four dedicated control leaves, and six transport or
-Ability controls. Of the 241 mapped leaves, `core.update`, `plugin.update`,
-and `theme.update` are excluded from generic execution. Thus 238 mapped generic
+The current canonical catalog contains 247 unique actions. Its exact map is
+237 named domain leaves, four dedicated control leaves, and six transport or
+Ability controls. Of the 237 mapped leaves, `core.update`, `plugin.update`,
+and `theme.update` are excluded from generic execution. Thus 234 mapped generic
 leaves, seven dedicated leaves, and six transport/Ability controls are accounted
 for; none is granted by its category or mapping. Actual authorization requires
 an exact per-action local grant, central OAuth and native policy/capabilities.

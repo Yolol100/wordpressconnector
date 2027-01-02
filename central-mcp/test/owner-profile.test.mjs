@@ -62,18 +62,20 @@ test('wrong identity or incomplete base never executes DDL or releases',async()=
 
 import {handleManagementReadHttp} from '../src/outbound-management-read.mjs';
 import {generateKeyPairSync,sign} from 'node:crypto';
-test('signed connect grants once, revoke retires consent and blocks replay',async()=>{
+test('signed connect grants once, revoke retires consent and blocks replay',async t=>{
  const db=new DatabaseSync(':memory:');
  for(const name of ['schema','schema-outbound-read'])db.exec(readFileSync(new URL('../'+name+'.sql',import.meta.url),'utf8'));
  const registry={prepare(sql){return {sql,bind(...values){return {first:()=>db.prepare(sql).get(...values),run:()=>db.prepare(sql).all(...values)}}}},
  batch(items){return items.map(i=>({success:true,results:i.run?i.run():db.exec(i.sql)}))}};
  await rolloutManagement({registry:{...registry,prepare(sql){return {...registry.prepare(sql),all:()=>({results:db.prepare(sql).all()})}}},release:()=>{},...testBinding});
+ db.exec(readFileSync(new URL('../schema-outbound-read-pins.sql',import.meta.url),'utf8'));
  const key=generateKeyPairSync('ed25519').privateKey;
  const server=generateKeyPairSync('ed25519').privateKey.export({format:'jwk'});
  const binding='a'.repeat(32),epoch='e'.repeat(64),tenant=STAGING.tenant;
  db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github','123',?,'123','active','now')").run(tenant);
  db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES('s',?,?,'active',1)").run(tenant,site);
  db.prepare("INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted) VALUES('s',?,'123',1)").run(tenant);
+ db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').run('7'.repeat(32),tenant,site,key.export({format:'jwk'}).x);
  db.prepare("INSERT INTO outbound_read_bindings VALUES(?,?,'s','123',?,?,1)").run(binding,tenant,site,key.export({format:'jwk'}).x);
  const runtime={DEPLOYMENT_MODE:'staging',AUTH_SERVER_URL:STAGING.issuer,MCP_SERVER_URL:STAGING.resource,
  REGISTRY:registry,OUTBOUND_READ_ENABLED:'1',OUTBOUND_READ_LIMIT:{limit:()=>({success:true})},
@@ -83,11 +85,13 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',
  OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:site,OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:site};
  const aud=new URL(STAGING.resource).origin,ts=Math.floor(Date.now()/1000);
- function send(kind,signAs=kind,consentEpoch=epoch,stamp=ts){
-  const body=JSON.stringify({aud,site,grant:binding,nonce:'b'.repeat(32),ts:stamp,epoch:consentEpoch,...(kind==='revoke'?{}:{actions:['connector.batch','site.identity.update'],consent_exp:ts+600})});
+ let clock=ts, activeBinding=binding;
+ t.mock.method(Date,'now',()=>clock*1000);
+ function send(kind,signAs=kind,consentEpoch=epoch,stamp=ts,expiry=ts+600,flag){
+  const body=JSON.stringify({aud,site,grant:activeBinding,nonce:'b'.repeat(32),ts:stamp,epoch:consentEpoch,...(kind==='revoke'?{}:{actions:['connector.batch','site.identity.update'],consent_exp:expiry,...(flag===undefined?{}:{has_write_actions:flag})})});
   const sig=sign(null,Buffer.from('webactueel/wordpress-outbound-management-read/v1\n'+signAs+'\n'+body),key).toString('base64url');
   return handleManagementReadHttp(new Request(aud+'/wordpress/outbound/management-read/'+kind,{method:'POST',body,
-   headers:{'content-type':'application/json','x-wp-read-binding':binding,'x-wp-read-signature':sig}}),runtime);
+   headers:{'content-type':'application/json','x-wp-read-binding':activeBinding,'x-wp-read-signature':sig}}),runtime);
  }
  const grant=()=>db.prepare('SELECT write_granted n FROM central_site_grants').get().n;
  assert.equal((await send('connect','announce')).status,403);
@@ -113,10 +117,32 @@ test('signed connect grants once, revoke retires consent and blocks replay',asyn
  assert.equal((await send('announce','announce',freshEpoch)).status,204);
  assert.equal((await send('poll','poll',freshEpoch,ts+1)).status,204);
  assert.equal(grant(),0);
- assert.equal((await send('connect','connect',freshEpoch,ts+2)).status,204);
+ assert.equal((await send('announce','announce',freshEpoch,ts+2,ts+600,true)).status,204);
+ assert.equal(grant(),0); // Even a signed declaration of real mutation capability is inventory only.
+ assert.equal((await send('connect','connect',freshEpoch,ts+3,ts+600,false)).status,403);
+ assert.equal(grant(),0);
+ assert.equal((await send('connect','connect',freshEpoch,ts+3,ts+600,true)).status,204);
  assert.equal(grant(),1);
- assert.equal((await send('poll','poll',freshEpoch,ts+3)).status,204);
+ assert.equal((await send('poll','poll',freshEpoch,ts+4)).status,204);
  assert.equal((await send('poll')).status,403);
  assert.deepEqual(db.prepare('SELECT state FROM outbound_management_execution_jobs ORDER BY id').all().map(row=>row.state),['cancelled','unknown']);
+ // Natural expiration and re-enrollment are not write consent.
+ clock=ts+601;
+ const nextEpoch='c'.repeat(64);
+ assert.equal((await send('announce','announce',nextEpoch,clock,clock+600,true)).status,204);
+ assert.equal(grant(),0);
+ assert.equal((await send('connect','connect',nextEpoch,clock+1,clock+600,true)).status,204);
+ assert.equal(grant(),1);
+ db.prepare('UPDATE outbound_read_bindings SET active=0 WHERE id=?').run(binding);
+ activeBinding='9'.repeat(32);
+ db.prepare("INSERT INTO outbound_read_bindings VALUES(?,?,'s','123',?,?,1)").run(activeBinding,tenant,site,key.export({format:'jwk'}).x);
+ assert.equal((await send('announce','announce','8'.repeat(64),clock+2,clock+600,true)).status,204);
+ assert.equal(grant(),0);
+ // A separately and exactly pinned canonical site need not share the configured
+ // transport origin. The new binding still requires an explicit signed connect.
+ runtime.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN='https://transport.example.org';
+ runtime.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN=runtime.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
+ assert.equal((await send('connect','connect','8'.repeat(64),clock+3,clock+600,true)).status,204);
+ assert.equal(grant(),1);
  db.close();
 });

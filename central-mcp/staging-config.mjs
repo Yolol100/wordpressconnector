@@ -166,9 +166,21 @@ export function managementExecutionTargets(env){
     primary!=='https://test.vroomrijscholen.nl'||production!==undefined||extra!==EXISTING_SHARED_STAGING_ORIGIN)return null;
   return {primary,additional:[extra]};
 }
-export function managementExecutionTargetAllowed(env,origin){
+// The old browser confirmation flow remains restricted to the explicit
+// configured targets. The generic signed owner-v1 connect path separately
+// proves an independently approved origin pin before promoting write access.
+export function managementExecutionConfiguredTargetAllowed(env,origin){
   const targets=managementExecutionTargets(env);
   return targets!==null&&(targets.primary===origin||targets.additional.includes(origin));
+}
+export function managementExecutionTargetAllowed(env,origin){
+  // This validates the transport target only; the caller must still select
+  // an active grant for the authenticated subject and exact site binding.
+  if(managementExecutionTargets(env)===null)return false;
+  try {
+    return canonicalSiteOrigin(origin)===origin &&
+      ![STAGING.issuer,PRODUCTION.issuer,new URL(STAGING.resource).origin,new URL(PRODUCTION.resource).origin].includes(origin);
+  } catch {return false;}
 }
 export function managementExplicitApprovalRequired(env,origin){
   return managementExecutionTargets(env)?.additional.includes(origin)===true;

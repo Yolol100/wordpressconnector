@@ -160,7 +160,7 @@ function createServer() {
       server.registerTool('wordpress_management_'+domain.key+'_apply',{
         description:'Apply the exact previously collected preview for this WordPress site and domain. Call only after the user explicitly approves this exact preview; a general request for an outcome is not approval for destructive, sensitive, system-update, ecommerce or file-deletion actions. Requires confirm=true and the preview_id returned by the preview tool. All mutation leaves need the original fingerprint, a native rollback snapshot and verified readback. Unknown outcomes are never retried automatically. No publishing or deployment occurs outside the site-side action policy.',
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,domain.writeScope]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_WRITE_SCOPE,domain.writeScope]),
         inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),
           preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional(),
           job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
@@ -195,7 +195,7 @@ function createServer() {
     server.registerTool('wordpress_management_core_apply',{
       description:'Apply one exact approved Core preview, with no Connector rollback. A successful result requires independent installed version and health readback. Never retry an uncertain update.',
       annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,'sites:management:settings:write',MANAGEMENT_EXECUTION_SYSTEM_SCOPE]),
+      _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_WRITE_SCOPE,'sites:management:settings:write',MANAGEMENT_EXECUTION_SYSTEM_SCOPE]),
       inputSchema:{site_url:z.string().max(253),request_id:z.string().regex(/^[A-Za-z0-9_-]{12,80}$/),preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
     },async(input,context)=>{
       try{
@@ -229,7 +229,7 @@ function createServer() {
     if(managementExecutionWriteReady(bindings))server.registerTool('wordpress_management_recovery_apply',{
       description:'Apply precisely one approved target-bound recovery issue, update or restore preview. Requires explicit confirm=true, original preview ID, current owner/system scopes and exact target grant. Verify is preview-only. Never retry uncertainty.',
       annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-      _meta:{securitySchemes:['plugins','themes'].map(domain=>({type:'oauth2',scopes:[READ_SCOPE,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]}))},
+      _meta:{securitySchemes:['plugins','themes'].map(domain=>({type:'oauth2',scopes:[READ_SCOPE,MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]}))},
       inputSchema:{...controlInput,preview_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),confirm:z.literal(true).optional()},
     },async(input,context)=>{
       try{
@@ -248,7 +248,7 @@ function createServer() {
       server.registerTool('wordpress_management_'+suffix+'_rollback',{
         description:`Restore a single verified ${action} from this exact site within 24 hours, only after explicit user approval of that exact source job. The native restore checks that current state equals the written state and verifies readback. Original action grants and scopes are required. No arbitrary snapshot IDs or restore payloads. Collect with the same source_job_id and returned job_id. Never retry an uncertain rollback.`,
         annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
-        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_READ_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,...(isSensitiveManagementAction(action)?[MANAGEMENT_EXECUTION_SENSITIVE_SCOPE]:[])]),
+        _meta:combinedScopedScheme([MANAGEMENT_EXECUTION_SCOPE,MANAGEMENT_WRITE_SCOPE,`sites:management:${domain}:write`,...(isSensitiveManagementAction(action)?[MANAGEMENT_EXECUTION_SENSITIVE_SCOPE]:[])]),
         inputSchema:{site_url:z.string().max(253),source_job_id:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true).optional(),job_id:z.string().regex(/^[a-f0-9]{32}$/).optional()},
       },async(input,context)=>{
         try{
@@ -298,7 +298,7 @@ function createServer() {
       });
       server.registerTool('wordpress_draft_title_apply', {
         description: 'Apply one independently approved unpublished WordPress post title change. Use the same request ID as the preview. Never publishes. Never retry an unverified result automatically.',
-        annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+        annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
         _meta: scopedSchemes([DRAFT_TITLE_SCOPE]),
         inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
           request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
@@ -337,7 +337,7 @@ function createServer() {
       });
       server.registerTool('wordpress_management_apply', {
         description: 'Apply exactly one separately owner-approved staging change using the identical preview request ID, capability, target and value. Verify via independent readback. Never publishes, runs code, changes payments or retries an uncertain outcome. Restoration requires a fresh preview and owner approval.',
-        annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+        annotations: {readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
         _meta: scopedSchemes(Object.values(CAPABILITIES).map(cap=>cap.scope)),
         inputSchema,
       },async (input,context)=>{
@@ -447,10 +447,23 @@ export default {
     if(isManagementReadRoute(request))return handleManagementReadHttp(request,env);
     const response=await oauthResource.fetch(request,env,context);
     // The pinned OAuth library derives discovery scopes from requiredScopes.
-    // Preserve the SDK's exact URL/method checks and baseline read challenge;
-    // only augment its successful public discovery response for the optional
-    // staging capability. Never make the file scope a global read requirement.
+    // Advertise the enabled management scopes without making them a global
+    // token requirement. An explicitly read-only token remains valid and
+    // individual tools still demand their exact scopes and site consent.
     const optionalScopes=[...(fileCanaryReady(env)?[FILE_CANARY_SCOPE]:[]),...(managementReadReady(env)?[MANAGEMENT_READ_SCOPE]:[]),...(managementWriteReady(env)?[MANAGEMENT_WRITE_SCOPE]:[]),...(managementExecutionReady(env)?[...MANAGEMENT_EXECUTION_READ_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE]:[]),...(managementExecutionWriteReady(env)?MANAGEMENT_EXECUTION_WRITE_SCOPES:[])];
+    if(managementExecutionReady(env)&&response.status===401&&!request.headers.has('authorization')&&
+      ['GET','POST'].includes(request.method)&&request.url===STAGING.resource){
+      const headers=new Headers(response.headers),challenge=headers.get('www-authenticate');
+      // Missing-token discovery can offer normal management permissions. Leave
+      // unrelated, sensitive and system-update capabilities to explicit tool
+      // step-up, and leave invalid-token and insufficient-scope errors untouched.
+      const offered=[...new Set([READ_SCOPE,...optionalScopes.filter(scope=>scope.startsWith('sites:management')&&
+        ![MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE].includes(scope))])];
+      if(challenge?.includes('scope="'+READ_SCOPE+'"')&&!challenge.includes('error=')){
+        headers.set('www-authenticate',challenge.replace('scope="'+READ_SCOPE+'"','scope="'+offered.join(' ')+'"'));
+        return new Response(response.body,{status:response.status,headers});
+      }
+    }
     if(optionalScopes.length&&request.method==='GET'&&response.status===200&&
       request.url===new URL('/.well-known/oauth-protected-resource/mcp',STAGING.resource).href){
       const metadata=await response.json();

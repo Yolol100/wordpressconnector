@@ -11,6 +11,7 @@ import {
   validateManagementPreviewResult,
 } from '../src/management-execution-policy.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
+import {dispatchManagementExecution,managementExecutionTool,submitManagementExecution} from '../src/outbound-management-execution.mjs';
 
 const actionCatalog=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),'utf8');
 // The table includes two summary rows with multiple already-listed names.
@@ -24,14 +25,62 @@ const actions=catalogRows.map(row=>row.action);
 const HEX='a'.repeat(64);
 const op=(action,payload={})=>({action,payload});
 
+test('new canonical site needs its own current site and action grants',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    for(const file of ['schema.sql','schema-outbound-read.sql','schema-outbound-read-pins.sql',
+      'schema-outbound-management-read.sql','schema-outbound-management-write.sql','schema-outbound-management-execution.sql'])
+      db.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+    const tenant=STAGING.tenant,subject='123456789',origin='https://new.example.org',site='new-site';
+    const binding='a'.repeat(32),epoch='b'.repeat(64),publicKey='A'.repeat(43),now=Math.floor(Date.now()/1000);
+    db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active','fixture')").run(subject,tenant,subject);
+    db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)").run(site,tenant,origin);
+    db.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted) VALUES(?,?,?,1,1)').run(site,tenant,subject);
+    // Test defense in depth against the older registry view before its pin join.
+    const originalView=readFileSync(new URL('../schema-outbound-read.sql',import.meta.url),'utf8').match(/CREATE VIEW IF NOT EXISTS outbound_current_bindings[^;]+;/)[0];
+    db.exec('DROP VIEW outbound_current_bindings;'+originalView);
+    db.prepare('INSERT INTO outbound_read_bindings(id,tenant_id,site_id,subject,origin,public_key,active) VALUES(?,?,?,?,?,?,1)').run(binding,tenant,site,subject,origin,publicKey);
+    db.prepare('INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) VALUES(?,?,?,1,?,?,?)')
+      .run(binding,epoch,now+3600,JSON.stringify(['connector.batch','site.identity.update']),now,'d'.repeat(32));
+    const registry={batch:async()=>{throw Error('No job should be created');},prepare(sql){return {bind(...args){return {
+      all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args),run:async()=>db.prepare(sql).run(...args),
+    };}};}};
+    const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
+      OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:'E'.repeat(43),REGISTRY:registry,
+      OUTBOUND_READ_LIMIT:{limit:async()=>({success:true})},OUTBOUND_READ_JOB_SIGNER:{get:async()=>''},OUTBOUND_READ_RESULT_KEY:{get:async()=>''},
+      OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl'};
+    const actor={verified:true,tenantId:tenant,subject,scopes:['sites:read']};
+    const input={site_url:origin,request_id:'request-fixture-01',operations:[op('site.identity.update')]};
+    assert.equal(db.prepare('SELECT count(*) n FROM outbound_current_bindings WHERE id=?').get(binding).n,1);
+    await assert.rejects(managementExecutionTool(env,actor,'settings',input,'preview'));
+    // Even a pre-existing queue entry under an old view may not dispatch or
+    // settle without independent pin proof. Synthetic, deliberately opaque data.
+    const job='e'.repeat(32),lease='f'.repeat(32);
+    db.prepare("INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,expires_at,state,payload_ciphertext,created_at) VALUES(?,?,?,?,?,?,?,'settings','preview',?,?,'queued','opaque',?)").run(job,binding,epoch,origin,tenant,subject,site,input.request_id,now+600,now);
+    const packet={site:origin,grant:binding,epoch,actions:['connector.batch','site.identity.update']};
+    assert.equal(await dispatchManagementExecution(env,packet,'d'.repeat(32),lease,null),null);
+    db.prepare("UPDATE outbound_management_execution_jobs SET state='dispatched',lease=?,deadline=? WHERE id=?").run(lease,now+60,job);
+    assert.equal(await submitManagementExecution(env,{...packet,job,lease,action:'connector.batch',data:{}}),false);
+    db.prepare('DELETE FROM outbound_management_execution_jobs WHERE id=?').run(job);
+    db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').run('c'.repeat(32),tenant,origin,publicKey);
+    const challenge=await managementExecutionTool(env,actor,'settings',input,'preview');
+    assert.equal(challenge.isError,true);
+    assert.match(challenge._meta['mcp/www_authenticate'][0],/insufficient_scope/);
+    await assert.rejects(managementExecutionTool(env,{...actor,subject:'987654321'},'settings',input,'preview'));
+    await assert.rejects(managementExecutionTool(env,actor,'settings',{...input,site_url:'https://other.example.org'},'preview'));
+    db.prepare('UPDATE outbound_management_read_grants SET active=0 WHERE binding_id=? AND epoch=?').run(binding,epoch);
+    await assert.rejects(managementExecutionTool(env,actor,'settings',input,'preview'));
+  }finally{db.close();}
+});
+
 // The native action catalog includes actions not exposed by the central management
 // dispatcher. Keep this explicit: a new/unmapped action must not acquire authority
 // by silently changing a count or broadening a domain prefix.
 const dedicatedActions=['recovery.issue','recovery.restore','recovery.verify','settings.restore'];
 
-test('all 251 catalog actions are exact mapped leaves, dedicated leaves or controls',()=>{
-  assert.equal(actions.length,251);
-  assert.equal(new Set(actions).size,251);
+test('all 247 catalog actions are exact mapped leaves, dedicated leaves or controls',()=>{
+  assert.equal(actions.length,247);
+  assert.equal(new Set(actions).size,247);
   assert.equal(MANAGEMENT_EXECUTION_DOMAINS.length,11);
   const controls=new Set(MANAGEMENT_EXECUTION_CONTROL_ACTIONS);
   assert.deepEqual([...controls].sort(),[
@@ -52,10 +101,10 @@ test('all 251 catalog actions are exact mapped leaves, dedicated leaves or contr
   assert.equal(managementDomainForAction('connector.mutation_status').key,'settings');
   assert.equal(managementDomainForAction('connector.rollback'),null);
   const leaves=catalogRows.filter(row=>!controls.has(row.action));
-  assert.equal(leaves.length,245);
+  assert.equal(leaves.length,241);
   assert.deepEqual(leaves.filter(row=>!managementDomainForAction(row.action)).map(row=>row.action).sort(),dedicatedActions.slice().sort());
   const mapped=leaves.filter(row=>managementDomainForAction(row.action));
-  assert.equal(mapped.length,241);
+  assert.equal(mapped.length,237);
   assert.deepEqual(mapped.filter(row=>row.flags.includes('system_update')).map(row=>row.action).sort(),
     mapped.filter(row=>isSystemManagementAction(row.action)).map(row=>row.action).sort());
   const catalogSensitive=mapped.filter(row=>row.flags.includes('sensitive')).map(row=>row.action).sort();
@@ -121,7 +170,12 @@ test('OAuth scopes are domain-specific and add separate sensitive/system permiss
   assert.ok(isSensitiveManagementAction('wordpress.ability.read'));
   assert.ok(!isSensitiveManagementAction('role.list'));
   assert.ok(!isSensitiveManagementAction('woocommerce.fulfillment.create'));
-  assert.ok(isSystemManagementAction('multisite.site.delete'));
+  for(const leaf of ['create','delete','list','update']){
+    const action='multisite.site.'+leaf;
+    assert.equal(managementDomainForAction(action),null);
+    assert.throws(()=>validateManagementOperations('users',[op(action)],'preview'),/Unsupported/);
+    assert.throws(()=>validateManagementOperations('users',[op(action)],'apply'),/Unsupported/);
+  }
   assert.ok(isSystemManagementAction('connector.update.apply'));
   const system=managementScopesForOperations('plugins',[op('plugin.install')],'apply');
   assert.ok(system.includes('sites:management-write'));

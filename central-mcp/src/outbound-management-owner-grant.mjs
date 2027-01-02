@@ -1,8 +1,8 @@
 // Private browser-only central site-write approval. A read token authenticates
 // the pinned owner; it never grants writes. The trusted auth Worker must consume
 // an explicit same-origin, one-use consent form before calling confirm.
-import {STAGING,managementExecutionTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
-import {managementWriteGrantedSql} from './management-site-consent.mjs';
+import {STAGING,managementExecutionConfiguredTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
+import {managementOriginProofSql,managementWriteGrantedSql} from './management-site-consent.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {managementExecutionReady} from './outbound-management-execution.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
@@ -15,7 +15,7 @@ const validActions=a=>Array.isArray(a)&&a.length<=600&&new Set(a).size===a.lengt
 const eligible=s=>s.local!==null&&s.local.actions.includes('connector.batch')&&s.local.actions.includes('site.identity.update');
 
 export function managementOwnerGrantReady(env,origin){
-  return managementExecutionReady(env)&&managementExecutionTargetAllowed(env,origin);
+  return managementExecutionReady(env)&&managementExecutionConfiguredTargetAllowed(env,origin);
 }
 export function validManagementOwnerSnapshot(s,origin){
   return s&&typeof s==='object'&&!Array.isArray(s)&&Object.keys(s).length===5&&
@@ -35,7 +35,7 @@ async function current(env,actor,origin){
     FROM outbound_current_bindings b
     JOIN central_site_grants s ON s.site_id=b.site_id AND s.tenant_id=b.tenant_id AND s.subject=b.subject
     LEFT JOIN outbound_management_read_grants g ON g.binding_id=b.id AND g.active=1 AND g.expires_at>? AND g.last_ts>=?
-    WHERE b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=? AND s.read_granted=1 AND s.revoked_at IS NULL`)
+    WHERE b.tenant_id=? AND b.subject=? AND b.site_id=? AND b.origin=? AND s.read_granted=1 AND s.revoked_at IS NULL AND ${managementOriginProofSql(env,origin)}`)
     .bind(t,t-1800,actor.tenantId,actor.subject,sites[0].site_id,origin).first();
   if(!row||![0,1].includes(row.write_granted))throw deny();
   const snapshot={origin,site_id:row.site_id,binding_id:row.binding_id,write_granted:row.write_granted===1,
@@ -64,7 +64,7 @@ export async function confirmManagementOwnerGrant(env,actor,origin,snapshot){
   const row=await env.REGISTRY.prepare(`UPDATE central_site_grants SET write_granted=?${manual?',manual_write_binding_epoch=?':''}
     WHERE site_id=? AND tenant_id=? AND subject=? AND read_granted=1 AND revoked_at IS NULL AND ${grantState}=?
     AND EXISTS(SELECT 1 FROM outbound_current_bindings b WHERE b.id=? AND b.site_id=central_site_grants.site_id
-      AND b.tenant_id=central_site_grants.tenant_id AND b.subject=central_site_grants.subject AND b.origin=?)
+      AND b.tenant_id=central_site_grants.tenant_id AND b.subject=central_site_grants.subject AND b.origin=? AND ${managementOriginProofSql(env,origin)})
     ${target===1?`AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.epoch=?
       AND g.active=1 AND g.expires_at=? AND g.expires_at>? AND g.last_ts>=? AND g.actions=?)`:''}
     RETURNING write_granted`)

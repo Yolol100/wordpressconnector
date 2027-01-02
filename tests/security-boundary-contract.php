@@ -109,9 +109,6 @@ foreach (array(
     "'capability' => 'update_themes'",
     "'capability' => 'delete_themes'",
     "'capability' => 'update_core'",
-    "'capability' => 'manage_sites'",
-    "'capability' => 'create_sites'",
-    "'capability' => 'delete_sites'",
     'wp_get_scheduled_event($hook, $args)',
     'cron.run only accepts an existing scheduled hook with the exact argument set.',
     'cron.schedule only reschedules an existing hook with the exact argument set.',
@@ -121,6 +118,18 @@ foreach (array(
         fwrite(STDERR, "Missing SystemAdapter boundary: {$needle}\n");
         exit(1);
     }
+}
+// The four network-site operations were deliberately retired. The security
+// boundary now requires absence from the actual SystemAdapter registry, not
+// a capability descriptor that would reintroduce an exposed action.
+require_once $root . '/plugin/wordpressconnector/includes/Adapters/SystemAdapter.php';
+$systemRegistry = new Registry();
+(new \Webactueel\WordPressConnector\Adapters\SystemAdapter())->register($systemRegistry);
+foreach (array('multisite.site.list', 'multisite.site.create', 'multisite.site.update', 'multisite.site.delete') as $retired) {
+    if (isset($systemRegistry->catalog()[$retired])) {
+        throw new RuntimeException('Retired network-site action exposed in registry.');
+    }
+    $expectFailure(static fn() => $systemRegistry->descriptor($retired), 'retired network-site action');
 }
 if (substr_count($systemCompact, 'wp_get_scheduled_event($hook,$args)') < 2) {
     fwrite(STDERR, "Cron run and schedule must both bind to an existing exact event.\n");

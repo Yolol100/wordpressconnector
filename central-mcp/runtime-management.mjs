@@ -94,6 +94,7 @@ try{
   const listed=result(await rpc(readToken,'tools/list')).tools;
   assert.deepEqual(listed.map(t=>t.name).sort(),['wordpress_management_apply','wordpress_management_preview','wordpress_site_read_plan','wordpress_sites_list']);
   assert.equal(listed.find(t=>t.name==='wordpress_management_apply').annotations.readOnlyHint,false);
+  assert.equal(listed.find(t=>t.name==='wordpress_management_apply').annotations.destructiveHint,true);
   assert.equal(listed.find(t=>t.name==='wordpress_management_preview').annotations.readOnlyHint,false);
   pass('real SDK discovery and conditional tool registration');
   const args=i=>{const {tenant_id,subject,origin,...a}=i;return a;};

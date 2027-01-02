@@ -437,42 +437,6 @@ final class SystemAdapter {
 			)
 		);
 
-		$registry->register(
-			'multisite.site.list',
-			array( $this, 'siteList' ),
-			$sensitive + array(
-				'capability'  => 'manage_sites',
-				'description' => 'List multisite network sites.',
-			)
-		);
-		$registry->register(
-			'multisite.site.create',
-			array( $this, 'siteCreate' ),
-			$sensitive + array(
-				'mutation'    => true,
-				'capability'  => 'create_sites',
-				'description' => 'Create a multisite site.',
-			)
-		);
-		$registry->register(
-			'multisite.site.update',
-			array( $this, 'siteUpdate' ),
-			$sensitive + array(
-				'mutation'    => true,
-				'capability'  => 'manage_sites',
-				'description' => 'Update multisite site fields.',
-			)
-		);
-		$registry->register(
-			'multisite.site.delete',
-			array( $this, 'siteDelete' ),
-			$sensitive + array(
-				'mutation'      => true,
-				'system_update' => true,
-				'capability'    => 'delete_sites',
-				'description'   => 'Delete a multisite site.',
-			)
-		);
 		// Contract 18-20 and 26 canonical names reuse the existing guarded handlers.
 		$registry->register( 'plugin.inspect', array( $this, 'pluginList' ), $privileged + array( 'capability' => 'activate_plugins', 'description' => 'Inspect installed plugins, versions and update availability.' ) );
 		$registry->register( 'theme.inspect', array( $this, 'themeList' ), $privileged + array( 'capability' => 'switch_themes', 'description' => 'Inspect installed themes and active state.' ) );

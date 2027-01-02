@@ -3,7 +3,7 @@ import {managementEnvironment} from './management-environment.mjs';
 // Shared opt-in management transport on the existing signed site binding,
 // encryption key, rate limiter and native cron. Inventory and bounded writes
 // retain separate permissions, feature flags and durable job contracts.
-import {managementExecutionOriginAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
+import {managementExecutionTargetAllowed,managementExplicitApprovalRequired} from '../staging-config.mjs';
 import {AccessDenied,assertReadPrincipal} from './site-policy.mjs';
 import {loadAuthorizedSitesByOrigin} from './registry.mjs';
 import {outboundReady,loadOutboundKeys,limitedBody} from './outbound-read-http.mjs';
@@ -11,6 +11,7 @@ import {OUTBOUND_AUDIENCE} from './outbound-read-protocol.mjs';
 import {MANAGEMENT_WRITE_ACTION,dispatchManagementWrite,submitManagementWrite} from './outbound-management-write.mjs';
 import {dispatchManagementExecution,submitManagementExecution} from './outbound-management-execution.mjs';
 import {managementDomainForAction} from './management-execution-policy.mjs';
+import {managementOriginProofSql} from './management-site-consent.mjs';
 
 export const MANAGEMENT_READ_SCOPE='sites:management-read';
 export const MANAGEMENT_READ_ACTIONS=Object.freeze(['connector.actions','plugin.list','theme.list','connector.discover','filesystem.inspect','post.list','acf.field_groups','woocommerce.product.list']);
@@ -148,7 +149,8 @@ export async function handleManagementReadHttp(request,env){
   const body=await limitedBody(request,kind==='result'?MAX_RESULT+2048:(['poll','announce','connect'].includes(kind)?32768:2048)),v=JSON.parse(body),t=now(),db=env.REGISTRY;
   const wake=kind==='poll'&&Object.hasOwn(v,'wake_job');
   if(wake&&(!wakeEnabled(env)||v.site!==WAKE_ORIGIN||!hex(v.wake_job)))return empty(403);
-  const keys=['aud','site','grant','nonce','ts','epoch',...(wake?['wake_job']:[]),...(['poll','announce','connect'].includes(kind)?['consent_exp','actions']:kind==='result'?['job','lease','action','data']:[])];
+  const hasWriteFlag=['poll','announce','connect'].includes(kind)&&Object.hasOwn(v,'has_write_actions');
+  const keys=['aud','site','grant','nonce','ts','epoch',...(wake?['wake_job']:[]),...(['poll','announce','connect'].includes(kind)?['consent_exp','actions',...(hasWriteFlag?['has_write_actions']:[])]:kind==='result'?['job','lease','action','data']:[])];
   if(!exact(v,keys)||v.aud!==OUTBOUND_AUDIENCE||v.grant!==binding||!hex(v.epoch,64)||!hex(v.nonce)||
    !Number.isSafeInteger(v.ts)||v.ts<t-30||v.ts>t+5)return empty(403);
   const b=await db.prepare('SELECT public_key FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=?').bind(binding,v.site,managementEnvironment(env).tenant).first();
@@ -168,40 +170,51 @@ export async function handleManagementReadHttp(request,env){
    return empty(out[0]?.results?.[0]?.epoch===v.epoch?204:403);
   }
   if(kind==='poll'||kind==='announce'||kind==='connect'){
-   if(!validActions(v.actions)||!Number.isSafeInteger(v.consent_exp)||v.consent_exp<=at||v.consent_exp>at+TTL+5)return empty(403);
+   if(!validActions(v.actions)||(hasWriteFlag&&typeof v.has_write_actions!=='boolean')||!Number.isSafeInteger(v.consent_exp)||v.consent_exp<=at||v.consent_exp>at+TTL+5)return empty(403);
    const {jobKey,resultKey}=await loadOutboundKeys(env,true);
    const stamp=now(),attempt=id(),lease=id(),deadline=Math.min(stamp+25,v.consent_exp);
    if(deadline<=stamp||v.ts<stamp-30)return empty(403);
-   const productionBinding=env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN===v.site&&
-    env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN===v.site&&
-    managementExecutionOriginAllowed(v.site,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN);
    const connect=kind==='connect';
-   const managed=env.OUTBOUND_MANAGEMENT_PROFILE==='owner-v1';
-   const eligible=managed&&env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN===v.site&&
-    managementExecutionOriginAllowed(v.site,env.OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN)&&
+   // A signed inventory announcement describes the local action grant; it is
+   // never a central write approval. Only the explicitly approved owner-v1
+   // connect form may promote a current grant; the legacy browser confirmation
+   // is independent. A poll can retain or remove a permission, never create it.
+   const localWrite=hasWriteFlag?v.has_write_actions:v.actions.includes('site.identity.update');
+   const manual=managementExplicitApprovalRequired(env,v.site);
+   const explicitConnect=connect&&!manual&&env.OUTBOUND_MANAGEMENT_PROFILE==='owner-v1'&&
+    managementExecutionTargetAllowed(env,v.site)&&
     env.OUTBOUND_MANAGEMENT_WRITE_ENABLED==='1'&&env.OUTBOUND_MANAGEMENT_EXECUTION_ENABLED==='1'&&
-    env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED==='1';
-   const updateGrant=managed ? connect&&eligible : productionBinding&&!connect;
-   const autoWrite=updateGrant&&v.actions.includes('connector.batch')&&v.actions.includes('site.identity.update');
-   if(connect&&!autoWrite)return empty(403);
+    env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED==='1'&&localWrite&&
+    v.actions.includes('connector.batch')&&v.actions.includes('site.identity.update');
+   if(connect&&(!explicitConnect||!await db.prepare(`SELECT b.id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND ${managementOriginProofSql(env,v.site)}`)
+    .bind(binding,v.site,managementEnvironment(env).tenant).first()))return empty(403);
+   const rowScope='site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND read_granted=1 AND revoked_at IS NULL';
+   const bindingScope=[binding,v.site,managementEnvironment(env).tenant,managementEnvironment(env).tenant,binding,v.site,managementEnvironment(env).tenant];
+   // Recheck the independent pin inside the promotion SQL; a concurrent
+   // retirement cannot leave a new epoch inheriting stale central permission.
+   const promotionProof=connect?` AND EXISTS(SELECT 1 FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=? AND ${managementOriginProofSql(env,v.site)})`:'';
    const out=await db.batch([
     db.prepare('UPDATE outbound_management_read_grants SET active=0 WHERE binding_id=? AND active=1 AND expires_at<=?').bind(binding,stamp),
+    // A new epoch (including a renewed binding) never inherits an old write
+    // bit. Guard this reset against replay, competing epochs and retired rows.
+    db.prepare(`UPDATE central_site_grants SET write_granted=0${manual?',manual_write_binding_epoch=NULL':''} WHERE ${rowScope} AND NOT EXISTS(SELECT 1 FROM outbound_management_read_grants WHERE binding_id=? AND (epoch=? OR active=1))`)
+     .bind(...bindingScope,binding,v.epoch),
     db.prepare("INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) SELECT id,?,?,1,?,?,? FROM outbound_current_bindings WHERE id=? AND origin=? AND tenant_id=? AND NOT EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.active=1 AND g.epoch<>?) ON CONFLICT(binding_id,epoch) DO UPDATE SET actions=excluded.actions,last_ts=excluded.last_ts,attempt=excluded.attempt WHERE active=1 AND expires_at=excluded.expires_at AND excluded.last_ts>last_ts RETURNING epoch")
      .bind(v.epoch,v.consent_exp,JSON.stringify(v.actions),v.ts,attempt,binding,v.site,managementEnvironment(env).tenant,binding,v.epoch),
     db.prepare('DELETE FROM outbound_management_read_jobs AS j WHERE binding_id=? AND (expires_at<=? OR (epoch=? AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=? AND NOT EXISTS(SELECT 1 FROM json_each(g.actions) WHERE value=j.action))))')
      .bind(binding,stamp,v.epoch,attempt),
-    db.prepare("UPDATE central_site_grants SET write_granted=? WHERE site_id=(SELECT b.site_id FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND tenant_id=? AND subject=(SELECT b.subject FROM outbound_current_bindings b WHERE b.id=? AND b.origin=? AND b.tenant_id=?) AND read_granted=1 AND revoked_at IS NULL AND ?=1 AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=?) RETURNING write_granted")
-     .bind(autoWrite?1:0,binding,v.site,managementEnvironment(env).tenant,managementEnvironment(env).tenant,binding,v.site,managementEnvironment(env).tenant,updateGrant?1:0,binding,v.epoch,stamp,stamp-FRESH,attempt),
+    db.prepare(`UPDATE central_site_grants SET write_granted=CASE WHEN ?=1 THEN 1 WHEN ?=0 THEN 0 ELSE write_granted END${manual?',manual_write_binding_epoch=CASE WHEN ?=0 THEN NULL ELSE manual_write_binding_epoch END':''} WHERE ${rowScope}${promotionProof} AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=? AND g.epoch=? AND g.active=1 AND g.expires_at>? AND g.last_ts>=? AND g.attempt=?) RETURNING write_granted`)
+     .bind(explicitConnect?1:0,localWrite?1:0,...(manual?[localWrite?1:0]:[]),...bindingScope,...(connect?[binding,v.site,managementEnvironment(env).tenant]:[]),binding,v.epoch,stamp,stamp-FRESH,attempt),
     ...(kind==='poll'?[db.prepare("UPDATE outbound_management_read_jobs AS j SET state='leased',lease=?,lease_until=MIN(expires_at,?) WHERE binding_id=? AND epoch=? AND expires_at>? AND (state='queued' OR (state='leased' AND lease_until<=?)) AND (? IS NULL OR id=?) AND "+currentJob+" AND EXISTS(SELECT 1 FROM outbound_management_read_grants g WHERE g.binding_id=j.binding_id AND g.epoch=j.epoch AND g.attempt=?) RETURNING id,action,lease_until")
      .bind(lease,deadline,binding,v.epoch,stamp,stamp,v.wake_job??null,v.wake_job??null,stamp,stamp-FRESH,attempt)]:[])
    ]);
-   if(out[1]?.results?.[0]?.epoch!==v.epoch)return empty(403);
+   if(out[2]?.results?.[0]?.epoch!==v.epoch)return empty(403);
    if(connect){
-    if(out[3]?.results?.[0]?.write_granted!==1)return empty(403);
+    if(out[4]?.results?.[0]?.write_granted!==1)return empty(403);
     return new Response(null,{status:204,headers:{...headers,'x-wp-grant':binding+'.'+v.epoch}});
    }
    if(kind==='announce')return empty(204);
-   const j=out[4]?.results?.[0];
+   const j=out[5]?.results?.[0];
    let envelope;
    if(j){
     const after=now();

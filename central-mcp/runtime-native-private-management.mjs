@@ -54,7 +54,7 @@ try {
  const send=async wire=>{assert.ok(wire.url.startsWith(OUTBOUND_AUDIENCE+'/wordpress/outbound/'));const req=new Request(wire.url,{method:'POST',headers:wire.headers,body:wire.body});const r=wire.url.includes('/management-read/')?await handleManagementReadHttp(req,env):await handleOutboundReadHttp(req,env);return {status:r.status,headers:Object.fromEntries(r.headers),body:await r.text()};};
  const wireStatuses=[];
  const command=async(call,{tamper=false}={})=>{write(call);while(true){const p=await next();if(p.wire){const wire=p.wire;lastWire=wire;let sent=wire;if(tamper&&wire.url.endsWith('/poll')){const body=JSON.parse(wire.body);body.epoch='0'.repeat(64);sent={...wire,body:JSON.stringify(body)};tamper=false;const result=await send(sent);assert.equal(result.status,403);wireStatuses.push(['tamper-poll',result.status]);write(result);continue;}const result=await send(sent);wireStatuses.push([wire.url.split('/').pop(),result.status]);if(wire.url.endsWith('/result'))replay=wire;write(result);continue;}if(Object.hasOwn(p,'result'))return p.result;throw Error('Unexpected native bridge packet');}};
- const ready=await next();assert.equal(ready.ready,true);assert.equal(ready.catalog,251);assert.match(ready.site_public,/^[A-Za-z0-9_-]{43}$/);
+ const ready=await next();assert.equal(ready.ready,true);assert.equal(ready.catalog,247);assert.match(ready.site_public,/^[A-Za-z0-9_-]{43}$/);
  // The test deployment operator pins only this synthetic origin/site key.
  await db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').bind('a'.repeat(32),STAGING.tenant,origin,ready.site_public).run();
  await assert.rejects(central.prepare('fixture-wrong-token-00000000',origin,ready.site_public));
@@ -80,10 +80,11 @@ try {
  assert.ok(wireStatuses.some(([kind,status])=>kind==='result'&&status===204));
  assert.equal(jobState?.state,'ready');
  const discovered=await managementReadTool(env,actor,origin,'connector.actions',inventory.job_id);
- assert.equal(discovered.executed,true);assert.equal(discovered.result.items.length,251);assert.equal(new Set(discovered.result.items.map(a=>a.name)).size,251);
+ assert.equal(discovered.executed,true);assert.equal(discovered.result.items.length,247);assert.equal(new Set(discovered.result.items.map(a=>a.name)).size,247);
+ for(const leaf of ['create','delete','list','update'])assert.ok(!discovered.result.items.some(a=>a.name==='multisite.site.'+leaf));
  const storedRestore=discovered.result.items.find(a=>a.name==='settings.restore');assert.equal(storedRestore.transport_supported,false);assert.equal(storedRestore.approved,false);
- const groups=new Set(discovered.result.items.map(a=>a.name.split('.')[0]));assert.equal(groups.size,40);
- console.log('PASS actual signed native central catalog discovery 251/40; wrong actor and altered epoch denied');
+ const groups=new Set(discovered.result.items.map(a=>a.name.split('.')[0]));assert.equal(groups.size,39);
+ console.log('PASS actual signed native central catalog discovery 247/39; wrong actor and altered epoch denied');
  const scoped=(domain,ops,mode)=>({...actor,scopes:['sites:read',...managementScopesForOperations(domain,ops,mode)]});
  const queue=(domain,ops,mode,input)=>managementExecutionTool(env,scoped(domain,ops,mode),domain,{site_url:origin,...input},mode);
  const target={action:'plugin.update',type:'plugin',target:'wpconnector-private-chain-fixture/fixture.php'};

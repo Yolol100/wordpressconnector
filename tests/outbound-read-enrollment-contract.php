@@ -183,6 +183,7 @@ namespace {
 	check_enrollment( Admin::available(), 'Owner-only connection panel available' );
 	$screen = admin_page();
 	check_enrollment( 1 === substr_count( $screen, 'Verbind met ChatGPT' ) && false === strpos( $screen, '<textarea' ) && false === get_option( Client::KEY_OPTION, false ), 'Single connection action, view performs no writes' );
+	check_enrollment( false === strpos( $screen, 'connect_management' ) && false === strpos( $screen, 'wpconnector_outbound_management_nonce' ) && false !== strpos( $screen, 'Aanvullend beheer heeft een eigen autorisatie.' ), 'Without the optional management class the connection remains explicitly read-only' );
 	check_enrollment( Client::prepare_keys( $public_key ), 'Prepare and read back independent encrypted local keys' );
 	list( $managed_site, $managed_server ) = Client::configured_keys();
 	check_enrollment( 64 === strlen( $managed_site ) && $managed_server === $server && $managed_site !== $site_secret, 'Site key generated locally and independently' );

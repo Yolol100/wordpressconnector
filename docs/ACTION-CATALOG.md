@@ -110,10 +110,6 @@ This catalog is generated from the connector action registrations. Security labe
 | `meta.delete` | mutation, privileged | Delete generic post, term, user or comment metadata. |
 | `meta.get` | privileged | Read generic post, term, user or comment metadata. |
 | `meta.update` | mutation, privileged | Update generic post, term, user or comment metadata. |
-| `multisite.site.create` | mutation, privileged, sensitive | Create a multisite site. |
-| `multisite.site.delete` | mutation, privileged, sensitive, system_update | Delete a multisite site. |
-| `multisite.site.list` | privileged, sensitive | List multisite network sites. |
-| `multisite.site.update` | mutation, privileged, sensitive | Update multisite site fields. |
 | `network_option.delete` | mutation, privileged | Delete a multisite network option. |
 | `network_option.get` | privileged | Read a multisite network option. |
 | `network_option.update` | mutation, privileged | Update a multisite network option. |
