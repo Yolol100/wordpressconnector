@@ -16,7 +16,9 @@ function toolFailure() {
 
 export function createCentralServer({registry, broker, requestActor, profile}) {
   if (typeof requestActor !== 'function') throw new AccessDenied('Missing actor resolver');
-  const server = new McpServer({name: 'Webactueel Central WordPress', version: '0.1.0'});
+  const server = new McpServer({name: 'Webactueel Central WordPress', version: '0.1.0'}, {
+    instructions: 'A site may grant both reading and changes through a revocable site-specific owner grant. The sites:read scope and the site list alone do not establish whether writing is permitted. Use the available management preview before an authorized change; previews use the signed management queue and do not modify WordPress. The separate control-plane route uses GitHub PR/OIDC. OAuth scopes, the current site grant and WordPress policy are enforced for every operation.',
+  });
 
   server.registerTool('wordpress_sites_list', {
     description: 'Find the exact approved WordPress website by its HTTPS root site_url when the user names a website. Without site_url, list up to 100 approved sites; pass next_cursor as cursor for the next page. Use only one of site_url or cursor. Installation alone grants no access. Returned access: read describes only site-identity read enrollment; it does not indicate whether separate central management or write grants are active. Verify those with the site-specific owner management screen and the appropriate management preview; never infer permission or denial from this listing.',

@@ -550,7 +550,11 @@ final class OutboundReadAdmin {
 		}
 		$intent = ! $connected && null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
 		if ( $intent ) {
-			echo '<p>' . esc_html__( 'Bij verbinden geef je toestemming voor de site-identiteit en alle momenteel beschikbare beheeracties van dit profiel. De toegang is sitegebonden, maximaal 30 dagen geldig en intrekbaar. Je geeft ook centrale schrijftoestemming voor deze site. ChatGPT controleert per actie de vereiste rechten.', 'wordpressconnector' ) . '</p>';
+			if ( in_array( 'connector.batch', $intent['actions'], true ) && in_array( 'site.identity.update', $intent['actions'], true ) ) {
+				echo '<p>' . esc_html__( 'Bij verbinden geef je voor deze website toestemming om te lezen en te wijzigen via de beschikbare beheeracties. De sitegebonden toestemming geldt maximaal 30 dagen en is intrekbaar. Centrale bevestiging en de vereiste rechten worden per actie gecontroleerd.', 'wordpressconnector' ) . '</p>';
+			} else {
+				echo '<p>' . esc_html__( 'Bij verbinden geef je voor deze website toestemming voor de beschikbare beheeracties. De sitegebonden toestemming geldt maximaal 30 dagen en is intrekbaar. Centrale bevestiging en de vereiste rechten worden per actie gecontroleerd.', 'wordpressconnector' ) . '</p>';
+			}
 			echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Bekijk het volledige beheerprofiel', 'wordpressconnector' ) . '</summary><ul class="wpconnector-action-summary">';
 			foreach ( $intent['actions'] as $action ) {
 				echo '<li><code>' . esc_html( $action ) . '</code></li>';

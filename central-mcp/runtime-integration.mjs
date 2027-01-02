@@ -210,6 +210,8 @@ try{
       continue;
     }
     assert.equal(result(init).protocolVersion,protocol);
+    assert.match(result(init).instructions,/site-specific owner grant/);
+    assert.match(result(init).instructions,/signed management queue/);
     const tools=result(await legacyRpc(accessToken,protocol,'tools/list')).tools;
     assert.deepEqual(tools.map(t=>t.name).sort(),expected.sort());
     for(const tool of tools){
