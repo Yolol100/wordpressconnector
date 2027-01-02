@@ -551,8 +551,12 @@ final class OutboundReadAdmin {
 		if ( ! $connected && ( '' !== $grant || '' !== $binding || false !== self::pending() || ( class_exists( OutboundManagementAuthorization::class ) && OutboundManagementAuthorization::has_consent() ) ) ) {
 			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
 		}
-		$intent = ! $connected && null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
-		echo '<p>' . esc_html( OutboundManagementAuthorization::connection_description( self::$registry, $intent ) ) . '</p>';
+		$management_available = class_exists( OutboundManagementAuthorization::class );
+		$intent = $management_available && ! $connected && null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
+		$description = $management_available
+			? OutboundManagementAuthorization::connection_description( self::$registry, $intent )
+			: __( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' );
+		echo '<p>' . esc_html( $description ) . '</p>';
 		if ( $intent ) {
 			echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Bekijk het volledige beheerprofiel', 'wordpressconnector' ) . '</summary><ul class="wpconnector-action-summary">';
 			foreach ( $intent['actions'] as $action ) {
