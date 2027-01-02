@@ -820,9 +820,11 @@ The existing deployed staging resource also serves the individually enrolled
 A candidate replacement must not silently drop that existing site or change
 its independently approved write authorization. The compatibility profile
 accepts only the exact prior value `CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS=https://andrewbaeten.nl`
-with the existing exact Vroom staging primary, no production pin and no
-owner-v1 profile. Both Worker configs retain this existing value only when
-explicitly provided. No other origin, list, wildcard, credential or scope is
+with the existing exact Vroom staging primary and no production pin. An
+explicit `owner-v1` profile may coexist with this one exact shared origin,
+but signed owner connect may promote writes only for the Vroom primary;
+the additional origin remains manual and epoch-bound. Both Worker configs
+retain this existing value only when explicitly provided. No other origin, list, wildcard, credential or scope is
 enabled. The additional site's legacy direct-write route remains denied.
 Generic management writes to that site still require the exact existing
 `manual_write_binding_epoch = binding_id || ':' || epoch` at preview/apply,

@@ -78,8 +78,9 @@ export function outboundFileCanary(env,staging,pilot) {
 export function outboundManagement(env,staging,pilot) {
   const profile=env.CENTRAL_OUTBOUND_MANAGEMENT_PROFILE;
   const additionalOrigins=env.CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS;
-  if(additionalOrigins!==undefined&&(profile!==undefined||!staging||!pilot||additionalOrigins!==EXISTING_SHARED_STAGING_ORIGIN||
-      env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN!=='https://test.vroomrijscholen.nl'||env.CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN!==undefined||env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='true'))
+  if(additionalOrigins!==undefined&&(![undefined,'owner-v1'].includes(profile)||!staging||!pilot||additionalOrigins!==EXISTING_SHARED_STAGING_ORIGIN||
+      env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN!=='https://test.vroomrijscholen.nl'||env.CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN!==undefined||
+      (profile===undefined&&env.CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED!=='true')))
     throw new Error('Only the already approved exact shared staging origin can be retained');
   if(profile!==undefined){
     if(profile!=='owner-v1'||Object.keys(env).some(k=>/^CENTRAL_OUTBOUND_MANAGEMENT_(READ|WRITE|EXECUTION|EXECUTION_WRITE)_ENABLED$/.test(k)))
@@ -91,7 +92,7 @@ export function outboundManagement(env,staging,pilot) {
     const client=ref(env,'CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID',/^https:\/\/chatgpt\.com\/oauth\/client\.json$/);
     if(client===pilot.client||client===env.CENTRAL_STAGING_GITHUB_CLIENT_ID)throw new Error('Invalid management client');
     return {profile,read:true,write:true,executionRead:true,executionWrite:true,executionOrigin:origin,client,
-      ...(pin===undefined?{}:{productionOrigin:pin})};
+      ...(pin===undefined?{}:{productionOrigin:pin}),...(additionalOrigins===undefined?{}:{additionalOrigins})};
   }
   const read=env.CENTRAL_OUTBOUND_MANAGEMENT_READ_ENABLED??'false';
   const write=env.CENTRAL_OUTBOUND_MANAGEMENT_WRITE_ENABLED??'false';

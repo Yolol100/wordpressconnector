@@ -137,10 +137,24 @@ test('general management execution is default-off and pinned to one disposable s
     {CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://other.example.org'},
     {CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://andrewbaeten.nl,https://other.example.org'},
     {CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:'https://andrewbaeten.nl'},
-    {CENTRAL_OUTBOUND_MANAGEMENT_PROFILE:'owner-v1'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_PROFILE:'unknown'},
     {CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'false'}
   ])assert.throws(()=>outboundManagement({...retained,...patch},true,pilot),/already approved exact/);
   assert.throws(()=>outboundManagement(retained,false,pilot),/already approved exact/);
+  // Owner-v1 is an explicit opt-in without mixed legacy switches, and the
+  // single pre-existing shared origin must survive configuration generation.
+  const owner={...env,CENTRAL_OUTBOUND_CHATGPT_CLIENT_ID:chatgpt,
+    CENTRAL_OUTBOUND_MANAGEMENT_PROFILE:'owner-v1',CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl',
+    CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://andrewbaeten.nl'};
+  assert.deepEqual(outboundManagement(owner,true,pilot),{profile:'owner-v1',read:true,write:true,executionRead:true,executionWrite:true,
+    executionOrigin:'https://test.vroomrijscholen.nl',client:chatgpt,additionalOrigins:'https://andrewbaeten.nl'});
+  assert.throws(()=>outboundManagement({...retained,CENTRAL_OUTBOUND_MANAGEMENT_PROFILE:'owner-v1'},true,pilot),/Choose only/);
+  assert.throws(()=>outboundManagement(owner,false,pilot),/already approved exact/);
+  for(const patch of [{CENTRAL_OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS:'https://unapproved.example.org'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://andrewbaeten.nl'},
+    {CENTRAL_OUTBOUND_MANAGEMENT_PRODUCTION_ORIGIN:'https://andrewbaeten.nl'}])
+    assert.throws(()=>outboundManagement({...owner,...patch},true,pilot),/already approved exact/);
+
 });
 
 test('production management requires a separate exact origin pin and preserves default denial',()=>{

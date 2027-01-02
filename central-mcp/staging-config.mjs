@@ -162,7 +162,7 @@ export function managementExecutionTargets(env){
   if(!managementExecutionOriginAllowed(primary,production))return null;
   const extra=env.OUTBOUND_MANAGEMENT_ADDITIONAL_ORIGINS;
   if(extra===undefined)return {primary,additional:[]};
-  if(env.DEPLOYMENT_MODE!=='staging'||env.OUTBOUND_MANAGEMENT_PROFILE!==undefined||
+  if(env.DEPLOYMENT_MODE!=='staging'||![undefined,'owner-v1'].includes(env.OUTBOUND_MANAGEMENT_PROFILE)||
     primary!=='https://test.vroomrijscholen.nl'||production!==undefined||extra!==EXISTING_SHARED_STAGING_ORIGIN)return null;
   return {primary,additional:[extra]};
 }
@@ -181,6 +181,15 @@ export function managementExecutionTargetAllowed(env,origin){
     return canonicalSiteOrigin(origin)===origin &&
       ![STAGING.issuer,PRODUCTION.issuer,new URL(STAGING.resource).origin,new URL(PRODUCTION.resource).origin].includes(origin);
   } catch {return false;}
+}
+// Shared staging may activate owner-v1 on the explicitly configured primary
+// only. The existing secondary keeps its independent, epoch-bound confirmation.
+// Other canonical origins do not acquire a signed-connect promotion in this
+// shared profile. Standalone owner-v1 retains its independent pin checks.
+export function managementOwnerConnectTargetAllowed(env,origin){
+  const targets=managementExecutionTargets(env);
+  return env.OUTBOUND_MANAGEMENT_PROFILE==='owner-v1'&&targets!==null&&
+    (!targets.additional.length||origin===targets.primary)&&managementExecutionTargetAllowed(env,origin);
 }
 export function managementExplicitApprovalRequired(env,origin){
   return managementExecutionTargets(env)?.additional.includes(origin)===true;
