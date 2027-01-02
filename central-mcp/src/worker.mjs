@@ -298,7 +298,7 @@ function createServer() {
       });
       server.registerTool('wordpress_draft_title_apply', {
         description: 'Apply one independently approved unpublished WordPress post title change. Use the same request ID as the preview. Never publishes. Never retry an unverified result automatically.',
-        annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false},
+        annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
         _meta: scopedSchemes([DRAFT_TITLE_SCOPE]),
         inputSchema: { site_id: z.string().min(3).max(80), post_id: z.number().int().positive(),
           request_id: z.string().min(12).max(80), title: z.string().min(1).max(160) },
@@ -337,7 +337,7 @@ function createServer() {
       });
       server.registerTool('wordpress_management_apply', {
         description: 'Apply exactly one separately owner-approved staging change using the identical preview request ID, capability, target and value. Verify via independent readback. Never publishes, runs code, changes payments or retries an uncertain outcome. Restoration requires a fresh preview and owner approval.',
-        annotations: {readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
+        annotations: {readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
         _meta: scopedSchemes(Object.values(CAPABILITIES).map(cap=>cap.scope)),
         inputSchema,
       },async (input,context)=>{
