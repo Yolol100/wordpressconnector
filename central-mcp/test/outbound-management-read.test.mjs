@@ -70,6 +70,11 @@ test('existing signed connection: separate inventory grant, native action select
  const initial=await poll();
  assert.equal((await send({...initial,sig:'x'.repeat(86)})).status,403);
  assert.equal((await send(initial)).status,204);
+ assert.equal((await send(await signed('announce',{epoch,consent_exp:exp,actions:['connector.actions','post.update'],has_write_actions:true}))).status,204);
+ assert.equal(get('SELECT write_granted AS n FROM central_site_grants WHERE site_id=?',siteId).n,1);
+ assert.equal((await send(await signed('announce',{epoch,consent_exp:exp,actions:['connector.actions'],has_write_actions:false}))).status,204);
+ assert.equal(get('SELECT write_granted AS n FROM central_site_grants WHERE site_id=?',siteId).n,0);
+ assert.equal((await send(await signed('announce',{epoch,consent_exp:exp,actions:['connector.actions'],has_write_actions:'true'}))).status,403);
  await assert.rejects(managementReadTool(env,baseActor,origin,'connector.actions'));
  assert.match((await managementReadScopeChallenge(env,baseActor,origin,'connector.actions'))._meta['mcp/www_authenticate'][0],/sites:management-read/);
  await assert.rejects(managementReadTool(env,{...actor,subject:'987654321'},origin,'connector.actions'));
@@ -151,8 +156,7 @@ test('existing signed connection: separate inventory grant, native action select
  env.OUTBOUND_MANAGEMENT_WRITE_ENABLED='1';
  assert.equal(managementWriteReady(env),true);
  assert.equal((await send(await poll(epoch2,writeActions))).status,204);
- await assert.rejects(write(update)); // Local consent is not central write permission.
- run('UPDATE central_site_grants SET write_granted=1 WHERE site_id=?',siteId);
+ assert.equal(get('SELECT write_granted AS n FROM central_site_grants WHERE site_id=?',siteId).n,1); // Signed local mutation grant is synchronized.
  await assert.rejects(managementWriteTool(env,actor,update)); // Read scope is not write scope.
  assert.match((await managementWriteScopeChallenge(env,actor,origin))._meta['mcp/www_authenticate'][0],/sites:management-write/);
  await assert.rejects(write({...update,fields:{siteurl:'https://different.example.org'}}));
@@ -341,15 +345,13 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  assert.equal(row(sp.job_id).result_ciphertext,null);
  const applyInput={request_id:'fixture-preview-001',preview_id:preview.job_id,confirm:true};
  if(legacy){
-  // The existing additional site's raw write bit must never suffice.
+  // The additional site's raw write bit must never suffice without the exact signed epoch.
+  run('UPDATE central_site_grants SET manual_write_binding_epoch=NULL WHERE site_id=?',siteId);
   await assert.rejects(call('content',ops,'apply',applyInput));
   run('UPDATE central_site_grants SET manual_write_binding_epoch=? WHERE site_id=?',binding+':'+epoch2,siteId);
   await assert.rejects(call('content',ops,'apply',applyInput));
-  // Only explicit, exact binding/epoch consent from the existing owner flow restores eligibility.
-  const current=await previewManagementOwnerGrant(env,baseActor,origin);
-  assert.equal(current.write_granted,false);
-  const granted=await confirmManagementOwnerGrant(env,baseActor,origin,current);
-  assert.equal(granted.write_granted,true);
+  // A fresh signed local grant synchronizes the matching binding and epoch.
+  assert.equal((await sendPromise(signed('announce',{epoch,consent_exp:exp,actions}))).status,204);
   assert.equal(get('SELECT manual_write_binding_epoch AS pin FROM central_site_grants WHERE site_id=?',siteId).pin,binding+':'+epoch);
  }
  if(production){
@@ -378,9 +380,9 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
  env.OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED='1';
  if(legacy){
   run('UPDATE central_site_grants SET manual_write_binding_epoch=NULL WHERE site_id=?',siteId);
-  assert.equal((await pollNow()).status,204);
+  assert.equal((await sendPromise(signed('announce',{epoch,consent_exp:exp,actions}))).status,204);
   assert.equal(row(apply.job_id).state,'queued');
-  run('UPDATE central_site_grants SET manual_write_binding_epoch=? WHERE site_id=?',binding+':'+epoch,siteId);
+  assert.equal(get('SELECT manual_write_binding_epoch AS pin FROM central_site_grants WHERE site_id=?',siteId).pin,binding+':'+epoch);
  }
  const previewExpiry=row(preview.job_id).expires_at;
  clock+=900; // WordPress's actual scheduled poll interval.
@@ -565,7 +567,7 @@ for(const profile of ['staging','production opt-in','existing secondary'])test('
   assert.equal(actual.status,200);
   assert.equal((await actual.json()).job,p.job_id);
   assert.deepEqual(get('SELECT write_granted,manual_write_binding_epoch FROM central_site_grants WHERE site_id=?',siteId),before);
-  assert.equal(get('SELECT write_granted FROM central_site_grants WHERE site_id=?',pSite).write_granted,0);
+  assert.equal(get('SELECT write_granted FROM central_site_grants WHERE site_id=?',pSite).write_granted,1);
   await assert.rejects(managementWriteTool(env,{...baseActor,scopes:['sites:read',MANAGEMENT_WRITE_SCOPE]},{site_url:origin,request_id:'legacy-direct-denied-001'}));
  }
 });

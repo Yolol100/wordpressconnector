@@ -43,6 +43,16 @@ final class OutboundManagementRead {
 		return OutboundManagementAuthorization::approved_actions( $registry );
 	}
 
+	/** Whether the approved installed action descriptors contain a real mutation. */
+	private static function has_write_actions( Registry $registry, array $grants ): bool {
+		foreach ( array_keys( $grants ) as $name ) {
+			if ( 'connector.batch' !== $name && true === ( $registry->descriptor( $name )['mutation'] ?? false ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Send only signed, bounded messages to the fixed existing service.
 	 *
@@ -118,10 +128,11 @@ final class OutboundManagementRead {
 					'grant' => $binding,
 				),
 				array(
-					'nonce'       => bin2hex( random_bytes( 16 ) ),
-					'epoch'       => $first['epoch'],
-					'consent_exp' => $first['expires_at'],
-					'actions'     => array_keys( $grants ),
+					'nonce'             => bin2hex( random_bytes( 16 ) ),
+					'epoch'             => $first['epoch'],
+					'consent_exp'       => $first['expires_at'],
+					'actions'           => array_keys( $grants ),
+					'has_write_actions' => self::has_write_actions( $registry, $grants ),
 				),
 				$site_key
 			);
@@ -688,10 +699,11 @@ final class OutboundManagementRead {
 				'poll',
 				$scope,
 				array(
-					'nonce'       => $nonce,
-					'epoch'       => $first['epoch'],
-					'consent_exp' => $first['expires_at'],
-					'actions'     => array_keys( $grants ),
+					'nonce'             => $nonce,
+					'epoch'             => $first['epoch'],
+					'consent_exp'       => $first['expires_at'],
+					'actions'           => array_keys( $grants ),
+					'has_write_actions' => self::has_write_actions( $registry, $grants ),
 				) + ( null === $wake_job ? array() : array( 'wake_job' => $wake_job ) ),
 				$site_key
 			);

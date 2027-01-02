@@ -395,7 +395,8 @@ try {
   };
   const profile=['connector.batch','site.identity.update','acf.field_groups'],announcedAt=Math.floor(Date.now()/1000);
   await localPoll(profile,'announce',announcedAt);
-  assert.equal(await centralWrite(secondSite),0);
+  assert.equal(await centralWrite(secondSite),1); // A signed current local write grant synchronizes automatically.
+  await bd.prepare('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?').bind(secondSite).run(); // Exercise the existing central approval screen in isolation.
   const stagingApproval=await managementLogin();
   assert.match(stagingApproval.content,/Centrale staging-schrijfrechten/);
   assert.equal(stagingApproval.referrerPolicy,'strict-origin');
@@ -414,7 +415,7 @@ try {
   assert.deepEqual(await bd.prepare('SELECT state,lease,lease_until FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).first(),{state:'queued',lease:null,lease_until:null});
   assert.equal(await centralWrite(secondSite),1);
   await localPoll(['connector.batch','acf.field_groups'],'announce',announcedAt+2);
-  assert.equal(await centralWrite(secondSite),1); // Central grant persists; the current local action allowlist still gates every write.
+  assert.equal(await centralWrite(secondSite),0); // No known write action remains in this legacy signed payload.
   await localPoll(profile,'announce',announcedAt+3);
   assert.equal(await centralWrite(secondSite),1);
   await localPoll(profile,'announce',announcedAt+3,403);
@@ -428,6 +429,8 @@ try {
   // revive the revoked epoch or bypass the local owner signature.
   epoch='f'.repeat(64);
   await localPoll(profile,'announce',announcedAt+4);
+  assert.equal(await centralWrite(secondSite),1);
+  await bd.prepare('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?').bind(secondSite).run(); // Exercise the existing approval screen separately.
   const metadataApproval=await managementLogin();
   const metadataConfirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
     headers:{cookie:metadataApproval.cookie,'sec-fetch-site':'same-origin','sec-fetch-mode':'navigate','content-type':'application/x-www-form-urlencoded'},
