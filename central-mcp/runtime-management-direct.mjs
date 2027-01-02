@@ -8,6 +8,7 @@ import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
 import {createHash,randomBytes} from 'node:crypto';
 import {STAGING} from './staging-config.mjs';
 import {CAPABILITIES,DIRECT_MANAGEMENT_SCOPES,operation} from './src/management-policy.mjs';
+import {MANAGEMENT_EXECUTION_DOMAINS,MANAGEMENT_EXECUTION_ALL_SCOPES,MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE} from './src/management-execution-policy.mjs';
 const SCOPES=Object.values(DIRECT_MANAGEMENT_SCOPES),SCOPE=SCOPES.join(' ');
 // Only synthetic keys and sites. This combines the live reader contract with the
 // disabled-by-default management candidate, not an approved deployment profile.
@@ -15,6 +16,10 @@ const signer=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
 const {kty,crv,x,d}=await crypto.subtle.exportKey('jwk',signer.privateKey);
 const resultKey=randomBytes(32).toString('base64url');
 const readTools=['wordpress_site_configuration','wordpress_site_identity_read_queued','wordpress_site_read_plan','wordpress_sites_list'];
+const outboundManagementFlags={OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_WRITE_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl'};
+const domainTools=MANAGEMENT_EXECUTION_DOMAINS.flatMap(d=>['wordpress_management_'+d.key+'_preview','wordpress_management_'+d.key+'_apply']);
+const rollbackTools=['settings','seo','settings_fields','woocommerce_coupon','theme_mod_remove','file_create','file_write','file_delete','role_create','role_update','role_delete','cron_schedule','cron_delete'].map(s=>'wordpress_management_'+s+'_rollback');
+const outboundTools=[...domainTools,...rollbackTools,'wordpress_management_read_queued','wordpress_management_write_queued','wordpress_management_core_preview','wordpress_management_core_apply','wordpress_management_recovery_preview','wordpress_management_recovery_apply'];
 
 const AUTH=STAGING.issuer,MCP=STAGING.resource,TENANT=STAGING.tenant,SUB='123456789';
 const callback='https://client.example/callback',FAKE='fixture-secret-not-real-0123456789',UPSTREAM='fixture-upstream-token-not-real-0123456789';
@@ -67,13 +72,13 @@ const makeOptions=async(client)=>{
   {...common,name:'driver',script:`export default {async fetch(req,env){const u=${JSON.stringify(MCP)};const h=new Headers(req.headers);h.set('host',new URL(u).host);return env.RESOURCE.fetch(new Request(u,{method:req.method,headers:h,body:req.body}));}}`,
     routes:['fixture-driver.example/*'],serviceBindings:{RESOURCE:'resource'},outboundService:deny},
   {...common,name:'resource',scriptPath:'.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(MCP).hostname+'/*'],
-    bindings:{AUTH_SERVER_URL:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:TENANT,OUTBOUND_FIRST_OWNER:SUB,OUTBOUND_FIRST_BROWSER_CLIENT_ID:'FixtureOutboundClient01',...(direct?{SITE_DIRECT_MANAGEMENT_ENABLED:'1'}:{})},
+    bindings:{AUTH_SERVER_URL:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:x,OUTBOUND_FIRST_SETUP_ENABLED:'1',OUTBOUND_FIRST_TENANT:TENANT,OUTBOUND_FIRST_OWNER:SUB,OUTBOUND_FIRST_BROWSER_CLIENT_ID:'FixtureOutboundClient01',...(direct?{SITE_DIRECT_MANAGEMENT_ENABLED:'1',...outboundManagementFlags}:{})},
     ratelimits:{OUTBOUND_READ_LIMIT:{namespace_id:'1001',simple:{limit:20,period:60}}},
     secretsStoreSecrets:{OUTBOUND_READ_JOB_SIGNER:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-signer'},OUTBOUND_READ_RESULT_KEY:{store_id:'fixture-outbound-store',secret_name:'fixture-outbound-result'}},
     serviceBindings:{AUTH_SERVER:'auth',...(direct?{SITE_DIRECT_MANAGEMENT_BROKER:'broker'}:{})},d1Databases:{REGISTRY:'fixture-db'},outboundService:deny},
   {...common,name:'auth',scriptPath:'auth/.cloudflare/output/v1/workers/default/bundle/worker.js',routes:[new URL(AUTH).hostname+'/*'],
     bindings:{ISSUER:AUTH,MCP_SERVER_URL:MCP,DEPLOYMENT_MODE:'staging',TENANT_ID:TENANT,GITHUB_ALLOWED_USER_ID:SUB,GITHUB_CLIENT_ID:'FixtureOAuthClient01',
-      ...(direct?{SITE_DIRECT_MANAGEMENT_ENABLED:'1',SITE_DIRECT_MANAGEMENT_CLIENT_ID:client}:{})},
+      ...(direct?{SITE_DIRECT_MANAGEMENT_ENABLED:'1',SITE_DIRECT_MANAGEMENT_CLIENT_ID:client,...outboundManagementFlags,OUTBOUND_MANAGEMENT_READ_CLIENT_ID:client,OUTBOUND_MANAGEMENT_WRITE_CLIENT_ID:client,OUTBOUND_MANAGEMENT_EXECUTION_CLIENT_ID:client}:{})},
     kvNamespaces:{OAUTH_KV:'fixture-kv'},secretsStoreSecrets:{GITHUB_CLIENT_SECRET:{store_id:'fixture-store',secret_name:'fixture-oauth'}},
     outboundService:async req=>{
      ++upstreamCalls;
@@ -147,7 +152,8 @@ const hash=x=>createHash('sha256').update(x).digest('hex');
 try{
  await setup();
  const app=await register('Fixture existing app'),other=await register('Fixture other app');
- let r=await local(AUTH+'/.well-known/oauth-authorization-server');const metadata=await r.json();assert.ok(SCOPES.every(s=>!metadata.scopes_supported.includes(s)));
+ let r=await local(AUTH+'/.well-known/oauth-authorization-server');const metadata=await r.json();assert.ok([...SCOPES,...MANAGEMENT_EXECUTION_ALL_SCOPES].every(s=>!metadata.scopes_supported.includes(s)));
+ r=await local(MCP);assert.equal(r.status,401);assert.ok(!r.headers.get('www-authenticate').includes('sites:management'));
  const kv=await mf.getKVNamespace('OAUTH_KV','auth'),registrations=[];
  for(const client of [app,other]){const k='client:'+client,v=await kv.get(k);assert.ok(v);registrations.push([k,v]);}
  const old=await token(app,'sites:read offline_access');
@@ -191,10 +197,22 @@ try{
    ]);
   }
  }
- r=await local(AUTH+'/.well-known/oauth-authorization-server');const enabled=await r.json();assert.ok(SCOPES.every(s=>enabled.scopes_supported.includes(s)));
+ r=await local(AUTH+'/.well-known/oauth-authorization-server');const enabled=await r.json();assert.ok([...SCOPES,...MANAGEMENT_EXECUTION_ALL_SCOPES].every(s=>enabled.scopes_supported.includes(s)));
+ r=await local(new URL(MCP).origin+'/.well-known/oauth-protected-resource/mcp');assert.equal(r.status,200);
+ const resourceMetadata=await r.json();assert.ok(MANAGEMENT_EXECUTION_ALL_SCOPES.every(s=>resourceMetadata.scopes_supported.includes(s)));
+ r=await local(MCP,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});assert.equal(r.status,401);
+ const advertised=r.headers.get('www-authenticate').match(/scope="([^"]+)"/)[1].split(' ');
+ assert.deepEqual(new Set(advertised),new Set(['sites:read',...MANAGEMENT_EXECUTION_ALL_SCOPES.filter(s=>![MANAGEMENT_EXECUTION_SENSITIVE_SCOPE,MANAGEMENT_EXECUTION_SYSTEM_SCOPE].includes(s))]));
+ assert.notEqual((await browser(authURL(other,'sites:read sites:management-execution sites:management-read',nonce(),nonce()))).status,200);
+ pass('real management authorization and resource discovery align; initial challenge offers ordinary scopes, elevated scopes require step-up');
  const before=upstreamCalls;assert.notEqual((await browser(authURL(other,'sites:read '+SCOPE,nonce(),nonce()))).status,200);assert.equal(upstreamCalls,before);
  pass('direct scopes denied to another registered client');
+ const managementConsent='sites:read sites:management-execution sites:management-read sites:management:settings:read';
+ const managementToken=await token(app,managementConsent);
+ assert.deepEqual(new Set(managementToken.scope.split(' ')),new Set(managementConsent.split(' ')));
  const read=await token(app,'sites:read offline_access');
+ assert.deepEqual(new Set(read.scope.split(' ')),new Set(['sites:read','offline_access']));
+ pass('pinned client obtains explicitly requested management scopes; fresh read-only token is not elevated');
  assert.equal((await action(read.access_token,'alpha-site','file_text','read-only-req01','Blocked')).isError,true);
  assert.equal((await db.prepare('SELECT count(*) n FROM fixture_native_recovery').first()).n,0);
  // The same OAuth client and resource still execute the proven outbound read
@@ -231,7 +249,15 @@ try{
  pass('actual OAuth read-only and another capability scope do not reach native I/O');
  const direct=await token(app,'sites:read '+SCOPE+' offline_access');assert.ok(SCOPES.every(s=>direct.scope.split(' ').includes(s)));
  const tools=(await rpc(direct.access_token,'tools/list')).tools;
- assert.deepEqual(tools.map(t=>t.name).sort(),['wordpress_management_direct',...readTools].sort());
+ assert.deepEqual(tools.map(t=>t.name).sort(),['wordpress_management_direct',...readTools,...outboundTools].sort());
+ assert.equal(new Set(tools.map(t=>t.name)).size,tools.length);
+ for(const d of MANAGEMENT_EXECUTION_DOMAINS){
+  const preview=tools.find(t=>t.name==='wordpress_management_'+d.key+'_preview'),apply=tools.find(t=>t.name==='wordpress_management_'+d.key+'_apply');
+  assert.deepEqual(preview._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read','sites:management-execution','sites:management-read',d.readScope]}]);
+  assert.deepEqual(apply._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read','sites:management-execution','sites:management-write',d.writeScope]}]);
+  assert.equal(preview.annotations.destructiveHint,false);assert.equal(apply.annotations.destructiveHint,true);
+ }
+ pass('complete enabled SDK catalog: '+tools.length+' unique MCP tools; exact domain scopes and destructive annotations');
  assert.deepEqual(tools.find(t=>t.name==='wordpress_management_direct')._meta?.securitySchemes,SCOPES.map(scope=>({type:'oauth2',scopes:['sites:read',scope]})));
  assert.deepEqual(tools.find(t=>t.name==='wordpress_site_identity_read_queued')._meta?.securitySchemes,[{type:'oauth2',scopes:['sites:read']}]);
  assert.equal(tools.find(t=>t.name==='wordpress_management_direct').annotations.readOnlyHint,false);

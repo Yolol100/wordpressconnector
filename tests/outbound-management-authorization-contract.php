@@ -52,6 +52,7 @@ namespace {
 	require $root . 'Runtime/class-request.php';
 	require $root . 'Security/class-outboundmanagementwrite.php';
 	require $root . 'Security/class-outboundmanagementread.php';
+	function __( $text, $domain = '' ) { return $text; }
 	function wp_json_encode( $value, $flags = 0 ) { return json_encode( $value, $flags ); }
 	function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 	function wp_cache_delete( $key, $group ) { return true; }
@@ -504,11 +505,29 @@ namespace {
 	$intent = Grant::connection_selection( $extended_registry );
 	check_grant( 'management_unavailable' === $finish->invoke( null, str_repeat( '0', 64 ) ) && ! Grant::has_consent(), 'Changed or invalid profile snapshot cannot authorize' );
 	$before = $GLOBALS['fixture_calls'];
+	check_grant( ! Grant::has_write_actions( $extended_registry, $intent['actions'] ), 'Inventory profile has no mutation' );
+	check_grant( false !== strpos( Grant::connection_description( $extended_registry, $intent ), 'geen schrijfmachtiging' ), 'Inventory owner disclosure is explicitly read-only' );
+	check_grant( 'management_read_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit inventory connection announces only, never requests a write receipt' );
+	$notice = end( $GLOBALS['fixture_messages'] );
+	check_grant( 'announce' === $notice['kind'] && false === $notice['has_write_actions'] && $intent['actions'] === $notice['actions'], 'Signed inventory announcement has exact read-only profile' );
+	check_grant( Grant::revoke(), 'Retire inventory fixture before independently approving write' );
+	$write_registry = new Registry();
+	$never = static function () { throw new RuntimeException( 'Connection must not invoke native actions' ); };
+	$write_registry->register( 'connector.batch', $never, array( 'mutation' => true ) );
+	$write_registry->register( 'site.identity.update', $never, array( 'mutation' => true ) );
+	$write_registry->register( 'post.list', $never );
+	putenv( 'WPCONNECTOR_ALLOW_WRITES=true' );
+	$property->setValue( null, $write_registry );
+	$intent = Grant::connection_selection( $write_registry );
+	check_grant( Grant::has_write_actions( $write_registry, $intent['actions'] ), 'Write-capable owner profile has a real mutation' );
+	check_grant( false !== strpos( Grant::connection_description( $write_registry, $intent ), 'lezen en te wijzigen' ), 'Write-capable owner disclosure describes local mutation consent' );
 	$GLOBALS['fixture_grant_receipt'] = 'wrong-binding';
 	check_grant( 'management_pending' === $finish->invoke( null, $intent['fingerprint'] ), 'A wrong receipt cannot confirm central access' );
 	unset( $GLOBALS['fixture_grant_receipt'] );
-	check_grant( 'management_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit first connection saves and announces the exact profile' );
-	check_grant( $before === $GLOBALS['fixture_calls'] && array_keys( Grant::approved_actions( $extended_registry ) ) === $intent['actions'], 'Combined connection does not run native actions or add unapproved rights' );
+	check_grant( 'management_synced' === $finish->invoke( null, $intent['fingerprint'] ), 'Explicit write connection requires the correct binding and epoch receipt' );
+	$notice = end( $GLOBALS['fixture_messages'] );
+	check_grant( 'connect' === $notice['kind'] && true === $notice['has_write_actions'] && $intent['actions'] === $notice['actions'], 'Signed write connection binds the exact profile' );
+	check_grant( $before === $GLOBALS['fixture_calls'] && array_keys( Grant::approved_actions( $write_registry ) ) === $intent['actions'], 'Combined connection does not run native actions or add unapproved rights' );
 	check_grant( Grant::revoke(), 'Retire isolated fixture grant' );
 	echo "PASS: extended signed read-only inventory for builders, filesystem, posts, ACF and WooCommerce; exact fixed queries, restricted output, protected objects excluded\n";
 	echo "PASS: one-form explicit management selection, unchanged no-op, old epoch retirement, failed retirement denial\n";

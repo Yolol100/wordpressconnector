@@ -9,6 +9,7 @@ const mount = { id: 'wpconnector-admin-root' };
 let rendered = null;
 let renderTarget = null;
 const element = {
+  Fragment: 'fragment',
   createElement(type, props, ...children) { return { type, props: props || {}, children }; },
   useState(initial) { return [initial, () => {}]; },
   createRoot(node) { renderTarget = node; return { render(tree) { rendered = resolve(tree); } }; }
@@ -21,11 +22,11 @@ function resolve(node) {
   return node;
 }
 const DataViews = function DataViews() { return { type: 'dataviews' }; };
-const Button = function Button() {};
-const Card = function Card() {};
-const CardBody = function CardBody() {};
-const Heading = function Heading() {};
-const Icon = function Icon() {};
+const Button = 'button';
+const Card = 'section';
+const CardBody = 'div';
+const Heading = 'h2';
+const Icon = 'span';
 const config = {
   connected: true, outbound: true, nativeProfile: false, nativeEnabled: false, paired: false,
   adminPostUrl: '/wp-admin/admin-post.php', outboundNonce: 'nonce', ownerNonce: 'owner', ownerIntent: true,
@@ -49,4 +50,33 @@ assert.ok(source.includes('wpconnector_native_oauth_mode'));
 assert.ok(source.includes('wpconnector_site_pairing'));
 assert.ok(!source.includes('ReactDOM'));
 assert.ok(!source.includes('createElement(\'table\''));
+// Both disconnected profiles expose the server-localized exact owner intent;
+// no management nonce or disclosure is synthesized on the read-only path.
+config.connected=false;
+config.ownerDescription='Local read and change consent';
+config.ownerActions=['connector.batch','site.identity.update'];
+config.ownerDetailsLabel='Profile details';
+vm.runInNewContext(source,{window,document});
+let renderedText=JSON.stringify(rendered);
+assert.ok(renderedText.includes(config.ownerDescription));
+assert.ok(renderedText.includes('site.identity.update'));
+assert.ok(renderedText.includes('connect_management'));
+assert.ok(renderedText.includes('wpconnector_outbound_management_nonce'));
+config.ownerDescription='Local inventory consent only';config.ownerActions=['connector.actions'];
+vm.runInNewContext(source,{window,document});
+renderedText=JSON.stringify(rendered);
+assert.ok(renderedText.includes(config.ownerDescription));
+assert.ok(renderedText.includes('connector.actions'));
+assert.ok(renderedText.includes('connect_management'));
+assert.ok(renderedText.includes('wpconnector_outbound_management_nonce'));
+assert.ok(!renderedText.includes('site.identity.update'));
+assert.ok(!renderedText.includes('Local read and change consent'));
+config.ownerDescription='Site identity only';config.ownerActions=[];config.ownerIntent=false;
+vm.runInNewContext(source,{window,document});
+renderedText=JSON.stringify(rendered);
+assert.ok(renderedText.includes(config.ownerDescription));
+assert.ok(!renderedText.includes('connect_management'));
+assert.ok(!renderedText.includes('wpconnector_outbound_management_nonce'));
+assert.ok(!renderedText.includes('site.identity.update'));
+
 console.log('WordPress React admin app PASS: single mount, WordPress runtime, DataViews, icons and guarded connection actions.');

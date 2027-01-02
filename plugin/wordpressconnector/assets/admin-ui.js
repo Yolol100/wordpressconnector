@@ -90,7 +90,13 @@
 				h('div', { className: 'wpconnector-connection-content' },
 					h('div', { className: 'wpconnector-connection-copy' },
 						h(Heading, { level: 2 }, config.connected ? config.labels.connected : config.labels.disconnected),
-						h('p', null, config.outbound ? 'De verbinding kan hier direct worden ingetrokken.' : 'Beheer de toegang voor deze WordPress-website.')),
+						h('p', null, config.outbound ? (config.connected ? 'De verbinding kan hier direct worden ingetrokken.' : config.ownerDescription) : 'Beheer de toegang voor deze WordPress-website.'),
+						config.outbound && !config.connected && config.ownerIntent && Array.isArray(config.ownerActions) && config.ownerActions.length
+							? h('details', { className: 'wpconnector-profile-details' },
+								h('summary', null, config.ownerDetailsLabel),
+								h('ul', { className: 'wpconnector-action-summary' }, config.ownerActions.map(function (action) {
+									return h('li', { key: action }, h('code', null, action));
+								}))) : null),
 					h('div', { className: 'wpconnector-connection-action' },
 						statusIcon && Icon ? h(Icon, { icon: statusIcon, size: 32 }) : null,
 						h(ConnectionActions))))),

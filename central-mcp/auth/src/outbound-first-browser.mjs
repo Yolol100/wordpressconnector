@@ -1,6 +1,6 @@
 // One-click browser handoff. All registration challenges/proofs stay on the
 // two servers; only a short-lived PKCE authorization code crosses the browser.
-import { STAGING,managementExecutionTargets,managementExecutionTargetAllowed } from '../../staging-config.mjs';
+import { STAGING,managementExecutionTargets,managementExecutionConfiguredTargetAllowed } from '../../staging-config.mjs';
 import { createEnrollmentSessionStore } from './enrollment-session.mjs';
 import { challenge, randomHex, exact, HEX, digestHex } from '../../src/wordpress-oauth-contract.mjs';
 import {outboundOrigin,outboundPublicKey} from '../../src/outbound-sites.mjs';
@@ -77,7 +77,7 @@ function managementBrowserReady(env){
 }
 function checkedManagementStart(temp,env){
   if(!managementBrowserReady(env)||!exact(temp,['purpose','origin','verifier'])||temp.purpose!=='management'||
-    !managementExecutionTargetAllowed(env,temp.origin)||!HEX.test(temp.verifier))no();
+    !managementExecutionConfiguredTargetAllowed(env,temp.origin)||!HEX.test(temp.verifier))no();
   return temp;
 }
 function checkedOwnerSnapshot(s,origin){
@@ -130,7 +130,7 @@ export function createOutboundFirstBrowser({env,exchangeCentral,validateCentral,
   async function managementHome(r,u){
     if(!managementBrowserReady(env)||r.method!=='GET')no();
     if(u.search&&u.search!=='?utm_source=chatgpt.com'&&
-       ([...u.searchParams.keys()].join(',')!=='site'||!managementExecutionTargetAllowed(env,u.searchParams.get('site'))))no();
+       ([...u.searchParams.keys()].join(',')!=='site'||!managementExecutionConfiguredTargetAllowed(env,u.searchParams.get('site'))))no();
     await limit();
     const state=randomHex(),sid=randomHex(),verifier=randomHex(),origin=u.searchParams.get('site')??env.OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN;
     await (await store()).put(state,sid,'central',now()+300000,{purpose:'management',origin,verifier});
@@ -180,7 +180,7 @@ async function managementConfirm(r){
     await limit();
     const saved=await (await store()).take(form.handle,cookieValue(r),'central');
     if(!exact(saved,['purpose','origin','credential','snapshot'])||saved.purpose!=='management-confirm'||
-      !managementExecutionTargetAllowed(env,saved.origin)||!token(saved.credential))no();
+      !managementExecutionConfiguredTargetAllowed(env,saved.origin)||!token(saved.credential))no();
     const snapshot=checkedOwnerSnapshot(saved.snapshot,saved.origin);
     identity(await validateCentral(saved.credential));
     let message='Geen toestemming gewijzigd.';

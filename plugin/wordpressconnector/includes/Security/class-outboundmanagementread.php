@@ -44,22 +44,6 @@ final class OutboundManagementRead {
 	}
 
 	/**
-	 * Whether the approved installed action descriptors contain a real mutation.
-	 *
-	 * @param Registry $registry Installed registry.
-	 * @param array    $grants Approved action descriptors.
-	 * @return bool
-	 */
-	private static function has_write_actions( Registry $registry, array $grants ): bool {
-		foreach ( array_keys( $grants ) as $name ) {
-			if ( 'connector.batch' !== $name && true === ( $registry->descriptor( $name )['mutation'] ?? false ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
 	 * Send only signed, bounded messages to the fixed existing service.
 	 *
 	 * @param string $kind Message type.
@@ -138,7 +122,7 @@ final class OutboundManagementRead {
 					'epoch'             => $first['epoch'],
 					'consent_exp'       => $first['expires_at'],
 					'actions'           => array_keys( $grants ),
-					'has_write_actions' => self::has_write_actions( $registry, $grants ),
+					'has_write_actions' => OutboundManagementAuthorization::has_write_actions( $registry, array_keys( $grants ) ),
 				),
 				$site_key
 			);
@@ -709,7 +693,7 @@ final class OutboundManagementRead {
 					'epoch'             => $first['epoch'],
 					'consent_exp'       => $first['expires_at'],
 					'actions'           => array_keys( $grants ),
-					'has_write_actions' => self::has_write_actions( $registry, $grants ),
+					'has_write_actions' => OutboundManagementAuthorization::has_write_actions( $registry, array_keys( $grants ) ),
 				) + ( null === $wake_job ? array() : array( 'wake_job' => $wake_job ) ),
 				$site_key
 			);

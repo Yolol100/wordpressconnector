@@ -164,6 +164,39 @@ final class OutboundManagementAuthorization {
 	}
 
 	/**
+	 * Whether a selected installed profile contains a real mutation.
+	 *
+	 * @param Registry $registry Installed registry.
+	 * @param array    $actions Exact selected action names.
+	 * @return bool
+	 */
+	public static function has_write_actions( Registry $registry, array $actions ): bool {
+		foreach ( $actions as $name ) {
+			if ( 'connector.batch' !== $name && true === ( $registry->descriptor( $name )['mutation'] ?? false ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Describe the exact consent snapshot identically in both owner screens.
+	 *
+	 * @param Registry|null $registry Installed registry.
+	 * @param array         $selection Exact selected profile.
+	 * @return string
+	 */
+	public static function connection_description( ?Registry $registry, array $selection ): string {
+		if ( ! $registry || empty( $selection['actions'] ) ) {
+			return __( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' );
+		}
+		if ( self::has_write_actions( $registry, $selection['actions'] ) ) {
+			return __( 'Bij verbinden geef je voor deze website lokale toestemming om te lezen en te wijzigen via de beschikbare beheeracties. De sitegebonden toestemming geldt maximaal 30 dagen en is intrekbaar. Centrale bevestiging en de vereiste rechten worden per actie gecontroleerd.', 'wordpressconnector' );
+		}
+		return __( 'Bij verbinden geef je voor deze website lokale leestoestemming via de beschikbare beheeracties. De sitegebonden toestemming geldt maximaal 30 dagen en is intrekbaar. Er wordt geen schrijfmachtiging gegeven.', 'wordpressconnector' );
+	}
+
+	/**
 	 * Build a nonce-bound owner snapshot using the exact installed descriptors.
 	 *
 	 * @param Registry $registry Actual installed registry.

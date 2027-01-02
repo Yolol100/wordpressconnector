@@ -395,8 +395,7 @@ try {
   };
   const profile=['connector.batch','site.identity.update','acf.field_groups'],announcedAt=Math.floor(Date.now()/1000);
   await localPoll(profile,'announce',announcedAt);
-  assert.equal(await centralWrite(secondSite),1); // A signed current local write grant synchronizes automatically.
-  await bd.prepare('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?').bind(secondSite).run(); // Exercise the existing central approval screen in isolation.
+  assert.equal(await centralWrite(secondSite),0); // Local inventory alone must not promote to central write consent.
   const stagingApproval=await managementLogin();
   assert.match(stagingApproval.content,/Centrale staging-schrijfrechten/);
   assert.equal(stagingApproval.referrerPolicy,'strict-origin');
@@ -417,8 +416,14 @@ try {
   await localPoll(['connector.batch','acf.field_groups'],'announce',announcedAt+2);
   assert.equal(await centralWrite(secondSite),0); // No known write action remains in this legacy signed payload.
   await localPoll(profile,'announce',announcedAt+3);
-  assert.equal(await centralWrite(secondSite),1);
+  assert.equal(await centralWrite(secondSite),0); // A renewed action grant cannot restore revoked permission.
   await localPoll(profile,'announce',announcedAt+3,403);
+  assert.equal(await centralWrite(secondSite),0);
+  const renewedApproval=await managementLogin();
+  const renewedConfirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
+    headers:{cookie:renewedApproval.cookie,origin:STAGING.issuer,'content-type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({handle:renewedApproval.handle,decision:'approve'})}));
+  assert.equal(renewedConfirmed.status,200);
   assert.equal(await centralWrite(secondSite),1);
   const status=await managementLogin();assert.match(status.content,/Centrale schrijfrechten: actief/);
   assert.match(status.content,/automatisch/);assert.match(status.content,/Centrale schrijftoegang intrekken/);
@@ -429,8 +434,7 @@ try {
   // revive the revoked epoch or bypass the local owner signature.
   epoch='f'.repeat(64);
   await localPoll(profile,'announce',announcedAt+4);
-  assert.equal(await centralWrite(secondSite),1);
-  await bd.prepare('UPDATE central_site_grants SET write_granted=0 WHERE site_id=?').bind(secondSite).run(); // Exercise the existing approval screen separately.
+  assert.equal(await centralWrite(secondSite),0);
   const metadataApproval=await managementLogin();
   const metadataConfirmed=await ctrl.fetch(web(firstBrowserPaths.managementConfirm,{method:'POST',
     headers:{cookie:metadataApproval.cookie,'sec-fetch-site':'same-origin','sec-fetch-mode':'navigate','content-type':'application/x-www-form-urlencoded'},
@@ -442,7 +446,7 @@ try {
   assert.equal(await centralWrite(secondSite),0);
   await bd.prepare('DELETE FROM outbound_management_read_jobs WHERE id=?').bind(pendingManagement).run();
   assert.equal(await centralWrite(brSite),0);
-  console.log('PASS: signed local full-profile announcement activates exact production write grant; OAuth remains independent, revocation retires writes, and announce never leases jobs.');
+  console.log('PASS: signed local profile announcement never promotes a central write grant; explicit owner approval remains independent, revocation retires writes, and announce never leases jobs.');
   const message2=async(kind,payload,key=keys2.privateKey,origin=secondOrigin)=>{
     const body=JSON.stringify({aud:OUTBOUND_AUDIENCE,site:origin,grant:secondBinding.id,nonce:nonce(),ts:Math.floor(Date.now()/1000),...payload});
     const sig=await crypto.subtle.sign('Ed25519',key,new TextEncoder().encode('webactueel/wordpress-outbound-read/v1\n'+kind+'\n'+body));

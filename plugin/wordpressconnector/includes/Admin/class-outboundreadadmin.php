@@ -203,6 +203,9 @@ final class OutboundReadAdmin {
 		if ( ! in_array( $status, array( 'approved', 'unchanged' ), true ) ) {
 			return 'management_unavailable';
 		}
+		if ( ! OutboundManagementAuthorization::has_write_actions( self::$registry, $bulk['actions'] ) ) {
+			return OutboundManagementRead::synchronize( self::$registry ) ? 'management_read_synced' : 'management_read_pending';
+		}
 		return OutboundManagementRead::synchronize( self::$registry, true ) ? 'management_synced' : 'management_pending';
 	}
 
@@ -549,19 +552,13 @@ final class OutboundReadAdmin {
 			echo '<p>De verbinding is nog niet volledig bevestigd. Probeer opnieuw nadat een eerdere poging is verlopen, of trek de toegang in.</p>';
 		}
 		$intent = ! $connected && null !== self::$registry ? OutboundManagementAuthorization::connection_selection( self::$registry ) : array();
+		echo '<p>' . esc_html( OutboundManagementAuthorization::connection_description( self::$registry, $intent ) ) . '</p>';
 		if ( $intent ) {
-			if ( in_array( 'connector.batch', $intent['actions'], true ) && in_array( 'site.identity.update', $intent['actions'], true ) ) {
-				echo '<p>' . esc_html__( 'Bij verbinden geef je voor deze website toestemming om te lezen en te wijzigen via de beschikbare beheeracties. De sitegebonden toestemming geldt maximaal 30 dagen en is intrekbaar. Centrale bevestiging en de vereiste rechten worden per actie gecontroleerd.', 'wordpressconnector' ) . '</p>';
-			} else {
-				echo '<p>' . esc_html__( 'Bij verbinden geef je voor deze website toestemming voor de beschikbare beheeracties. De sitegebonden toestemming geldt maximaal 30 dagen en is intrekbaar. Centrale bevestiging en de vereiste rechten worden per actie gecontroleerd.', 'wordpressconnector' ) . '</p>';
-			}
 			echo '<details class="wpconnector-profile-details"><summary>' . esc_html__( 'Bekijk het volledige beheerprofiel', 'wordpressconnector' ) . '</summary><ul class="wpconnector-action-summary">';
 			foreach ( $intent['actions'] as $action ) {
 				echo '<li><code>' . esc_html( $action ) . '</code></li>';
 			}
 			echo '</ul></details>';
-		} else {
-			echo '<p>' . esc_html__( 'Deze verbinding geeft toegang tot de site-identiteit. Aanvullend beheer heeft een eigen autorisatie.', 'wordpressconnector' ) . '</p>';
 		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		wp_nonce_field( self::CONNECT );
@@ -607,6 +604,8 @@ final class OutboundReadAdmin {
 		$messages = array(
 			'config_enabled'         => __( 'Beheerinstellingen aangezet — klik nogmaals op Verbind met ChatGPT om het beheer te verbinden.', 'wordpressconnector' ),
 			'config_manual'          => __( 'De beheerinstellingen konden niet automatisch in wp-config.php worden gezet. Voeg deze drie regels handmatig toe boven de regel met "stop editing": define(\'WPCONNECTOR_PUBLIC_REPOSITORY\', false); define(\'WPCONNECTOR_ALLOW_SENSITIVE\', true); define(\'WPCONNECTOR_ALLOW_SYSTEM_UPDATES\', true);', 'wordpressconnector' ),
+			'management_read_pending' => __( 'Alleen lokaal verbonden. De centrale leestoestemming is niet bevestigd.', 'wordpressconnector' ),
+			'management_read_synced'  => __( 'Verbonden. De centrale dienst heeft de leestoestemming ontvangen; geen schrijftoestemming.', 'wordpressconnector' ),
 			'management_synced'      => __( 'Verbonden. De centrale dienst heeft de schrijfmachtiging voor deze site bevestigd.', 'wordpressconnector' ),
 			'management_pending'     => __( 'Alleen lokaal verbonden. Centrale schrijftoestemming is niet bevestigd. Controleer het serverprofiel en verbreek de verbinding voordat je opnieuw verbindt.', 'wordpressconnector' ),
 			'management_unavailable' => __( 'Het beheerprofiel is niet gewijzigd. Controleer de verbinding en de actuele rechten.', 'wordpressconnector' ),

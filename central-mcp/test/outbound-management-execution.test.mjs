@@ -11,7 +11,7 @@ import {
   validateManagementPreviewResult,
 } from '../src/management-execution-policy.mjs';
 import {directTitleOAuthPolicy} from '../auth/src/direct-title-oauth-policy.mjs';
-import {managementExecutionTool} from '../src/outbound-management-execution.mjs';
+import {dispatchManagementExecution,managementExecutionTool,submitManagementExecution} from '../src/outbound-management-execution.mjs';
 
 const actionCatalog=readFileSync(new URL('../../docs/ACTION-CATALOG.md',import.meta.url),'utf8');
 // The table includes two summary rows with multiple already-listed names.
@@ -36,12 +36,14 @@ test('new canonical site needs its own current site and action grants',async()=>
     db.prepare("INSERT INTO central_identity_links(provider,provider_subject,tenant_id,subject,status,approved_at) VALUES('github',?,?,?,'active','fixture')").run(subject,tenant,subject);
     db.prepare("INSERT INTO central_sites(id,tenant_id,canonical_origin,status,origin_verified) VALUES(?,?,?,'active',1)").run(site,tenant,origin);
     db.prepare('INSERT INTO central_site_grants(site_id,tenant_id,subject,read_granted,write_granted) VALUES(?,?,?,1,1)').run(site,tenant,subject);
-    db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').run('c'.repeat(32),tenant,origin,publicKey);
+    // Test defense in depth against the older registry view before its pin join.
+    const originalView=readFileSync(new URL('../schema-outbound-read.sql',import.meta.url),'utf8').match(/CREATE VIEW IF NOT EXISTS outbound_current_bindings[^;]+;/)[0];
+    db.exec('DROP VIEW outbound_current_bindings;'+originalView);
     db.prepare('INSERT INTO outbound_read_bindings(id,tenant_id,site_id,subject,origin,public_key,active) VALUES(?,?,?,?,?,?,1)').run(binding,tenant,site,subject,origin,publicKey);
     db.prepare('INSERT INTO outbound_management_read_grants(binding_id,epoch,expires_at,active,actions,last_ts,attempt) VALUES(?,?,?,1,?,?,?)')
       .run(binding,epoch,now+3600,JSON.stringify(['connector.batch','site.identity.update']),now,'d'.repeat(32));
     const registry={batch:async()=>{throw Error('No job should be created');},prepare(sql){return {bind(...args){return {
-      all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args),
+      all:async()=>({results:db.prepare(sql).all(...args)}),first:async()=>db.prepare(sql).get(...args),run:async()=>db.prepare(sql).run(...args),
     };}};}};
     const env={DEPLOYMENT_MODE:'staging',MCP_SERVER_URL:STAGING.resource,AUTH_SERVER_URL:STAGING.issuer,
       OUTBOUND_READ_ENABLED:'1',OUTBOUND_FIRST_SERVER_PUBLIC_KEY:'E'.repeat(43),REGISTRY:registry,
@@ -49,6 +51,18 @@ test('new canonical site needs its own current site and action grants',async()=>
       OUTBOUND_MANAGEMENT_READ_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ENABLED:'1',OUTBOUND_MANAGEMENT_EXECUTION_ORIGIN:'https://test.vroomrijscholen.nl'};
     const actor={verified:true,tenantId:tenant,subject,scopes:['sites:read']};
     const input={site_url:origin,request_id:'request-fixture-01',operations:[op('site.identity.update')]};
+    assert.equal(db.prepare('SELECT count(*) n FROM outbound_current_bindings WHERE id=?').get(binding).n,1);
+    await assert.rejects(managementExecutionTool(env,actor,'settings',input,'preview'));
+    // Even a pre-existing queue entry under an old view may not dispatch or
+    // settle without independent pin proof. Synthetic, deliberately opaque data.
+    const job='e'.repeat(32),lease='f'.repeat(32);
+    db.prepare("INSERT INTO outbound_management_execution_jobs(id,binding_id,epoch,origin,tenant_id,subject,site_id,domain,mode,request_id,expires_at,state,payload_ciphertext,created_at) VALUES(?,?,?,?,?,?,?,'settings','preview',?,?,'queued','opaque',?)").run(job,binding,epoch,origin,tenant,subject,site,input.request_id,now+600,now);
+    const packet={site:origin,grant:binding,epoch,actions:['connector.batch','site.identity.update']};
+    assert.equal(await dispatchManagementExecution(env,packet,'d'.repeat(32),lease,null),null);
+    db.prepare("UPDATE outbound_management_execution_jobs SET state='dispatched',lease=?,deadline=? WHERE id=?").run(lease,now+60,job);
+    assert.equal(await submitManagementExecution(env,{...packet,job,lease,action:'connector.batch',data:{}}),false);
+    db.prepare('DELETE FROM outbound_management_execution_jobs WHERE id=?').run(job);
+    db.prepare('INSERT INTO outbound_site_pins(id,tenant_id,origin,public_key,active) VALUES(?,?,?,?,1)').run('c'.repeat(32),tenant,origin,publicKey);
     const challenge=await managementExecutionTool(env,actor,'settings',input,'preview');
     assert.equal(challenge.isError,true);
     assert.match(challenge._meta['mcp/www_authenticate'][0],/insufficient_scope/);
